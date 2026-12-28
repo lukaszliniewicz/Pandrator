@@ -920,6 +920,33 @@ MIX_LEVEL_RANGES: dict[str, tuple[float, float]] = {
 }
 
 
+# What names one book. As a default it would name every later one.
+SINGLE_WORK_OUTPUT_KEYS = ("title", "album", "cover_artifact_id")
+
+
+def output_builtin_defaults(workflow_kind: str | None) -> dict[str, Any]:
+    """An audiobook is made with chapters unless a format has been chosen."""
+
+    if workflow_kind == "audiobook":
+        return {**BUILTIN_DEFAULTS["output"], "format": "m4b"}
+    return BUILTIN_DEFAULTS["output"]
+
+
+def without_single_work_details(value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: item for key, item in value.items() if key not in SINGLE_WORK_OUTPUT_KEYS
+    }
+
+
+def validate_output_defaults(value: dict[str, Any]) -> None:
+    named = [key for key in SINGLE_WORK_OUTPUT_KEYS if value.get(key)]
+    if named:
+        raise ValueError(
+            "The title, album and cover belong to one project and cannot be defaults. "
+            "Set them in the project's output settings."
+        )
+
+
 def clamp_mix_levels(value: dict[str, Any]) -> dict[str, Any]:
     """Read mix levels stored before they were checked as the mix reads them.
 

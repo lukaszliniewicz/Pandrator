@@ -34,7 +34,9 @@ export class TranslationProjectStore {
           [])
       ]);
       if (
-        !batch.session_ids.some((id) => related.has(id)) ||
+        !(
+          batch.everything || batch.session_ids.some((id) => related.has(id))
+        ) ||
         !batch.resources.some((resource) =>
           ['sessions', 'workflow', 'sources'].includes(resource)
         )

@@ -6186,7 +6186,6 @@
               "update",
               "repair",
               "remove",
-              "uninstall",
               "start",
               "stop",
               "restart",
@@ -6254,45 +6253,6 @@
           }
         },
         "title": "ManagerRuntimeRequest",
-        "type": "object"
-      },
-      "ManagerUninstallPlanRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_revision": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Expected Revision"
-          },
-          "export_data": {
-            "anyOf": [
-              {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Export Data"
-          },
-          "purge_data": {
-            "default": false,
-            "title": "Purge Data",
-            "type": "boolean"
-          }
-        },
-        "title": "ManagerUninstallPlanRequest",
         "type": "object"
       },
       "MediaEditBoundaryRequest": {
@@ -10848,6 +10808,98 @@
         "title": "PurgeJobReceipt",
         "type": "object"
       },
+      "ReadinessManager": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "ReadinessManager",
+        "type": "object"
+      },
+      "ReadinessSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "items": {
+              "$ref": "#/components/schemas/ReadyProvider"
+            },
+            "title": "By",
+            "type": "array"
+          },
+          "state": {
+            "description": "unknown: the Manager is there and has not answered yet.",
+            "enum": [
+              "ready",
+              "missing",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "by"
+        ],
+        "title": "ReadinessSummary",
+        "type": "object"
+      },
+      "ReadyProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "answering": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the last check of the connection found, if there was one.",
+            "title": "Answering"
+          },
+          "engines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Engines",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "place": {
+            "description": "On this computer, through an account with a key, or on somebody's own server.",
+            "enum": [
+              "this_computer",
+              "account",
+              "server"
+            ],
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "place"
+        ],
+        "title": "ReadyProvider",
+        "type": "object"
+      },
       "RecordingTimingRequest": {
         "additionalProperties": false,
         "properties": {
@@ -11784,6 +11836,46 @@
           "value"
         ],
         "title": "SettingUpdate",
+        "type": "object"
+      },
+      "SetupReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "can_refresh": {
+            "title": "Can Refresh",
+            "type": "boolean"
+          },
+          "language_model": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "manager": {
+            "$ref": "#/components/schemas/ReadinessManager"
+          },
+          "speech": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "transcription": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speech",
+          "transcription",
+          "language_model",
+          "manager",
+          "workspace_id",
+          "can_manage",
+          "can_refresh"
+        ],
+        "title": "SetupReadiness",
         "type": "object"
       },
       "SharedProjectSummary": {
@@ -15852,6 +15944,66 @@
           "status"
         ],
         "title": "TraitEvidence",
+        "type": "object"
+      },
+      "TranscriptionAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "alternatives": {
+            "description": "What is ready and could transcribe this instead.",
+            "items": {
+              "$ref": "#/components/schemas/ReadyProvider"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "code": {
+            "enum": [
+              "",
+              "engine_missing",
+              "key_missing",
+              "language_unsupported",
+              "model_needs_administrator"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "download": {
+            "description": "A model is downloaded when the transcription starts.",
+            "title": "Download",
+            "type": "boolean"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "engine_name": {
+            "title": "Engine Name",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "missing"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "code",
+          "message",
+          "engine",
+          "engine_name",
+          "download",
+          "alternatives"
+        ],
+        "title": "TranscriptionAnswer",
         "type": "object"
       },
       "TranscriptionCreate": {
@@ -23391,48 +23543,6 @@
         ]
       }
     },
-    "/api/v1/manager/uninstall/plans": {
-      "post": {
-        "operationId": "createManagerUninstallPlan",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagerUninstallPlanRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Immutable whole-product uninstall plan"
-          },
-          "403": {
-            "description": "Current Administrator and both delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "manager.read"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "manager.read"
-        ]
-      }
-    },
     "/api/v1/manager/updates": {
       "get": {
         "operationId": "getManagerUpdates",
@@ -26450,6 +26560,60 @@
           }
         ],
         "summary": "getPurgeInspection"
+      }
+    },
+    "/api/v1/readiness": {
+      "get": {
+        "description": "Made of saved connections and what is on disk. No service is asked, so ready means set up, and answering what the last check found.",
+        "operationId": "getReadiness",
+        "parameters": [
+          {
+            "description": "Workspace to read; without it the caller's personal workspace.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupReadiness"
+                }
+              }
+            },
+            "description": "What is set up"
+          },
+          "404": {
+            "description": "Workspace is unavailable to this caller"
+          },
+          "422": {
+            "description": "Invalid workspace"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "Who can read aloud, transcribe and answer as a language model",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/requests/{idempotencyKey}": {
@@ -36196,6 +36360,11 @@
                       }
                     },
                     "type": "object"
+                  },
+                  "word_times": {
+                    "default": true,
+                    "description": "Whether the time of each word is needed, as for subtitles.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -36213,6 +36382,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "answer": {
+                      "$ref": "#/components/schemas/TranscriptionAnswer"
+                    },
                     "assets": {
                       "items": {
                         "properties": {
@@ -36285,7 +36457,8 @@
                     "ready",
                     "engine",
                     "assets",
-                    "runtime_check_required"
+                    "runtime_check_required",
+                    "answer"
                   ],
                   "type": "object"
                 }
@@ -38962,6 +39135,161 @@
           "app.run"
         ],
         "x-workspace-scope": "original-personal"
+      }
+    },
+    "/api/v1/transcription-readiness": {
+      "post": {
+        "description": "Asks nothing outside this computer and needs no project. Settings that are left out are the saved ones.",
+        "operationId": "assessTranscription",
+        "parameters": [
+          {
+            "description": "Workspace to read; without it the caller's personal workspace.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "settings": {
+                    "additionalProperties": false,
+                    "description": "Selection and toggle overrides only; credentials, cache roots, endpoints and executable paths are not accepted.",
+                    "properties": {
+                      "crispasr_vad_enabled": {
+                        "type": "boolean"
+                      },
+                      "crispasr_vad_model": {
+                        "maxLength": 4096,
+                        "type": "string"
+                      },
+                      "moss_ctc_aligner_model": {
+                        "maxLength": 4096,
+                        "type": "string"
+                      },
+                      "moss_ctc_alignment_enabled": {
+                        "type": "boolean"
+                      },
+                      "moss_vad_enabled": {
+                        "type": "boolean"
+                      },
+                      "qwen_asr_chunk_mode": {
+                        "enum": [
+                          "auto",
+                          "fixed",
+                          "vad",
+                          "none"
+                        ],
+                        "type": "string"
+                      },
+                      "qwen_asr_model": {
+                        "enum": [
+                          "qwen3_asr_0_6b",
+                          "qwen3_asr_1_7b"
+                        ],
+                        "type": "string"
+                      },
+                      "stt_engine": {
+                        "enum": [
+                          "auto",
+                          "whisper",
+                          "parakeet",
+                          "moss",
+                          "qwen3",
+                          "azure_mai_transcribe_1_5",
+                          "azure_mai_transcribe_2",
+                          "azure_mai_transcribe_2_5"
+                        ],
+                        "type": "string"
+                      },
+                      "stt_language": {
+                        "maxLength": 80,
+                        "type": "string"
+                      },
+                      "stt_lid_backend": {
+                        "enum": [
+                          "auto",
+                          "whisper",
+                          "ecapa",
+                          "off",
+                          "none",
+                          "disabled"
+                        ],
+                        "type": "string"
+                      },
+                      "stt_model_quantization": {
+                        "enum": [
+                          "f16",
+                          "q8_0",
+                          "q5_0",
+                          "q4_k"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "word_times": {
+                    "default": true,
+                    "description": "Whether the time of each word is needed, as for subtitles.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "settings"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionAnswer"
+                }
+              }
+            },
+            "description": "Ready, or what is missing"
+          },
+          "404": {
+            "description": "Workspace is unavailable to this caller"
+          },
+          "413": {
+            "description": "Request exceeds 32 KiB"
+          },
+          "422": {
+            "description": "Invalid selection or request shape"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "Whether a transcription with these settings can start",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/transcriptions": {

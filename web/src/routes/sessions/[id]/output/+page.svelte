@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '$lib/FailureText.svelte';
   import { projectLinkUrl } from '$lib/project-link-context';
   import GenerationRunHistory from '$lib/GenerationRunHistory.svelte';
   import {
@@ -1035,7 +1036,7 @@
                       ? 'alert'
                       : undefined}
                 >
-                  {job.error_message}
+                  <FailureText text={job.error_message} />
                 </div>{/if}
               {#if isStorageWait(job) && job.available_at}
                 <p class="muted mt-2 text-xs">

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import subprocess
 import wave
 from contextlib import contextmanager
 from pathlib import Path
@@ -423,3 +424,38 @@ def test_a_failed_transcription_still_reports_failure_after_cleanup(case, monkey
         f"/api/v1/transcriptions/{started['id']}/result?format=txt", headers=auth
     )
     assert result.status_code >= 400
+
+
+@pytest.mark.parametrize(
+    ("fault", "code", "words"),
+    [
+        (
+            subprocess.CalledProcessError(
+                1, ["ffmpeg", "-i", "/private/a.mp4"], stderr=b"Output file does not contain any stream"
+            ),
+            "no_audio_track",
+            "no sound track",
+        ),
+        (
+            RuntimeError(
+                "HTTPConnectionPool(host='10.0.0.7', port=9001): Max retries exceeded "
+                "(Caused by NewConnectionError('Connection refused'))"
+            ),
+            "service_unreachable",
+            "does not answer",
+        ),
+    ],
+)
+def test_a_known_cause_is_told_without_paths_or_addresses(case, monkeypatch, fault, code, words):
+    auth = {"X-CSRF-Token": case.csrf}
+
+    def fail():
+        raise fault
+
+    _fake_asr(case, monkeypatch, case.actor.user_id, effect=fail)
+    started, _content = _queue(case, case.client, auth)
+    assert _run(case, started).status == "failed"
+    error = body(case.client.get(f"/api/v1/transcriptions/{started['id']}", headers=auth))["error"]
+    assert error["code"] == code
+    assert words in error["message"]
+    assert "10.0.0.7" not in error["message"] and "/private" not in error["message"]

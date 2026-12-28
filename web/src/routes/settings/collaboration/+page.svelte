@@ -74,7 +74,8 @@
           <strong class="text-[var(--ink)]"
             >Collaboration cannot be switched off again.</strong
           > From then on everybody signs in with a name and a password, on this computer
-          too.
+          too. Stop Pandrator and copy its data folder first if you may want to go
+          back.
         </p>
       </div>
       {#if !appState.collaborationAvailable}

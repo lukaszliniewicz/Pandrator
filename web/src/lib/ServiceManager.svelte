@@ -575,7 +575,7 @@
                 <p class="muted mt-1 text-xs">{group.description}</p>
               </div>
             </div>
-            <div class="grid gap-3 md:grid-cols-2">
+            <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
               {#each group.items as service}
                 <article class="rounded-2xl border border-[var(--line)] p-4">
                   <div class="flex items-center gap-3">
@@ -668,14 +668,12 @@
                       {#if ['absent', 'unknown'].includes(service.manager_component_state ?? '') && service.manager_supported_actions?.includes('install')}
                         <a
                           class="btn btn-sm btn-primary"
-                          data-sveltekit-reload
                           href={`/providers?tab=speech&speech=local#component-${service.manager_component_id}`}
                           >Install locally</a
                         >
                       {:else if service.manager_component_state === 'degraded' && service.manager_supported_actions?.includes('repair')}
                         <a
                           class="btn btn-sm btn-primary"
-                          data-sveltekit-reload
                           href={`/providers?tab=speech&speech=local#component-${service.manager_component_id}`}
                           >Repair local service</a
                         >

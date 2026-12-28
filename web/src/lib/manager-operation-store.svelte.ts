@@ -44,6 +44,20 @@ export const MANAGER_TERMINAL_STATES = new Set([
 
 type OperationListener = (operation: ManagerOperation | null) => void;
 
+/** At once, or when the person comes back to the page. */
+export function whenVisible(): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+    return Promise.resolve();
+  return new Promise((resolve) => {
+    const look = () => {
+      if (document.visibilityState === 'hidden') return;
+      document.removeEventListener('visibilitychange', look);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', look);
+  });
+}
+
 class ManagerOperationStore {
   status = $state<ManagerStatus | null>(null);
   operation = $state<ManagerOperation | null>(null);
@@ -176,6 +190,8 @@ class ManagerOperationStore {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    await whenVisible();
+    if (this.stopped) return;
     await this.refresh();
     if (this.stopped) return;
     const delay =

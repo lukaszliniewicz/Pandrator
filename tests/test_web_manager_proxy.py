@@ -317,48 +317,23 @@ class ManagerProxyRouteTests(unittest.TestCase):
             "validation_error",
         )
 
-    def test_uninstall_plan_is_typed_and_local_only(self):
-        with mock.patch.object(
-            LocalManagerProxy,
-            "request_json",
-            return_value=({"id": "uninstall-plan"}, 201),
-        ) as request_json:
+    def test_uninstalling_everything_is_not_offered_here(self):
+        """Only the Manager's own page does it, after a typed word."""
+
+        with mock.patch.object(LocalManagerProxy, "request_json") as request_json:
             response = self.client.post(
                 "/api/v1/manager/uninstall/plans",
-                json={
-                    "expected_revision": 4,
-                    "purge_data": False,
-                    "export_data": "C:/Backups/Pandrator-data.zip",
-                },
-                headers={
-                    "X-CSRF-Token": self.csrf,
-                    "Idempotency-Key": "uninstall-plan",
-                },
+                json={"purge_data": True},
+                headers={"X-CSRF-Token": self.csrf},
             )
-        self.assertEqual(response.status_code, 201)
-        request_json.assert_called_once_with(
-            "POST",
-            "/v1/uninstall/plans",
-            body={
-                "expected_revision": 4,
-                "purge_data": False,
-                "export_data": "C:/Backups/Pandrator-data.zip",
-            },
-            idempotency_key="uninstall-plan",
-            timeout=30,
-        )
-
-        remote = self.client.post(
-            "/api/v1/manager/uninstall/plans",
-            json={"purge_data": True},
-            headers={"X-CSRF-Token": self.csrf},
-            environ_base={"REMOTE_ADDR": "10.2.3.4"},
-        )
-        self.assertEqual(remote.status_code, 403)
-        self.assertEqual(
-            remote.get_json()["error"]["code"],
-            "local_manager_access_required",
-        )
+            plan = self.client.post(
+                "/api/v1/manager/plans",
+                json={"kind": "uninstall", "desired": {}},
+                headers={"X-CSRF-Token": self.csrf},
+            )
+        self.assertIn(response.status_code, {404, 405})
+        self.assertIn(plan.status_code, {400, 422})
+        request_json.assert_not_called()
 
     def test_legacy_import_forwards_only_reviewed_digest_and_confirmation(self):
         digest = "a" * 64

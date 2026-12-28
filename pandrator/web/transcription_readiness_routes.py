@@ -1,4 +1,4 @@
-"""Read-only HTTP endpoint for selected local transcription model files."""
+"""Whether a transcription can start: for a project, for any file, and as part of the setup."""
 
 from __future__ import annotations
 
@@ -17,11 +17,16 @@ from pandrator.logic.dubbing.transcription_readiness import (
     is_named_vad_selection,
 )
 
-from .access.contracts import ProjectAction
+from .access.contracts import ProjectAction, WorkspaceNotFound
 from .domain_blueprints import DomainBlueprints
 from .http_session_access import require_session_action
+from .readiness import assess_transcription
 from .route_context import RouteContext
-from .settings_policy import adapt_runtime_settings
+from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
+from .settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
+from .speech_catalogue_access import SpeechScopeInvalid, require_speech_access
+from .stt_providers import stt_catalogue_settings_in_session, stt_catalogue_snapshot
+from .workspace_settings import stt_provider_defaults
 
 MAXIMUM_READINESS_REQUEST_BYTES = 32 * 1024
 
@@ -192,12 +197,111 @@ def _validate_overrides(
     return overrides
 
 
+class _Refused(Exception):
+    def __init__(self, code: str, message: str, status: int):
+        super().__init__(message)
+        self.answer = (code, message, status)
+
+
+def _requested() -> tuple[object, bool]:
+    """The settings of the request, and whether the time of each word is wanted."""
+
+    too_large = _Refused(
+        "request_too_large",
+        "The transcription-readiness request exceeds the size limit.",
+        413,
+    )
+    if (
+        request.content_length is not None
+        and request.content_length > MAXIMUM_READINESS_REQUEST_BYTES
+    ):
+        raise too_large
+    body = request.stream.read(MAXIMUM_READINESS_REQUEST_BYTES + 1)
+    if len(body) > MAXIMUM_READINESS_REQUEST_BYTES:
+        raise too_large
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise _Refused(
+            "validation_error", "The request body must be valid JSON.", 422
+        ) from None
+    if (
+        not isinstance(payload, dict)
+        or not {"settings"} <= set(payload) <= {"settings", "word_times"}
+        or type(payload.get("word_times", True)) is not bool
+    ):
+        raise _Refused(
+            "validation_error",
+            "The request must contain a settings object, and may say word_times.",
+            422,
+        )
+    return payload["settings"], payload.get("word_times", True)
+
+
 def register_transcription_readiness_routes(
     app: DomainBlueprints, context: RouteContext
 ) -> None:
     require_scope = context.guards.require_scope
     error_response = context.guards.error_response
     workspace_settings = context.services.workspace_settings
+    database = context.services.database
+
+    def assessment(
+        selected: dict[str, Any], workspace_id: str, *, word_times: bool, may_download: bool
+    ) -> dict[str, Any]:
+        connections, _revision = stt_catalogue_snapshot(
+            database, context.services.paths, workspace_id=workspace_id
+        )
+        return assess_transcription(
+            selected,
+            context.services.capabilities.get(local_mode=False),
+            connections["services"],
+            word_times=word_times,
+            may_download=may_download,
+        )
+
+    @app.post("/api/v1/transcription-readiness")
+    @require_scope("app.read")
+    def transcription_readiness_without_project():
+        try:
+            supplied, word_times = _requested()
+            with database.snapshot_session() as db_session:
+                workspace_id = require_speech_access(
+                    db_session,
+                    context.guards.access_context(),
+                    request.args.get("workspace_id"),
+                ).workspace.id
+                saved = workspace_setting_in_workspace(db_session, workspace_id, "defaults.stt")
+                connections, _revision = stt_catalogue_settings_in_session(
+                    db_session, workspace_id=workspace_id
+                )
+            stored = {
+                **BUILTIN_DEFAULTS["stt"],
+                **(saved.value_json if saved and isinstance(saved.value_json, dict) else {}),
+            }
+            overrides = _validate_overrides(supplied, stored)
+        except _Refused as error:
+            return error_response(*error.answer)
+        except WorkspaceNotFound:
+            return error_response("not_found", "Workspace not found.", 404)
+        except (ReadinessRequestError, SpeechScopeInvalid, ValueError) as error:
+            return error_response("validation_error", str(error), 422)
+        from .accounts.model_acquisition import may_acquire_models
+
+        # The order a run resolves them in: a chosen connection's own defaults
+        # come before the saved ones, and the request before both.
+        selected = {**stored, **overrides}
+        selected = {**selected, **stt_provider_defaults(connections, selected), **overrides}
+        return jsonify(
+            assessment(
+                adapt_runtime_settings("stt", selected),
+                workspace_id,
+                word_times=word_times,
+                may_download=may_acquire_models(
+                    database, context.guards.access_context().actor
+                ),
+            )
+        )
 
     @app.post(
         "/api/v1/sessions/<session_id>/transcription-readiness"
@@ -205,41 +309,17 @@ def register_transcription_readiness_routes(
     @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def transcription_readiness(session_id: str):
-        if (
-            request.content_length is not None
-            and request.content_length > MAXIMUM_READINESS_REQUEST_BYTES
-        ):
-            return error_response(
-                "request_too_large",
-                "The transcription-readiness request exceeds the size limit.",
-                413,
-            )
-        body = request.stream.read(MAXIMUM_READINESS_REQUEST_BYTES + 1)
-        if len(body) > MAXIMUM_READINESS_REQUEST_BYTES:
-            return error_response(
-                "request_too_large",
-                "The transcription-readiness request exceeds the size limit.",
-                413,
-            )
         try:
-            payload = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-            return error_response(
-                "validation_error", "The request body must be valid JSON.", 422
-            )
-        if not isinstance(payload, dict) or set(payload) != {"settings"}:
-            return error_response(
-                "validation_error",
-                "The request must contain only a settings object.",
-                422,
-            )
+            supplied, word_times = _requested()
+        except _Refused as error:
+            return error_response(*error.answer)
 
         try:
             stored_result = workspace_settings.get(session_id, "stt")
             stored = adapt_runtime_settings(
                 "stt", dict(stored_result.get("effective") or {})
             )
-            overrides = _validate_overrides(payload["settings"], stored)
+            overrides = _validate_overrides(supplied, stored)
         except KeyError:
             return error_response("not_found", "Session not found.", 404)
         except (ReadinessRequestError, ValueError) as error:
@@ -257,8 +337,12 @@ def register_transcription_readiness_routes(
         report = diagnose_transcription_readiness(selected)
         # Only an Administrator's run may download a missing model; say so to
         # anyone else instead of promising a download that will be refused.
-        if has_pending_download(report) and not may_acquire_models(
-            context.services.database, context.guards.access_context().actor
-        ):
+        may_download = may_acquire_models(database, context.guards.access_context().actor)
+        if has_pending_download(report) and not may_download:
             report = withhold_downloads(report)
+        with database.snapshot_session() as db_session:
+            workspace_id = settings_workspace_id(db_session, session_id=session_id)
+        report["answer"] = assessment(
+            selected, workspace_id, word_times=word_times, may_download=may_download
+        )
         return jsonify(report)

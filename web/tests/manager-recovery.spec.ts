@@ -1239,6 +1239,160 @@ test('Pandrator installs selected audio.cpp models and mutes absent compatibilit
   });
 });
 
+test('what is chosen for an engine stays until it is applied', async ({
+  page
+}) => {
+  const model = (id: string, label: string) => ({
+    id,
+    label,
+    model_info: {
+      id,
+      label,
+      family: id,
+      category: 'tts' as const,
+      capabilities: ['voice_cloning']
+    }
+  });
+  const audioCpp = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  audioCpp.definition.models = [
+    model('first_q8_0', 'First model'),
+    model('second_q8_0', 'Second model')
+  ];
+  audioCpp.desired.options = { models: ['first_q8_0'] };
+  audioCpp.inspection.installed_model_ids = ['first_q8_0'];
+  const kokoro = component('kokoro', 'Kokoro', 'tts.kokoro');
+  const kokoroService: RuntimeService = {
+    id: 'tts.kokoro',
+    component_id: 'kokoro',
+    desired_running: false,
+    endpoint: 'http://127.0.0.1:9',
+    process: null,
+    health: { state: 'stopped', service_id: 'tts.kokoro' }
+  };
+  const planRequests: Array<Record<string, unknown>> = [];
+  let preflight: unknown[] = [];
+  let submitted = false;
+  await page.route('**/api/v1/manager/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/manager/status')
+      return fulfillJson(route, {
+        available: true,
+        configured: true,
+        status: { configuration_revision: 3, active_operation_id: null }
+      });
+    if (path === '/api/v1/manager/components')
+      return fulfillJson(route, { items: [audioCpp, kokoro] });
+    if (path === '/api/v1/manager/services')
+      return fulfillJson(route, { items: [kokoroService] });
+    if (path === '/api/v1/manager/releases')
+      return fulfillJson(route, { current: {}, items: [] });
+    if (path === '/api/v1/manager/runtime/start') {
+      kokoroService.desired_running = true;
+      kokoroService.process = { pid: 1 };
+      kokoroService.health.state = 'healthy';
+      return fulfillJson(route, {});
+    }
+    if (path === '/api/v1/manager/plans') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      planRequests.push(body);
+      return fulfillJson(route, {
+        id: 'plan',
+        digest: 'digest',
+        kind: body.kind,
+        desired: body.desired,
+        tasks: [{ id: 'one', label: 'Do it', kind: 'x' }],
+        preflight,
+        warnings: [],
+        confirmations: [],
+        estimated_download_bytes: 0,
+        estimated_disk_bytes: 0
+      });
+    }
+    if (path.startsWith('/api/v1/manager/operations')) {
+      submitted = true;
+      audioCpp.inspection.installed_model_ids = ['second_q8_0'];
+      return fulfillJson(route, {
+        id: 'operation',
+        state: 'succeeded',
+        progress: 1
+      });
+    }
+    return fulfillJson(route, {});
+  });
+
+  await signIn(page);
+  await page.goto('/providers?tab=local');
+  const audioCard = page.locator('#component-audio_cpp');
+  const first = audioCard.getByRole('checkbox', { name: /First model/ });
+  const second = audioCard.getByRole('checkbox', { name: /Second model/ });
+  const showEverything = () =>
+    audioCard.getByLabel('I want').selectOption({ label: 'Everything' });
+  await expect(first).toBeChecked();
+  await showEverything();
+  await second.check();
+  await first.uncheck();
+
+  // Another engine starts and the list is read again.
+  const kokoroCard = page.locator('#component-kokoro');
+  await kokoroCard.getByRole('button', { name: 'Start' }).click();
+  await expect(kokoroCard.getByText('Running')).toBeVisible();
+  await expect(second).toBeChecked();
+  await expect(first).not.toBeChecked();
+
+  // The page is left and opened again.
+  await page.getByRole('link', { name: 'Home' }).first().click();
+  await expect(audioCard).toHaveCount(0);
+  await page.goBack();
+  await showEverything();
+  await expect(second).toBeChecked();
+  await expect(first).not.toBeChecked();
+
+  // A plan with a problem says so and cannot be started.
+  const dialog = page.getByRole('dialog');
+  preflight = [
+    { code: 'disk.space', status: 'error', message: 'The disk is full.' }
+  ];
+  await audioCard.getByRole('button', { name: 'Apply model changes' }).click();
+  await expect(
+    dialog.getByRole('heading', { name: 'Update audio.cpp' })
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole('button', { name: 'Update audio.cpp' })
+  ).toBeDisabled();
+  await expect(dialog.getByText('This cannot start until')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  preflight = [];
+
+  // Applied: what is installed is what counts from here on.
+  await audioCard.getByRole('button', { name: 'Apply model changes' }).click();
+  await dialog.getByRole('button', { name: 'Update audio.cpp' }).click();
+  await expect.poll(() => submitted).toBe(true);
+  await expect(
+    audioCard.getByRole('button', { name: 'Check/update' })
+  ).toBeVisible();
+  await expect(second).toBeChecked();
+
+  // Removing it needs no model.
+  await second.uncheck();
+  await audioCard.getByRole('button', { name: 'Uninstall' }).click();
+  await expect(
+    dialog.getByRole('button', { name: 'Uninstall audio.cpp' })
+  ).toBeEnabled();
+  expect(planRequests.at(-1)).toMatchObject({
+    kind: 'remove',
+    desired: { audio_cpp: { present: false } }
+  });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Pandrator itself, with all projects, is removed on the Manager's page.
+  await expect(
+    page.getByRole('heading', { name: 'Uninstall Pandrator' })
+  ).toBeVisible();
+  await expect(page.getByText('Also delete my projects')).toHaveCount(0);
+  await expect(page.getByText('Open setup / recovery')).toBeVisible();
+});
+
 test('Pandrator reviews eligible local updates as one exact batch plan', async ({
   page
 }) => {

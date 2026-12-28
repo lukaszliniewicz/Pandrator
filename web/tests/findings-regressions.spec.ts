@@ -910,7 +910,11 @@ test('background work distinguishes queue occupancy from healthy, stopped and un
   await page.route('**/api/v1/manager/services', (route) =>
     route.fulfill({ json: { items: services } })
   );
+  // Home has one line about it, and only while there is work.
   await page.reload();
+  const line = page.getByRole('link', { name: '1 running, 1 waiting' });
+  await expect(line).toBeVisible();
+  await line.click();
   const work = page.getByLabel('Background work status');
   await expect(work.getByText('1 running · 1 queued')).toBeVisible();
   await expect(work.getByText(/Running: Transcription/)).toBeVisible();

@@ -405,7 +405,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "request_timeout_seconds": "Sets the timeout for each source-cleaning model request, in seconds.",
     },
     "output": {
-        "format": "Selects the container used for assembled audio output; supported values are WAV, MP3, M4B, Opus, and FLAC, with M4B restricted to audiobook workflows.",
+        "format": "Selects the container used for assembled audio output; supported values are WAV, MP3, M4B, Opus, and FLAC, with M4B, which carries chapters and a cover, for audiobooks only. Audiobooks use M4B unless another format has been chosen for the project or as a workspace default.",
         "bitrate": "Sets the codec bitrate string used for lossy audio formats such as MP3, M4B, and Opus; the codec and provider/FFmpeg parser define accepted bitrate syntax.",
         "export_mode": "Selects media, audio, subtitle files, or text; audiobook projects also offer video_book, an MP4 with fitted reading passages. Subtitle projects allow subtitles or text.",
         "book_style": "Reading shows centred passages; captions uses conventional subtitle line and duration limits.",

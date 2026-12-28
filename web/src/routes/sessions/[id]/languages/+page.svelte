@@ -363,7 +363,7 @@
       ]);
       if (
         !busy &&
-        batch.session_ids.some((id) => related.has(id)) &&
+        (batch.everything || batch.session_ids.some((id) => related.has(id))) &&
         batch.resources.some((resource) =>
           ['sessions', 'workflow', 'jobs', 'output'].includes(resource)
         )

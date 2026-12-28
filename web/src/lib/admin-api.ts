@@ -265,14 +265,6 @@ export const managerApi = {
         body
       }
     ),
-  uninstallPlan: <T>(body: ApiSchema<'ManagerUninstallPlanRequest'>) =>
-    typedApiJson<'/api/v1/manager/uninstall/plans', 'post', T>(
-      '/api/v1/manager/uninstall/plans',
-      'post',
-      {
-        body
-      }
-    ),
   operations: <T>() =>
     typedApiJson<'/api/v1/manager/operations', 'get', T>(
       '/api/v1/manager/operations',
