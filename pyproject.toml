@@ -7,14 +7,14 @@ name = "pandrator"
 version = "0.21.3"
 description = "Browser-based audiobook, subtitle, and voiceover production workspace"
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
   "alembic>=1.14,<2",
   "argon2-cffi>=23.1,<26",
   "authlib>=1.9.1,<2",
-  "cryptography>=50.0.2,<51",
+  "cryptography>=50.0.2,<52",
   "flask>=3.1,<4",
   "google-auth>=2,<3",
   "beautifulsoup4>=4.12,<5",
@@ -42,10 +42,9 @@ dependencies = [
   "pydantic>=2.10,<3",
   "psutil>=6,<8",
   "requests>=2.32,<3",
-  # 2.1 refuses queries of 0.16 that 2.0 correlates; supporting it is separate work.
-  "sqlalchemy>=2.0,<2.2",
+  "sqlalchemy>=2.1.10,<2.2",
   "waitress>=3.0.1,<4",
-  "websockets>=15,<16",
+  "websockets>=15,<18",
 ]
 
 [project.optional-dependencies]
@@ -116,6 +115,9 @@ addopts = "--strict-markers -p no:huggingface_hub"
 # After ten minutes in one test, print where every thread stands. The test goes
 # on; the job's own limit ends it, and the log then names the test.
 faulthandler_timeout = 600
+# What a coming version of SQLAlchemy refuses is an error here, not one more line
+# among thousands of warnings.
+filterwarnings = ["error::sqlalchemy.exc.SADeprecationWarning"]
 markers = [
   "fresh_database: runs the migrations for its databases instead of copying a finished one",
 ]

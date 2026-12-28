@@ -67,7 +67,7 @@ def create_session_project(
 
             record.project_id = project.id
             session.add(record)
-            session.flush([record])
+            session.flush()
         return project
 
     if record.project_id is not None:
@@ -91,16 +91,16 @@ def create_session_project(
         created_by_user_id=None if legacy else workspace.personal_owner_user_id,
     )
     session.add(root)
-    session.flush([root])
+    session.flush()
 
     record.project_id = root.id
     session.add(record)
-    session.flush([record])
+    session.flush()
     if record.id is None:
         raise RuntimeError("The inserted session record has no identifier.")
 
     root.source_session_id = record.id
-    session.flush([root])
+    session.flush()
     return root
 
 
@@ -224,4 +224,4 @@ def delete_empty_project(session: Session, project_id: str | None) -> None:
         return
 
     session.delete(project)
-    session.flush([project])
+    session.flush()

@@ -125,7 +125,20 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      # Windows runs on pixi.lock, on exactly what the Manager installs for
+      # people, FFmpeg included. Linux runs on the newest versions that
+      # pyproject.toml allows, which is what pip installs, and shows early what
+      # a renewed lock will bring.
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        if: runner.os == 'Windows'
+        with:
+          pixi-version: v0.83.0
+          locked: true
+          cache: true
+          environments: dev
+          activate-environment: dev
       - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
         with:
           python-version: '3.11'
           cache: pip
@@ -141,12 +154,8 @@ jobs:
           sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} \; -delete
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
-      - name: Install Windows FFmpeg
-        if: runner.os == 'Windows'
-        # The FFmpeg build the tests pin at the version in pixi.lock; no
-        # managed installation uses it.
-        run: python scripts/ci_install_windows_ffmpeg.py
       - name: Install Python dependencies
+        if: runner.os == 'Linux'
         run: >-
           python -m pip install --disable-pip-version-check
           -e ".[dev]"
@@ -264,7 +273,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      # As above: Windows on pixi.lock, Linux on the newest allowed versions.
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        if: runner.os == 'Windows'
+        with:
+          pixi-version: v0.83.0
+          locked: true
+          cache: true
+          environments: dev
+          activate-environment: dev
       - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
         with:
           python-version: '3.11'
           cache: pip
@@ -275,6 +294,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install E2E Python dependencies
+        if: runner.os == 'Linux'
         run: python -m pip install --disable-pip-version-check -e ".[dev]"
       - name: Install frontend dependencies
         run: npm ci --prefix web
@@ -286,11 +306,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
           npx --prefix web playwright install --with-deps ${{ matrix.browser }}
-      - name: Install Windows FFmpeg
-        if: runner.os == 'Windows'
-        # The FFmpeg build the tests pin at the version in pixi.lock; no
-        # managed installation uses it.
-        run: python scripts/ci_install_windows_ffmpeg.py
       - name: Install selected Windows browser
         if: runner.os == 'Windows'
         run: npx --prefix web playwright install ${{ matrix.browser }}

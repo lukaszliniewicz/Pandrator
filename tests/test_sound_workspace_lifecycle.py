@@ -408,7 +408,7 @@ def test_cross_workspace_commands_reject_before_any_change_even_when_committed(d
         candidate = session.get(SoundVariant, candidate_a)
         assert candidate is not None
         candidate.item_id = item_a
-        session.flush([candidate])
+        session.flush()
         session.get(SoundItem, item_a).preferred_variant_id = candidate_a
 
     # Model a tampered preferred link: the row FK is valid, but its variant

@@ -26,6 +26,11 @@ browser tests that work with the real server and with files
 apart from the source tree and starts it once. Started by hand, the workflow
 runs every browser test on both systems; do that before a minor release.
 
+The Windows jobs run on `pixi.lock`, that is, on the versions the Manager
+installs for people. The Linux jobs install with pip and take the newest version
+`pyproject.toml` allows, so they show early what a renewed lock will bring. When
+a test fails on one side only, compare the versions first.
+
 A pull request into a release branch runs only the quick checks: style, types,
 the web app's own checks and, when they are touched, the Manager's tests.
 

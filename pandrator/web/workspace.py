@@ -3327,7 +3327,6 @@ class GenerationService(GenerationHistoryReader):
                     GenerationRun.id.in_({take.generation_run_id for take in usable})
                 )
             )
-            .tuples()
             .all()
         )
         newest = plan_blocks.newest_listing_numbers(

@@ -424,7 +424,7 @@ class GenerationPlanReviewTests(unittest.TestCase):
             listed = list(session.execute(
                 select(generation_run_takes_table.c.block_id, generation_run_takes_table.c.take_id)
                 .where(generation_run_takes_table.c.run_id == run.id)
-            ).tuples())
+            ))
             self.assertEqual([(self.segment_ids[-1], self.take_id)], listed)
             # Nothing was copied, and the kept take is still the block's own.
             self.assertEqual([], list(session.scalars(

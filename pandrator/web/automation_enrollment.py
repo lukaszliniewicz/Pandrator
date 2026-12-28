@@ -402,7 +402,7 @@ class AutomationEnrollmentService:
                 token_expires_at=now + timedelta(days=bounded_days),
             )
             session.add(grant)
-            session.flush([grant])
+            session.flush()
             record_resources(session, CredentialOwner.CODE, grant.id, selected_resources)
         return raw_code
 

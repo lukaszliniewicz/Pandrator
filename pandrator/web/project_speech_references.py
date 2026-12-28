@@ -610,7 +610,7 @@ def put_project_speech_reference(
             updated_at=now,
         )
         session.add(row)
-        session.flush([row])
+        session.flush()
         return _stored_from_values(
             owner,
             normalized_slot,

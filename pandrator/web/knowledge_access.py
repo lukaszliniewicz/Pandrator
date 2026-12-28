@@ -193,7 +193,7 @@ def ensure_ledger(
             payload_json=_empty_payload(normalized_kind),
         )
         session.add(record)
-        session.flush([record])
+        session.flush()
     return _serialize(record), True
 
 
@@ -235,7 +235,7 @@ def replace_ledger(
         record.payload_json = validated_payload
         record.revision += 1
         record.updated_at = utcnow()
-        session.flush([record])
+        session.flush()
 
     return {
         "id": record.id,

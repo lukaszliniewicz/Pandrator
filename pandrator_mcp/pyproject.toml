@@ -28,7 +28,7 @@ manager = [
   "pandrator-manager>=0.9,<1",
 ]
 dev = [
-  "cryptography>=50.0.2,<51",
+  "cryptography>=50.0.2,<52",
   "pytest>=9.2,<10",
   "ruff==0.17.3",
 ]
