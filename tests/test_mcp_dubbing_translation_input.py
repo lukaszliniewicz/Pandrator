@@ -138,6 +138,10 @@ def _speech_stand_in(extension):
             "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
             return_value=(CATALOG, 1),
         ),
+        patch(
+            "pandrator.web.tts_providers.TtsCatalogueService.service_detail",
+            return_value=({"revision": 1, "service": CATALOG["services"][0]}, 1),
+        ),
     ):
         yield spoken
 
@@ -151,6 +155,7 @@ def _parse(result, name: str) -> tuple[bool, dict]:
 
 
 async def _start_dub(client, name: str) -> str:
+    key = name.lower().replace(" ", "-")
     failed, payload = _parse(
         await client.call_tool(
             "pandrator_create_session",
@@ -159,7 +164,7 @@ async def _start_dub(client, name: str) -> str:
                 "workflow_kind": "voiceover",
                 "source_language": "en",
                 "target_language": "de",
-                "idempotency_key": f"dub:{name}:create",
+                "idempotency_key": f"dub:{key}:create",
             },
         ),
         "pandrator_create_session",
@@ -174,7 +179,7 @@ async def _start_dub(client, name: str) -> str:
                 "stage": "transcription",
                 "expected_revision": 0,
                 "srt_content": SOURCE,
-                "idempotency_key": f"dub:{name}:import",
+                "idempotency_key": f"dub:{key}:import",
             },
         ),
         "pandrator_import_subtitles",
@@ -184,6 +189,7 @@ async def _start_dub(client, name: str) -> str:
 
 
 async def _complete_translation(client, session_id: str, name: str) -> str:
+    key = name.lower().replace(" ", "-")
     failed, payload = _parse(
         await client.call_tool(
             "pandrator_create_dispatch_run",
@@ -191,7 +197,7 @@ async def _complete_translation(client, session_id: str, name: str) -> str:
                 "session_id": session_id,
                 "kind": "translation",
                 "target_language": "de",
-                "idempotency_key": f"dub:{name}:run",
+                "idempotency_key": f"dub:{key}:run",
             },
         ),
         "pandrator_create_dispatch_run",
@@ -201,7 +207,7 @@ async def _complete_translation(client, session_id: str, name: str) -> str:
     failed, payload = _parse(
         await client.call_tool(
             "pandrator_claim_dispatch_batch",
-            {"run_id": run_id, "idempotency_key": f"dub:{name}:claim"},
+            {"run_id": run_id, "idempotency_key": f"dub:{key}:claim"},
         ),
         "pandrator_claim_dispatch_batch",
     )
@@ -229,7 +235,7 @@ async def _complete_translation(client, session_id: str, name: str) -> str:
                 "batch_id": claim["batch_id"],
                 "lease_token": claim["lease_token"],
                 "result": {"kind": "translation", "items": items},
-                "idempotency_key": f"dub:{name}:submit",
+                "idempotency_key": f"dub:{key}:submit",
             },
         ),
         "pandrator_submit_dispatch_batch",
