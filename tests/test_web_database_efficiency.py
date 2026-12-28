@@ -34,7 +34,8 @@ from pandrator.web.outcome_plans import OutcomePlanService
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions import SessionService
 from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
-from pandrator.web.workflows import WorkflowService, _latest_jobs_by_kind
+from pandrator.web.workflow_stages import _latest_jobs_by_kind
+from pandrator.web.workflows import WorkflowService
 from tests.support.phase0 import (
     benchmark_generation_assembly,
     benchmark_workflow_snapshot,

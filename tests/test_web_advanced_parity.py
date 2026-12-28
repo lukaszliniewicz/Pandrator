@@ -41,7 +41,8 @@ from pandrator.web.provider_settings import build_llm_settings
 from pandrator.web.sessions import SessionService
 from pandrator.web.usage_identity import usage_creation_ownership
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService, _job_run_metrics
+from pandrator.web.workflow_stages import _job_run_metrics
+from pandrator.web.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -685,7 +686,7 @@ class SourceAwareWorkflowTests(unittest.TestCase):
             started_at=datetime(2026, 9, 4, 10, 0),  # noqa: DTZ001
         )
         with mock.patch(
-            "pandrator.web.workflows.utcnow",
+            "pandrator.web.workflow_stages.utcnow",
             return_value=datetime(2026, 9, 4, 10, 2, 30, tzinfo=UTC),
         ):
             metrics = _job_run_metrics(job)

@@ -12,7 +12,7 @@ from pandrator.web.generation_scheduling import generation_resource_keys
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import Job, ResourceClaim, utcnow
 from pandrator.web.stt_resources import audio_cpp_resource_keys
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.workflow_stages import resource_keys
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -35,7 +35,7 @@ def test_audio_cpp_producers_share_native_asr_claim(
     keys = (
         generation_resource_keys("fixture-session", {"tts": settings})
         if producer == "generation"
-        else WorkflowService._resource_keys("fixture-session", "generate_audio", settings)
+        else resource_keys("fixture-session", "generate_audio", settings)
     )
     first = jobs.enqueue("noop", resource_keys=keys)
     second = jobs.enqueue("noop", resource_keys=audio_cpp_resource_keys("cpu"))

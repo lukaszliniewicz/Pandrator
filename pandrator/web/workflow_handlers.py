@@ -142,6 +142,11 @@ from .workflow_srt_documents import _hash_segments as _hash_segments
 from .workflow_srt_documents import _structured_speaker as _structured_speaker
 from .workflow_srt_documents import store_srt_document_in_session
 from .workflow_stage_types import stage_key_from_input, stage_settings_from_input
+from .workflow_stages import (
+    _generation_segmentation_settings,
+    _speech_block_settings,
+    matches_active_media_edit_revision,
+)
 from .workflow_subtitle_transforms import SubtitleTransformContext
 from .workflow_subtitle_transforms import correct as _correct_impl
 from .workflow_subtitle_transforms import translate as _translate_impl
@@ -165,10 +170,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-CLAUSE_PAUSE_RATIO = 1 / 3
-GENERATION_SEGMENT_POLICY_VERSION = 5
-
 
 def _required_media_edit_time(record: dict[str, Any], field: str) -> int:
     value = record.get(field)
@@ -274,44 +275,6 @@ def _source_cleaning_progress_callback(
 
 
 
-def _speech_block_settings(settings: dict[str, Any]) -> tuple[int, int, int, int, int]:
-    def integer_setting(key: str, default: int) -> int:
-        value = settings.get(key)
-        return int(default if value is None or value == "" else value)
-
-    min_chars = max(1, int(settings.get("speech_block_min_chars") or 10))
-    max_chars = max(
-        min_chars,
-        int(settings.get("speech_block_max_chars") or 220),
-    )
-    merge_setting = settings.get("speech_block_merge_threshold")
-    merge_threshold = max(
-        0,
-        int(
-            merge_setting
-            if merge_setting is not None
-            else settings.get("subtitle_merge_threshold", 1500)
-        ),
-    )
-    # These are independent policies.  In particular, zero is meaningful and
-    # must not be replaced through truthiness-based defaulting.
-    continuation_threshold = max(
-        0,
-        integer_setting("speech_block_continuation_threshold_ms", 3000),
-    )
-    max_internal_gap = max(
-        0,
-        integer_setting("speech_block_max_internal_gap_ms", 4000),
-    )
-    return (
-        min_chars,
-        max_chars,
-        merge_threshold,
-        continuation_threshold,
-        max_internal_gap,
-    )
-
-
 def _speech_block_generation_mode(settings: dict[str, Any]) -> str:
     """Planning mode for dubbing speech blocks (passage-first by default)."""
 
@@ -344,39 +307,6 @@ def _voiceover_second_pass(
         has_selected_ids=has_selected_ids,
         workflow_kind=workflow_kind,
     )
-
-
-def _generation_segmentation_settings(settings: dict[str, Any]) -> dict[str, Any]:
-    """Subset of generation settings that can change stored plan segments.
-
-    Voice, service, and model choices must not invalidate a segment plan, so
-    they are deliberately excluded from the plan revision content hash.
-    """
-    (
-        min_chars,
-        max_chars,
-        merge_threshold,
-        continuation_threshold,
-        max_internal_gap,
-    ) = _speech_block_settings(settings)
-    return {
-        "segment_policy_version": GENERATION_SEGMENT_POLICY_VERSION,
-        "audiobook_chunking": settings.get("audiobook_chunking"),
-        "max_sentence_length": settings.get("max_sentence_length"),
-        "audiobook_chunk_budget": settings.get("_audiobook_chunk_budget"),
-        "speech_block_min_chars": min_chars,
-        "speech_block_max_chars": max_chars,
-        "speech_block_merge_threshold": merge_threshold,
-        "speech_block_continuation_threshold_ms": continuation_threshold,
-        "speech_block_max_internal_gap_ms": max_internal_gap,
-        "paragraph_silence_ms": settings.get(
-            "paragraph_silence_ms", settings.get("silence_for_paragraphs", 700)
-        ),
-        "sentence_silence_ms": settings.get(
-            "sentence_silence_ms", settings.get("silence_between_sentences", 250)
-        ),
-        "clause_pause_ratio": CLAUSE_PAUSE_RATIO,
-    }
 
 
 def _default_silence_after_ms(
@@ -892,9 +822,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 )
                 .where(MediaEditPlan.session_id == session_id)
             )
-        from .workflows import WorkflowService
-
-        return WorkflowService._matches_active_media_edit_revision(artifact, revision)
+        return matches_active_media_edit_revision(artifact, revision)
 
     def continue_workflow(self, payload, progress, cancel_event):
         """Run only missing/stale included prerequisites, then the requested outcome stage."""
@@ -906,7 +834,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         from .access.source_preparation_policy import source_processing_child_scope
         from .delivery_runtime import DeliveryRuntime
         from .workflow_output_context import output_access_options
-        from .workflows import AUDIOBOOK_STAGES, DUBBING_STAGES, MEDIA_EDIT_STAGES
+        from .workflow_stages import AUDIOBOOK_STAGES, DUBBING_STAGES, MEDIA_EDIT_STAGES
 
         with self.database.snapshot_session() as session:
             delivery = capture_delivery_execution(session, payload, entry="continue_workflow")
