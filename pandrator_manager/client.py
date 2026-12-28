@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import ipaddress
 import subprocess
@@ -19,6 +20,11 @@ from .auth import read_client_secret
 from .context import WorkspaceLayout
 from .control_files import detached_process_options, is_loopback
 from .desktop import host_process_environment
+from .environments.temporary import (
+    claim_process_temporary,
+    discard_process_temporary,
+    packaged_process_environment,
+)
 from .launcher_runtime import (
     LauncherRuntime,
     current_runtime_executable,
@@ -181,8 +187,25 @@ class ManagerClient:
         try:
             client = cls.discover(workspace)
             client.status()
+            if not client.recovery_page_ready():
+                # A running Manager whose unpacked files are gone cannot serve
+                # its pages; stop it so a fresh one can start.
+                with contextlib.suppress(
+                    ManagerUnavailable,
+                    ManagerApiError,
+                    requests.RequestException,
+                    OSError,
+                ):
+                    client.stop_manager()
+                    client._wait_for_shutdown_confirmation(timeout_seconds=10)
+                raise ManagerUnavailable("Manager page is unavailable.")
             return client
-        except (ManagerUnavailable, ManagerApiError, requests.RequestException):
+        except (
+            ManagerUnavailable,
+            ManagerApiError,
+            requests.RequestException,
+            OSError,
+        ):
             pass
         cls.start_daemon(workspace)
         deadline = time.monotonic() + timeout_seconds
@@ -191,11 +214,14 @@ class ManagerClient:
             try:
                 client = cls.discover(workspace)
                 client.status()
+                if not client.recovery_page_ready():
+                    raise ManagerUnavailable("Manager page is unavailable.")
                 return client
             except (
                 ManagerUnavailable,
                 ManagerApiError,
                 requests.RequestException,
+                OSError,
             ) as error:
                 last_error = error
                 time.sleep(0.1)
@@ -330,7 +356,7 @@ class ManagerClient:
         cwd = (
             str(active.application_root)
             if active is not None
-            else str(Path.cwd())
+            else str(layout.root)
         )
         if uninstall_pending:
             cwd = str(uninstall_control_root(layout))
@@ -369,6 +395,10 @@ class ManagerClient:
                 action="daemon",
                 workspace=layout.workspace,
             )
+        environment, temporary_folder = packaged_process_environment(
+            layout,
+            host_process_environment(),
+        )
         try:
             process = subprocess.Popen(
                 command,
@@ -377,13 +407,15 @@ class ManagerClient:
                 stderr=subprocess.STDOUT,
                 shell=False,
                 cwd=cwd,
-                env=host_process_environment(),
+                env=environment,
                 **detached_process_options(),
             )
         except Exception:
             log.close()
+            discard_process_temporary(temporary_folder)
             raise
         log.close()
+        claim_process_temporary(temporary_folder, process)
         # Keep a waiter alive for the detached child. On POSIX this prevents a
         # stopped manager becoming a zombie; on Windows it keeps Popen's
         # process handle owned until the daemon exits.
@@ -451,6 +483,37 @@ class ManagerClient:
 
     def status(self) -> dict:
         return self.request("GET", "/v1/status").json()
+
+    def recovery_page_ready(self) -> bool:
+        """Whether the Manager still serves its own page and files."""
+
+        response = self.session.get(
+            f"{self.descriptor.base_url.rstrip('/')}/recovery",
+            headers={"Accept": "text/html"},
+            timeout=10,
+        )
+        try:
+            response_instance = str(
+                response.headers.get("X-Pandrator-Manager-Instance") or ""
+            )
+            if not hmac.compare_digest(
+                response_instance,
+                self.descriptor.instance_id,
+            ):
+                raise ManagerUnavailable(
+                    "Manager response identity does not match its descriptor."
+                )
+            content_type = str(response.headers.get("Content-Type") or "")
+            return (
+                response.status_code == 200
+                and "text/html" in content_type.casefold()
+                and bool(response.content)
+            )
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
 
     def components(self) -> list[dict]:
         return self.request("GET", "/v1/components").json()["items"]
