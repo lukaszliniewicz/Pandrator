@@ -978,6 +978,8 @@ BUILTIN_COMPONENTS: tuple[ComponentDefinition, ...] = (
             ComputeVariant.METAL,
         ),
         repo_url="https://github.com/remsky/Kokoro-FastAPI.git",
+        # v0.11.0, tried with the Manager's own installation steps.
+        source_revision="38426e128e7cd3282ebd25e37bbe213304785256",
         port=8880,
         service_key="tts.kokoro",
         required_runtime_tools=("pixi",),
