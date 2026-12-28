@@ -350,10 +350,10 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         manager_text = "manager line\n" * 100
         service_text = "service line\n" * 100
         layout.logs.mkdir(parents=True, exist_ok=True)
-        (layout.logs / "manager.log").write_text(manager_text, encoding="utf-8")
+        (layout.logs / "manager.log").write_text(manager_text, encoding="utf-8", newline="\n")
         services = layout.logs / "services"
         services.mkdir(parents=True, exist_ok=True)
-        (services / "tts.log").write_text(service_text, encoding="utf-8")
+        (services / "tts.log").write_text(service_text, encoding="utf-8", newline="\n")
         big = b"t" * (1024 * 1024 - 100)
         for name in ("tray.log", "tray.log.1", "tray.log.2", "tray.log.3"):
             (layout.logs / name).write_bytes(big)
