@@ -677,7 +677,10 @@ class SessionBundleService:
                     for index, item in enumerate(manifest_artifacts, start=1):
                         _check_import_cancellation(cancel_event)
                         staged_path = staged[item["source_id"]]
-                        destination = target_dir / f"{uuid.uuid4()}-{staged_path.name}"
+                        from .uploads import strip_upload_uuid_prefix
+
+                        original_name = strip_upload_uuid_prefix(staged_path.name)
+                        destination = target_dir / f"{uuid.uuid4()}-{original_name}"
                         shutil.move(str(staged_path), destination)
                         prepared = self.artifacts.prepare_registration(
                             destination, calculate_hash=False

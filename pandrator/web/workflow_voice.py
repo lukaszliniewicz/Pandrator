@@ -1359,7 +1359,15 @@ def upload_rvc_model(
         raise ValueError("The RVC index artifact must be an .index or .idx file.")
     if not rvc_handler.is_rvc_available():
         raise RuntimeError("The RVC service is not available.")
-    progress(0.15, "Installing RVC model")
+    original_name = str(
+        (pth_artifact.metadata_json or {}).get("original_filename") or pth_path.name
+    )
+    requested_name = rvc_handler.rvc_model_name(original_name)
+    replacing = (context.paths.models / "rvc" / requested_name).exists()
+    progress(
+        0.15,
+        f"Replacing RVC model {requested_name}" if replacing else "Installing RVC model",
+    )
     with context.database.session() as session:
         _local_tool_worker_workspace(
             session, payload, LocalToolOperation.RVC_MODEL_WRITE,
@@ -1373,7 +1381,7 @@ def upload_rvc_model(
             artifact_ids=[pth_artifact.id, index_artifact.id], expected_workspace_id=workspace_id,
         )
     model_name = rvc_handler.upload_rvc_model(
-        str(pth_path), str(index_path), str(model_root)
+        str(pth_path), str(index_path), str(model_root), model_name=requested_name
     )
     if cancel_event.is_set():
         return {}
@@ -1414,6 +1422,7 @@ def upload_rvc_model(
         "model_name": model_name,
         "artifact_id": artifact_id,
         "path": artifact_path,
+        "replaced": replacing,
     }
 
 

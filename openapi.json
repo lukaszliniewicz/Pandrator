@@ -2285,7 +2285,7 @@
             "type": "integer"
           },
           "filename": {
-            "maxLength": 255,
+            "maxLength": 1024,
             "minLength": 1,
             "title": "Filename",
             "type": "string"
