@@ -58,3 +58,23 @@ def test_a_folder_too_deep_for_espeak_is_named(runner, tmp_path):
 def test_linux_brings_the_compiler_that_japanese_needs():
     manifest = tomllib.loads(generated_runtime_files("kokoro")[KOKORO_MANIFEST_NAME])
     assert set(manifest["target"]["linux-64"]["dependencies"]) == {"cxx-compiler", "make"}
+
+
+def test_japanese_gets_a_dictionary_that_is_really_there(runner, monkeypatch):
+    """`unidic` comes without its dictionary, and hides one that is installed."""
+
+    commands: list[list[str]] = []
+    runner["_run"] = lambda command: commands.append(command[3:])
+    runner["ROOT"].joinpath("pyproject.toml").write_text("", encoding="utf-8")
+    before = runner["_fingerprint"]("cpu")
+    runner["_install"]("cpu", before)
+
+    names = [" ".join(command) for command in commands]
+    application = next(i for i, name in enumerate(names) if "--editable" in name)
+    assert names[application + 1 :] == [
+        "uninstall --yes unidic",
+        f"install {runner['JAPANESE_DICTIONARY']}",
+    ]
+    # An installation made without it is completed at its next start.
+    runner["JAPANESE_DICTIONARY"] = "another"
+    assert runner["_fingerprint"]("cpu") != before
