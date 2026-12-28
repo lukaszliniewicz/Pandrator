@@ -24,6 +24,7 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.models import Artifact, Job, SoundVariant, utcnow
 from pandrator.web.sound_schemas import SoundGenerate
 from pandrator.web.sound_service import SoundService
+from tests.fake_programs import fake_program
 
 
 @pytest.fixture
@@ -679,13 +680,11 @@ def test_cancellation_and_runtime_identity_change_stop_before_publication(domain
 
 def test_sound_job_shows_the_engines_failure_reason(domain, monkeypatch, tmp_path):
     database, _paths, _artifacts, _jobs, sounds, _identity = domain
-    script = tmp_path / "stand-in-audiocpp"
-    script.write_text(
-        "#!/bin/sh\n"
-        "echo 'error: unsupported audio backend for this model' >&2\n"
-        "exit 1\n"
+    script = fake_program(
+        tmp_path / "stand-in-audiocpp",
+        stderr="error: unsupported audio backend for this model\n",
+        exit_code=1,
     )
-    script.chmod(0o755)
     model = tmp_path / "model.gguf"
     model.write_bytes(b"stand-in model")
     monkeypatch.setattr(

@@ -16,6 +16,7 @@ import pytest
 
 from pandrator.logic import audio_cpp_processing as proc
 from pandrator.logic.cancellable_process import ProcessCancelled
+from tests.fake_programs import fake_program
 
 
 def make_wav(path: Path, seconds: float = 1.0, rate: int = 44100, channels: int = 2):
@@ -540,13 +541,12 @@ def test_long_separation_budget_preserves_explicit_limits():
 
 
 def test_child_failure_message_shows_a_redacted_short_reason(tmp_path):
-    script = tmp_path / "audiocpp_cli"
-    script.write_text(
-        "#!/bin/sh\n"
-        "echo 'error: out of memory while loading /home/someone/private/models/model.gguf api_key=sk-secret-value' >&2\n"
-        "exit 1\n"
+    script = fake_program(
+        tmp_path / "audiocpp_cli",
+        stderr="error: out of memory while loading "
+        "/home/someone/private/models/model.gguf api_key=sk-secret-value\n",
+        exit_code=1,
     )
-    script.chmod(0o755)
     with pytest.raises(proc.AudioProcessingError) as caught:
         proc._run_child(
             [str(script)], {}, threading.Event(), None, purpose="generation"
