@@ -550,13 +550,22 @@ class McpEndToEndToolTests(unittest.TestCase):
             default = _configure_audio_cpp(runtime)
             self.assertEqual("kokoro_82m_q8_0", default.result["selection"]["model"])
             self.assertEqual(
-                {
-                    "refresh": False,
-                    "service_id": "audio_cpp",
-                    "session_id": "session-1",
-                    "view": "full",
-                },
-                next(values for name, values in application.calls if name == "tts_catalog"),
+                [
+                    {
+                        "refresh": False,
+                        "service_id": "audio_cpp",
+                        "session_id": "session-1",
+                        "view": "compact",
+                    },
+                    {
+                        "refresh": False,
+                        "service_id": "audio_cpp",
+                        "session_id": "session-1",
+                        "model": "kokoro_82m_q8_0",
+                        "view": "full",
+                    },
+                ],
+                [values for name, values in application.calls if name == "tts_catalog"],
             )
             self.assertFalse(any(name == "refresh_tts_catalog" for name, _ in application.calls))
             self.assertEqual(
@@ -1171,3 +1180,81 @@ def test_configuration_filters_heavy_model_detail_and_preserves_advertised_model
     assert row["voice_catalogues"] == {"model-a": ["voice-a"]}
     assert row["voice_metadata"] == {"model-a:voice-a": {"id": "voice-a"}}
     assert row["catalogue"]["complete"] is True
+
+
+def test_configure_tts_keeps_chosen_model_and_voice_when_style_changes():
+    with tempfile.TemporaryDirectory() as directory:
+        runtime, application = _runtime(Path(directory))
+        application.services = [
+            {
+                "id": "openai",
+                "adapter": "openai",
+                "available": True,
+                "models": ["m-default", "m-chosen"],
+                "default_model": "m-default",
+                "voices": ["alloy", "nova"],
+                "default_voice": "alloy",
+                "generation_prompt_models": ["m-default", "m-chosen"],
+            }
+        ]
+        application.settings_override = {
+            "service": "openai",
+            "tts_service": "openai",
+            "model": "m-chosen",
+            "xtts_model": "m-chosen",
+            "voice": "nova",
+            "speaker": "nova",
+        }
+        outcome = configure_tts(
+            runtime,
+            ConfigureTtsInput(
+                session_id="session-1",
+                service_id="openai",
+                style_instructions="Calm and clear",
+                expected_revision=4,
+                idempotency_key="keep-style-1",
+            ),
+        )
+        update = next(
+            call for call in application.calls if call[0] == "update_session_settings"
+        )[1]["value"]
+        assert update["model"] == "m-chosen"
+        assert update["xtts_model"] == "m-chosen"
+        assert update["voice"] == "nova"
+        assert update["speaker"] == "nova"
+        assert update["generation_prompt"] == "Calm and clear"
+        assert outcome.result["selection"]["model"] == "m-chosen"
+        assert outcome.result["selection"]["voice"] == "nova"
+        assert outcome.result["selection"]["model_origin"] == "session"
+        assert outcome.result["selection"]["voice_origin"] == "session"
+        assert outcome.result["selection"]["defaults_applied"] == []
+
+        application.services.append(
+            {
+                "id": "gemini",
+                "adapter": "gemini",
+                "available": True,
+                "models": ["g-model"],
+                "default_model": "g-model",
+                "voices": ["Aoede"],
+                "default_voice": "Aoede",
+            }
+        )
+        application.calls.clear()
+        changed = configure_tts(
+            runtime,
+            ConfigureTtsInput(
+                session_id="session-1",
+                service_id="gemini",
+                expected_revision=5,
+                idempotency_key="change-service-1",
+            ),
+        )
+        update = next(
+            call for call in application.calls if call[0] == "update_session_settings"
+        )[1]["value"]
+        assert update["model"] == "g-model"
+        assert update["voice"] == "Aoede"
+        assert changed.result["selection"]["model_origin"] == "default"
+        assert changed.result["selection"]["voice_origin"] == "default"
+        assert set(changed.result["selection"]["defaults_applied"]) == {"model", "voice"}
