@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import base64
 import os
 import shutil
 import subprocess
 import sys
-import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -15,6 +13,7 @@ from ._version import __version__
 from .context import WorkspaceLayout
 from .control_files import atomic_write
 from .launcher_runtime import installed_launcher, stable_launcher_path
+from .windows_shortcut import write_windows_shortcut
 
 LINUX_ENTRY_FILENAME = "pandrator.desktop"
 LINUX_ICON_FILENAME = "pandrator.png"
@@ -220,78 +219,6 @@ def windows_uninstall_values(
     }
 
 
-def windows_public_directory(
-    environ: Mapping[str, str] | None = None,
-) -> Path:
-    """An ASCII folder for the seed shortcut before the Unicode save."""
-
-    values = os.environ if environ is None else environ
-    configured = str(values.get("PUBLIC") or "").strip()
-    selected = configured or r"C:\Users\Public"
-    try:
-        selected.encode("ascii")
-    except UnicodeEncodeError:
-        selected = r"C:\Users\Public"
-    return Path(selected)
-
-
-def _powershell_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def windows_shortcut_script(
-    shortcut: Path,
-    target: Path,
-    *,
-    icon: Path | None = None,
-    arguments: str = "",
-    temporary_directory: Path | None = None,
-) -> str:
-    """The full PowerShell script that creates the shortcut through Unicode COM.
-
-    WScript.Shell writes through the ANSI code page, so it only creates a
-    plain seed shortcut under an ASCII path.  Shell.Application then sets the
-    real target and saves the shortcut to its real (possibly Unicode) place.
-    """
-
-    selected_icon = icon or target
-    directory = temporary_directory or windows_public_directory()
-    seed_name = f"Pandrator-{uuid.uuid4().hex[:12]}.lnk"
-    seed_path = str(directory).rstrip("\\/") + "\\" + seed_name
-    lines = (
-        "$ErrorActionPreference = 'Stop'",
-        f"$seedPath = {_powershell_literal(seed_path)}",
-        "try {",
-        "  $seedShell = New-Object -ComObject WScript.Shell",
-        "  $seed = $seedShell.CreateShortcut($seedPath)",
-        '  $seed.TargetPath = "$env:SystemRoot\\System32\\cmd.exe"',
-        "  $seed.Save()",
-        "  $shell = New-Object -ComObject Shell.Application",
-        f"  $folder = $shell.NameSpace({_powershell_literal(str(directory))})",
-        f"  $item = $folder.ParseName({_powershell_literal(seed_name)})",
-        "  $link = $item.GetLink()",
-        f"  $link.Path = {_powershell_literal(str(target))}",
-        f"  $link.Arguments = {_powershell_literal(arguments)}",
-        f"  $link.IconLocation = {_powershell_literal(str(selected_icon) + ',0')}",
-        f"  $link.Save({_powershell_literal(str(shortcut))})",
-        "} finally {",
-        "  Remove-Item -LiteralPath $seedPath -Force -ErrorAction SilentlyContinue",
-        "}",
-    )
-    return "\r\n".join(lines) + "\r\n"
-
-
-def windows_shortcut_command(script: str) -> list[str]:
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    return [
-        "powershell.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        encoded,
-    ]
-
-
 def _write_windows_uninstall(
     layout: WorkspaceLayout,
     executable: Path,
@@ -366,26 +293,12 @@ def _install_windows_entry(
     environ: Mapping[str, str] | None,
     home: str | os.PathLike[str] | None,
 ) -> Path:
+    # The entry under Installed apps comes first: it is also what says whose
+    # shortcut this is when the installation is removed.
+    _write_windows_uninstall(layout, executable)
     shortcut = windows_start_menu_shortcut_path(environ=environ, home=home)
     shortcut.parent.mkdir(parents=True, exist_ok=True)
-    script = windows_shortcut_script(shortcut, executable)
-    command = windows_shortcut_command(script)
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    completed = subprocess.run(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        shell=False,
-        check=False,
-        creationflags=creationflags,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(
-            "Windows could not create the Start menu shortcut "
-            f"(code {completed.returncode})."
-        )
-    _write_windows_uninstall(layout, executable)
+    write_windows_shortcut(shortcut, executable)
     return shortcut
 
 

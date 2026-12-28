@@ -289,6 +289,11 @@ class EndingAStartTests(_FixtureEngine):
             time.sleep(0.02)
         time.sleep(0.5)
 
+    def test_a_manager_that_starts_something_does_not_close_when_asked_only_if_idle(self) -> None:
+        self._post("polite", "/v1/runtime/stop-manager", {"only_when_idle": True}).join(20)
+        self.assertEqual(409, self.answers["polite"][0])
+        self.closed.assert_not_called()
+
     def test_cancelling_and_closing_do_not_wait_for_the_start(self) -> None:
         with mock.patch.object(self.application.store, "request_cancellation") as cancel:
             for key, path in (

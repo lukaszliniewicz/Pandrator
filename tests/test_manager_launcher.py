@@ -15,8 +15,10 @@ from unittest import mock
 import psutil
 
 from pandrator_manager import __version__, daemon, launcher_runtime, tray_lifecycle
+from pandrator_manager import launcher as launcher_module
+from pandrator_manager import uninstall as uninstall_module
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
-from pandrator_manager.client import ManagerClient
+from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.file_lock import FileLock
@@ -29,6 +31,7 @@ from pandrator_manager.launcher import (
     install_stable_launcher,
     installed_launcher,
     launcher_metadata_path,
+    launcher_settings_directory,
     main,
     resolve_launcher_workspace,
     runtime_command,
@@ -54,6 +57,17 @@ from pandrator_manager.workspace_selection import (
 
 _MODULE_ENV = None
 _MODULE_ENV_TEMP = None
+# What a test forgets to replace must not reach this computer's own Pandrator.
+_MODULE_GUARDS = (
+    mock.patch(
+        "pandrator_manager.tray.launch_tray_background",
+        return_value=(False, "no tray in a test"),
+    ),
+    mock.patch(
+        "pandrator_manager.desktop_entry.WINDOWS_UNINSTALL_KEY",
+        r"Software\Pandrator tests\Uninstall",
+    ),
+)
 
 
 def setUpModule() -> None:
@@ -74,9 +88,13 @@ def setUpModule() -> None:
         },
     )
     _MODULE_ENV.start()
+    for guard in _MODULE_GUARDS:
+        guard.start()
 
 
 def tearDownModule() -> None:
+    for guard in _MODULE_GUARDS:
+        guard.stop()
     if _MODULE_ENV is not None:
         _MODULE_ENV.stop()
     if _MODULE_ENV_TEMP is not None:
@@ -938,7 +956,10 @@ class StableLauncherTests(unittest.TestCase):
             )
         self.assertEqual(1, result)
         self.assertEqual(events, ["stop", "install", "launch"])
-        self.assertIn("disk full", (self.layout.logs / "launcher.log").read_text(encoding="utf-8"))
+        self.assertIn(
+            "disk full",
+            (launcher_settings_directory() / "launcher.log").read_text(encoding="utf-8"),
+        )
 
     def test_graphical_setup_restarts_the_tray_only_once(self):
         events = []
@@ -1905,6 +1926,75 @@ class LauncherStartTests(unittest.TestCase):
             opened.call_args_list[-1].args[0],
         )
 
+    def test_open_shows_the_tray_icon_when_the_computer_did_not(self):
+        self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.database.touch()
+        client = self._open_client()
+        for running, starts in ((False, 1), (True, 0)):
+            with (
+                self.subTest(running=running),
+                mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+                mock.patch.object(sys, "frozen", True, create=True),
+                mock.patch(
+                    "pandrator_manager.tray_lifecycle.tray_process_running",
+                    return_value=running,
+                ),
+                mock.patch(
+                    "pandrator_manager.tray.launch_tray_background",
+                    return_value=(True, ""),
+                ) as tray,
+                mock.patch(
+                    "pandrator_manager.launcher.open_desktop_url", return_value=True
+                ),
+            ):
+                code, _, errors = self._response_text(
+                    "open", "--workspace", str(self.workspace)
+                )
+                self.assertEqual(0, code, errors)
+                self.assertEqual(starts, tray.call_count)
+
+    def test_a_failed_open_leaves_an_empty_folder_empty(self):
+        chosen = self.root / "Pandrator"
+        chosen.mkdir()
+        code, _, errors = self._response_text("open", "--workspace", str(chosen))
+        self.assertEqual(1, code)
+        self.assertIn(str(launcher_settings_directory() / "launcher.log"), errors)
+        self.assertEqual([], list(chosen.iterdir()))
+
+    def test_setup_goes_on_beside_what_an_uninstall_could_not_delete(self):
+        operation_id = "held-back"
+        control = uninstall_module._safe_control_root(self.layout, create=True)
+        quarantine = control / f"{operation_id}.quarantine"
+        quarantine.mkdir()
+        (quarantine / "recording.wav").write_bytes(b"speech")
+        uninstall_module._write_status(
+            uninstall_module.uninstall_status_path(self.layout, operation_id),
+            {
+                "status": "succeeded_with_cleanup_residue",
+                "operation_id": operation_id,
+                "cleanup_residue": str(quarantine),
+            },
+        )
+        connected = mock.Mock()
+        connected.recovery_page_ready.return_value = True
+        with (
+            mock.patch.object(
+                uninstall_module, "_remove_quarantine", side_effect=OSError("in use")
+            ),
+            mock.patch.object(ManagerClient, "discover", return_value=connected),
+        ):
+            launcher_module._clear_completed_uninstalls(self.layout)
+            self.assertIs(
+                connected,
+                ManagerClient.ensure_running(self.workspace, reinstall=True),
+            )
+            with self.assertRaises(ProductUninstalled):
+                ManagerClient.ensure_running(self.workspace)
+        self.assertTrue(quarantine.is_dir())
+        launcher_module._clear_completed_uninstalls(self.layout)
+        self.assertFalse(quarantine.exists())
+        self.assertFalse(uninstall_module.uninstall_statuses(self.layout))
+
     def test_open_goes_to_the_manager_when_pandrator_is_not_installed(self):
         self.layout.database.parent.mkdir(parents=True, exist_ok=True)
         self.layout.database.touch()
@@ -2227,7 +2317,7 @@ class LauncherStartTests(unittest.TestCase):
             code, _, errors = self._response_text()
         self.assertEqual(0, code, errors)
         ensure.assert_called_once()
-        running.stop_manager.assert_called_once_with()
+        running.stop_manager.assert_called_once_with(only_when_idle=True)
         self.assertEqual(
             new_source.read_bytes(),
             stable_launcher_path(self.layout).read_bytes(),
@@ -2338,7 +2428,7 @@ class LauncherStartTests(unittest.TestCase):
             str(result_file),
         )
         self.assertEqual(1, code)
-        log_path = self.layout.logs / "launcher.log"
+        log_path = launcher_settings_directory() / "launcher.log"
         self.assertTrue(log_path.is_file())
         self.assertIn(str(log_path), errors)
         self.assertIn("--allow-insecure-private-network", errors)
@@ -2415,6 +2505,7 @@ class DesktopEntryTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_linux_entry_and_icon_follow_the_workspace_path(self):
         from pandrator_manager.desktop_entry import (
             install_desktop_entry,
@@ -2441,6 +2532,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertFalse(expected_entry.exists())
         self.assertFalse(expected_icon.exists())
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_exec_quoting_keeps_space_quote_and_percent(self):
         from pandrator_manager.desktop_entry import (
             desktop_exec_line,
@@ -2504,10 +2596,8 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("Books", completed.stdout)
         self.assertIn("100%%", completed.stdout)
 
-    def test_windows_uninstall_values_and_shortcut_decisions(self):
+    def test_windows_uninstall_values_and_shortcut_place(self):
         from pandrator_manager.desktop_entry import (
-            windows_shortcut_command,
-            windows_shortcut_script,
             windows_start_menu_shortcut_path,
             windows_uninstall_values,
         )
@@ -2530,29 +2620,49 @@ class DesktopEntryTests(unittest.TestCase):
         )
         self.assertEqual("Pandrator.lnk", shortcut.name)
         self.assertIn("Start Menu", str(shortcut))
-        script = windows_shortcut_script(
-            Path(r"C:\Users\O'Brien\Start Menu\Pandrator.lnk"),
-            Path(r"C:\Users\Łukasz\Pandrator\bin\launcher.exe"),
-            temporary_directory=Path(r"C:\Users\Public"),
-        )
-        self.assertIn("Łukasz", script)
-        self.assertIn("O''Brien", script)
-        self.assertIn("WScript.Shell", script)
-        self.assertIn("Shell.Application", script)
-        self.assertIn("GetLink()", script)
-        self.assertIn(".Path = 'C:\\Users\\Łukasz", script)
-        self.assertIn(".Save('C:\\Users\\O''Brien", script)
-        seed_line = next(
-            line for line in script.splitlines() if line.startswith("$seedPath = ")
-        )
-        self.assertTrue(seed_line.isascii())
-        self.assertIn("Pandrator-", seed_line)
-        command = windows_shortcut_command(script)
-        self.assertEqual("-EncodedCommand", command[-2])
-        import base64
 
-        decoded = base64.b64decode(command[-1]).decode("utf-16-le")
-        self.assertEqual(script, decoded)
+    @unittest.skipUnless(sys.platform == "win32", "needs Windows")
+    def test_a_shortcut_keeps_accents_and_opens_its_program(self):
+        from pandrator_manager.windows_shortcut import write_windows_shortcut
+
+        folder = self.root / "Łukasz O'Brien"
+        folder.mkdir()
+        target = folder / "książka ó.cmd"
+        target.write_text(
+            '@echo off\r\n>"%~dp0opened.txt" echo %1\r\n', encoding="ascii"
+        )
+        shortcut = folder / "Żółw.lnk"
+        write_windows_shortcut(shortcut, target, arguments="first")
+        write_windows_shortcut(shortcut, target, arguments="second")
+        getattr(os, "startfile")(shortcut)  # noqa: B009
+        opened = folder / "opened.txt"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if opened.exists() and opened.read_text(encoding="ascii").strip():
+                break
+            time.sleep(0.1)
+        self.assertEqual("second", opened.read_text(encoding="ascii").strip())
+
+    def test_a_windows_without_a_shortcut_still_lists_pandrator(self):
+        from pandrator_manager.desktop_entry import install_desktop_entry
+
+        layout = WorkspaceLayout.from_value(self.root / "no-shortcut")
+        registry = _FakeWinReg()
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch(
+                "pandrator_manager.desktop_entry.write_windows_shortcut",
+                side_effect=OSError("Access is denied."),
+            ),
+            self.assertRaisesRegex(OSError, "Access is denied."),
+        ):
+            install_desktop_entry(
+                layout,
+                layout.bin / "pandrator-manager-launcher.exe",
+                system="windows",
+                environ={"APPDATA": str(self.root / "appdata")},
+            )
+        self.assertEqual("Pandrator", registry.values["DisplayName"])
 
     def test_windows_entry_is_written_and_removed_in_the_user_hive(self):
         from pandrator_manager.desktop_entry import (
@@ -2570,9 +2680,8 @@ class DesktopEntryTests(unittest.TestCase):
         with (
             mock.patch.dict(sys.modules, {"winreg": registry}),
             mock.patch(
-                "pandrator_manager.desktop_entry.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0),
-            ) as run,
+                "pandrator_manager.desktop_entry.write_windows_shortcut"
+            ) as write,
         ):
             install_desktop_entry(
                 layout,
@@ -2583,15 +2692,15 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertEqual("Pandrator", registry.values["DisplayName"])
         self.assertEqual(4, registry.types["NoModify"])
         self.assertEqual(4, registry.types["NoRepair"])
-        run.assert_called_once()
-        self.assertIn("-EncodedCommand", run.call_args.args[0])
-        shortcut = windows_start_menu_shortcut_path(environ=environ)
-        self.assertIn("Start Menu", str(shortcut))
+        write.assert_called_once_with(
+            windows_start_menu_shortcut_path(environ=environ), executable
+        )
         with mock.patch.dict(sys.modules, {"winreg": registry}):
             remove_desktop_entry(layout, system="windows", environ=environ)
         self.assertEqual([], list(registry.values))
         self.assertEqual([WINDOWS_UNINSTALL_KEY], registry.deleted_keys)
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_one_installation_does_not_remove_another_installations_entry(self):
         from pandrator_manager.desktop_entry import (
             install_desktop_entry,
@@ -2632,8 +2741,7 @@ class DesktopEntryTests(unittest.TestCase):
         with (
             mock.patch.dict(sys.modules, {"winreg": registry}),
             mock.patch(
-                "pandrator_manager.desktop_entry.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0),
+                "pandrator_manager.desktop_entry.write_windows_shortcut"
             ),
         ):
             install_desktop_entry(
@@ -2652,6 +2760,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertFalse(shortcut.exists())
         self.assertEqual({}, registry.values)
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_setup_writes_the_menu_entry_in_an_isolated_folder(self):
         from pandrator_manager.desktop_entry import (
             linux_desktop_entry_path,
@@ -2702,6 +2811,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn(str(runtime.executable), entry.read_text(encoding="utf-8"))
 
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_an_installation_made_by_an_older_manager_keeps_working_and_gains_the_entry(self):
         from pandrator_manager.desktop_entry import linux_desktop_entry_path
         from pandrator_manager.state import ManagerStore
@@ -2753,6 +2863,7 @@ class DesktopEntryTests(unittest.TestCase):
         tray_autostart.assert_not_called()
 
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_refreshing_a_launcher_writes_the_menu_entry_only_once(self):
         from pandrator_manager.desktop_entry import linux_desktop_entry_path
 
