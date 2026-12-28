@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 // From a pasted text to a finished book with the real server, worker, database
 // and FFmpeg. Only the speech is a tone (scripts/tone_speech_service.py), as
 // long as the text would take to read: twenty letters a second.
-const speech = `http://127.0.0.1:${Number(process.env.PANDRATOR_E2E_PORT ?? 8098) + 100}`;
+const speech = `http://127.0.0.1:${process.env.PANDRATOR_E2E_SPEECH_PORT ?? '8198'}`;
 const connection = `OpenAI-compatible TTS (${new URL(speech).host})`;
 const services = '/api/v1/settings/services.tts';
 

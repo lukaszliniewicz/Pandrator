@@ -51,7 +51,9 @@ def main() -> None:
     atexit.register(segmenter.stop)
     port = int(os.environ.get("PANDRATOR_E2E_PORT", "8098"))
     # web/tests/real-audiobook.spec.ts connects this one; no other test sees it.
-    speech_service = tone_speech_service.start(port + 100)
+    speech_service = tone_speech_service.start(
+        int(os.environ.get("PANDRATOR_E2E_SPEECH_PORT", "8198"))
+    )
     atexit.register(speech_service.shutdown)
     app = create_app(data_root=root, testing=False)
     # Cookies share a host across ports; never replace the running owner's session.
