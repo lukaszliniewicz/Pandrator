@@ -1752,6 +1752,17 @@ def create_api(
         if application_environment is not None:
             application_environment.pop("PANDRATOR_OWNER_PASSWORD", None)
 
+    def network_change_state(*, was_running: bool, restarted: bool) -> str:
+        """Say in the answer in which state a failed network change left Pandrator."""
+
+        if not was_running:
+            return "Pandrator is not running."
+        if restarted:
+            return "Pandrator is running again with the previous network access."
+        if running_application_services():
+            return "Pandrator is only partly running now."
+        return "Pandrator is not running now."
+
     @api.get("/v1/network")
     def network_status():
         return jsonify(network_snapshot())
@@ -1834,7 +1845,7 @@ def create_api(
             if was_running:
                 # The owner's password may have changed by now.
                 start_again(running_before)
-        except Exception:
+        except Exception as original:
             if was_running:
                 # Whatever the failed start left running goes first: specs are
                 # only recomposed while nothing is running.
@@ -1882,15 +1893,38 @@ def create_api(
                     logging.exception(
                         "Could not restore the previous Pandrator network spec"
                     )
+            restarted = False
             if was_running and specs_restored:
                 # Start what was running again, on the access it had before.
                 try:
                     start_again(running_before)
+                    restarted = True
                 except Exception:
                     logging.exception(
                         "Could not start Pandrator again after a failed network change"
                     )
-            raise
+            state = network_change_state(
+                was_running=was_running,
+                restarted=restarted,
+            )
+            if isinstance(original, ManagerError):
+                code = original.code
+                details = dict(original.details) if original.details else None
+                status = original.http_status
+                message = original.message
+            else:
+                code = "internal_error"
+                details = None
+                status = 500
+                message = "The manager could not complete the request."
+            if not message.rstrip().endswith("."):
+                message = f"{message}."
+            raise ManagerError(
+                code,
+                f"{message} {state}",
+                details,
+                status,
+            ) from original
         application.context.event_sink.emit(
             "application.network_updated",
             {
