@@ -329,8 +329,10 @@ def check_sign_in_password(
     local Solo loopback sign-in keeps its unthrottled behaviour.
     """
 
+    # One character more than a sign-in name has, so that a longer text neither
+    # fills the memory nor counts against an account.
     account_key = (
-        (login_name or "").strip().casefold() if collaboration else "solo-owner"
+        (login_name or "").strip().casefold()[:65] if collaboration else "solo-owner"
     )
     limited = collaboration or remote_mode or not is_loopback_address(client_key)
     retry_after = (
