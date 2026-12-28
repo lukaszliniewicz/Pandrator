@@ -363,6 +363,7 @@ def test_changed_google_key_or_project_blocks_saved_voice_before_synthesis(
     if provider == "gemini":
         rotated_credential = "rotated-fixture-gemini-key"
         monkeypatch.setenv(key_env, rotated_credential)
+        settings["provider_configs"][0]["api_key"] = rotated_credential
     else:
         settings["provider_configs"][0]["vertex_project"] = "changed-project"
 

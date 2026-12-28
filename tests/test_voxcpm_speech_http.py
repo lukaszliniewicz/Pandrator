@@ -298,12 +298,12 @@ def test_hifi_post_uses_late_root_bindings_and_captured_key(
         return detect(result)
 
     def first_headers(api_key: str = "sk-placeholder") -> dict[str, str]:
-        assert api_key == "fixture-key"
+        assert api_key == "explicit-key"
         events.append("headers-1")
-        return {"Authorization": "Bearer fixture-key"}
+        return {"Authorization": "Bearer explicit-key"}
 
     def second_headers(api_key: str = "sk-placeholder") -> dict[str, str]:
-        assert api_key == "fixture-key"
+        assert api_key == "explicit-key"
         events.append("headers-2")
         monkeypatch.setattr(tts_handler.requests, "post", unexpected_post)
         monkeypatch.setattr(tts_handler, "TTS_GENERATION_TIMEOUT_SECONDS", 333)
@@ -358,7 +358,7 @@ def test_hifi_post_uses_late_root_bindings_and_captured_key(
     assert calls == [
         (
             URLS[0],
-            {"headers": {"Authorization": "Bearer fixture-key"}, "json": payload(), "timeout": 300},
+            {"headers": {"Authorization": "Bearer explicit-key"}, "json": payload(), "timeout": 300},
         ),
         (
             URLS[0],

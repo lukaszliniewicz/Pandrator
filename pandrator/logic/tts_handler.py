@@ -1999,49 +1999,125 @@ def should_show_xtts_advanced_settings(tts_settings: dict) -> bool:
     return _is_xtts_target(model_name, endpoint)
 
 
-def _resolve_openai_audio_api_key(endpoint: Mapping[str, object]) -> str:
-    key_env = str(endpoint.get("api_key_env", "") or "").strip()
+def _speech_address_allowed(address: str, official_bases: tuple[str, ...]) -> bool:
+    if not address:
+        return True
+    if not official_bases:
+        return False
+
+    def origin(value: str) -> tuple[str, int | None]:
+        parsed = urlsplit(value if "://" in value else f"//{value}")
+        host = (parsed.hostname or "").lower()
+        scheme = (parsed.scheme or "").lower()
+        port = parsed.port
+        if port is None:
+            port = 443 if scheme == "https" else 80 if scheme == "http" else None
+        return host, port
+
+    try:
+        host, port = origin(address)
+    except ValueError:
+        return False
+    if not host:
+        return False
+    for base in official_bases:
+        try:
+            official_host, official_port = origin(base)
+        except ValueError:
+            continue
+        if not official_host:
+            continue
+        if host == official_host or host.endswith("." + official_host):
+            if official_port is None and port is None:
+                return True
+            if port == official_port:
+                return True
+    return False
+
+
+def _resolve_tts_api_key(
+    config: Mapping[str, object] | None,
+    *,
+    default_env: str = "",
+    official_bases: tuple[str, ...] = (),
+    address: str = "",
+    placeholder: str = "",
+) -> str:
+    """Return a saved speech key first, otherwise its configured environment variable."""
+    values = config or {}
+    explicit_key = str(values.get("api_key") or "").strip()
+    if explicit_key:
+        return explicit_key
+    key_env = str(values.get("api_key_env") or "").strip() or default_env
     if key_env and tts_environment_credentials_allowed():
+        if (
+            default_env
+            and key_env == default_env
+            and official_bases
+            and not _speech_address_allowed(address, official_bases)
+        ):
+            return placeholder
         env_value = os.getenv(key_env, "").strip()
         if env_value:
             return env_value
+    return placeholder
 
-    explicit_key = str(endpoint.get("api_key", "") or "").strip()
-    if explicit_key:
-        return explicit_key
 
-    return XTTS_OPENAI_PLACEHOLDER_API_KEY
+def _speech_provider_environment(endpoint: Mapping[str, object]) -> tuple[str, tuple[str, ...]]:
+    provider = str(endpoint.get("provider") or "").strip().lower().replace("-", "_")
+    if provider == "openai":
+        return "OPENAI_API_KEY", (OPENAI_AUDIO_BASE_URL,)
+    if provider in {"gemini", "google"}:
+        return "GEMINI_API_KEY", (GEMINI_AUDIO_BASE_URL,)
+    if provider in {"elevenlabs", "elevenlabs_native"}:
+        return "ELEVENLABS_API_KEY", (ELEVENLABS_API_BASE_URL,)
+    if provider in {"azure", "azure_speech"}:
+        return "AZURE_SPEECH_KEY", (
+            "https://speech.microsoft.com",
+            "https://azure.com",
+        )
+    return "", ()
+
+
+def _resolve_openai_audio_api_key(endpoint: Mapping[str, object]) -> str:
+    default_env, official_bases = _speech_provider_environment(endpoint)
+    address = str(endpoint.get("base_url") or endpoint.get("api_base") or "")
+    return _resolve_tts_api_key(
+        endpoint,
+        default_env=default_env,
+        official_bases=official_bases,
+        address=address,
+        placeholder=XTTS_OPENAI_PLACEHOLDER_API_KEY,
+    )
 
 
 def _configured_endpoint_auth_headers(endpoint: dict[str, object]) -> dict[str, str]:
-    key_env = str(endpoint.get("api_key_env", "") or "").strip()
-    if key_env and tts_environment_credentials_allowed():
-        env_value = os.getenv(key_env, "").strip()
-        if env_value:
-            auth_mode = str(endpoint.get("auth_mode") or "").lower()
-            if auth_mode == "subscription-key":
-                return {"Ocp-Apim-Subscription-Key": env_value}
-            if auth_mode == "api-key":
-                return {"api-key": env_value}
-            return _openai_auth_headers(env_value)
-
-    explicit_key = str(endpoint.get("api_key", "") or "").strip()
-    if not explicit_key:
+    default_env, official_bases = _speech_provider_environment(endpoint)
+    address = str(endpoint.get("base_url") or endpoint.get("api_base") or "")
+    key = _resolve_tts_api_key(
+        endpoint,
+        default_env=default_env,
+        official_bases=official_bases,
+        address=address,
+    )
+    if not key:
         return {}
-    if str(endpoint.get("auth_mode") or "").lower() == "subscription-key":
-        return {"Ocp-Apim-Subscription-Key": explicit_key}
-    if str(endpoint.get("auth_mode") or "").lower() == "api-key":
-        return {"api-key": explicit_key}
-    return _openai_auth_headers(explicit_key)
+    auth_mode = str(endpoint.get("auth_mode") or "").lower()
+    if auth_mode == "subscription-key":
+        return {"Ocp-Apim-Subscription-Key": key}
+    if auth_mode == "api-key":
+        return {"api-key": key}
+    return _openai_auth_headers(key)
 
 
 def _resolve_azure_speech_api_key(endpoint: dict[str, object]) -> str:
-    key_env = str(endpoint.get("api_key_env") or "AZURE_SPEECH_KEY").strip()
-    if key_env and tts_environment_credentials_allowed():
-        environment_key = os.getenv(key_env, "").strip()
-        if environment_key:
-            return environment_key
-    return str(endpoint.get("api_key") or "").strip()
+    address = str(endpoint.get("base_url") or endpoint.get("api_base") or "")
+    return _resolve_tts_api_key(
+        endpoint,
+        default_env="AZURE_SPEECH_KEY",
+        official_bases=("https://speech.microsoft.com", "https://azure.com"),
+        address=address,
+    )
 
 
 def _canonical_azure_speech_model(endpoint: dict[str, object], value: str) -> str:
@@ -2244,21 +2320,21 @@ def _elevenlabs_auth_headers(api_key: str, *, audio: bool = False) -> dict[str, 
 
 def _resolve_elevenlabs_api_key(tts_settings: dict | None = None) -> str:
     service = get_service_config(tts_settings or {}, ELEVENLABS_PROVIDER) or {}
-    key_env = str(service.get("api_key_env") or "ELEVENLABS_API_KEY").strip()
-    if key_env and tts_environment_credentials_allowed():
-        value = os.getenv(key_env, "").strip()
-        if value:
-            return value
-    return str(service.get("api_key") or "").strip()
+    return _resolve_tts_api_key(
+        service,
+        default_env="ELEVENLABS_API_KEY",
+        official_bases=(ELEVENLABS_API_BASE_URL,),
+        address=str(service.get("api_base") or service.get("base_url") or ""),
+    )
 
 
 def _resolve_elevenlabs_endpoint_api_key(endpoint: dict[str, object]) -> str:
-    key_env = str(endpoint.get("api_key_env") or "").strip()
-    if key_env and tts_environment_credentials_allowed():
-        value = os.getenv(key_env, "").strip()
-        if value:
-            return value
-    return str(endpoint.get("api_key") or "").strip()
+    return _resolve_tts_api_key(
+        endpoint,
+        default_env="ELEVENLABS_API_KEY",
+        official_bases=(ELEVENLABS_API_BASE_URL,),
+        address=str(endpoint.get("base_url") or endpoint.get("api_base") or ""),
+    )
 
 
 def _elevenlabs_catalog_status(error: BaseException) -> int:
@@ -2424,37 +2500,76 @@ def get_elevenlabs_voice_catalog(
     )
 
 
+_SERVICE_API_BASES = {
+    "voxcpm": ("VOXCPM_API_KEY", (VOXCPM_API_BASE_URL,)),
+    "fishs2": ("FISHS2_API_KEY", (FISHS2_API_BASE_URL,)),
+    "voxtral": ("VOXTRAL_API_KEY", (VOXTRAL_API_BASE_URL,)),
+    "kokoro": ("KOKORO_API_KEY", (KOKORO_API_BASE_URL,)),
+    "kobold_qwen": ("KOBOLD_QWEN_API_KEY", (KOBOLD_QWEN_API_BASE_URL,)),
+}
+
+
 def _resolve_service_api_key(
-    tts_settings: dict | None, service_id: str, default_env: str
+    tts_settings: dict | None,
+    service_id: str,
+    default_env: str,
+    *,
+    address: str = "",
 ) -> str:
     service = get_service_config(tts_settings or {}, service_id) or {}
-    key_env = str(service.get("api_key_env") or default_env).strip()
-    if key_env and tts_environment_credentials_allowed():
-        api_key = os.getenv(key_env, "").strip()
-        if api_key:
-            return api_key
-    explicit_key = str(service.get("api_key") or "").strip()
-    return explicit_key or XTTS_OPENAI_PLACEHOLDER_API_KEY
+    _default_env, official_bases = _SERVICE_API_BASES.get(
+        service_id, (default_env, ())
+    )
+    resolved_address = address or str(
+        service.get("api_base") or service.get("base_url") or ""
+    )
+    return _resolve_tts_api_key(
+        service,
+        default_env=default_env,
+        official_bases=official_bases,
+        address=resolved_address,
+        placeholder=XTTS_OPENAI_PLACEHOLDER_API_KEY,
+    )
 
 
-def _resolve_voxcpm_api_key(tts_settings: dict | None = None) -> str:
-    return _resolve_service_api_key(tts_settings, "voxcpm", "VOXCPM_API_KEY")
+def _resolve_voxcpm_api_key(
+    tts_settings: dict | None = None, *, address: str = ""
+) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "voxcpm", "VOXCPM_API_KEY", address=address
+    )
 
 
-def _resolve_fishs2_api_key(tts_settings: dict | None = None) -> str:
-    return _resolve_service_api_key(tts_settings, "fishs2", "FISHS2_API_KEY")
+def _resolve_fishs2_api_key(
+    tts_settings: dict | None = None, *, address: str = ""
+) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "fishs2", "FISHS2_API_KEY", address=address
+    )
 
 
-def _resolve_voxtral_api_key(tts_settings: dict | None = None) -> str:
-    return _resolve_service_api_key(tts_settings, "voxtral", "VOXTRAL_API_KEY")
+def _resolve_voxtral_api_key(
+    tts_settings: dict | None = None, *, address: str = ""
+) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "voxtral", "VOXTRAL_API_KEY", address=address
+    )
 
 
-def _resolve_kokoro_api_key(tts_settings: dict | None = None) -> str:
-    return _resolve_service_api_key(tts_settings, "kokoro", "KOKORO_API_KEY")
+def _resolve_kokoro_api_key(
+    tts_settings: dict | None = None, *, address: str = ""
+) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "kokoro", "KOKORO_API_KEY", address=address
+    )
 
 
-def _resolve_kobold_qwen_api_key(tts_settings: dict | None = None) -> str:
-    return _resolve_service_api_key(tts_settings, "kobold_qwen", "KOBOLD_QWEN_API_KEY")
+def _resolve_kobold_qwen_api_key(
+    tts_settings: dict | None = None, *, address: str = ""
+) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "kobold_qwen", "KOBOLD_QWEN_API_KEY", address=address
+    )
 
 
 def _extract_generic_catalog(payload, kind: str) -> list[str]:
@@ -2566,7 +2681,7 @@ def get_audio_cpp_voice_catalog(
 def check_voxcpm_connection(base_url: str = VOXCPM_API_BASE_URL) -> bool:
     """Checks if the VoxCPM server is reachable."""
     normalized_base_url = _normalize_base_url(base_url, VOXCPM_API_BASE_URL)
-    api_key = _resolve_voxcpm_api_key()
+    api_key = _resolve_voxcpm_api_key(address=normalized_base_url)
 
     probe_urls = [
         f"{normalized_base_url}/health",
@@ -2588,7 +2703,7 @@ def check_voxcpm_connection(base_url: str = VOXCPM_API_BASE_URL) -> bool:
 def check_fishs2_connection(base_url: str = FISHS2_API_BASE_URL) -> bool:
     """Checks if the FishS2 server is reachable."""
     normalized_base_url = _normalize_base_url(base_url, FISHS2_API_BASE_URL)
-    api_key = _resolve_fishs2_api_key()
+    api_key = _resolve_fishs2_api_key(address=normalized_base_url)
 
     probe_urls = [
         f"{normalized_base_url}/health",
@@ -2631,7 +2746,7 @@ def check_kobold_qwen_connection(base_url: str = KOBOLD_QWEN_API_BASE_URL) -> bo
     """Checks if the Qwen3 TTS server is reachable."""
     return _kobold_qwen_http.check_kobold_qwen_connection(
         base_url,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
+        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(address=base_url),
         voice_catalog_urls=lambda base_url: _openai_voice_catalog_urls(base_url),
         dedupe_ordered=lambda items: _dedupe_ordered(items),
     )
@@ -2641,7 +2756,7 @@ def get_kobold_qwen_models(base_url: str = KOBOLD_QWEN_API_BASE_URL) -> list[str
     """Fetches available Qwen3 TTS models from server."""
     return _kobold_qwen_http.get_kobold_qwen_models(
         base_url,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
+        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(address=base_url),
         extract_models=lambda payload: _extract_models_from_openai_payload(payload),
         merge_catalog=lambda preferred, discovered: _merge_catalog_with_discovered(
             preferred, discovered
@@ -2657,7 +2772,7 @@ def get_kobold_qwen_voice_catalog(
     return _kobold_qwen_http.get_kobold_qwen_voice_catalog(
         base_url,
         api_key,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
+        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(address=base_url),
         voice_catalog_urls=lambda base_url: _openai_voice_catalog_urls(base_url),
         dedupe_ordered=lambda items: _dedupe_ordered(items),
         preset_voices=lambda: KOBOLD_QWEN_TTS_VOICES,
@@ -2674,7 +2789,7 @@ def get_kobold_qwen_voices(base_url: str = KOBOLD_QWEN_API_BASE_URL) -> list[str
 def check_voxtral_connection(base_url: str = VOXTRAL_API_BASE_URL) -> bool:
     """Checks if the Voxtral server is reachable."""
     normalized_base_url = _normalize_base_url(base_url, VOXTRAL_API_BASE_URL)
-    api_key = _resolve_voxtral_api_key()
+    api_key = _resolve_voxtral_api_key(address=normalized_base_url)
 
     probe_urls = [
         f"{normalized_base_url}/health",
@@ -2697,7 +2812,7 @@ def check_voxtral_connection(base_url: str = VOXTRAL_API_BASE_URL) -> bool:
 def check_kokoro_connection(base_url: str = KOKORO_API_BASE_URL) -> bool:
     """Checks if the Kokoro server is reachable."""
     normalized_base_url = _normalize_base_url(base_url, KOKORO_API_BASE_URL)
-    api_key = _resolve_kokoro_api_key()
+    api_key = _resolve_kokoro_api_key(address=normalized_base_url)
 
     probe_urls = [
         f"{normalized_base_url}/health",
@@ -2918,7 +3033,7 @@ def upload_voxcpm_speaker_voice(
     resolved_api_key = str(api_key or "").strip()
     if not resolved_api_key:
         resolved_api_key = (
-            _resolve_voxcpm_api_key()
+            _resolve_voxcpm_api_key(address=base_url)
             if allow_environment_credentials
             else XTTS_OPENAI_PLACEHOLDER_API_KEY
         )
@@ -2953,7 +3068,7 @@ def upload_fishs2_speaker_voice(
     resolved_api_key = str(api_key or "").strip()
     if not resolved_api_key:
         resolved_api_key = (
-            _resolve_fishs2_api_key()
+            _resolve_fishs2_api_key(address=base_url)
             if allow_environment_credentials
             else XTTS_OPENAI_PLACEHOLDER_API_KEY
         )
@@ -3011,7 +3126,7 @@ def upload_kobold_qwen_speaker_voice(
     resolved_api_key = str(api_key or "").strip()
     if not resolved_api_key:
         resolved_api_key = (
-            _resolve_kobold_qwen_api_key()
+            _resolve_kobold_qwen_api_key(address=base_url)
             if allow_environment_credentials
             else XTTS_OPENAI_PLACEHOLDER_API_KEY
         )
@@ -3119,7 +3234,7 @@ def delete_speaker_voice(
         resolved_key = str(api_key or "").strip()
         if not resolved_key:
             resolved_key = (
-                _resolve_voxcpm_api_key()
+                _resolve_voxcpm_api_key(address=base_url)
                 if allow_environment_credentials
                 else XTTS_OPENAI_PLACEHOLDER_API_KEY
             )
@@ -3129,7 +3244,7 @@ def delete_speaker_voice(
         resolved_key = str(api_key or "").strip()
         if not resolved_key:
             resolved_key = (
-                _resolve_fishs2_api_key()
+                _resolve_fishs2_api_key(address=base_url)
                 if allow_environment_credentials
                 else XTTS_OPENAI_PLACEHOLDER_API_KEY
             )
@@ -3150,7 +3265,7 @@ def delete_speaker_voice(
         resolved_key = str(api_key or "").strip()
         if not resolved_key:
             resolved_key = (
-                _resolve_kobold_qwen_api_key()
+                _resolve_kobold_qwen_api_key(address=base_url)
                 if allow_environment_credentials
                 else XTTS_OPENAI_PLACEHOLDER_API_KEY
             )
@@ -3379,7 +3494,7 @@ def _request_voxcpm_audio(
     text: str, tts_settings: dict, voxcpm_base_url: str
 ) -> requests.Response:
     normalized_base_url = _normalize_base_url(voxcpm_base_url, VOXCPM_API_BASE_URL)
-    api_key = _resolve_voxcpm_api_key(tts_settings)
+    api_key = _resolve_voxcpm_api_key(tts_settings, address=voxcpm_base_url)
     payload = _build_voxcpm_payload(text, tts_settings)
     return _voxcpm_speech_http.post_voxcpm_speech(
         _openai_audio_speech_urls(normalized_base_url),
@@ -3425,7 +3540,7 @@ def _request_fishs2_audio(
     text: str, tts_settings: dict, fishs2_base_url: str
 ) -> requests.Response:
     normalized_base_url = _normalize_base_url(fishs2_base_url, FISHS2_API_BASE_URL)
-    api_key = _resolve_fishs2_api_key(tts_settings)
+    api_key = _resolve_fishs2_api_key(tts_settings, address=fishs2_base_url)
     payload = _build_fishs2_payload(text, tts_settings)
     return _native_speech_http.post_speech_candidates(
         _openai_audio_speech_urls(normalized_base_url),
@@ -3489,7 +3604,7 @@ def _request_voxtral_audio(
     text: str, tts_settings: dict, voxtral_base_url: str
 ) -> requests.Response:
     normalized_base_url = _normalize_base_url(voxtral_base_url, VOXTRAL_API_BASE_URL)
-    api_key = _resolve_voxtral_api_key(tts_settings)
+    api_key = _resolve_voxtral_api_key(tts_settings, address=voxtral_base_url)
     payload = _build_voxtral_payload(text, tts_settings)
 
     return _native_speech_http.post_speech_candidates(
@@ -3510,7 +3625,7 @@ def _request_kokoro_audio(
     text: str, tts_settings: dict, kokoro_base_url: str
 ) -> requests.Response:
     normalized_base_url = _normalize_base_url(kokoro_base_url, KOKORO_API_BASE_URL)
-    api_key = _resolve_kokoro_api_key(tts_settings)
+    api_key = _resolve_kokoro_api_key(tts_settings, address=kokoro_base_url)
     payload = _build_kokoro_payload(text, tts_settings)
 
     return _native_speech_http.post_speech_candidates(
@@ -4366,7 +4481,7 @@ def _kobold_qwen_is_ready(base_url: str, api_key: str = "") -> bool:
     return _kobold_qwen_http._kobold_qwen_is_ready(
         base_url,
         api_key,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
+        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(address=base_url),
     )
 
 
@@ -4462,7 +4577,7 @@ def _request_kobold_qwen_audio(
         text,
         tts_settings,
         kobold_qwen_base_url,
-        resolve_api_key=lambda settings: _resolve_kobold_qwen_api_key(settings),
+        resolve_api_key=lambda settings: _resolve_kobold_qwen_api_key(settings, address=kobold_qwen_base_url),
         build_payload=lambda text, settings: _build_kobold_qwen_payload(text, settings),
     )
 
@@ -4475,7 +4590,7 @@ def get_kobold_qwen_batch_capabilities(
     return _kobold_qwen_http.get_kobold_qwen_batch_capabilities(
         base_url,
         api_key=api_key,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
+        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(address=base_url),
     )
 
 
@@ -4495,7 +4610,7 @@ def _iter_kobold_qwen_batch_audio_http(
         stop_event=stop_event,
         cancel_event=cancel_event,
         response_callback=response_callback,
-        resolve_api_key=lambda settings: _resolve_kobold_qwen_api_key(settings),
+        resolve_api_key=lambda settings: _resolve_kobold_qwen_api_key(settings, address=base_url),
         build_payload=lambda text, settings: _build_kobold_qwen_payload(text, settings),
         decode_audio=lambda audio, *, format_hint: _decode_audio_bytes(
             audio, format_hint=format_hint
@@ -4530,13 +4645,7 @@ def _credential_material_for_retry_scope(
     service: Mapping[str, object], *, vertex: bool = False
 ) -> tuple[str, str, str]:
     """Return account identity and Vertex project hints without refreshing auth."""
-    key_env = str(service.get("api_key_env") or "").strip()
-    credential = (
-        os.getenv(key_env, "").strip()
-        if key_env and tts_environment_credentials_allowed() else ""
-    )
-    if not credential:
-        credential = str(service.get("api_key") or "").strip()
+    credential = _resolve_tts_api_key(service)
 
     credential_info: dict[str, object] = {}
     if vertex and credential:
@@ -5117,7 +5226,7 @@ def text_to_audio(
                 try:
                     recovered = _wait_for_kobold_qwen_recovery(
                         kobold_qwen_base_url,
-                        api_key=_resolve_kobold_qwen_api_key(tts_settings),
+                        api_key=_resolve_kobold_qwen_api_key(tts_settings, address=kobold_qwen_base_url),
                         timeout_seconds=recovery_timeout,
                         retry_after=0.0,
                         cancel_event=cancel_event,

@@ -268,10 +268,11 @@ def test_strict_shared_key_helpers_ignore_host_environment_and_restore(
         "elevenlabs_endpoint": lambda: tts_handler._resolve_elevenlabs_endpoint_api_key(endpoint),
         "service": lambda: tts_handler._resolve_service_api_key(settings, "elevenlabs", "PREVIEW_POISON"),
     }
-    assert "host-poison" in str(calls[resolver]())
+    assert "namespace-key" in str(calls[resolver]())
+    assert "host-poison" not in str(calls[resolver]())
     with tts_io_scope(lambda: None, allow_environment_credentials=False):
         assert "namespace-key" in str(calls[resolver]())
-    assert "host-poison" in str(calls[resolver]())
+    assert "namespace-key" in str(calls[resolver]())
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -481,3 +482,207 @@ def test_websocket_cleanup_failure_cannot_mask_denied_authorization(monkeypatch:
         )
     assert events == ["proof", "proof", "close"]
     assert isinstance(caught.value.__cause__, PermissionError)
+
+
+def _speech_key_resolvers():
+    import pandrator.logic.tts_handler as tts
+
+    official_local = {
+        service_id: (tts.get_service_config({}, service_id) or {}).get("api_base", "")
+        for service_id in ("voxcpm", "fishs2", "voxtral", "kokoro", "kobold_qwen")
+    }
+
+    def elevenlabs_settings(api_key, api_key_env, address="https://api.elevenlabs.io"):
+        return {
+            "provider_configs": [
+                {
+                    "id": "elevenlabs",
+                    "api_key": api_key,
+                    "api_key_env": api_key_env,
+                    "api_base": address,
+                }
+            ]
+        }
+
+    def local_settings(service_id, api_key, api_key_env, address=None):
+        return {
+            "provider_configs": [
+                {
+                    "id": service_id,
+                    "api_key": api_key,
+                    "api_key_env": api_key_env,
+                    "api_base": official_local[service_id] if address is None else address,
+                }
+            ]
+        }
+
+    return {
+        "openai": (
+            lambda key, env, address="https://api.openai.com/v1": tts._resolve_openai_audio_api_key(
+                {
+                    "provider": "openai",
+                    "base_url": address,
+                    "api_key": key,
+                    "api_key_env": env,
+                }
+            ),
+            tts.XTTS_OPENAI_PLACEHOLDER_API_KEY,
+        ),
+        "headers": (
+            lambda key, env, address="https://api.openai.com/v1": tts._configured_endpoint_auth_headers(
+                {
+                    "provider": "openai",
+                    "base_url": address,
+                    "api_key": key,
+                    "api_key_env": env,
+                }
+            ),
+            {},
+        ),
+        "azure": (
+            lambda key, env, address="https://eastus.tts.speech.microsoft.com": tts._resolve_azure_speech_api_key(
+                {
+                    "provider": "azure",
+                    "base_url": address,
+                    "api_key": key,
+                    "api_key_env": env,
+                }
+            ),
+            "",
+        ),
+        "elevenlabs": (
+            lambda key, env, address="https://api.elevenlabs.io": tts._resolve_elevenlabs_api_key(
+                elevenlabs_settings(key, env, address)
+            ),
+            "",
+        ),
+        "elevenlabs_endpoint": (
+            lambda key, env, address="https://api.elevenlabs.io": tts._resolve_elevenlabs_endpoint_api_key(
+                {
+                    "provider": "elevenlabs",
+                    "base_url": address,
+                    "api_key": key,
+                    "api_key_env": env,
+                }
+            ),
+            "",
+        ),
+        "service": (
+            lambda key, env, address=None: tts._resolve_service_api_key(
+                local_settings("voxcpm", key, env, address),
+                "voxcpm",
+                "VOXCPM_API_KEY",
+            ),
+            tts.XTTS_OPENAI_PLACEHOLDER_API_KEY,
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "resolver_name",
+    ["openai", "headers", "azure", "elevenlabs", "elevenlabs_endpoint", "service"],
+)
+@pytest.mark.parametrize("saved", ["", "sk-saved-in-connections"])
+@pytest.mark.parametrize("environment", ["", "sk-from-environment"])
+def test_speech_keys_prefer_the_saved_key_and_use_the_environment_only_without_one(
+    monkeypatch: pytest.MonkeyPatch, resolver_name: str, saved: str, environment: str
+):
+    monkeypatch.setenv("SPEECH_TEST_KEY", environment)
+    resolve, empty = _speech_key_resolvers()[resolver_name]
+    value = resolve(saved, "SPEECH_TEST_KEY")
+    expected_key = saved or environment
+    if resolver_name == "headers":
+        assert value == (
+            {"Authorization": f"Bearer {expected_key}"} if expected_key else empty
+        )
+    else:
+        assert value == (expected_key or empty)
+
+
+def test_speech_key_default_environment_variables_do_not_follow_a_custom_address(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import pandrator.logic.tts_handler as tts
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-host")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk-eleven-host")
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "sk-azure-host")
+    monkeypatch.setenv("VOXCPM_API_KEY", "sk-vox-host")
+    monkeypatch.setenv("NAMED_FOR_ENDPOINT", "sk-named")
+    endpoint = {
+        "provider": "openai",
+        "base_url": "https://elsewhere.invalid/v1",
+        "api_key": "",
+        "api_key_env": "OPENAI_API_KEY",
+    }
+    assert tts._resolve_openai_audio_api_key(endpoint) == tts.XTTS_OPENAI_PLACEHOLDER_API_KEY
+    assert tts._configured_endpoint_auth_headers(endpoint) == {}
+    named = {**endpoint, "api_key_env": "NAMED_FOR_ENDPOINT"}
+    assert tts._resolve_openai_audio_api_key(named) == "sk-named"
+    assert tts._resolve_elevenlabs_api_key(
+        {
+            "provider_configs": [
+                {
+                    "id": "elevenlabs",
+                    "base_url": "https://elsewhere.invalid",
+                    "api_key": "",
+                    "api_key_env": "ELEVENLABS_API_KEY",
+                }
+            ]
+        }
+    ) == ""
+    assert tts._resolve_azure_speech_api_key(
+        {
+            "provider": "azure",
+            "base_url": "https://elsewhere.invalid",
+            "api_key": "",
+            "api_key_env": "AZURE_SPEECH_KEY",
+        }
+    ) == ""
+    assert tts._resolve_service_api_key(
+        {
+            "provider_configs": [
+                {
+                    "id": "voxcpm",
+                    "api_base": "https://elsewhere.invalid",
+                    "api_key": "",
+                    "api_key_env": "VOXCPM_API_KEY",
+                }
+            ]
+        },
+        "voxcpm",
+        "VOXCPM_API_KEY",
+    ) == tts.XTTS_OPENAI_PLACEHOLDER_API_KEY
+    assert tts._resolve_service_api_key(
+        {
+            "provider_configs": [
+                {
+                    "id": "voxcpm",
+                    "api_base": "https://elsewhere.invalid",
+                    "api_key": "",
+                    "api_key_env": "NAMED_FOR_ENDPOINT",
+                }
+            ]
+        },
+        "voxcpm",
+        "VOXCPM_API_KEY",
+    ) == "sk-named"
+    assert tts._resolve_openai_audio_api_key(
+        {
+            **endpoint,
+            "api_key": "sk-saved",
+        }
+    ) == "sk-saved"
+
+
+def test_retry_scope_reads_the_saved_key_before_the_environment(monkeypatch):
+    import pandrator.logic.tts_handler as tts
+
+    monkeypatch.setenv("SPEECH_TEST_KEY", "sk-from-environment")
+    both = {"api_key": "sk-saved", "api_key_env": "SPEECH_TEST_KEY"}
+    assert tts._credential_material_for_retry_scope(both)[0] == "sk-saved"
+    assert tts._credential_material_for_retry_scope(
+        {"api_key": "", "api_key_env": "SPEECH_TEST_KEY"}
+    )[0] == "sk-from-environment"
+    assert tts._credential_material_for_retry_scope({"api_key": "sk-saved"})[0] == "sk-saved"
+    assert tts._credential_material_for_retry_scope({})[0] == ""
