@@ -158,7 +158,6 @@ class CleaningResult:
     skipped_operations: list[dict[str, Any]]
     warnings: list[str]
     deleted_block_ids: list[str]
-    diff_text: str
     report: dict[str, Any]
 
 

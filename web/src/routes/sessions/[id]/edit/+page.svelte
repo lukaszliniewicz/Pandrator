@@ -274,11 +274,7 @@
       ),
       retryCount: Math.max(
         0,
-        evidenceNumber(evidence, 'isolated_retry_count', 'retry_count') ||
-          evidenceNumber(evidence, 'cluster_retries') +
-            evidenceNumber(evidence, 'individual_retries') ||
-          evidenceNumber(counts, 'cluster_retries') +
-            evidenceNumber(counts, 'individual_retries')
+        evidenceNumber(evidence, 'isolated_retry_count', 'retry_count')
       ),
       outsideMediaCount: Math.max(
         0,

@@ -458,10 +458,6 @@ def plan_cloud_stt_chunks(
     return tuple(chunks)
 
 
-# Concise aliases for callers that treat this as generic WAV chunk planning.
-plan_wav_chunks = plan_cloud_stt_chunks
-
-
 def _profile_for(settings: Mapping[str, Any]) -> dict[str, Any]:
     engine = (
         str(_setting(settings, "stt_engine", "stt_backend", "service", default=""))
@@ -1338,12 +1334,6 @@ def transcribe(
     )
 
 
-# Private aliases make the adapter easy to exercise without making callers
-# depend on those names; the public functions above remain the stable API.
-_build_azure_definition = build_azure_definition
-_parse_azure_response = parse_azure_response
-
-
 __all__ = [
     "CloudSTTChunk",
     "CloudSTTConfigurationError",
@@ -1353,6 +1343,5 @@ __all__ = [
     "build_azure_definition",
     "parse_azure_response",
     "plan_cloud_stt_chunks",
-    "plan_wav_chunks",
     "transcribe",
 ]

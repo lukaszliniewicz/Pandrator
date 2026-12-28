@@ -10,9 +10,7 @@ from pandrator.logic.dubbing.transcript_normalization import (
     NormalizedTranscript,
     TimedSegment,
     normalize_transcript,
-    register_transcript_adapter,
     split_glued_digits,
-    unregister_transcript_adapter,
 )
 
 
@@ -312,7 +310,7 @@ class TranscriptNormalizationTests(unittest.TestCase):
         self.assertEqual([cue.text for cue in cues], ["Hello.", "Welcome."])
         self.assertEqual([cue.speaker for cue in cues], ["", ""])
 
-    def test_canonical_round_trip_and_custom_adapter_extension(self):
+    def test_canonical_round_trip(self):
         original = NormalizedTranscript(
             segments=(TimedSegment("Hello.", 0, 500),),
             source_format="future-engine",
@@ -320,16 +318,6 @@ class TranscriptNormalizationTests(unittest.TestCase):
         )
         round_trip = normalize_transcript(original.to_dict())
         self.assertEqual(round_trip.segments, original.segments)
-
-        register_transcript_adapter(
-            "future",
-            lambda payload: isinstance(payload, dict) and payload.get("future") is True,
-            lambda _payload: original,
-        )
-        try:
-            self.assertIs(normalize_transcript({"future": True}), original)
-        finally:
-            unregister_transcript_adapter("future")
 
 
 class SparseTranscriptContractTests(unittest.TestCase):

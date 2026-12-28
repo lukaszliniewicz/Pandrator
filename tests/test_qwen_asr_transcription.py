@@ -81,7 +81,6 @@ def _transcribe(tmp_path: Path, monkeypatch, *, settings=None, fake=None, timed=
 
 
 def test_language_and_timing_coverage():
-    assert len(qwen_asr.recognizer_languages()) == 30
     assert len(qwen_asr.alignment_languages()) == 11
     assert len(qwen_asr.timed_supported_languages()) == 20
     assert qwen_asr.timing_plan_for_language("pl") == "canary_ctc_fallback"

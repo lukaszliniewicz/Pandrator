@@ -11,7 +11,6 @@ from .settings import migrate_dubbing_payload
 STAGE_MODEL_FIELDS = {
     "correction": "correction_model",
     "translation": "translation_model",
-    "zoom": "correction_model",
 }
 
 DUBBING_LLM_MIN_REQUEST_TIMEOUT_SECONDS = 600

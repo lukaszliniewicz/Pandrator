@@ -18,8 +18,7 @@ from typing import Any
 
 from .. import llm_handler
 from .correction_splits import anchored_split_windows, validate_turn_merge
-from .llm_config import DubbingLLMSettings
-from .llm_config import resolve_dubbing_llm_settings as _resolve_dubbing_llm_settings
+from .llm_config import resolve_dubbing_llm_settings
 from .models import SubtitleSegment
 from .pause_policy import logical_pause_instructions, validate_logical_merge_pauses
 from .settings import normalize_correction_style
@@ -109,15 +108,6 @@ def _coerce_int(value: Any, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def resolve_dubbing_llm_settings(
-    settings: dict[str, Any],
-    *,
-    stage: str = "correction",
-) -> DubbingLLMSettings:
-    """Backward-compatible entry point for the native stage resolver."""
-    return _resolve_dubbing_llm_settings(settings, stage=stage)
 
 
 def extract_json_payload(response_text: str) -> Any:
@@ -1513,31 +1503,3 @@ def correct_srt_file_with_result(
         file_result.cost,
     )
     return file_result
-
-
-def correct_srt_file(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    settings: dict[str, Any],
-    correction_instructions: str = "",
-    *,
-    completion_func: Callable[..., Any] | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    progress_callback: ProgressCallback | None = None,
-    completed_units: Mapping[str, Mapping[str, Any]] | None = None,
-    on_unit_completed: UnitCompletedCallback | None = None,
-    correction_style: str | None = None,
-) -> str:
-    """Correct an SRT file and return the corrected file path."""
-    return correct_srt_file_with_result(
-        session_dir=session_dir,
-        srt_file=srt_file,
-        settings=settings,
-        correction_instructions=correction_instructions,
-        completion_func=completion_func,
-        speaker_by_subtitle=speaker_by_subtitle,
-        progress_callback=progress_callback,
-        completed_units=completed_units,
-        on_unit_completed=on_unit_completed,
-        correction_style=correction_style,
-    ).output_path

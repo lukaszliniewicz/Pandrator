@@ -6,7 +6,6 @@ import os
 import platform
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 
 class PathBoundaryError(ValueError):
@@ -148,15 +147,4 @@ class DataPaths:
         if not _is_within(candidate, self.root):
             raise PathBoundaryError(f"Path is not managed by this data root: {path}")
         return candidate.relative_to(self.root).as_posix()
-
-    def allowed_external_path(
-        self,
-        path: str | os.PathLike[str],
-        allowed_roots: Iterable[str | os.PathLike[str]],
-    ) -> Path:
-        candidate = Path(path).expanduser().resolve(strict=True)
-        roots = [Path(root).expanduser().resolve(strict=True) for root in allowed_roots]
-        if not any(_is_within(candidate, root) for root in roots):
-            raise PathBoundaryError(f"External path is outside configured source roots: {path}")
-        return candidate
 

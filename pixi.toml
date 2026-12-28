@@ -21,7 +21,6 @@ editables = ">=0.5,<1"
 cdifflib = { path = "packaging/cdifflib" }
 
 [tasks]
-test-dubbing = "python -m unittest tests.test_dubbing_subtitle_logic tests.test_dubbing_speech_blocks_integration tests.test_dubbing_llm_correction tests.test_dubbing_llm_translation tests.test_dubbing_transcription tests.test_dubbing_audio_sync tests.test_dubbing_boundary_correction tests.test_dubbing_manual_timing tests.test_dubbing_artifacts tests.test_dubbing_credentials tests.test_dubbing_settings tests.test_llm_handler"
 serve-web = "python -m pandrator serve"
 run-worker = "python -m pandrator worker"
 generate-web-contract = "python scripts/generate_web_contract.py"
@@ -37,8 +36,6 @@ test-fast = "python scripts/test_shards.py fast"
 test-full = "python -m pytest -q tests"
 test-profile = "python -m pytest -q tests --durations=30 --durations-min=0.5"
 
-[feature.smoke.tasks]
-smoke-dubbing-local = "python scripts/dubbing_live_smoke.py"
 
 [feature.dev.dependencies]
 packaging = ">=26.3,<27"
@@ -59,5 +56,4 @@ web-build = { cmd = "npm run build", cwd = "web", depends-on = ["web-install"] }
 [environments]
 default = ["dev"]
 dev = ["dev"]
-smoke = ["smoke"]
 web-build = ["web-build"]

@@ -290,7 +290,7 @@ def render_book_video(
     cancel_event: threading.Event,
     before_io: Callable[[], None] | None = None,
 ) -> None:
-    from .dubbing_handler import resolve_ffmpeg_for_burned_subtitles
+    from .ffmpeg_subtitles import resolve_ffmpeg_for_burned_subtitles
 
     validate_book_settings(settings)
     if cancel_event.is_set():

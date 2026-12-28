@@ -276,20 +276,6 @@ def translate_blocks_deepl(
     return translated_responses
 
 
-def load_glossary(session_dir: str | os.PathLike[str]) -> dict[str, str]:
-    glossary_path = Path(session_dir) / "translation_glossary.json"
-    if not glossary_path.exists():
-        return {}
-    try:
-        with glossary_path.open("r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(payload, dict):
-        return {}
-    return {str(key): str(value) for key, value in payload.items()}
-
-
 def normalize_glossary(value: object) -> dict[str, str]:
     """Normalize saved, manual, or research glossary values into one mapping."""
     if value is None:
@@ -337,24 +323,6 @@ def merge_glossaries(*values: object) -> dict[str, str]:
     return merged
 
 
-def _write_json_atomic(path: Path, payload: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(temp_path, path)
-    finally:
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-
-
 def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(
@@ -372,12 +340,6 @@ def _write_text_atomic(path: Path, text: str) -> None:
                 pass
 
 
-def save_glossary(
-    session_dir: str | os.PathLike[str], glossary: dict[str, str]
-) -> None:
-    _write_json_atomic(Path(session_dir) / "translation_glossary.json", glossary)
-
-
 def parse_glossary_entries(glossary_text: str) -> dict[str, str]:
     entries: dict[str, str] = {}
     for line in str(glossary_text or "").splitlines():
@@ -389,20 +351,6 @@ def parse_glossary_entries(glossary_text: str) -> dict[str, str]:
         if source and translated:
             entries[source] = translated
     return entries
-
-
-def parse_translation_response(
-    response_text: str,
-    expected_count: int | None = None,
-    *,
-    expected_numbers: list[int] | None = None,
-) -> tuple[list[str], dict[str, str]]:
-    translations, glossary, _speakers = parse_translation_response_details(
-        response_text,
-        expected_count,
-        expected_numbers=expected_numbers,
-    )
-    return translations, glossary
 
 
 def parse_translation_response_details(
@@ -1993,15 +1941,11 @@ def translate_srt_file_with_result(
     with srt_path.open("r", encoding="utf-8-sig") as handle:
         srt_content = handle.read()
 
-    saved_glossary = (
-        load_glossary(session_path) if settings.get("glossary_enabled") else {}
-    )
-    glossary_seed = merge_glossaries(saved_glossary, glossary)
     result = translate_srt_content(
         srt_content,
         settings,
         translation_instructions=translation_instructions,
-        glossary=glossary_seed,
+        glossary=normalize_glossary(glossary) if glossary else None,
         completion_func=completion_func,
         cancel_event=cancel_event,
         speaker_by_subtitle=speaker_by_subtitle,
@@ -2012,13 +1956,7 @@ def translate_srt_file_with_result(
 
     target_language = str(settings.get("target_language") or "en")
     output_path = session_path / f"{srt_path.stem}_{target_language}.srt"
-    final_blocks_path = (
-        session_path / f"{srt_path.stem}_{target_language}_final_blocks.json"
-    )
     _write_text_atomic(output_path, result.srt_content)
-    _write_json_atomic(final_blocks_path, result.block_responses)
-    if settings.get("glossary_enabled"):
-        save_glossary(session_path, result.glossary)
 
     file_result = TranslationResult(
         srt_content=result.srt_content,
@@ -2039,33 +1977,6 @@ def translate_srt_file_with_result(
         file_result.cost,
     )
     return file_result
-
-
-def translate_srt_file(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    settings: dict[str, Any],
-    translation_instructions: str = "",
-    *,
-    glossary: object | None = None,
-    completion_func: Callable[..., Any] | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    progress_callback: ProgressCallback | None = None,
-    completed_units: Mapping[str, Mapping[str, Any]] | None = None,
-    on_unit_completed: UnitCompletedCallback | None = None,
-) -> str:
-    return translate_srt_file_with_result(
-        session_dir=session_dir,
-        srt_file=srt_file,
-        settings=settings,
-        translation_instructions=translation_instructions,
-        glossary=glossary,
-        completion_func=completion_func,
-        speaker_by_subtitle=speaker_by_subtitle,
-        progress_callback=progress_callback,
-        completed_units=completed_units,
-        on_unit_completed=on_unit_completed,
-    ).output_path
 
 
 def translate_srt_content_deepl(
@@ -2193,11 +2104,7 @@ def translate_srt_file_deepl_with_result(
 
     target_language = str(settings.get("target_language") or "en")
     output_path = session_path / f"{srt_path.stem}_{target_language}.srt"
-    final_blocks_path = (
-        session_path / f"{srt_path.stem}_{target_language}_final_blocks.json"
-    )
     _write_text_atomic(output_path, result.srt_content)
-    _write_json_atomic(final_blocks_path, result.block_responses)
 
     file_result = TranslationResult(
         srt_content=result.srt_content,
@@ -2217,26 +2124,3 @@ def translate_srt_file_deepl_with_result(
         file_result.response_count,
     )
     return file_result
-
-
-def translate_srt_file_deepl(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    settings: dict[str, Any],
-    *,
-    auth_key: str | None = None,
-    translator_factory: Callable[[str], Any] | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    cancel_event: Any | None = None,
-    progress_callback: ProgressCallback | None = None,
-) -> str:
-    return translate_srt_file_deepl_with_result(
-        session_dir=session_dir,
-        srt_file=srt_file,
-        settings=settings,
-        auth_key=auth_key,
-        translator_factory=translator_factory,
-        speaker_by_subtitle=speaker_by_subtitle,
-        cancel_event=cancel_event,
-        progress_callback=progress_callback,
-    ).output_path

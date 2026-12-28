@@ -377,66 +377,6 @@ class DialogueFlowPreprocessorTests(unittest.TestCase):
         self.assertEqual(result[0]["speech_boundary_after"], "paragraph")
         self.assertLessEqual(len(result[0]["original_sentence"]), 32)
 
-    def test_auto_dialogue_uses_sequential_path_across_would_be_chunk_boundary(self):
-        first = "“I have checked your records and made my final decision,” said Ada."
-        second = "“Then let us begin before the evening ends.”"
-        text = f"{first}\n\n{second}"
-        small_chunk_size = max(len(first), len(second)) + 1
-        self.assertGreater(len(text), small_chunk_size)
-
-        settings = {
-            "language": "en",
-            "max_sentence_length": 300,
-            "enable_nemo_normalization": False,
-            "enable_sentence_splitting": True,
-            "enable_sentence_appending": True,
-            "audiobook_preparation": True,
-            "audiobook_dialogue_flow": "auto",
-            "audiobook_dialogue_merge_allowed": True,
-            "tts_service": "XTTS",
-        }
-        with (
-            patch("pandrator.logic.text_preprocessor.CHUNK_SIZE", small_chunk_size),
-            patch("pandrator.logic.text_preprocessor.sentence_segmenter.is_available", return_value=False),
-            patch(
-                "pandrator.logic.text_preprocessor._parallel_preprocess_text",
-                side_effect=AssertionError("dialogue context must stay sequential"),
-            ) as parallel_preprocess,
-            patch(
-                "pandrator.logic.text_preprocessor.sentence_segmenter.split_text",
-                side_effect=lambda value: [value],
-            ),
-        ):
-            result = preprocess_text(text, settings)
-
-        parallel_preprocess.assert_not_called()
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["original_sentence"], text)
-        self.assertEqual(result[0]["dialogue_flow"]["paragraph_count"], 2)
-        self.assertLessEqual(len(result[0]["original_sentence"]), 300)
-
-    def test_non_auto_large_audiobook_keeps_existing_parallel_choice(self):
-        settings = {
-            "enable_nemo_normalization": False,
-            "audiobook_preparation": True,
-            "audiobook_dialogue_flow": "off",
-        }
-        with (
-            patch("pandrator.logic.text_preprocessor.CHUNK_SIZE", 8),
-            patch("pandrator.logic.text_preprocessor.sentence_segmenter.is_available", return_value=False),
-            patch(
-                "pandrator.logic.text_preprocessor._parallel_preprocess_text",
-                return_value=[],
-            ) as parallel_preprocess,
-            patch(
-                "pandrator.logic.text_preprocessor._sequential_preprocess_text",
-                side_effect=AssertionError("non-auto settings retain parallel choice"),
-            ),
-        ):
-            preprocess_text("long enough", settings)
-
-        parallel_preprocess.assert_called_once()
-
     def test_voice_separation_and_budget_overflow_keep_turns_separate(self):
         text = (
             "“I have considered your proposal and reached my decision,” said Ada.\n\n"

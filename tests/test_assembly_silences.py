@@ -30,9 +30,8 @@ def rendered(rate=24000):
     return execute_render_parts(parts, synthesize=lambda *_: Sine(440, sample_rate=rate).to_audio_segment(duration=100), cancelled=lambda: False)
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
 @pytest.mark.parametrize("rate", [24000, 44100])
-def test_raw_take_is_unpadded_assembly_inserts_only_requested_boundaries(tmp_path, backend, rate):
+def test_raw_take_is_unpadded_assembly_inserts_only_requested_boundaries(tmp_path, rate):
     audio, manifest = rendered(rate)
     assert len(audio) == 200
     assert [item["start_frame"] for item in manifest] == [0, rate // 10]
@@ -46,7 +45,7 @@ def test_raw_take_is_unpadded_assembly_inserts_only_requested_boundaries(tmp_pat
         plan = build_audio_assembly_plan([AudioAssemblyPart(source, 200, internal_silences=instructions)],
                                          output_format="wav", sample_rate_hz=rate)
         assert plan.expected_duration_ms == expected
-        result = assemble_audio_plan(plan, destination, backend=backend)
+        result = assemble_audio_plan(plan, destination)
         assert result.duration_ms == expected
         assert result.part_end_frames == (round(expected * rate / 1000),)
         with wave.open(str(destination)) as reader:
@@ -70,8 +69,7 @@ def test_legacy_and_single_voice_takes_are_not_repadded(tmp_path):
     assert result.duration_ms == 300
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_resampling_and_paragraph_gap_apply_once(tmp_path, backend):
+def test_resampling_and_paragraph_gap_apply_once(tmp_path):
     audio, manifest = rendered(48000)
     source = tmp_path / "source.wav"
     audio.export(source, format="wav").close()
@@ -80,7 +78,7 @@ def test_resampling_and_paragraph_gap_apply_once(tmp_path, backend):
         AudioAssemblyPart(source, 200, silence_after_ms=50, internal_silences=instructions),
         AudioAssemblyPart(source, 200, internal_silences=instructions),
     ], output_format="wav", sample_rate_hz=24000)
-    result = assemble_audio_plan(plan, tmp_path / "output.wav", backend=backend)
+    result = assemble_audio_plan(plan, tmp_path / "output.wav")
     assert abs(result.total_frames - 15600) <= 2  # audioop may retain one fewer frame per resampled take.
     assert result.duration_ms == 650
     with wave.open(str(tmp_path / "output.wav")) as reader:
@@ -88,20 +86,19 @@ def test_resampling_and_paragraph_gap_apply_once(tmp_path, backend):
         assert reader.readframes(2400) == b"\0" * 4800
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_invalid_and_cancelled_assembly_never_publishes(tmp_path, backend):
+def test_invalid_and_cancelled_assembly_never_publishes(tmp_path):
     audio, _ = rendered()
     source = tmp_path / "source.wav"
     audio.export(source, format="wav").close()
     destination = tmp_path / "output.wav"
     plan = build_audio_assembly_plan([AudioAssemblyPart(source, 200, internal_silences=(AudioSilenceInsertion(99999, 24000, 100),))], output_format="wav")
     with pytest.raises(ValueError, match="outside"):
-        assemble_audio_plan(plan, destination, backend=backend)
+        assemble_audio_plan(plan, destination)
     assert not destination.exists()
     event = threading.Event()
     event.set()
     with pytest.raises(AudioAssemblyCancelled):
-        assemble_audio_plan(plan, destination, backend=backend, cancel_event=event)
+        assemble_audio_plan(plan, destination, cancel_event=event)
     assert not destination.exists()
 
 
@@ -123,7 +120,7 @@ def test_a_truncated_source_names_its_part_and_file(tmp_path):
         sample_rate_hz=24000,
     )
     with pytest.raises(MediaProcessError) as raised:
-        assemble_audio_plan(plan, tmp_path / "output.wav", backend="streaming")
+        assemble_audio_plan(plan, tmp_path / "output.wav", )
     assert "segment-1 (take 2)" in str(raised.value)
     assert source.name in str(raised.value)
 
@@ -183,8 +180,7 @@ def test_native_fractional_frame_boundary_uses_cached_millisecond_domain(output_
     assert aligned.words[1].start_ms == 50
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_late_cancellation_preserves_existing_destination(tmp_path, backend):
+def test_late_cancellation_preserves_existing_destination(tmp_path):
     source = tmp_path / "source.wav"
     audio, manifest = rendered()
     audio.export(source, format="wav").close()
@@ -197,7 +193,7 @@ def test_late_cancellation_preserves_existing_destination(tmp_path, backend):
         event.set()
 
     with pytest.raises(AudioAssemblyCancelled):
-        assemble_audio_plan(plan, destination, backend=backend, cancel_event=event, progress=progress)
+        assemble_audio_plan(plan, destination, cancel_event=event, progress=progress)
     assert destination.read_bytes() == b"previous output"
 
 
@@ -315,8 +311,7 @@ def test_run_generation_rvc_timed_workflow_guard_allows_changed_duration(workflo
         case.tearDown()
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_fractional_source_boundary_is_rescaled_once_without_losing_pcm(tmp_path, backend):
+def test_fractional_source_boundary_is_rescaled_once_without_losing_pcm(tmp_path):
     source = tmp_path / "source.wav"
     Sine(440, sample_rate=44100).to_audio_segment(duration=200).export(source, format="wav").close()
     paths = []
@@ -325,7 +320,7 @@ def test_fractional_source_boundary_is_rescaled_once_without_losing_pcm(tmp_path
         destination = tmp_path / f"{name}.wav"
         plan = build_audio_assembly_plan([AudioAssemblyPart(source, 200, internal_silences=instructions)],
                                          output_format="wav", sample_rate_hz=32000)
-        assemble_audio_plan(plan, destination, backend=backend)
+        assemble_audio_plan(plan, destination)
         with wave.open(str(destination)) as reader:
             paths.append(reader.readframes(reader.getnframes()))
     baseline, inserted = paths
@@ -336,8 +331,8 @@ def test_fractional_source_boundary_is_rescaled_once_without_losing_pcm(tmp_path
     assert inserted[offset + added:] == baseline[offset:]
 
 
-@pytest.mark.parametrize("backend,rate", [("streaming", 24000), ("streaming", 48000), ("pydub", 24000)])
-def test_breath_removal_with_fades_preserves_output_frames(tmp_path, backend, rate, monkeypatch):
+@pytest.mark.parametrize("rate", [24000, 48000])
+def test_breath_removal_with_fades_preserves_output_frames(tmp_path, rate, monkeypatch):
     from pandrator.web import audio_assembly
 
     source = tmp_path / "take.wav"
@@ -347,7 +342,7 @@ def test_breath_removal_with_fades_preserves_output_frames(tmp_path, backend, ra
 
     def detect(pcm, rate, channels):
         assert (rate, channels) == (24000, 1)
-        if backend == "pydub" or len(pcm) == 72000:
+        if len(pcm) == 72000:
             assert AudioSegment(pcm[-480:], sample_width=2, frame_rate=rate, channels=1).rms > 10000
         inspected.append(len(pcm) // 2)
         return len(pcm) // 2 - 9600, len(pcm) // 2 - 2400
@@ -362,7 +357,7 @@ def test_breath_removal_with_fades_preserves_output_frames(tmp_path, backend, ra
     parts.append(AudioAssemblyPart(source, 4000, remove_breath=True))
     output = tmp_path / "assembled.wav"
     result = assemble_audio_plan(build_audio_assembly_plan(parts, output_format="wav", sample_rate_hz=24000),
-                                 output, backend=backend)
+                                 output)
     assert inspected == [48000, 72000]
     assert result.part_end_frames == (98400, 196800, 292800)
     assert result.breath_ranges == (None, (187200, 194400), (283200, 290400))
@@ -375,20 +370,6 @@ def test_breath_removal_with_fades_preserves_output_frames(tmp_path, backend, ra
         reader.setpos(195600)
         assert any(reader.readframes(1200))
     assert source.read_bytes() == original
-
-
-def test_pydub_eof_range_stays_inside_rounded_fade(tmp_path, monkeypatch):
-    from pandrator.web import audio_assembly
-
-    source = tmp_path / "fraction.wav"
-    with wave.open(str(source), "wb") as writer:
-        writer.setparams((1, 2, 24000, 0, "NONE", ""))
-        writer.writeframes(b"\x01\x00" * 30005)
-    monkeypatch.setattr(audio_assembly, "detect_tail", lambda *_: (20000, 30005))
-    part = AudioAssemblyPart(source, 1250, fade_in_ms=10, remove_breath=True)
-    plan = build_audio_assembly_plan([part], output_format="wav")
-    result = assemble_audio_plan(plan, tmp_path / "out.wav", backend="pydub")
-    assert result.breath_ranges == ((20000, result.part_end_frames[0]),)
 
 
 def test_interrupted_or_expressive_endings_keep_their_audio():

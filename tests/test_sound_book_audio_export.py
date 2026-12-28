@@ -222,7 +222,6 @@ def test_streaming_backend_can_encode_a_tiny_mp3(
     domain: SoundBookAudioExportDomain,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("PANDRATOR_AUDIO_ASSEMBLER", "streaming")
     monkeypatch.setattr(
         audio_processor,
         "_save_metadata_and_cover",

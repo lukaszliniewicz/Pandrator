@@ -644,7 +644,6 @@
         ? saved.epub_image_mode
         : 'descriptions';
     draft.maxIterations = Number(saved.max_iterations ?? 53);
-    draft.splitSentences = Boolean(saved.enable_sentence_splitting ?? true);
     draft.appendSentences = Boolean(saved.enable_sentence_appending ?? true);
     draft.audiobookDialogueFlow =
       saved.audiobook_dialogue_flow === 'off' ? 'off' : 'auto';
@@ -1800,7 +1799,6 @@
       };
     else if (key === 'prepare_text')
       stageSettings[key] = {
-        enable_sentence_splitting: draft.splitSentences,
         enable_sentence_appending: draft.appendSentences,
         audiobook_dialogue_flow: draft.audiobookDialogueFlow,
         max_sentence_length: draft.maxSentenceLength,
@@ -2689,13 +2687,6 @@
                 ></label
               >
               <label
-                class="flex items-center gap-3 rounded-xl border border-[var(--line)] p-3 text-sm font-semibold"
-                ><input
-                  type="checkbox"
-                  bind:checked={draft.splitSentences}
-                  class="size-4 accent-[var(--accent)]"
-                /> Split long sentences</label
-              ><label
                 class="flex items-center gap-3 rounded-xl border border-[var(--line)] p-3 text-sm font-semibold"
                 ><input
                   type="checkbox"

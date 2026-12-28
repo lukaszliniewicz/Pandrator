@@ -31,11 +31,10 @@ def _values(command, flag):
     [
         (video_muxing.build_video_transcode_command, ("in.mp4", "out.mp4"), {}),
         (video_muxing.build_web_optimized_remux_command, ("in.mp4", "out.mp4"), {}),
-        (video_muxing.build_add_subtitles_command, ("in.mp4", "sub.srt", "out.mp4"), {}),
         (
             video_muxing.build_add_subtitles_command,
             ("in.mp4", "sub.srt", "out.mp4"),
-            {"subtitle_mode": "burned"},
+            {},
         ),
         (
             video_muxing.build_multi_soft_subtitle_command,
@@ -53,7 +52,7 @@ def test_chapter_omission_is_opt_in(builder, args, kwargs):
     assert command[-3:] == ["-movflags", "+faststart", "out.mp4"]
     assert _values(command, "-map") == (
         ["0:v:0", "0:a?", "1:0"]
-        if "sub.srt" in command and kwargs.get("subtitle_mode") != "burned"
+        if builder == video_muxing.build_multi_soft_subtitle_command
         else ["0:v:0", "0:a?"]
     )
     if builder == video_muxing.build_add_subtitles_command:
@@ -83,7 +82,7 @@ def test_all_final_render_commands_omit_chapters(mode, fallback):
         ) as run,
         mock.patch("pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}),
         mock.patch(
-            "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles",
+            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
             return_value="ffmpeg",
         ),
     ):
@@ -502,7 +501,6 @@ def test_native_burned_container(native_media):
         str(media["source"]),
         str(media["subtitle"]),
         str(burned),
-        subtitle_mode="burned",
         ffmpeg_executable=media["ffmpeg"],
         drop_chapters=True,
     )
