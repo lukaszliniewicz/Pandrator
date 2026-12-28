@@ -28,14 +28,16 @@ from .models import (
     generation_revision_blocks_table,
     utcnow,
 )
-from .plan_revision_operations import PREPARE_ACTION, PREPARED_FROM_KEY
+from .plan_revision_operations import (
+    NOT_CARRIED_KEY,
+    PREPARE_ACTION,
+    PREPARED_FROM_KEY,
+)
 from .sound_project_revisions import activate_speech_revision
 
 # On a prepared revision: the source node_kind of each block whose own
-# node_kind is a hand edit, and how many edits of the previous revision could
-# not be carried to the blocks prepared again.
+# node_kind is a hand edit.
 PREPARED_NODE_KINDS_KEY = "prepared_node_kinds"
-NOT_CARRIED_KEY = "not_carried"
 
 
 class DefaultSilenceProtocol(Protocol):
@@ -471,23 +473,6 @@ _EARLIER_BLOCK_KEYS = frozenset(
         "removed_boundary_before",
     }
 )
-
-
-def plan_not_carried(session: Session, revision_id: str) -> dict[str, int]:
-    """How many edits of the previous plan this preparation could not carry."""
-    operation = session.scalar(
-        select(GenerationPlanRevision.operation_json).where(
-            GenerationPlanRevision.id == revision_id
-        )
-    )
-    counts = operation.get(NOT_CARRIED_KEY) if isinstance(operation, dict) else None
-    if not isinstance(counts, dict):
-        return {}
-    return {
-        str(key): int(value)
-        for key, value in counts.items()
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0
-    }
 
 
 def _last_preparation(session: Session, revision_id: str) -> dict[str, Any]:
