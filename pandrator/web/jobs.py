@@ -73,7 +73,6 @@ from .review_holds import (
 )
 from .storage_admission import StoragePressure
 from .training_state import reconcile_training_runs_in_session
-from .update_maintenance import update_maintenance_active
 
 _ATOMIC_COMPLETION_JOB_KINDS = frozenset({PROJECT_COPY_JOB_KIND, "subtitle.evidence"})
 
@@ -1695,8 +1694,6 @@ class JobQueue:
         Without ``kinds`` quick jobs go first; with them, the oldest.
         """
         kind_filter = frozenset(kinds) if kinds is not None else None
-        if update_maintenance_active(self.database.path.parent):
-            return None
         # A worker's own polls retry a parent release its queue could not
         # make, even while it finds nothing to claim.
         self._retry_unreleased_resumes()
@@ -1754,8 +1751,6 @@ class JobQueue:
         resumes: list[str],
     ) -> Job | None:
         """Reconcile, then lease the oldest runnable job, in one write."""
-        if update_maintenance_active(self.database.path.parent):
-            return None
         now = utcnow()
         resumes.extend(self._reconcile_stale_locked(session, kind_filter))
         session.flush()

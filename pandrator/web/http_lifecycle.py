@@ -46,7 +46,6 @@ from .database import current_write_scope, is_sqlite_busy
 from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .review_holds import ReviewHoldActive
-from .update_maintenance import update_maintenance_active
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 # Flask reuses the app context (and therefore ``g``) for nested request
@@ -665,7 +664,6 @@ class ApiGuards:
         """Install lifecycle hooks and error handlers on the Flask app."""
 
         app = self.app
-        paths = self.services.paths
 
         @app.before_request
         def _request_context():
@@ -725,25 +723,6 @@ class ApiGuards:
                         (key, value) for key, value in request.args.items(multi=True)
                         if key != "project_link_id"
                     )
-            if (
-                update_maintenance_active(paths.root)
-                and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and endpoint
-                not in {
-                    "auth_login",
-                    "auth_logout",
-                    "auth_bootstrap",
-                    "auth_manager_bootstrap",
-                    "job_cancel",
-                    "work_cancel",
-                    "training_cancel",
-                }
-            ):
-                return self.error_response(
-                    "maintenance",
-                    "Pandrator is draining work for an update. Try again after it restarts.",
-                    503,
-                )
             if (
                 request.method in {"POST", "PUT", "PATCH", "DELETE"}
                 and endpoint

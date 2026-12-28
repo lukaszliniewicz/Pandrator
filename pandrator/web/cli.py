@@ -113,40 +113,6 @@ def _database(
     for the lock; only the long-lived worker sets them.
     """
     paths = _paths(args)
-    lock_path = paths.instance_lock
-    if lock_path.is_file():
-        try:
-            lock = json.loads(lock_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            lock = {}
-        expected = str(os.environ.get("PANDRATOR_SUPERVISOR_INSTANCE") or "")
-        owner = str(lock.get("instance_id") or "")
-        pid = int(lock.get("pid") or 0)
-        try:
-            import psutil
-            alive = pid > 0 and psutil.pid_exists(pid)
-        except ImportError:
-            alive = pid > 0
-        if alive and (not expected or expected != owner):
-            message = (
-                f"Data root is owned by running Pandrator supervisor PID {pid}; "
-                "use --server instead of standalone access."
-            )
-            command_name = getattr(args, "command", "")
-            if command_name == "serve":
-                print(
-                    f"WARNING: {message} Starting another web supervisor can "
-                    "duplicate application services.",
-                    file=sys.stderr,
-                )
-            elif command_name == "worker":
-                print(
-                    f"NOTICE: {message} The additional worker will use atomic, "
-                    "lease-fenced queue claims; ensure the extra capacity is intentional.",
-                    file=sys.stderr,
-                )
-            else:
-                raise RuntimeError(message)
     import_legacy_data(paths)
     return paths, Database(
         paths.database,
