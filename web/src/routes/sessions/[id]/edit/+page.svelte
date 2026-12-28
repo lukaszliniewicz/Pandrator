@@ -1150,7 +1150,7 @@
             class="mt-0.5 shrink-0 text-emerald-500"
             size={19}
           />{:else}<CircleAlert
-            class="mt-0.5 shrink-0 text-red-500"
+            class="mt-0.5 shrink-0 text-[var(--danger)]"
             size={19}
           />{/if}
         <div class="min-w-0 flex-1">
@@ -1764,7 +1764,7 @@
             >
             {#if proposalModelsError}<p
                 role="alert"
-                class="text-xs text-red-500"
+                class="text-xs text-[var(--danger)]"
               >
                 {proposalModelsError}
               </p>{:else if !proposalModelsLoading && !proposalModels.length}<p

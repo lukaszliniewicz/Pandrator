@@ -280,7 +280,7 @@
     {/snippet}
     {#snippet notices()}{#if error}<p
           role="alert"
-          class="px-4 py-2 text-sm text-red-600"
+          class="px-4 py-2 text-sm text-[var(--danger)]"
         >
           {error}
         </p>{/if}{/snippet}
@@ -410,7 +410,10 @@
               </p>
             {/if}
           {/if}
-          {#if detailError}<p role="alert" class="mt-3 text-sm text-red-700">
+          {#if detailError}<p
+              role="alert"
+              class="mt-3 text-sm text-[var(--danger)]"
+            >
               {detailError}
               <button
                 type="button"

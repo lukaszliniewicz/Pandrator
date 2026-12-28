@@ -126,7 +126,7 @@
         aria-label="Saving voice mode"
       />{/if}
   </header>
-  {#if error}<p class="mt-4 text-sm text-red-700" role="alert">
+  {#if error}<p class="mt-4 text-sm text-[var(--danger)]" role="alert">
       {error} <button class="underline" onclick={load}>Refresh setup</button>
     </p>{/if}
   {#if setup || !error}

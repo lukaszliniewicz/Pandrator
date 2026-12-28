@@ -146,13 +146,13 @@
           Folders organize whole projects and all their languages.
         </p>
       {/if}
-      {#if error}<p class="mt-4 text-sm text-red-500" role="alert">
+      {#if error}<p class="mt-4 text-sm text-[var(--danger)]" role="alert">
           {error}
         </p>{/if}
       <div class="mt-6 flex flex-wrap items-center justify-end gap-2">
         {#if folder && !deleting}<button
             type="button"
-            class="btn btn-secondary mr-auto text-red-500"
+            class="btn btn-secondary mr-auto text-[var(--danger)]"
             disabled={busy}
             onclick={() => (deleting = true)}
             ><Trash2 size={16} />Delete folder</button

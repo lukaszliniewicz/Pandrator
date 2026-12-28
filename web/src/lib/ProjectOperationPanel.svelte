@@ -342,7 +342,9 @@
       onclick={() => preview('export')}>Export selected</button
     >
   </div>
-  {#if error}<p class="mt-3 text-sm text-red-500" role="alert">{error}</p>{/if}
+  {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
+      {error}
+    </p>{/if}
   {#if operation}
     <div class="mt-5 border-t border-[var(--line)] pt-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -376,7 +378,7 @@
                 >{/if}<span>{child.state.replaceAll('_', ' ')}</span>
             </div>
             {#if child.reason || child.error?.message}<p
-                class="mt-1 text-red-500"
+                class="mt-1 text-[var(--danger)]"
               >
                 {child.reason || child.error?.message}
               </p>{/if}
@@ -469,7 +471,7 @@
               {#each manifest.manifest.languages as language (language.branch_id)}<li
                 >
                   <strong>{translationLanguageName(language.language)}</strong
-                  >{#if language.reason}<p class="text-red-500">
+                  >{#if language.reason}<p class="text-[var(--danger)]">
                       {language.reason}
                     </p>{/if}
                   {#each language.artifacts as file (file.artifact_id)}<a

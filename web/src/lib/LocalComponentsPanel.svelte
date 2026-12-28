@@ -1311,7 +1311,7 @@
                       {/if}
                       {#if (installed || degraded) && component.definition.supported_actions.includes('remove')}
                         <button
-                          class="btn btn-sm btn-secondary text-red-500"
+                          class="btn btn-sm btn-secondary text-[var(--danger)]"
                           disabled={busy}
                           onclick={() => createPlan(component, 'remove')}
                         >
@@ -1370,7 +1370,7 @@
                   <div>
                     <strong
                       class={check.status === 'error'
-                        ? 'text-red-500'
+                        ? 'text-[var(--danger)]'
                         : 'text-amber-600'}
                       title={check.id}
                       >{check.status === 'error'
@@ -1527,7 +1527,9 @@
               placeholder="C:\Backups\Pandrator-data.zip"
             />
           </label>
-          <label class="mt-3 flex items-start gap-2 text-xs text-red-500">
+          <label
+            class="mt-3 flex items-start gap-2 text-xs text-[var(--danger)]"
+          >
             <input
               type="checkbox"
               bind:checked={uninstallPurge}
@@ -1536,7 +1538,7 @@
             Also delete my projects and recordings for good
           </label>
           <button
-            class="btn btn-secondary mt-4 text-red-500"
+            class="btn btn-secondary mt-4 text-[var(--danger)]"
             disabled={!appState.isAdministrator || uninstallBusy}
             onclick={createUninstallPlan}
           >

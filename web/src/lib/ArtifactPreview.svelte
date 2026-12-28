@@ -453,7 +453,7 @@
       </p>{/if}
     {#if comparisonError}<p
         role="alert"
-        class="border-b border-red-500/30 px-4 py-2 text-sm text-red-600"
+        class="border-b border-red-500/30 px-4 py-2 text-sm text-[var(--danger)]"
       >
         {comparisonError}
       </p>{/if}
@@ -507,7 +507,7 @@
       {#if loading}<div class="grid min-h-72 place-items-center">
           <LoaderCircle class="animate-spin" size={24} />
         </div>
-      {:else if error}<p class="text-sm text-red-500">{error}</p>
+      {:else if error}<p class="text-sm text-[var(--danger)]">{error}</p>
       {:else if comparisonMode === 'side' && comparisonId}<div
           class="comparison-grid"
         >

@@ -133,7 +133,9 @@
   {:else if !error}<p class="muted mt-4 text-sm" role="status">
       Checking files and dependencies…
     </p>{/if}
-  {#if error}<p class="mt-4 text-sm text-red-600" role="alert">{error}</p>
+  {#if error}<p class="mt-4 text-sm text-[var(--danger)]" role="alert">
+      {error}
+    </p>
     <button class="btn mt-2" disabled={busy} onclick={load}
       >Refresh deletion preview</button
     >{/if}
@@ -146,7 +148,7 @@
       >{started ? 'Close' : 'Keep in Trash'}</button
     >
     <button
-      class="btn border-red-600 text-red-700"
+      class="btn border-[var(--danger)] text-[var(--danger)]"
       disabled={busy || !preview?.can_purge}
       onclick={remove}
       >{busy

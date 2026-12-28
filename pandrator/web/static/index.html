@@ -11,18 +11,31 @@
       sizes="32x32"
       href="/favicon-32.png"
     />
-    <link href="/_app/immutable/entry/start.BuqD6GJ8.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BMkT71vx.js" rel="modulepreload">
+    <script>
+      // Before the first paint: a page set to dark otherwise starts light.
+      {
+        const theme =
+          localStorage.getItem('pandrator-theme') ||
+          (matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light');
+        document.documentElement.dataset.theme = theme;
+        // The empty page, until the styles have loaded.
+        document.querySelector('meta[name="color-scheme"]').content = theme;
+      }
+    </script>
+    <link href="/_app/immutable/entry/start.DT7Yd__1.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BIKts4iU.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/B5oFZ1j1.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BAsiiQ1t.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BjB_H1zP.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.B2D0g3v6.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/ZAfaz0bL.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.K6nBOWge.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/PPVm8Dsz.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/lob-hEM_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CkTwJ_bY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/DdGWMkBq.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Bro964Wo.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.4gu2WFyR.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.PXgwCiue.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/EXcYQ6HQ.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BVm6mWDJ.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7I4UYEI.js" rel="modulepreload">
@@ -31,7 +44,7 @@
 		<link href="/_app/immutable/chunks/BIUqp-dl.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CCyzVlOZ.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/JFkTW-Wh.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DkXtuJ7H.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Dqtg430h.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/EsjYBKNp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CV-NQZh1.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ppkq_n8s.js" rel="modulepreload">
@@ -51,21 +64,21 @@
 		<link href="/_app/immutable/chunks/BKHZeAvP.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/7tT5s4w6.js" rel="modulepreload">
 		
-		<link href="/_app/immutable/assets/0.KP0qBoVz.css" rel="stylesheet">
+		<link href="/_app/immutable/assets/0.DGrDyZXc.css" rel="stylesheet">
   </head>
   <body data-sveltekit-preload-data="hover">
     <div style="display: contents">
 			<script>
 				{
-					__sveltekit_b29jlq = {
+					__sveltekit_1ilv6t1 = {
 						base: ""
 					};
 
 					const element = document.currentScript.parentElement;
 
 					Promise.all([
-						import("/_app/immutable/entry/start.BuqD6GJ8.js"),
-						import("/_app/immutable/entry/app.B2D0g3v6.js")
+						import("/_app/immutable/entry/start.DT7Yd__1.js"),
+						import("/_app/immutable/entry/app.K6nBOWge.js")
 					]).then(([kit, app]) => {
 						kit.start(app, element);
 					});

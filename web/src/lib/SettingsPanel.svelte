@@ -954,7 +954,7 @@
         Loading controls for the selected model…
       </p>
     {:else if modelDetailError}
-      <div class="mt-4 text-sm text-red-600" role="alert">
+      <div class="mt-4 text-sm text-[var(--danger)]" role="alert">
         Could not load model details: {modelDetailError}
         <button
           type="button"
@@ -1452,7 +1452,7 @@
         >{/if}
     {/if}
   {:else if loadError}
-    <div class="mt-4 text-sm text-red-600" role="alert">
+    <div class="mt-4 text-sm text-[var(--danger)]" role="alert">
       Could not load these settings: {loadError}
       <button type="button" class="tool ml-2" onclick={() => void load()}>
         Retry
@@ -1461,7 +1461,10 @@
   {:else}
     <p class="muted mt-4 text-sm" role="status">Loading settings…</p>
   {/if}
-  {#if modelTuningError}<p class="mt-4 text-sm text-red-500" role="alert">
+  {#if modelTuningError}<p
+      class="mt-4 text-sm text-[var(--danger)]"
+      role="alert"
+    >
       {modelTuningError}
     </p>{/if}
   {#if audiobook && section === 'tts'}
@@ -1476,7 +1479,7 @@
   {/if}
   {#if message}<p
       class="mt-4 text-xs"
-      class:text-red-500={message.includes('invalid') ||
+      class:text-[var(--danger)]={message.includes('invalid') ||
         message.includes('changed')}
     >
       {message}

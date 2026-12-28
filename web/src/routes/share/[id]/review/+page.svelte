@@ -515,7 +515,7 @@
     >{/if}
   {#if error}<p
       role="alert"
-      class="rounded-xl border border-red-300 p-3 text-red-700 dark:text-red-300"
+      class="rounded-xl border border-red-400/40 p-3 text-[var(--danger)]"
     >
       {error}
     </p>{/if}

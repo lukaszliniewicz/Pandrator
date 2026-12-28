@@ -272,7 +272,7 @@
         {:else if job.status === 'succeeded'}
           <CheckCircle2 class="text-[var(--success)]" size={19} />
         {:else}
-          <CircleAlert class="text-red-500" size={19} />
+          <CircleAlert class="text-[var(--danger)]" size={19} />
         {/if}
         <div class="min-w-0 flex-1">
           <button
@@ -305,7 +305,7 @@
               </p>{/if}
             {#if job.error_message}<p
                 class="mt-1 break-words text-xs [overflow-wrap:anywhere]"
-                class:text-red-500={!storageWait}
+                class:text-[var(--danger)]={!storageWait}
                 class:muted={storageWait}
                 role={storageWait ? 'status' : undefined}
               >
@@ -396,7 +396,7 @@
                 onclick={() => cancel(job)}
                 disabled={canceling[job.id] ||
                   job.status === 'cancel_requested'}
-                class="btn btn-sm border-red-400/40 text-red-500"
+                class="btn btn-sm border-red-400/40 text-[var(--danger)]"
                 ><Ban size={14} />
                 {canceling[job.id] || job.status === 'cancel_requested'
                   ? 'Canceling...'
@@ -452,7 +452,10 @@
                 </p>{/if}
             </section>
           {/if}
-          {#if errors[job.id]}<p class="text-xs text-red-500" role="alert">
+          {#if errors[job.id]}<p
+              class="text-xs text-[var(--danger)]"
+              role="alert"
+            >
               {errors[job.id]}
             </p>
           {:else if loading[job.id] && !logs[job.id]}<p
@@ -475,7 +478,7 @@
                   ><span class="font-bold">{eventLevel(event)}</span><span
                     class="whitespace-pre-wrap break-words"
                     >{eventLabel(event)}{#if event.payload_json.trace}<span
-                        class="mt-1 block whitespace-pre-wrap text-red-500"
+                        class="mt-1 block whitespace-pre-wrap text-[var(--danger)]"
                         >{String(event.payload_json.trace)}</span
                       >{/if}</span
                   >

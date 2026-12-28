@@ -184,7 +184,7 @@
   {:else}
     {#if error}<p
         role="alert"
-        class="rounded-xl border border-red-500/30 p-3 text-sm text-red-500"
+        class="rounded-xl border border-red-500/30 p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}

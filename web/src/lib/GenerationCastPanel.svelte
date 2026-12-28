@@ -453,7 +453,7 @@
 {#if error}<p
     data-testid="cast-error"
     role="alert"
-    class="text-sm text-red-700"
+    class="text-sm text-[var(--danger)]"
   >
     {error}
     <button

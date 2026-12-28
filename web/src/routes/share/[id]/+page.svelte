@@ -63,7 +63,7 @@
       The link grants access to one project or one translation review. Your
       visitor access expires and the owner can revoke it.
     </p>
-    {#if error}<p role="alert" class="mt-4 text-red-700 dark:text-red-300">
+    {#if error}<p role="alert" class="mt-4 text-[var(--danger)]">
         {error}
       </p>{/if}
     <button

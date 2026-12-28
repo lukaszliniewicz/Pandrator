@@ -233,7 +233,7 @@
   {#snippet notices()}
     {#if error && rows.length}<p
         role="alert"
-        class="border-b border-red-500/30 px-4 py-2 text-sm text-red-600"
+        class="border-b border-red-500/30 px-4 py-2 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}
@@ -279,7 +279,7 @@
         <LoaderCircle class="animate-spin" size={26} />
       </div>
     {:else if error && !rows.length}<p
-        class="rounded-xl bg-red-500/10 p-4 text-sm text-red-600"
+        class="rounded-xl bg-red-500/10 p-4 text-sm text-[var(--danger)]"
       >
         {error}
       </p>

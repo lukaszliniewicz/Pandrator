@@ -494,7 +494,10 @@
             />Include individual takes &amp; recordings</label
           >
         </div>
-        {#if candidateError}<p class="mb-3 text-sm text-red-500" role="alert">
+        {#if candidateError}<p
+            class="mb-3 text-sm text-[var(--danger)]"
+            role="alert"
+          >
             {candidateError}<button
               class="btn btn-sm btn-secondary ml-2"
               onclick={() => void loadCandidates()}>Retry audio list</button

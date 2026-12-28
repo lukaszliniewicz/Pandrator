@@ -333,7 +333,7 @@
         />Include in the mix</label
       >
     </div>
-    {#if error}<p class="mt-3 text-sm text-red-700" role="alert">
+    {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
         {error}
       </p>{/if}
     <footer class="mt-4 flex items-center justify-between gap-3">

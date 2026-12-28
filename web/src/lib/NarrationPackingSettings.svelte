@@ -58,7 +58,7 @@
     </label>
   </div>
   {#if !validThreshold}
-    <p role="alert" class="mt-2 text-xs text-red-700">
+    <p role="alert" class="mt-2 text-xs text-[var(--danger)]">
       Enter a whole-sentence threshold between 1 and 8,192 characters.
     </p>
   {/if}

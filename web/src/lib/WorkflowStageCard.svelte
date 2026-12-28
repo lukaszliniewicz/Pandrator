@@ -340,7 +340,7 @@
       </div>{/if}
     <RunMetrics {stage} />
     {#if stage.status === 'failed' && stage.detail}<p
-        class="mt-3 text-sm text-red-500"
+        class="mt-3 text-sm text-[var(--danger)]"
         role="alert"
       >
         {stage.detail}
@@ -564,7 +564,7 @@
             {/if}
 
             {#if stage.detail && stage.status === 'failed'}
-              <p class="mt-2 text-xs text-red-500">{stage.detail}</p>
+              <p class="mt-2 text-xs text-[var(--danger)]">{stage.detail}</p>
             {/if}
 
             {#if elapsedSeconds != null || stage.usage || (costAware && stage.run_metrics)}
@@ -670,7 +670,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
@@ -714,7 +714,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}

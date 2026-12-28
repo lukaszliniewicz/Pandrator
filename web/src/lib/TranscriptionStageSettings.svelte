@@ -390,7 +390,7 @@
             : 'CrispASR downloads the explicitly selected model on first use.'}</span
     ></label
   >
-  {#if sttLanguageIssue}<p class="text-sm text-red-600" role="alert">
+  {#if sttLanguageIssue}<p class="text-sm text-[var(--danger)]" role="alert">
       {sttLanguageIssue}
     </p>{/if}
 

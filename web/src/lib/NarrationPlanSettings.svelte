@@ -320,7 +320,7 @@
 {#if previewError}<p role="alert">
     Could not update the model length: {previewError}
   </p>{/if}
-{#if error}<p role="alert" class="text-sm text-red-700">
+{#if error}<p role="alert" class="text-sm text-[var(--danger)]">
     {error}
     <button type="button" class="underline" disabled={saving} onclick={load}
       >{dirty ? 'Discard changes and reload' : 'Reload length settings'}</button

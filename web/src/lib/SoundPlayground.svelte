@@ -1152,7 +1152,7 @@
     background: var(--paper-strong);
   }
   .sound-error {
-    color: light-dark(#b42318, #fda4af);
+    color: var(--danger);
     border-color: color-mix(in srgb, currentColor 35%, var(--line));
     background: color-mix(in srgb, currentColor 5%, var(--paper-strong));
   }

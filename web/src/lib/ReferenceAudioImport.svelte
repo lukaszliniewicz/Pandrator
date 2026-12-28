@@ -253,7 +253,7 @@
     {#if status}<p class="muted mt-3 text-sm" role="status">
         {status}{busy ? ' · You may close this window; the job continues.' : ''}
       </p>{/if}
-    {#if error}<p class="mt-3 text-sm text-red-700" role="alert">
+    {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
         {error}
       </p>{/if}
     <div class="mt-4 flex flex-wrap gap-2">

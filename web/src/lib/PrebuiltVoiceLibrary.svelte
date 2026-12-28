@@ -700,7 +700,7 @@
           >
             {state.detail}
           </p>{/if}
-        {#if state?.error}<p class="col-span-full text-xs text-red-600">
+        {#if state?.error}<p class="col-span-full text-xs text-[var(--danger)]">
             {state.error}
           </p>{/if}
       </article>
