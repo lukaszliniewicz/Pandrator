@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -664,6 +665,142 @@ class StableLauncherTests(unittest.TestCase):
         browser.assert_not_called()
         remember.assert_called_once_with(self.layout.workspace)
         launch_tray.assert_not_called()
+
+    def _setup_patches(self, *, stop, install, launch):
+        client = mock.Mock()
+        client.recovery_url.return_value = (
+            "https://setup.example/recovery#token=one-use"
+        )
+        return client, (
+            mock.patch(
+                "pandrator_manager.launcher.install_stable_launcher",
+                side_effect=install,
+            ),
+            mock.patch(
+                "pandrator_manager.tray_lifecycle.stop_tray_background",
+                side_effect=stop,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.launch_tray_background",
+                side_effect=launch,
+            ),
+            mock.patch(
+                "pandrator_manager.client.ManagerClient.ensure_running",
+                return_value=client,
+            ),
+            mock.patch(
+                "pandrator_manager.client.ManagerClient.stop_older",
+                return_value=None,
+            ),
+            mock.patch(
+                "pandrator_manager.launcher.remember_workspace",
+                return_value=Path(self.temporary.name) / "manager-launcher.json",
+            ),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=True
+            ),
+        )
+
+    def test_setup_stops_the_tray_before_installing_and_starts_it_again(self):
+        events = []
+        runtime = LauncherRuntime(
+            mode="native_launcher", executable=self.source, sha256="a" * 64
+        )
+        _client, patches = self._setup_patches(
+            stop=lambda _layout: (events.append("stop") or True, ""),
+            install=lambda _layout, **_kwargs: (
+                events.append("install") or runtime
+            ),
+            launch=lambda _layout: (events.append("launch") or True, ""),
+        )
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            patches[3],
+            patches[4],
+            patches[5],
+            patches[6],
+            mock.patch.object(sys, "frozen", False, create=True),
+            mock.patch("builtins.print"),
+        ):
+            screen = io.StringIO()
+            with mock.patch("sys.stdout", screen):
+                self.assertEqual(
+                    0,
+                    main(
+                        [
+                            "setup",
+                            "--workspace",
+                            str(self.layout.workspace),
+                            "--no-open",
+                        ]
+                    ),
+                )
+        self.assertEqual(events, ["stop", "install", "launch"])
+
+    def test_setup_starts_the_tray_again_when_installing_the_launcher_fails(self):
+        events = []
+
+        def install(_layout, **_kwargs):
+            events.append("install")
+            raise RuntimeError("disk full")
+
+        _client, patches = self._setup_patches(
+            stop=lambda _layout: (events.append("stop") or True, ""),
+            install=install,
+            launch=lambda _layout: (events.append("launch") or True, ""),
+        )
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            patches[3],
+            patches[4],
+            patches[5],
+            patches[6],
+            mock.patch.object(sys, "frozen", False, create=True),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "disk full"):
+                main(
+                    [
+                        "setup",
+                        "--workspace",
+                        str(self.layout.workspace),
+                        "--no-open",
+                    ]
+                )
+        self.assertEqual(events, ["stop", "install", "launch"])
+
+    def test_graphical_setup_restarts_the_tray_only_once(self):
+        events = []
+        runtime = LauncherRuntime(
+            mode="native_launcher", executable=self.source, sha256="a" * 64
+        )
+        _client, patches = self._setup_patches(
+            stop=lambda _layout: (events.append("stop") or True, ""),
+            install=lambda _layout, **_kwargs: (
+                events.append("install") or runtime
+            ),
+            launch=lambda _layout: (events.append("launch") or True, ""),
+        )
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            patches[3],
+            patches[4],
+            patches[5],
+            patches[6],
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch("pandrator_manager.tray.configure_tray_autostart"),
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(
+                0,
+                main(["setup", "--workspace", str(self.layout.workspace)]),
+            )
+        self.assertEqual(events, ["stop", "install", "launch"])
 
     def test_graphical_setup_does_not_print_the_one_use_recovery_token(self):
         client = mock.Mock()

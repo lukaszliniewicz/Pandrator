@@ -570,124 +570,160 @@ def main(argv: list[str] | None = None) -> int:
     installed = None
     settings_path = None
     warnings = [resolution.warning] if resolution.warning else []
-    if args.command == "setup":
-        # Pod/server deployments can provide the validated network profile via
-        # environment variables for the first native launch.  Persist the
-        # resulting non-secret policy so later autostart and manager handoffs
-        # retain the same bind/public URLs without retaining credentials.
-        from .network import (
-            NetworkConfiguration,
-            load_network_configuration,
-            save_network_configuration,
-        )
-
-        configured_network = load_network_configuration(layout)
-
-        configured_network = NetworkConfiguration(
-            manager=deployment_endpoint(
-                args.remote_setup_url,
-                configured_network.manager,
-                bind_host=args.network_bind_host,
-                configured_port=args.manager_port,
-                default_port=8098,
-                trusted_proxy_hops=args.trusted_proxy_hops,
-                allow_insecure_private_network=(
-                    args.allow_insecure_private_network
-                ),
-            ),
-            application=deployment_endpoint(
-                args.remote_pandrator_url,
-                configured_network.application,
-                bind_host=args.network_bind_host,
-                configured_port=args.pandrator_port,
-                default_port=8097,
-                trusted_proxy_hops=args.trusted_proxy_hops,
-                allow_insecure_private_network=(
-                    args.allow_insecure_private_network
-                ),
-            ),
-        )
-        installed = install_stable_launcher(layout)
-        save_network_configuration(
-            layout,
-            configured_network,
-        )
-        try:
-            settings_path = remember_workspace(layout.workspace)
-        except (OSError, RuntimeError, ValueError) as error:
-            warnings.append(
-                "Pandrator will use the selected location now, but the "
-                f"launcher could not remember it for future runs: {error}"
+    tray_stopped = False
+    tray_started = False
+    tray_restart_attempted = False
+    try:
+        if args.command == "setup":
+            # Pod/server deployments can provide the validated network profile via
+            # environment variables for the first native launch.  Persist the
+            # resulting non-secret policy so later autostart and manager handoffs
+            # retain the same bind/public URLs without retaining credentials.
+            from .network import (
+                NetworkConfiguration,
+                load_network_configuration,
+                save_network_configuration,
             )
-        if args.autostart:
-            from .autostart import autostart_adapter
 
-            autostart_adapter(layout).install(activate=True)
-        if getattr(sys, "frozen", False):
+            configured_network = load_network_configuration(layout)
+
+            configured_network = NetworkConfiguration(
+                manager=deployment_endpoint(
+                    args.remote_setup_url,
+                    configured_network.manager,
+                    bind_host=args.network_bind_host,
+                    configured_port=args.manager_port,
+                    default_port=8098,
+                    trusted_proxy_hops=args.trusted_proxy_hops,
+                    allow_insecure_private_network=(
+                        args.allow_insecure_private_network
+                    ),
+                ),
+                application=deployment_endpoint(
+                    args.remote_pandrator_url,
+                    configured_network.application,
+                    bind_host=args.network_bind_host,
+                    configured_port=args.pandrator_port,
+                    default_port=8097,
+                    trusted_proxy_hops=args.trusted_proxy_hops,
+                    allow_insecure_private_network=(
+                        args.allow_insecure_private_network
+                    ),
+                ),
+            )
+            from .tray_lifecycle import stop_tray_background
+
+            tray_stopped, tray_reason = stop_tray_background(layout)
+            if tray_reason:
+                warnings.append(
+                    f"The desktop tray could not be stopped: {tray_reason}"
+                )
+            installed = install_stable_launcher(layout)
+            save_network_configuration(
+                layout,
+                configured_network,
+            )
             try:
-                from .tray import configure_tray_autostart
-
-                configure_tray_autostart(layout, enabled=True)
+                settings_path = remember_workspace(layout.workspace)
             except (OSError, RuntimeError, ValueError) as error:
                 warnings.append(
-                    f"The desktop tray could not be registered for login: {error}"
+                    "Pandrator will use the selected location now, but the "
+                    f"launcher could not remember it for future runs: {error}"
                 )
-        left_running = ManagerClient.stop_older(layout.workspace, than=__version__)
-        if left_running:
-            warnings.append(left_running)
-    client = ManagerClient.ensure_running(layout.workspace)
-    should_prepare_recovery = (
-        args.command == "setup" or bool(args.open_recovery)
-    )
-    should_open_browser = (
-        not args.no_open
-        if args.command == "setup"
-        else bool(args.open_recovery)
-    )
-    recovery_url = (
-        client.recovery_url() if should_prepare_recovery else None
-    )
-    opened = (
-        open_desktop_url(recovery_url)
-        if recovery_url and should_open_browser
-        else False
-    )
-    tray_started = False
-    if getattr(sys, "frozen", False) and should_open_browser:
-        from .tray import launch_tray_background
+            if args.autostart:
+                from .autostart import autostart_adapter
 
-        tray_started, tray_reason = launch_tray_background(layout)
-        if tray_reason and should_open_browser:
-            warnings.append(f"The desktop tray did not start: {tray_reason}")
-    _emit_launcher_result(
-        {
-            "status": "ready",
-            "workspace": str(layout.workspace),
-            "launcher": (
-                str(installed.executable)
-                if installed is not None
-                else (
-                    str(current.executable)
-                    if (current := installed_launcher(layout)) is not None
-                    else None
+                autostart_adapter(layout).install(activate=True)
+            if getattr(sys, "frozen", False):
+                try:
+                    from .tray import configure_tray_autostart
+
+                    configure_tray_autostart(layout, enabled=True)
+                except (OSError, RuntimeError, ValueError) as error:
+                    warnings.append(
+                        f"The desktop tray could not be registered for login: {error}"
+                    )
+            left_running = ManagerClient.stop_older(layout.workspace, than=__version__)
+            if left_running:
+                warnings.append(left_running)
+        client = ManagerClient.ensure_running(layout.workspace)
+        should_prepare_recovery = (
+            args.command == "setup" or bool(args.open_recovery)
+        )
+        should_open_browser = (
+            not args.no_open
+            if args.command == "setup"
+            else bool(args.open_recovery)
+        )
+        recovery_url = (
+            client.recovery_url() if should_prepare_recovery else None
+        )
+        opened = (
+            open_desktop_url(recovery_url)
+            if recovery_url and should_open_browser
+            else False
+        )
+        if getattr(sys, "frozen", False) and should_open_browser:
+            from .tray import launch_tray_background
+
+            tray_started, tray_reason = launch_tray_background(layout)
+            tray_restart_attempted = True
+            if tray_reason and should_open_browser:
+                warnings.append(f"The desktop tray did not start: {tray_reason}")
+        elif tray_stopped:
+            from .tray import launch_tray_background
+
+            tray_started, tray_reason = launch_tray_background(layout)
+            tray_restart_attempted = True
+            if tray_reason:
+                warnings.append(
+                    f"The desktop tray did not start again: {tray_reason}"
                 )
-            ),
-            "recovery_url": recovery_url if not opened else None,
-            "browser_opened": opened,
-            "tray_started": tray_started,
-            "workspace_source": resolution.source,
-            "workspace_remembered": (
-                settings_path is not None
-                or resolution.source in {"remembered", "installed_launcher"}
-            ),
-            "workspace_settings": (
-                str(settings_path) if settings_path is not None else None
-            ),
-            "warnings": warnings,
-        },
-        result_file=getattr(args, "result_file", None),
-    )
-    return 0
+        _emit_launcher_result(
+            {
+                "status": "ready",
+                "workspace": str(layout.workspace),
+                "launcher": (
+                    str(installed.executable)
+                    if installed is not None
+                    else (
+                        str(current.executable)
+                        if (current := installed_launcher(layout)) is not None
+                        else None
+                    )
+                ),
+                "recovery_url": recovery_url if not opened else None,
+                "browser_opened": opened,
+                "tray_started": tray_started,
+                "workspace_source": resolution.source,
+                "workspace_remembered": (
+                    settings_path is not None
+                    or resolution.source in {"remembered", "installed_launcher"}
+                ),
+                "workspace_settings": (
+                    str(settings_path) if settings_path is not None else None
+                ),
+                "warnings": warnings,
+            },
+            result_file=getattr(args, "result_file", None),
+        )
+        return 0
+    finally:
+        if tray_stopped and not tray_started and not tray_restart_attempted:
+            try:
+                from .tray import launch_tray_background
+
+                _started, _reason = launch_tray_background(layout)
+                if _reason:
+                    print(
+                        f"The desktop tray did not start again: {_reason}",
+                        file=sys.stderr,
+                    )
+            except Exception as error:
+                print(
+                    f"The desktop tray did not start again: {error}",
+                    file=sys.stderr,
+                )
 
 
 if __name__ == "__main__":  # pragma: no cover
