@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from functools import wraps
 from typing import Any
+from urllib.parse import urlsplit
 
 from flask import jsonify, request
 from sqlalchemy import select
@@ -65,6 +66,103 @@ from .schemas import (
 _KEY_OF_THE_SERVICE = (
     "The key saved for the service is not sent to another server. Enter the key of this server."
 )
+
+
+def _address_key(address: object) -> tuple[str, str, int | None] | None:
+    configured = str(address or "").strip()
+    if not configured:
+        return None
+    try:
+        parsed = urlsplit(configured if "://" in configured else f"//{configured}")
+        host = (parsed.hostname or "").lower()
+        if not host:
+            return None
+        scheme = (parsed.scheme or "http").lower()
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    return scheme, host, port
+
+
+def _address_label(key: tuple[str, str, int | None]) -> str:
+    scheme, host, port = key
+    host_text = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host_text}" + (f":{port}" if port is not None else "")
+
+
+def _credential_place(
+    provider_key: object,
+    options: dict[str, Any] | None,
+    base_url: object,
+) -> tuple[bool, str]:
+    """Whether an own server is meant, and the readable place it leads to."""
+    key = str(provider_key or "").strip().lower()
+    if not is_own_endpoint(key, options, base_url):
+        return False, key
+    address = str(base_url or "").strip()
+    parsed = _address_key(address)
+    return True, _address_label(parsed) if parsed is not None else address
+
+
+def _service_address(
+    provider_key: object, base_url: object
+) -> tuple[str, str, int | None] | None:
+    address = _address_key(base_url)
+    if address is not None:
+        return address
+    from .provider_settings import LLM_PROVIDER_PROFILES
+
+    key = str(provider_key or "").strip().lower().replace("-", "_")
+    for profile in LLM_PROVIDER_PROFILES:
+        if str(profile.get("provider_key") or "").strip().lower().replace("-", "_") != key:
+            continue
+        if (profile.get("options") or {}).get("is_custom"):
+            continue
+        configured = _address_key(profile.get("base_url"))
+        if configured is not None:
+            return configured
+    return None
+
+
+def _same_credential_place(
+    old_key: object,
+    old_options: dict[str, Any] | None,
+    old_base_url: object,
+    new_key: object,
+    new_options: dict[str, Any] | None,
+    new_base_url: object,
+) -> tuple[bool, str, str]:
+    """Whether a blank field may keep the saved key at the place it now leads to.
+
+    An own server keeps the key that belongs to its own connection when its
+    address changes. Otherwise the key stays only when the connection leads
+    to the same service or address before and after.
+    """
+
+    old_own, old_place = _credential_place(old_key, old_options, old_base_url)
+    new_own, new_place = _credential_place(new_key, new_options, new_base_url)
+    if old_own and new_own:
+        return True, old_place, new_place
+    if not old_own and not new_own:
+        return old_place == new_place, old_place, new_place
+    if old_own:
+        same = _address_key(old_base_url) is not None and _address_key(
+            old_base_url
+        ) == _service_address(new_key, new_base_url)
+    else:
+        same = _service_address(old_key, old_base_url) is not None and _service_address(
+            old_key, old_base_url
+        ) == _address_key(new_base_url)
+    return same, old_place, new_place
+
+
+def _saved_key_moved_message(old_place: str, new_place: str) -> str:
+    return (
+        f"The saved key belongs to {old_place or 'the previous server'}. "
+        f"Enter the key for {new_place or 'this connection'}."
+    )
 
 
 def _provider_model_payload(record: ProviderModel) -> dict[str, Any]:
@@ -380,13 +478,29 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 previous_retained = False
                 configured_reference = None
                 configured_reference_changed = False
+                credential_message = ""
                 effective_options = changes.get("options_json", provider.options_json)
                 effective_base_url = changes.get("base_url", provider.base_url)
                 own_endpoint = is_own_endpoint(
                     effective_provider_key, effective_options, effective_base_url
                 )
-                leaves_service = own_endpoint and not is_own_endpoint(
-                    provider.provider_key, provider.options_json, provider.base_url
+                same_place, old_place, new_place = _same_credential_place(
+                    provider.provider_key,
+                    provider.options_json,
+                    provider.base_url,
+                    effective_provider_key,
+                    effective_options,
+                    effective_base_url,
+                )
+                explicit_new_reference = (
+                    "secret_ref" in changes
+                    and str(changes.get("secret_ref") or "").strip() != previous_secret_ref
+                )
+                credential_selection_changed = requested_backend is not None and (
+                    str(requested_backend).strip().lower()
+                    != credential_backend(previous_secret_ref)
+                    or str(requested_locator or "").strip()
+                    != credential_reference_input(previous_secret_ref)
                 )
                 if (
                     own_endpoint
@@ -395,40 +509,53 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 ):
                     return error_response("credential_unavailable", _KEY_OF_THE_SERVICE, 422)
                 if requested_backend is not None or submitted_key:
-                    key = llm_provider_credential_key(
-                        effective_provider_key,
-                        provider.id,
-                        effective_options,
-                        effective_base_url,
-                    )
-                    credential_kind = (
-                        "credentials" if effective_provider_key == "vertex_ai" else "API key"
-                    )
-                    try:
-                        configured = configure_credential_reference(
-                            db_session,
-                            database,
-                            paths,
-                            key=key,
-                            label=f"{changes.get('label') or provider.label} {credential_kind}",
-                            current_reference=previous_secret_ref,
-                            backend=requested_backend or "database",
-                            locator=requested_locator or "",
-                            secret_value=submitted_key,
-                            delete_previous=delete_previous,
-                            workspace_id=namespace.workspace_id,
+                    if (
+                        not submitted_key
+                        and not clear_key
+                        and not explicit_new_reference
+                        and not credential_selection_changed
+                    ):
+                        if not same_place and previous_secret_ref:
+                            configured_reference_changed = True
+                            previous_retained = True
+                            credential_message = _saved_key_moved_message(
+                                old_place, new_place
+                            )
+                    else:
+                        key = llm_provider_credential_key(
+                            effective_provider_key,
+                            provider.id,
+                            effective_options,
+                            effective_base_url,
                         )
-                    except (
-                        OSError,
-                        RuntimeError,
-                        ValueError,
-                        json.JSONDecodeError,
-                    ) as error:
-                        db_session.rollback()
-                        return error_response("credential_unavailable", str(error), 422)
-                    configured_reference = configured.reference
-                    configured_reference_changed = True
-                    previous_retained = configured.previous_credential_retained
+                        credential_kind = (
+                            "credentials" if effective_provider_key == "vertex_ai" else "API key"
+                        )
+                        try:
+                            configured = configure_credential_reference(
+                                db_session,
+                                database,
+                                paths,
+                                key=key,
+                                label=f"{changes.get('label') or provider.label} {credential_kind}",
+                                current_reference=previous_secret_ref,
+                                backend=requested_backend or "database",
+                                locator=requested_locator or "",
+                                secret_value=submitted_key,
+                                delete_previous=delete_previous,
+                                workspace_id=namespace.workspace_id,
+                            )
+                        except (
+                            OSError,
+                            RuntimeError,
+                            ValueError,
+                            json.JSONDecodeError,
+                        ) as error:
+                            db_session.rollback()
+                            return error_response("credential_unavailable", str(error), 422)
+                        configured_reference = configured.reference
+                        configured_reference_changed = True
+                        previous_retained = configured.previous_credential_retained
                 elif clear_key:
                     current_reference = previous_secret_ref
                     if current_reference:
@@ -443,14 +570,13 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                             db_session.rollback()
                             return error_response("credential_unavailable", str(error), 422)
                     configured_reference_changed = True
-                elif leaves_service and changes.get("secret_ref", previous_secret_ref) == (
-                    previous_secret_ref
-                ):
-                    # The connection now leads to another server, and the key of the
-                    # service must not follow it there, wherever it is kept.
+                elif not same_place and not explicit_new_reference and previous_secret_ref:
+                    # The connection now leads to another place, and the saved
+                    # key must not follow it there, wherever it is kept.
                     configured_reference_changed = True
-                    previous_retained = bool(previous_secret_ref)
-                if leaves_service and "options_json" not in changes:
+                    previous_retained = True
+                    credential_message = _saved_key_moved_message(old_place, new_place)
+                if not same_place and "options_json" not in changes:
                     changes["options_json"] = {
                         name: value
                         for name, value in (effective_options or {}).items()
@@ -472,6 +598,8 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
         result = _provider_payload(provider, database, paths)
         result["previous_credential_retained"] = previous_retained
+        if credential_message:
+            result["credential_message"] = credential_message
         response = jsonify(result)
         response.headers["ETag"] = f'"{result["revision"]}"'
         return response

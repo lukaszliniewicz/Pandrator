@@ -684,48 +684,6 @@ class ProviderApiTests(unittest.TestCase):
         self.assertEqual(refresh.get_json()["error"]["code"], "credential_unavailable")
         self.assertIn("Broken", refresh.get_json()["error"]["message"])
 
-    def test_a_connection_that_changes_kind_keeps_its_key_when_left_blank(self):
-        provider = self.client.post(
-            "/api/v1/providers",
-            json={
-                "provider_key": "openai",
-                "label": "Mine",
-                "base_url": "http://127.0.0.1:1234/v1",
-                "api_key": "sk-saved-for-custom-server",
-                "options": {"is_custom": True},
-            },
-            headers=self.headers,
-        )
-        self.assertEqual(provider.status_code, 201, provider.get_json())
-        created = provider.get_json()
-        previous_ref = created["secret_ref"]
-        self.assertTrue(created["credential_configured"])
-        self.client.post(
-            f"/api/v1/providers/{created['id']}/models",
-            json={"model_id": "model-one", "is_default": True},
-            headers=self.headers,
-        )
-        updated = self.client.patch(
-            f"/api/v1/providers/{created['id']}",
-            json={
-                "base_url": "https://api.openai.com/v1",
-                "options": {},
-                "credential_backend": "database",
-            },
-            headers={**self.headers, "If-Match": f'"{created["revision"]}"'},
-        )
-        self.assertEqual(updated.status_code, 200, updated.get_json())
-        payload = updated.get_json()
-        self.assertTrue(payload["credential_configured"])
-        self.assertEqual(payload["secret_ref"], previous_ref)
-        extension = self.app.extensions["pandrator"]
-        settings, _selected = build_llm_settings(
-            extension["database"], extension["paths"]
-        )
-        self.assertEqual(
-            str(settings.provider_configs[0]["api_key"]),
-            "sk-saved-for-custom-server",
-        )
 
 
 if __name__ == "__main__":

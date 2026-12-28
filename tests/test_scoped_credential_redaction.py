@@ -114,7 +114,7 @@ def test_scoped_values_redact_scalar_and_recursive_values(
             "count": 2,
         }
 
-def test_short_placeholder_keys_leave_words_alone_but_hide_whole_fields(
+def test_short_placeholder_keys_leave_words_alone_but_hide_sensitive_fields(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from pandrator.web.credentials import SecretRedactor, redact_secret_text
@@ -123,13 +123,14 @@ def test_short_placeholder_keys_leave_words_alone_but_hide_whole_fields(
         redact_secret_text("The latest contest and sessions/ab/test.wav", ["test"])
         == "The latest contest and sessions/ab/test.wav"
     )
-    assert redact_secret_text("test", ["test"]) == "[REDACTED]"
+    assert redact_secret_text("test", ["test"]) == "test"
     assert redact_secret_text("api_key=test", ["test"]) == "api_key=[REDACTED]"
     for placeholder in ("sk-placeholder", "lm-studio", "ollama", "none", "test"):
         assert (
             redact_secret_text(f"using {placeholder} here", [placeholder])
             == f"using {placeholder} here"
         )
+        assert redact_secret_text(placeholder, [placeholder]) == placeholder
     assert (
         redact_secret_text("Bearer sk-placeholder", ["sk-placeholder"])
         == "Bearer sk-placeholder"
@@ -147,8 +148,30 @@ def test_short_placeholder_keys_leave_words_alone_but_hide_whole_fields(
     ) == {
         "title": "The latest contest",
         "path": "sessions/ab/test.wav",
-        "note": "[REDACTED]",
+        "note": "test",
     }
+
+
+def test_short_secret_values_are_hidden_as_whole_words_only():
+    from pandrator.web.credentials import redact_secret_text
+
+    assert (
+        redact_secret_text("The latest contest", ["test"]) == "The latest contest"
+    )
+    assert (
+        redact_secret_text("key hunter2 was refused", ["hunter2"])
+        == "key [REDACTED] was refused"
+    )
+    assert (
+        redact_secret_text("wrong password: hunter2", ["hunter2"])
+        == "wrong password: [REDACTED]"
+    )
+    assert (
+        redact_secret_text(
+            "shunter2 hunter2s my_hunter2 hunter2_x prefix-hunter2-suffix", ["hunter2"]
+        )
+        == "shunter2 hunter2s my_hunter2 hunter2_x prefix-[REDACTED]-suffix"
+    )
 
 
 @pytest.mark.parametrize(

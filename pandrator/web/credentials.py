@@ -108,6 +108,7 @@ _TEXT_SECRET_ASSIGNMENT = re.compile(
 _REDACTION_PLACEHOLDER_VALUES = frozenset(
     {"sk-placeholder", "lm-studio", "ollama", "none", "test"}
 )
+_REDACTION_MIN_WORD_LENGTH = 4
 _REDACTION_MIN_SUBSTRING_LENGTH = 8
 _KEY_TOKEN_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
@@ -931,10 +932,6 @@ def configure_credential_reference(
             # Keeping an already configured database reference requires no
             # round-trip of its write-only value.
             pass
-        elif current:
-            # A connection whose kind changed keeps the key it already has
-            # when no replacement value was given.
-            desired = current
         else:
             # Keyless local endpoints are valid.  Do not create a dangling
             # database reference when the user supplied no value.
@@ -2166,10 +2163,23 @@ def _secret_references(value: Any) -> set[str]:
     return references
 
 
+def _is_redaction_placeholder(secret_value: str) -> bool:
+    return secret_value.strip().casefold() in _REDACTION_PLACEHOLDER_VALUES
+
+
 def _redacts_inside_text(secret_value: str) -> bool:
     return (
         len(secret_value) >= _REDACTION_MIN_SUBSTRING_LENGTH
-        and secret_value.strip().casefold() not in _REDACTION_PLACEHOLDER_VALUES
+        and not _is_redaction_placeholder(secret_value)
+    )
+
+
+def _redacts_as_whole_word(secret_value: str) -> bool:
+    return (
+        _REDACTION_MIN_WORD_LENGTH
+        <= len(secret_value)
+        < _REDACTION_MIN_SUBSTRING_LENGTH
+        and not _is_redaction_placeholder(secret_value)
     )
 
 
@@ -2181,12 +2191,17 @@ def redact_secret_text(
     text = str(value or "")
     secrets = {str(item) for item in secret_values if item}
     stripped = text.strip()
-    if stripped and stripped in secrets:
+    if stripped and stripped in secrets and not _is_redaction_placeholder(stripped):
         return "[REDACTED]"
     for secret_value in sorted(secrets, key=len, reverse=True):
-        if not _redacts_inside_text(secret_value):
-            continue
-        text = text.replace(secret_value, "[REDACTED]")
+        if _redacts_inside_text(secret_value):
+            text = text.replace(secret_value, "[REDACTED]")
+        elif _redacts_as_whole_word(secret_value):
+            text = re.sub(
+                rf"(?<!\w){re.escape(secret_value)}(?!\w)",
+                "[REDACTED]",
+                text,
+            )
     text = re.sub(
         r"(?i)\b(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})",
         lambda match: (
