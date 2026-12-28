@@ -168,7 +168,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/wayland-protocols-1.49-hd8ed1ab_0.conda
       - pypi: ./
       - pypi: ./packaging/cdifflib
-      - pypi: ./pandrator_installer
       - pypi: ./pandrator_manager
       - pypi: ./pandrator_mcp
       - pypi: https://files.pythonhosted.org/packages/00/ca/db315b3bb748c26c644a3f85b7d509e774354d6518d47080b1446005ee41/openai-2.50.0-py3-none-any.whl
@@ -409,7 +408,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/zlib-1.3.2-hfd05255_2.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/zstd-1.5.7-h534d264_6.conda
       - pypi: ./
-      - pypi: ./pandrator_installer
       - pypi: ./pandrator_manager
       - pypi: ./pandrator_mcp
       - pypi: https://files.pythonhosted.org/packages/00/ca/db315b3bb748c26c644a3f85b7d509e774354d6518d47080b1446005ee41/openai-2.50.0-py3-none-any.whl
@@ -706,7 +704,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/wayland-protocols-1.49-hd8ed1ab_0.conda
       - pypi: ./
       - pypi: ./packaging/cdifflib
-      - pypi: ./pandrator_installer
       - pypi: ./pandrator_manager
       - pypi: ./pandrator_mcp
       - pypi: https://files.pythonhosted.org/packages/02/36/ecc85bc96c273dc8a11273ed4782272975e6338d4a3e9228621175edf0e3/jaraco_functools-4.6.0-py3-none-any.whl
@@ -947,7 +944,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/zlib-1.3.2-hfd05255_3.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/zstd-1.5.7-h534d264_6.conda
       - pypi: ./
-      - pypi: ./pandrator_installer
       - pypi: ./pandrator_manager
       - pypi: ./pandrator_mcp
       - pypi: https://files.pythonhosted.org/packages/02/36/ecc85bc96c273dc8a11273ed4782272975e6338d4a3e9228621175edf0e3/jaraco_functools-4.6.0-py3-none-any.whl
@@ -7510,16 +7506,6 @@ packages:
 - pypi: ./packaging/cdifflib
   name: cdifflib
   requires_python: '>=3.11'
-- pypi: ./pandrator_installer
-  name: pandrator-installer
-  requires_dist:
-  - certifi>=2026.10.23
-  - cryptography>=50.0.2,<51
-  - dulwich>=1.2.20,<2
-  - packaging>=26.3,<27
-  - psutil>=6,<8
-  - requests>=2.32,<3
-  requires_python: '>=3.11,<3.13'
 - pypi: ./pandrator_manager
   name: pandrator-manager
   requires_dist:
