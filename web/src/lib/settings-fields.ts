@@ -300,7 +300,7 @@ const SETTING_ORDER: Record<string, string[]> = {
     'tts_optimization_model',
     'llm_concurrent_calls',
     'llm_tts_document_batch_size',
-    'llm_tts_batch_size',
+    'llm_tts_batch_size'
   ],
   stt: [
     'transcription_vocal_isolation',
@@ -584,7 +584,7 @@ const OUTPUT_MIX_KEYS = new Set([
   'mix_voice_lufs',
   'mix_ducking',
   'mix_attack_ms',
-  'mix_release_ms',
+  'mix_release_ms'
 ]);
 
 /**
@@ -671,11 +671,7 @@ export function settingApplies(
   )
     return false;
 
-  if (
-    section === 'subtitles' &&
-    key === 'merge_threshold_ms'
-  )
-    return false;
+  if (section === 'subtitles' && key === 'merge_threshold_ms') return false;
 
   if (section === 'output') {
     const exportMode = selected('export_mode', 'media');

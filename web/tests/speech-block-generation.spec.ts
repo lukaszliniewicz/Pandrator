@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
   SPEECH_BLOCK_GENERATION_DEFAULTS,
-  SPEECH_BLOCK_REGROUP_CONTROLS,
   coerceSpeechBlockGenerationValues,
   isSpeechBlockGenerationMode
 } from '../src/lib/speech-block-generation';
@@ -61,4 +60,3 @@ test('speech-block generation coercion preserves saved values without silent rew
     }).speech_block_regroup_max_passages
   ).toBe(SPEECH_BLOCK_GENERATION_DEFAULTS.speech_block_regroup_max_passages);
 });
-

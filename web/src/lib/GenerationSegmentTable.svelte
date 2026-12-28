@@ -98,18 +98,12 @@
     previewSegmentId = '',
     onpreviewrequest,
     scrollRoot = null,
-    overscan = 6,
-    estimatedRowHeight = 280,
-    boundaryRowHeight = 13,
-    virtualizeThreshold = 50,
     activeSegmentId = '',
     pinnedSegmentIds = [],
-    onshowallchange,
     soundCues = {},
     onsound,
     onsoundedit,
-    onvisiblesegments,
-    showAll = $bindable(false)
+    onvisiblesegments
   }: {
     items: GenerationSegment[];
     pendingGeneration?: Record<string, string>;
@@ -187,22 +181,11 @@
     ) => void;
     topologyDisabled?: boolean;
     textMode?: 'display' | 'speech';
-    /** Explicit scroll host. Defaults to the closest scrollable ancestor. */
+    /** Explicit scroll host. */
     scrollRoot?: HTMLElement | null;
-    /** Rendered rows kept above/below the viewport on each side. */
-    overscan?: number;
-    /** Slot height estimate until a row is measured. */
-    estimatedRowHeight?: number;
-    /** Height folded into each slot for its boundary row. */
-    boundaryRowHeight?: number;
-    /** Item counts at or below this render fully (no virtualization). */
-    virtualizeThreshold?: number;
     /** Playing row pinned alongside the preview row (playlist controller). */
     activeSegmentId?: string;
     pinnedSegmentIds?: string[];
-    onshowallchange?: (showAll: boolean) => void;
-    /** Accessible non-virtualized fallback; drawer may bind to own it. */
-    showAll?: boolean;
     soundCues?: Record<string, ProjectSoundCue[]>;
     onsound?: (item: GenerationSegment) => void;
     onsoundedit?: (cue: ProjectSoundCue) => void;
@@ -367,9 +350,13 @@
   // tested under plain node); this component owns scroll listeners,
   // measured row heights, and rendering with top/bottom spacer rows so the
   // scrollbar and total counts keep loaded-data semantics.
+  const OVERSCAN = 6;
+  const ESTIMATED_ROW_HEIGHT = 280;
+  const BOUNDARY_ROW_HEIGHT = 13;
+  const VIRTUALIZE_THRESHOLD = 50;
+  let showAll = $state(false);
   let tableEl = $state<HTMLElement | null>(null);
   let tbodyEl = $state<HTMLElement | null>(null);
-  let hostEl = $state<HTMLElement | null>(null);
   let scrollPos = $state(0);
   let viewportH = $state(0);
   let focusedSegmentId = $state('');
@@ -389,7 +376,7 @@
   let scrollRaf = 0;
 
   const virtualEnabled = $derived(
-    items.length > virtualizeThreshold && !showAll
+    items.length > VIRTUALIZE_THRESHOLD && !showAll
   );
 
   const indexById = $derived(
@@ -420,8 +407,8 @@
       slotHeights(
         items.length,
         (index) => measured.get(items[index].id),
-        estimatedRowHeight,
-        compactRows ? 0 : boundaryRowHeight
+        ESTIMATED_ROW_HEIGHT,
+        compactRows ? 0 : BOUNDARY_ROW_HEIGHT
       )
     )
   );
@@ -432,7 +419,7 @@
       offsets,
       scrollPos,
       viewportH,
-      overscan,
+      OVERSCAN,
       virtualEnabled ? pinnedIndexes : []
     )
   );
@@ -444,28 +431,12 @@
     onvisiblesegments?.(visibleIndexes.map((index) => items[index].id));
   });
 
-  function findScrollHost(node: HTMLElement | null): HTMLElement | null {
-    let ancestor = node?.parentElement ?? null;
-    while (ancestor) {
-      const overflowY = getComputedStyle(ancestor).overflowY;
-      if (overflowY === 'auto' || overflowY === 'scroll') return ancestor;
-      ancestor = ancestor.parentElement;
-    }
-    return null;
-  }
-
   function updateViewport() {
-    if (!tbodyEl) return;
-    const host = scrollRoot ?? hostEl;
-    if (host) {
-      const hostRect = host.getBoundingClientRect();
-      const bodyRect = tbodyEl.getBoundingClientRect();
-      scrollPos = Math.max(0, hostRect.top - bodyRect.top);
-      viewportH = host.clientHeight;
-    } else if (typeof window !== 'undefined') {
-      scrollPos = Math.max(0, -tbodyEl.getBoundingClientRect().top);
-      viewportH = window.innerHeight;
-    }
+    if (!tbodyEl || !scrollRoot) return;
+    const hostRect = scrollRoot.getBoundingClientRect();
+    const bodyRect = tbodyEl.getBoundingClientRect();
+    scrollPos = Math.max(0, hostRect.top - bodyRect.top);
+    viewportH = scrollRoot.clientHeight;
   }
 
   function handleViewportScroll() {
@@ -562,7 +533,6 @@
 
   function setShowAll(value: boolean) {
     showAll = value;
-    onshowallchange?.(value);
   }
 
   // Reveal API for the drawer (keyboard arrows, playlist navigation):
@@ -585,7 +555,7 @@
     const current = () => token === revealToken;
     try {
       if (virtualEnabled) {
-        const host = scrollRoot ?? hostEl ?? findScrollHost(tableEl);
+        const host = scrollRoot;
         const rowTop = offsets[index];
         const rowHeight = offsets[index + 1] - offsets[index];
         const view = viewportH || 600;
@@ -598,10 +568,6 @@
             scrollPos < min ? min : scrollPos > rowTop ? rowTop : scrollPos;
         } else target = rowTop + rowHeight / 2 - view / 2;
         if (host) host.scrollTop = Math.max(0, target);
-        else if (typeof window !== 'undefined')
-          window.scrollTo({
-            top: window.scrollY + target - scrollPos
-          });
         updateViewport();
         await tick();
         await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -635,13 +601,6 @@
       // unmount the row a newer call just pinned.
       if (current()) revealId = '';
     }
-  }
-
-  // Profiler/test hook: ids currently mounted (window union pinned rows).
-  export function getRenderedSegmentIds(): string[] {
-    return visibleIndexes
-      .map((index) => items[index]?.id)
-      .filter((id): id is string => Boolean(id));
   }
 
   $effect(() => {
@@ -694,30 +653,18 @@
   });
 
   $effect(() => {
-    // Resolve lazily so late drawer layout still finds its scroll host.
-    if (!scrollRoot && !hostEl && tableEl) {
-      hostEl = findScrollHost(tableEl);
-    }
-  });
-
-  $effect(() => {
-    // Scroll/resize listeners follow the resolved host (explicit prop wins).
-    // Host layout changes (drawer panels opening, window zoom) do not fire
-    // window resize, so the host gets its own ResizeObserver.
-    const host = scrollRoot ?? hostEl;
+    // Scroll/resize listeners follow the explicit scroll host. Host layout
+    // changes (panels opening, window zoom) do not fire window resize, so the
+    // host gets its own ResizeObserver.
+    const host = scrollRoot;
     host?.addEventListener('scroll', handleViewportScroll, { passive: true });
     window.addEventListener('resize', handleViewportScroll);
     const hostResize = new ResizeObserver(handleViewportScroll);
     if (host) hostResize.observe(host);
-    if (!host)
-      window.addEventListener('scroll', handleViewportScroll, {
-        passive: true
-      });
     updateViewport();
     return () => {
       host?.removeEventListener('scroll', handleViewportScroll);
       window.removeEventListener('resize', handleViewportScroll);
-      if (!host) window.removeEventListener('scroll', handleViewportScroll);
       hostResize.disconnect();
     };
   });
@@ -1413,7 +1360,7 @@
       </tr>
     {/if}
   </tbody>
-  {#if items.length > virtualizeThreshold}
+  {#if items.length > VIRTUALIZE_THRESHOLD}
     <tfoot>
       <tr>
         <td

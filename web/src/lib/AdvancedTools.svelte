@@ -12,7 +12,7 @@
   } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { toolApi } from './admin-api';
-  import { artifactApi } from './domain-api';
+  import { artifactApi, generationApi } from './domain-api';
   import { appState } from './app-state.svelte';
   import { ApiError } from './api';
   import type { ArtifactCandidate, JobRecord } from './api-models';
@@ -176,7 +176,7 @@
       caught instanceof ApiError && [403, 404].includes(caught.status);
     async function loadRvc() {
       try {
-        const models = await toolApi.rvcModels();
+        const models = await generationApi.rvcModels();
         if (current !== loadRequest) return;
         rvc = models;
         rvcModel ||= models.items[0] ?? '';

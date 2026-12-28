@@ -484,7 +484,7 @@ export async function uploadManagedFile(
   const upload = await typedApiJson<
     '/api/v1/uploads/init',
     'post',
-    { id: string; chunk_size: number; chunk_count: number; received: number[] }
+    { id: string; chunk_size: number; chunk_count: number }
   >('/api/v1/uploads/init', 'post', {
     body: {
       filename: file.name,
@@ -499,9 +499,7 @@ export async function uploadManagedFile(
       chunk_size: 8 * 1024 * 1024
     }
   });
-  const received = new Set(upload.received);
   for (let index = 0; index < upload.chunk_count; index += 1) {
-    if (received.has(index)) continue;
     const start = index * upload.chunk_size;
     const body = file.slice(
       start,

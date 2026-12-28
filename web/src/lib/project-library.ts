@@ -30,7 +30,6 @@ export type ProjectFolderSnapshot = {
 export type LibraryProject = {
   /** Source-session identity retained for existing URLs and folder writes. */
   id: string;
-  projectId: string | null;
   name: string;
   sourceId: string;
   source: SessionRecord | undefined;
@@ -62,7 +61,6 @@ export function libraryProjects(items: SessionRecord[]): LibraryProject[] {
     const source = versions.find((item) => item.id === sourceId);
     return {
       id: sourceId,
-      projectId: versions.find((item) => item.project_id)?.project_id ?? null,
       sourceId,
       source,
       membership,

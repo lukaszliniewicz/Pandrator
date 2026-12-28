@@ -74,7 +74,6 @@ class AppState {
   readonly jobsResource = new ResourceState<JobRecord[]>([]);
   readonly capabilitiesResource = new ResourceState<RuntimeCapabilities>({});
   eventsHealthy = $state(false);
-  remoteAccess = $state(false);
   securityWarning = $state('');
   sidebarCollapsed = $state(false);
   mobileSessionNavigation = $state<{
@@ -122,16 +121,8 @@ class AppState {
     return this.jobsResource.value;
   }
 
-  get jobsState(): LoadState {
-    return this.jobsResource.status;
-  }
-
   get capabilities() {
     return this.capabilitiesResource.value;
-  }
-
-  get capabilitiesState(): LoadState {
-    return this.capabilitiesResource.status;
   }
 
   get isAdministrator() {
@@ -278,7 +269,6 @@ class AppState {
     // that asks who is signed in, each time the window is looked at again.
     if (JSON.stringify(this.principal) !== JSON.stringify(next))
       this.principal = next;
-    this.remoteAccess = Boolean(status.remote_access);
     this.securityWarning = String(status.security_warning ?? '');
     setCsrfToken(status.csrf_token);
   }

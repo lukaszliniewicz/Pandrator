@@ -19,10 +19,8 @@
   import { projectHref } from '$lib/project-library';
   import LanguagePicker from '$lib/LanguagePicker.svelte';
   import ProjectOperationPanel from '$lib/ProjectOperationPanel.svelte';
-  import {
-    translationBranchStatus,
-    translationLanguageName as languageName
-  } from '$lib/translation-project-display';
+  import { languageLabel as languageName } from '$lib/language-registry';
+  import { translationBranchStatus } from '$lib/translation-project-display';
 
   const context = useSessionContext();
   const sessionId = $derived(String(page.params.id));

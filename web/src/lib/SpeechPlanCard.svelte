@@ -21,20 +21,18 @@
     multiVoice = false,
     plan,
     busy = false,
-    showCasting = true,
     onprepare,
     onselect,
     onreview,
     onsettings,
     onperformancechange
   }: {
-    inputControls?: Snippet;
+    inputControls: Snippet;
     sessionId: string;
     workflowKind?: string;
     multiVoice?: boolean;
     plan: SpeechPlanState | null;
     busy?: boolean;
-    showCasting?: boolean;
     onprepare: () => Promise<unknown>;
     onselect: (id: string) => Promise<unknown>;
     onreview: () => Promise<unknown>;
@@ -77,17 +75,7 @@
       >{/if}
   </header>
   <div class="mt-4 space-y-3 sm:ml-[3.75rem]">
-    {#if inputControls}{@render inputControls()}{:else if plan?.current_input}<p
-        class="text-sm"
-      >
-        Selected input: <strong
-          >{plan.current_input.label}{plan.current_input.version
-            ? ` v${plan.current_input.version}`
-            : ''}</strong
-        >
-      </p>{:else}<p class="muted text-sm">
-        Complete or select the intended input text before preparing a plan.
-      </p>{/if}
+    {@render inputControls()}
     {#if plan?.items.length}
       <SpeechPlanPicker
         {plan}
@@ -155,18 +143,11 @@
         {plan.blocked_reason}
       </p>{/if}
     <div class="flex flex-wrap gap-2">
-      {#if showCasting}<a
-          class="btn btn-secondary"
-          href={`/sessions/${sessionId}/voice#characters-cast`}
-          >Characters &amp; cast</a
-        >{/if}
       {#if workflowKind !== 'audiobook'}<button
           class="btn btn-secondary"
           onclick={onsettings}
           disabled={busy || !plan}
-          ><Settings2 size={16} />{workflowKind === 'audiobook'
-            ? 'Narration settings'
-            : 'Timing & block settings'}</button
+          ><Settings2 size={16} />Timing &amp; block settings</button
         >{/if}
       <button
         class={selected ? 'btn btn-secondary' : 'btn btn-primary'}

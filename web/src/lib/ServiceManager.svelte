@@ -655,15 +655,15 @@
                       disabled={isDefault(service)}
                       >{isDefault(service) ? 'Default' : 'Make default'}</button
                     >
-                    {#if !service.direct_http || service.supports_dynamic_catalog}<button
-                        class="btn btn-sm btn-secondary"
-                        onclick={() => refreshService(service)}
-                        disabled={refreshing === service.id ||
-                          !payload.can_refresh}
-                        ><RefreshCw size={13} />{refreshing === service.id
-                          ? 'Testing…'
-                          : 'Test & refresh'}</button
-                      >{/if}
+                    <button
+                      class="btn btn-sm btn-secondary"
+                      onclick={() => refreshService(service)}
+                      disabled={refreshing === service.id ||
+                        !payload.can_refresh}
+                      ><RefreshCw size={13} />{refreshing === service.id
+                        ? 'Testing…'
+                        : 'Test & refresh'}</button
+                    >
                     {#if appState.isAdministrator && service.manager_available && service.manager_component_id}
                       {#if ['absent', 'unknown'].includes(service.manager_component_state ?? '') && service.manager_supported_actions?.includes('install')}
                         <a

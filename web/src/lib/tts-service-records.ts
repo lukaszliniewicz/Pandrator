@@ -63,7 +63,6 @@ export function recordFrom(
     manager_endpoint_read_only: candidate.manager_endpoint_read_only,
     manager_service: candidate.manager_service,
     auth_mode: candidate.auth_mode ?? existing.auth_mode,
-    direct_http: candidate.direct_http ?? existing.direct_http,
     vertex_project: candidate.vertex_project ?? existing.vertex_project,
     vertex_location: candidate.vertex_location ?? existing.vertex_location,
     models: candidate.models ?? [],

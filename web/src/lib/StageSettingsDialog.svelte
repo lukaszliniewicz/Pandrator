@@ -1581,7 +1581,7 @@
             llm_tts_annotation_only: draft.speechAnnotationOnly,
             llm_tts_batch_size: draft.optimizationBatchSize,
             llm_tts_document_batch_size: draft.documentOptimizationBatchSize,
-            llm_concurrent_calls: draft.optimizationConcurrent,
+            llm_concurrent_calls: draft.optimizationConcurrent
           }
         }
       ];
