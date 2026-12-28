@@ -173,6 +173,15 @@ def _normalised_language_tag(value: object) -> str:
     return "-".join([base, *parts[1:]])
 
 
+def _subtags(rest: str) -> set[str]:
+    """Script, region and variants, with an extension such as ``x-us`` as one."""
+    parts = [part for part in rest.split("-") if part]
+    for index, part in enumerate(parts):
+        if len(part) == 1:
+            return {*parts[:index], "-".join(parts[index:])}
+    return set(parts)
+
+
 def translation_language_conflict(
     source_language: object, target_language: object
 ) -> str | None:
@@ -194,9 +203,7 @@ def translation_language_conflict(
     target_base, _, target_rest = target.partition("-")
     if source_base != target_base:
         return None
-    target_subtags = {part for part in target_rest.split("-") if part}
-    source_subtags = {part for part in source_rest.split("-") if part}
-    if target_subtags - source_subtags:
+    if _subtags(target_rest) - _subtags(source_rest):
         return None
     return _translation_language_message(source, target)
 

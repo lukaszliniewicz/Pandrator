@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from pandrator.web import soundtrack_export, video_tail_fast
+from tests.fake_programs import fake_program
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT_RUNNERS = frozenset(
@@ -69,7 +70,6 @@ class SubprocessTextEncodingTests(unittest.TestCase):
 
     def test_ffprobe_json_with_unicode_title_survives_a_cp1252_locale(self):
         with TemporaryDirectory() as directory:
-            ffprobe = Path(directory) / "ffprobe"
             payload = {
                 "streams": [{"codec_type": "audio", "duration": "1.0"}],
                 "format": {
@@ -78,13 +78,9 @@ class SubprocessTextEncodingTests(unittest.TestCase):
                 },
                 "chapters": [],
             }
-            ffprobe.write_text(
-                "#!/bin/sh\ncat <<'JSON'\n"
-                + json.dumps(payload, ensure_ascii=False)
-                + "\nJSON\n",
-                encoding="utf-8",
+            ffprobe = fake_program(
+                Path(directory) / "ffprobe", stdout=json.dumps(payload, ensure_ascii=False)
             )
-            ffprobe.chmod(0o755)
             with (
                 mock.patch.dict(os.environ, {"PANDRATOR_FFPROBE_EXE": str(ffprobe)}),
                 mock.patch.object(
@@ -96,14 +92,35 @@ class SubprocessTextEncodingTests(unittest.TestCase):
                 media = soundtrack_export.probe_soundtrack_media(Path("titled.wav"))
         self.assertTrue(media["has_audio"])
 
+    def test_an_upright_phone_video_has_its_upright_size(self):
+        stored = {"codec_type": "video", "width": 1920, "height": 1080, "duration": "1.0"}
+        for turned, size in (
+            ({}, (1920, 1080)),
+            ({"tags": {"rotate": "90"}}, (1080, 1920)),
+            (
+                {"side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}]},
+                (1080, 1920),
+            ),
+            (
+                {"side_data_list": [{"side_data_type": "Display Matrix", "rotation": 180}]},
+                (1920, 1080),
+            ),
+        ):
+            with TemporaryDirectory() as directory, self.subTest(turned=turned):
+                ffprobe = fake_program(
+                    Path(directory) / "ffprobe",
+                    stdout=json.dumps({"streams": [{**stored, **turned}]}),
+                )
+                with mock.patch.dict(os.environ, {"PANDRATOR_FFPROBE_EXE": str(ffprobe)}):
+                    media = soundtrack_export.probe_soundtrack_media(Path("phone.mp4"))
+                self.assertEqual(size, (media["width"], media["height"]))
+
     def test_tail_probe_survives_a_cp1252_locale(self):
         with TemporaryDirectory() as directory:
-            ffprobe = Path(directory) / "ffprobe"
-            ffprobe.write_text(
-                "#!/bin/sh\nprintf '%s\\n' '{\"format\":{\"tags\":{\"title\":\"日本語\"}}}'\n",
-                encoding="utf-8",
+            ffprobe = fake_program(
+                Path(directory) / "ffprobe",
+                stdout='{"format":{"tags":{"title":"日本語"}}}',
             )
-            ffprobe.chmod(0o755)
             with mock.patch.object(
                 video_tail_fast.subprocess,
                 "run",

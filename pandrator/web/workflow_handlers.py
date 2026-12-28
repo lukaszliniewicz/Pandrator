@@ -2248,7 +2248,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
         checkpoint_lock = threading.Lock()
         known_keys = set(started.completed_units)
-        next_ordinal = [len(known_keys)]
+        next_ordinal = [started.next_ordinal]
 
         def persist_checkpoint(
             unit_key: str,

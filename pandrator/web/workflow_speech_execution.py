@@ -228,7 +228,7 @@ class SpeechOptimizationExecution:
             )
         self.run = run
         self.known_keys = set(run.completed_units)
-        self.next_ordinal = len(self.known_keys)
+        self.next_ordinal = run.next_ordinal
         return self.store, run, self.checkpoint
 
     def completion(self):

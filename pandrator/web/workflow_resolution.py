@@ -762,6 +762,29 @@ def resolve_workflow_stage_in_session(
             ),
         )
     if stage_key == "generate_audio" or continuation:
+        translation_wanted = (
+            "translate" in (record.included_stages_json or [])
+            or bool(transformations.get("translation"))
+            or str(inputs.get("generation") or "") == "translation"
+        )
+        if (
+            stage_key in {"generate_audio", "export"}
+            and record.workflow_kind != "audiobook"
+            and translation_wanted
+            and "translate" not in selections
+        ):
+            # Refused before anything is queued, not after a long transcription.
+            translation_values = resolved_stage_settings.get("translate") or {}
+            require_distinct_translation_languages(
+                translation_source_language_from_settings(
+                    translation_values, record.source_language
+                ),
+                str(
+                    translation_values.get("target_language")
+                    or record.target_language
+                    or ""
+                ),
+            )
         payload.update(
             {"target_stage": stage_key, "stage_settings": resolved_stage_settings}
         )

@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .database import Database
@@ -74,6 +74,7 @@ class ResumableAgentRun:
     id: str
     resumed: bool
     completed_units: dict[str, dict[str, Any]]
+    next_ordinal: int = 0
 
 
 class AgenticRunStore:
@@ -200,7 +201,12 @@ class AgenticRunStore:
             ).all()
             if step.unit_key
         }
-        return ResumableAgentRun(run.id, resumed, completed)
+        last = session.scalar(
+            select(func.max(AgentStep.ordinal)).where(AgentStep.agent_run_id == run.id)
+        )
+        return ResumableAgentRun(
+            run.id, resumed, completed, 0 if last is None else last + 1
+        )
 
     def checkpoint(
         self,

@@ -10,6 +10,7 @@ from pathlib import Path
 from pandrator.logic.dubbing.bilingual_ass import write_bilingual_ass
 from pandrator.logic.dubbing.models import SubtitleSegment
 from pandrator.logic.dubbing.srt_utils import compose_srt
+from pandrator.logic.dubbing.video_muxing import escape_ffmpeg_subtitles_filter_path
 
 
 def _srt(path: Path, cues: list[SubtitleSegment]) -> str:
@@ -55,10 +56,10 @@ class BilingualAssTests(unittest.TestCase):
             self.assertEqual(
                 dialogues,
                 [
-                    "Dialogue: 0,0:00:00.00,0:00:02.00,Source,First source.",
-                    "Dialogue: 1,0:00:01.00,0:00:03.00,Translation,Pierwsze tłumaczenie.",
-                    "Dialogue: 0,0:00:02.00,0:00:04.00,Source,Second source.",
-                    "Dialogue: 1,0:00:03.00,0:00:05.00,Translation,Drugie tłumaczenie.",
+                    "Dialogue: 0,0:00:00.00,0:00:02.00,Source,0,First source.",
+                    "Dialogue: 1,0:00:01.00,0:00:03.00,Translation,0,Pierwsze tłumaczenie.",
+                    "Dialogue: 0,0:00:02.00,0:00:04.00,Source,0,Second source.",
+                    "Dialogue: 1,0:00:03.00,0:00:05.00,Translation,0,Drugie tłumaczenie.",
                 ],
             )
             content = output.read_text(encoding="utf-8-sig")
@@ -88,10 +89,10 @@ class BilingualAssTests(unittest.TestCase):
             self.assertEqual(
                 dialogues,
                 [
-                    "Dialogue: 0,0:00:00.00,0:00:02.00,Source,Again.",
-                    "Dialogue: 1,0:00:00.00,0:00:02.00,Translation,Znowu.",
-                    "Dialogue: 0,0:00:02.00,0:00:04.00,Source,Again.",
-                    "Dialogue: 1,0:00:02.00,0:00:04.00,Translation,Znowu.",
+                    "Dialogue: 0,0:00:00.00,0:00:02.00,Source,0,Again.",
+                    "Dialogue: 1,0:00:00.00,0:00:02.00,Translation,0,Znowu.",
+                    "Dialogue: 0,0:00:02.00,0:00:04.00,Source,0,Again.",
+                    "Dialogue: 1,0:00:02.00,0:00:04.00,Translation,0,Znowu.",
                 ],
             )
 
@@ -210,7 +211,7 @@ class BilingualAssTests(unittest.TestCase):
                         "-i",
                         f"color=c=gray:s={width}x{height}:d=3:r=5",
                         "-vf",
-                        f"subtitles=filename='{output}'",
+                        f"subtitles=filename='{escape_ffmpeg_subtitles_filter_path(str(output))}'",
                         "-ss",
                         "1",
                         "-frames:v",
@@ -268,6 +269,27 @@ class BilingualAssTests(unittest.TestCase):
             self.assertLess(elapsed, 1.0)
 
 
+def test_the_original_moves_above_two_translations_at_once(tmp_path):
+    source = _srt(
+        tmp_path / "source.srt",
+        [SubtitleSegment(1, 0, 2000, "Yes."), SubtitleSegment(2, 4000, 5000, "No.")],
+    )
+    translated = _srt(
+        tmp_path / "translated.srt",
+        [
+            SubtitleSegment(1, 0, 2000, "Tak."),
+            SubtitleSegment(2, 1000, 3000, "Oczywiście,\nże tak."),
+            SubtitleSegment(3, 4000, 5000, "Nie."),
+        ],
+    )
+    output = tmp_path / "both.ass"
+    write_bilingual_ass(source, translated, str(output), max_lines=2)
+    rows = [line.split(",", 5) for line in _dialogue_lines(output)]
+    margins = {text: int(margin) for *_times, _style_name, margin, text in rows}
+    assert margins["Yes."] == 52 + 3 * 49
+    assert margins["No."] == margins["Tak."] == 0
+
+
 def test_only_marks_are_taken_out_of_a_caption():
     from pandrator.logic.dubbing.bilingual_ass import _ass_markup
 
@@ -275,6 +297,7 @@ def test_only_marks_are_taken_out_of_a_caption():
         ("<i>Hi</i> <Music> 3 < 4 > 2", r"{\i1}Hi{\i0} <Music> 3 < 4 > 2"),
         ("<v Ann>One <c.yellow>two</c> <00:01.000>three", "One two three"),
         ("One<br/>two", r"One\Ntwo"),
+        ("<3> you, version <1.2>", "<3> you, version <1.2>"),
     ):
         assert _ass_markup(caption) == shown
 
