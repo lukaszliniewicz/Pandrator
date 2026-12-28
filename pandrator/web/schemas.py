@@ -1043,7 +1043,6 @@ class ManagerPlanRequest(StrictModel):
         "update",
         "repair",
         "remove",
-        "uninstall",
         "start",
         "stop",
         "restart",
@@ -1060,12 +1059,6 @@ class ManagerReleasePlanRequest(StrictModel):
     expected_revision: int | None = Field(default=None, ge=0)
     offline: bool = False
     start_after_activation: bool = True
-
-
-class ManagerUninstallPlanRequest(StrictModel):
-    expected_revision: int | None = Field(default=None, ge=0)
-    purge_data: bool = False
-    export_data: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
 class ManagerLegacyImportRequest(StrictModel):
@@ -2098,7 +2091,6 @@ SCHEMA_MODELS = {
         ManagerDesiredComponentState,
         ManagerPlanRequest,
         ManagerReleasePlanRequest,
-        ManagerUninstallPlanRequest,
         ManagerLegacyImportRequest,
         ManagerOperationRequest,
         ManagerRuntimeRequest,

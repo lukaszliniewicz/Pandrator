@@ -3215,14 +3215,6 @@ def build_openapi_document() -> dict:
                     "201",
                 )
             },
-            "/api/v1/manager/uninstall/plans": {
-                "post": operation(
-                    "createManagerUninstallPlan",
-                    "Immutable whole-product uninstall plan",
-                    "ManagerUninstallPlanRequest",
-                    "201",
-                )
-            },
             "/api/v1/manager/plans": {
                 "post": operation(
                     "createManagerPlan",

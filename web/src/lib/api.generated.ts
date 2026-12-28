@@ -1424,22 +1424,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/manager/uninstall/plans": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["createManagerUninstallPlan"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/manager/updates": {
         parameters: {
             query?: never;
@@ -8295,7 +8279,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "install" | "update" | "repair" | "remove" | "uninstall" | "start" | "stop" | "restart" | "import";
+            kind: "install" | "update" | "repair" | "remove" | "start" | "stop" | "restart" | "import";
         };
         /**
          * ManagerReleasePlanRequest
@@ -8326,24 +8310,6 @@ export interface components {
         ManagerRuntimeRequest: {
             /** Service Ids */
             service_ids?: string[];
-        };
-        /** ManagerUninstallPlanRequest */
-        ManagerUninstallPlanRequest: {
-            /**
-             * Expected Revision
-             * @default null
-             */
-            expected_revision?: number | null;
-            /**
-             * Export Data
-             * @default null
-             */
-            export_data?: string | null;
-            /**
-             * Purge Data
-             * @default false
-             */
-            purge_data?: boolean;
         };
         /** MediaEditBoundaryRequest */
         MediaEditBoundaryRequest: {
@@ -16748,35 +16714,6 @@ export interface operations {
         responses: {
             /** @description Local manager availability and status */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    createManagerUninstallPlan: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManagerUninstallPlanRequest"];
-            };
-        };
-        responses: {
-            /** @description Immutable whole-product uninstall plan */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

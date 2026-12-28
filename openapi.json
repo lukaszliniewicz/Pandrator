@@ -6186,7 +6186,6 @@
               "update",
               "repair",
               "remove",
-              "uninstall",
               "start",
               "stop",
               "restart",
@@ -6254,45 +6253,6 @@
           }
         },
         "title": "ManagerRuntimeRequest",
-        "type": "object"
-      },
-      "ManagerUninstallPlanRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_revision": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Expected Revision"
-          },
-          "export_data": {
-            "anyOf": [
-              {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Export Data"
-          },
-          "purge_data": {
-            "default": false,
-            "title": "Purge Data",
-            "type": "boolean"
-          }
-        },
-        "title": "ManagerUninstallPlanRequest",
         "type": "object"
       },
       "MediaEditBoundaryRequest": {
@@ -23580,48 +23540,6 @@
               "manager.read"
             ]
           }
-        ]
-      }
-    },
-    "/api/v1/manager/uninstall/plans": {
-      "post": {
-        "operationId": "createManagerUninstallPlan",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagerUninstallPlanRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Immutable whole-product uninstall plan"
-          },
-          "403": {
-            "description": "Current Administrator and both delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "manager.read"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "manager.read"
         ]
       }
     },
