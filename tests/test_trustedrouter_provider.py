@@ -81,6 +81,21 @@ def test_a_request_keeps_the_full_model_name(sent, model_id, api_base):
     assert sent[0].headers["x-title"] == "Pandrator"
 
 
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("trustedrouter/auto", "trustedrouter/auto"),
+        ("trustedrouter/trustedrouter/auto", "trustedrouter/auto"),
+        ("trustedrouter/openai/gpt-5.4-mini", "openai/gpt-5.4-mini"),
+    ],
+)
+def test_a_saved_profile_is_used_for_a_model_named_without_custom(sent, name, expected):
+    ask(name, id="trustedrouter")
+    assert str(sent[0].url) == f"{BASE}/chat/completions"
+    assert json.loads(sent[0].content)["model"] == expected
+    assert sent[0].headers["authorization"] == f"Bearer {KEY}"
+
+
 def test_no_other_key_stands_in_for_a_missing_one(sent):
     ask("custom:mine/openai/gpt-5.4-mini", api_key="")
     assert sent[0].headers["authorization"] == f"Bearer {llm_handler.PLACEHOLDER_API_KEY}"

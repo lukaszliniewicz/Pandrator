@@ -1432,6 +1432,13 @@ def _resolve_model_request_details(
         if prefix in custom_provider_ids and remainder.strip():
             custom_provider_id = prefix
             normalized_model = remainder.strip()
+            saved_provider = providers_by_id[prefix].get("provider")
+            if (
+                _normalize_provider_key(saved_provider) == TRUSTEDROUTER_PROVIDER_KEY
+                and "/" not in normalized_model
+            ):
+                # "trustedrouter/auto" is a model, so it keeps its first part.
+                normalized_model = f"{TRUSTEDROUTER_PROVIDER_KEY}/{normalized_model}"
 
     request_overrides: dict[str, Any] = {}
     if custom_provider_id:
