@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..context import WorkspaceLayout
+from ..control_files import is_link_or_junction
 from ..errors import ManagerError
 from ..models import TaskSpec
 from ..releases.slots import _atomic_json
@@ -119,8 +120,7 @@ class UninstallTasks:
 
     @staticmethod
     def _link_like(path: Path) -> bool:
-        junction = getattr(path, "is_junction", None)
-        return path.is_symlink() or bool(junction is not None and junction())
+        return is_link_or_junction(path)
 
     @staticmethod
     def _export_journal(execution: OperationTaskContext) -> Path:

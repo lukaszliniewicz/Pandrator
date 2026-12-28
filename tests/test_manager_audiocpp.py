@@ -40,10 +40,8 @@ from pandrator_manager.models import (
     DesiredComponentState,
     OperationKind,
 )
-from pandrator_manager.operations.handlers import (
-    FilesystemTaskHandler,
-    OperationTaskContext,
-)
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.planning import _approximate_size
 from pandrator_manager.preflight import long_for_windows
 from pandrator_manager.tls import select_ca_bundle
@@ -498,7 +496,7 @@ class AudioCppManagerTests(unittest.TestCase):
 
             with (
                 mock.patch.object(Path, "open", new=record_open),
-                mock.patch.object(FilesystemTaskHandler, "_sha256_file") as hash_file,
+                mock.patch("pandrator_manager.operations.staging_tasks._sha256_file") as hash_file,
             ):
                 tasks = driver.plan_update(
                     application.context,
@@ -832,9 +830,8 @@ class AudioCppManagerTests(unittest.TestCase):
                     "pandrator_manager.operations.handlers.CommandRunner.run",
                     side_effect=install_model,
                 ) as run,
-                mock.patch.object(
-                    FilesystemTaskHandler,
-                    "_sha256_file",
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
                     return_value=MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].sha256[0],
                 ),
             ):
@@ -947,8 +944,9 @@ class AudioCppManagerTests(unittest.TestCase):
                     "pandrator_manager.operations.handlers.CommandRunner.run",
                     side_effect=install_model,
                 ) as run,
-                mock.patch.object(
-                    FilesystemTaskHandler, "_sha256_file", side_effect=lambda path: digests[path]
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
+                    side_effect=lambda path: digests[path],
                 ),
             ):
                 result = FilesystemTaskHandler().execute(execution, stage)
@@ -1046,9 +1044,8 @@ class AudioCppManagerTests(unittest.TestCase):
                     "pandrator_manager.operations.handlers.CommandRunner.run",
                     side_effect=install_model,
                 ),
-                mock.patch.object(
-                    FilesystemTaskHandler,
-                    "_sha256_file",
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
                     return_value=expected_sha256,
                 ),
             ):
@@ -1087,9 +1084,8 @@ class AudioCppManagerTests(unittest.TestCase):
                     "pandrator_manager.operations.handlers.ArtifactDownloader.download",
                     side_effect=AssertionError("reused staging must not download"),
                 ),
-                mock.patch.object(
-                    FilesystemTaskHandler,
-                    "_sha256_file",
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
                     return_value=expected_sha256,
                 ),
             ):
@@ -1225,9 +1221,8 @@ class AudioCppManagerTests(unittest.TestCase):
                     "pandrator_manager.operations.handlers.CommandRunner.run",
                     side_effect=install_model,
                 ),
-                mock.patch.object(
-                    FilesystemTaskHandler,
-                    "_sha256_file",
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
                     side_effect=expected_digest,
                 ),
             ):
@@ -1365,9 +1360,8 @@ class AudioCppManagerTests(unittest.TestCase):
                     "pandrator_manager.operations.handlers.CommandRunner.run",
                     side_effect=record_command,
                 ),
-                mock.patch.object(
-                    FilesystemTaskHandler,
-                    "_sha256_file",
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
                     return_value=MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].sha256[0],
                 ),
                 mock.patch("sys.executable", fake_launcher),

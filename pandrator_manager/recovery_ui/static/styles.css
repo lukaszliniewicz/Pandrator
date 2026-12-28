@@ -30,6 +30,9 @@
   --warning: #8a5d22;
   --success: #43694f;
   --shadow: 0 18px 45px rgb(64 46 31 / 0.09);
+  --radius-small: 0.75rem;
+  --radius-medium: 1rem;
+  --radius-large: 1.5rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -184,7 +187,7 @@ a {
   margin-top: 0.9rem;
   padding: 1.2rem;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-large);
   background: var(--panel);
 }
 
@@ -254,7 +257,7 @@ button {
   justify-content: center;
   gap: 0.4rem;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   padding: 0.6rem 0.88rem;
   background: var(--action);
   color: var(--accent-ink);
@@ -358,7 +361,7 @@ summary:focus-visible,
   height: 2.35rem;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   padding: 0;
   background: transparent;
   color: var(--muted);
@@ -391,7 +394,7 @@ summary:focus-visible,
   width: 2.1rem;
   height: 2.35rem;
   place-items: center;
-  border-radius: 3px;
+  border-radius: var(--radius-small);
 }
 
 .health-dot {
@@ -428,7 +431,7 @@ summary:focus-visible,
   max-width: 15rem;
   padding: 0.4rem 0.55rem;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background: var(--panel-raised);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -521,8 +524,7 @@ summary:focus-visible,
   font-size: 1.25rem;
 }
 
-.application-copy p:last-child,
-.application-detail {
+.application-copy p:last-child {
   margin-bottom: 0;
 }
 
@@ -650,15 +652,6 @@ summary:focus-visible,
   padding: 1.2rem;
 }
 
-.setup-heading {
-  max-width: 750px;
-}
-
-.setup-heading p:last-child {
-  margin-bottom: 0;
-  font-size: 0.82rem;
-}
-
 .component-sections {
   display: grid;
   gap: 0.65rem;
@@ -668,7 +661,7 @@ summary:focus-visible,
 .component-section {
   overflow: clip;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background: var(--panel);
 }
 
@@ -908,7 +901,7 @@ summary:focus-visible,
 }
 
 .compatibility-badge {
-  background: var(--surface-muted);
+  background: var(--panel-raised);
   color: var(--muted);
   border: 1px solid var(--line);
   font-size: 0.8125rem;
@@ -952,7 +945,7 @@ input[type="file"] {
   min-height: 2.5rem;
   margin: 0.4rem 0 0;
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background-color: var(--field);
   color: var(--text);
   font: inherit;
@@ -1078,7 +1071,7 @@ input[type="file"]::file-selector-button {
   margin: 1rem auto 0;
   padding: 0.65rem 0.7rem 0.65rem 0.9rem;
   border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-medium);
   background: var(--panel-raised);
   box-shadow: var(--shadow);
   color: var(--muted-strong);
@@ -1190,7 +1183,7 @@ input[type="file"]::file-selector-button {
 .maintenance-grid .maintenance-block {
   margin-top: 0;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
 }
 
 .maintenance-block > summary {
@@ -1268,7 +1261,7 @@ input[type="file"]::file-selector-button {
   margin: 0.85rem 0;
   padding: 0.75rem 0.9rem;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background: var(--panel);
   font-size: 0.8rem;
 }
@@ -1352,7 +1345,7 @@ summary {
   width: 12.5rem;
   padding: 0.35rem;
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background: var(--panel-raised);
   box-shadow: var(--shadow);
 }
@@ -1377,7 +1370,7 @@ summary {
   margin: 1rem 0;
   padding: 0.8rem;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background: var(--panel-raised);
 }
 
@@ -1488,7 +1481,7 @@ dialog {
   padding: 0;
   overflow: auto;
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-large);
   background: var(--panel);
   color: var(--text);
   box-shadow: var(--shadow);
@@ -1515,7 +1508,7 @@ dialog::backdrop {
   padding: 0.7rem;
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   background: var(--panel-raised);
   font-size: 0.8125rem;
 }
@@ -1524,7 +1517,7 @@ dialog::backdrop {
   margin: 1rem 0;
   padding: 1rem;
   border: 1px solid var(--line);
-  border-radius: 1.25rem;
+  border-radius: var(--radius-medium);
   background: color-mix(in srgb, var(--accent-soft) 42%, var(--panel));
 }
 
@@ -1540,7 +1533,7 @@ dialog::backdrop {
   gap: 0.65rem;
   padding: 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 0.9rem;
+  border-radius: var(--radius-small);
   background: var(--panel);
   cursor: pointer;
 }
@@ -1577,48 +1570,6 @@ dialog::backdrop {
 #plan-confirmations {
   display: grid;
   gap: 0.5rem;
-}
-
-/* Share the app's softer surface geometry while retaining the Manager's
-   compact editorial hierarchy. */
-.panel,
-dialog {
-  border-radius: 1.5rem;
-}
-
-.button,
-.icon-button,
-.health-indicator,
-.status-tooltip,
-.component-section,
-select,
-input[type="text"],
-input[type="url"],
-input[type="password"],
-input[type="number"],
-input[type="file"],
-.maintenance-grid .maintenance-block,
-.message,
-.action-menu-popover,
-.trust-browser-choice,
-.plan-summary > div,
-#plan-confirmations > div {
-  border-radius: 0.75rem;
-}
-
-.selection-bar {
-  border-radius: 1rem;
-}
-
-select,
-input[type="text"],
-input[type="url"],
-input[type="password"],
-input[type="number"],
-input[type="file"],
-select option,
-select optgroup {
-  background-color: var(--panel);
 }
 
 #active-operation:focus {
@@ -1865,7 +1816,7 @@ body.operation-running [data-panel="install"] {
   gap: 0.4rem;
   padding: 1rem;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: var(--panel-raised);
   color: var(--text);
   text-align: left;
@@ -1925,12 +1876,6 @@ body.operation-running [data-panel="install"] {
   display: block;
   margin-bottom: 0.35rem;
 }
-.model-install-state {
-  display: block;
-  margin-top: 0.35rem;
-  font-size: 0.8125rem;
-  color: var(--accent-strong);
-}
 .plan-items {
   display: grid;
   gap: 0.65rem;
@@ -1939,7 +1884,7 @@ body.operation-running [data-panel="install"] {
 .plan-item {
   padding: 0.85rem;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: var(--panel-raised);
 }
 .plan-item p {
@@ -1982,8 +1927,8 @@ body.operation-running [data-panel="install"] {
   min-height: 2.45rem;
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background-color: var(--panel);
+  border-radius: var(--radius-small);
+  background-color: var(--field);
   color: var(--text);
   font: inherit;
   font-size: 0.875rem;

@@ -186,7 +186,7 @@ class LongFirstStartTests(_FixtureEngine):
             return HealthResult(state=HealthState.HEALTHY, service_id="tts.fixture")
 
         with (
-            mock.patch.object(self.supervisor, "_health", ready),
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", ready),
             self.assertRaises(CancellationRequested),
         ):
             self.supervisor.start("tts.fixture", cancellation=cancellation)

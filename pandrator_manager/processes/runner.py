@@ -15,6 +15,8 @@ from typing import BinaryIO, Callable, Mapping
 import psutil
 
 from ..context import CancellationSignal, CancellationToken
+from ..control_files import detached_process_options
+from ..desktop import host_process_environment
 from ..errors import CancellationRequested
 from ..failures import CommandStalled
 
@@ -99,26 +101,10 @@ class CommandRunner:
         self.on_tick = on_tick
         self.tick_seconds = tick_seconds
 
-    @staticmethod
-    def _popen_options() -> dict:
-        if os.name == "nt":
-            return {
-                "creationflags": (
-                    subprocess.CREATE_NEW_PROCESS_GROUP
-                    | subprocess.CREATE_NO_WINDOW
-                )
-            }
-        return {"start_new_session": True}
-
     def environment(self, additions: Mapping[str, str]) -> dict[str, str]:
         environment = dict(self.base_environment)
         environment.update({str(key): str(value) for key, value in additions.items()})
-        environment.pop("_MEIPASS2", None)
-        environment.pop("PYTHONHOME", None)
-        if getattr(__import__("sys"), "frozen", False):
-            environment.pop("LD_LIBRARY_PATH", None)
-            environment.pop("DYLD_LIBRARY_PATH", None)
-        return environment
+        return host_process_environment(environment)
 
     @staticmethod
     def _read_stream(stream: BinaryIO, output: _BoundedOutput) -> None:
@@ -173,7 +159,7 @@ class CommandRunner:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             shell=False,
-            **self._popen_options(),
+            **detached_process_options(),
         )
         stdout_thread = threading.Thread(
             target=self._read_stream,

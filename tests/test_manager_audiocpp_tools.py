@@ -23,7 +23,8 @@ from pandrator_manager.models import (
     DesiredComponentState,
     OperationKind,
 )
-from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.planning import PlannerValidationError
 
 from .test_manager_audiocpp import _write_active_audio_cpp_slot
@@ -148,7 +149,7 @@ def test_staging_keeps_the_tools_apart_from_the_server(application, tmp_path, mo
         mock.patch(
             "pandrator_manager.operations.handlers.CommandRunner.run", side_effect=install_model
         ),
-        mock.patch.object(FilesystemTaskHandler, "_sha256_file", return_value=package.sha256[0]),
+        mock.patch("pandrator_manager.operations.staging_tasks._sha256_file", return_value=package.sha256[0]),
     ):
         result = FilesystemTaskHandler().execute(execution, stage)
 

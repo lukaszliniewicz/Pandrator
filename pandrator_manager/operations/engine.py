@@ -253,10 +253,7 @@ class OperationEngine:
 
     def _recover_interrupted(self) -> None:
         for operation in self.store.list_operations(active_only=True, limit=500):
-            if operation.state in {
-                OperationState.AWAITING_CONFIRMATION,
-                OperationState.HANDOFF_PENDING,
-            }:
+            if operation.state == OperationState.HANDOFF_PENDING:
                 continue
             if operation.state == OperationState.ROLLING_BACK:
                 self.context.event_sink.emit(

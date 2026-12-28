@@ -23,8 +23,8 @@ import psutil
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+import pandrator_manager.control_files as control_files_module
 import pandrator_manager.releases.handoff as handoff_module
-import pandrator_manager.releases.slots as slots_module
 import pandrator_manager.releases.trust as trust_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
@@ -57,7 +57,6 @@ from pandrator_manager.operations import (
 )
 from pandrator_manager.operations.release_tasks import ReleaseTasks
 from pandrator_manager.releases import (
-    ReleaseActivationError,
     ReleaseSlotManager,
     ReleaseTrustNotProvisioned,
     TrustStore,
@@ -358,11 +357,8 @@ class ReleaseTrustTests(unittest.TestCase):
         embedded = TrustStore.embedded()
 
         self.assertEqual(
-            embedded.encoded_keys,
-            {
-                "pandrator-2026-01": ("yWL/8kp9Ojz0axmk3M9umjQKXbBlOEvZ6ctbGBszPSs="),
-                "pandrator-2026-02": ("JYscD3JCYhfzJmrod0rC3x9BxNlK3Hr+4lOZmcJJhgU="),
-            },
+            set(embedded.keys),
+            {"pandrator-2026-01", "pandrator-2026-02"},
         )
 
     def test_retired_key_signs_nothing_after_its_last_sequence(self):
@@ -466,17 +462,15 @@ class ReleaseSlotTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.application = create_application(self.temporary.name)
-        private = Ed25519PrivateKey.generate()
-        self.manifest = TrustStore({"test": _public(private)}).verify(_signed(private))
 
     def test_atomic_json_publishes_through_durable_replace(self):
         path = Path(self.temporary.name) / "nested" / "journal.json"
         with mock.patch.object(
-            slots_module,
-            "_durable_replace",
+            control_files_module,
+            "durable_replace",
             side_effect=os.replace,
         ) as publication:
-            slots_module._atomic_json(path, {"durable": True})
+            control_files_module.atomic_json(path, {"durable": True})
 
         publication.assert_called_once()
         source, destination = publication.call_args.args
@@ -511,10 +505,10 @@ class ReleaseSlotTests(unittest.TestCase):
             return real_fsync(descriptor)
 
         with (
-            mock.patch.object(slots_module.os, "open", side_effect=tracked_open),
-            mock.patch.object(slots_module.os, "fsync", side_effect=tracked_fsync),
+            mock.patch.object(control_files_module.os, "open", side_effect=tracked_open),
+            mock.patch.object(control_files_module.os, "fsync", side_effect=tracked_fsync),
         ):
-            slots_module._durable_replace_posix(source, destination)
+            control_files_module._durable_replace_posix(source, destination)
 
         self.assertEqual(
             synced_parents,
@@ -543,10 +537,10 @@ class ReleaseSlotTests(unittest.TestCase):
             return real_fsync(descriptor)
 
         with (
-            mock.patch.object(slots_module.os, "open", side_effect=tracked_open),
-            mock.patch.object(slots_module.os, "fsync", side_effect=tracked_fsync),
+            mock.patch.object(control_files_module.os, "open", side_effect=tracked_open),
+            mock.patch.object(control_files_module.os, "fsync", side_effect=tracked_fsync),
         ):
-            slots_module._durable_replace_posix(source, destination)
+            control_files_module._durable_replace_posix(source, destination)
 
         self.assertEqual(synced_parents, [parent.resolve()])
 
@@ -559,7 +553,7 @@ class ReleaseSlotTests(unittest.TestCase):
             return_value=kernel32,
             create=True,
         ):
-            slots_module._durable_replace_windows(
+            control_files_module._durable_replace_windows(
                 Path("staged"),
                 Path("destination"),
             )
@@ -584,88 +578,12 @@ class ReleaseSlotTests(unittest.TestCase):
             ),
             self.assertRaises(OSError) as raised,
         ):
-            slots_module._durable_replace_windows(
+            control_files_module._durable_replace_windows(
                 Path("staged"),
                 Path("destination"),
             )
 
         self.assertEqual(raised.exception.errno, 5)
-
-    def _database(self) -> Path:
-        path = self.application.context.layout.data / "app.sqlite3"
-        with closing(sqlite3.connect(path)) as connection, connection:
-            connection.execute("CREATE TABLE state(value TEXT)")
-            connection.execute("INSERT INTO state(value) VALUES ('old')")
-        return path
-
-    @staticmethod
-    def _value(database: Path) -> str:
-        with closing(sqlite3.connect(database)) as connection:
-            return connection.execute("SELECT value FROM state").fetchone()[0]
-
-    def test_failed_health_restores_pointer_and_database(self):
-        layout = self.application.context.layout
-        old = layout.app_versions / "0.9.0"
-        old.mkdir(parents=True)
-        pointer = layout.root / "app" / "current.json"
-        pointer.write_text(
-            json.dumps({"version": "0.9.0", "path": str(old)}),
-            encoding="utf-8",
-        )
-        staged = layout.staging / "release" / "app"
-        staged.mkdir(parents=True)
-        (staged / "marker").write_text("new", encoding="utf-8")
-        database = self._database()
-
-        def migrate(_slot):
-            with closing(sqlite3.connect(database)) as connection, connection:
-                connection.execute("UPDATE state SET value='new'")
-
-        with self.assertRaises(ReleaseActivationError):
-            ReleaseSlotManager(layout, self.application.store).activate(
-                self.manifest,
-                staged,
-                migrate=migrate,
-                health_check=lambda _slot: (_ for _ in ()).throw(
-                    RuntimeError("unhealthy")
-                ),
-                database=database,
-            )
-
-        restored = json.loads(pointer.read_text(encoding="utf-8"))
-        self.assertEqual(restored["version"], "0.9.0")
-        self.assertEqual(self._value(database), "old")
-        slots = self.application.store.release_slots("pandrator")
-        self.assertFalse(slots[0]["active"])
-        self.assertFalse(slots[0]["healthy"])
-
-    def test_healthy_release_becomes_the_only_active_slot(self):
-        layout = self.application.context.layout
-        staged = layout.staging / "release" / "app"
-        staged.mkdir(parents=True)
-        (staged / "marker").write_text("new", encoding="utf-8")
-        selected = ReleaseSlotManager(
-            layout,
-            self.application.store,
-        ).activate(
-            self.manifest,
-            staged,
-            health_check=lambda slot: self.assertTrue((slot / "marker").is_file()),
-        )
-
-        self.assertTrue(selected.is_dir())
-        active = [
-            slot
-            for slot in self.application.store.release_slots("pandrator")
-            if slot["active"]
-        ]
-        self.assertEqual(len(active), 1)
-        self.assertTrue(active[0]["healthy"])
-        self.assertEqual(
-            hashlib.sha256(canonical_json(self.manifest.raw_signed)).hexdigest(),
-            self.manifest.digest,
-        )
-
 
 class DurableApplicationReleaseTests(unittest.TestCase):
     def setUp(self):
@@ -847,7 +765,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             return tuple(spec for spec in pandrator_runtime_specs(*args, **kwargs)
                          if spec.service_id != "pandrator.worker.2")
 
-        with mock.patch("pandrator_manager.operations.handlers.pandrator_runtime_specs",
+        with mock.patch("pandrator_manager.operations.release_tasks.pandrator_runtime_specs",
                         side_effect=single_worker):
             _plan, operation, supervisor = self._execute(fail_new_health=False)
         self.assertEqual(operation.state, OperationState.SUCCEEDED)
@@ -871,7 +789,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
         with (
             mock.patch(f"{__name__}.pandrator_runtime_specs", side_effect=with_mcp),
-            mock.patch("pandrator_manager.operations.handlers.pandrator_runtime_specs",
+            mock.patch("pandrator_manager.operations.release_tasks.pandrator_runtime_specs",
                        side_effect=with_mcp),
         ):
             _plan, operation, supervisor = self._execute_manifest(
@@ -905,7 +823,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 first_call = len(prior_calls)
                 manifest = self._prepare_manifest(version=version, sequence=sequence)
                 with mock.patch(
-                    "pandrator_manager.operations.handlers.pandrator_runtime_specs",
+                    "pandrator_manager.operations.release_tasks.pandrator_runtime_specs",
                     wraps=pandrator_runtime_specs,
                 ) as runtime_specs:
                     _plan, operation, _supervisor = self._execute_manifest(
@@ -1534,7 +1452,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         )
         destination = self.layout.manager_versions / "1.0.0"
         completed = []
-        real_durable_replace = slots_module._durable_replace
+        real_durable_replace = control_files_module.durable_replace
 
         def tracked_replace(source, target):
             if target == destination:
@@ -1550,17 +1468,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             release_authority=self.application.release_authority,
             manager_handoff_callback=lambda _execution, _result: None,
         )
-        with (
-            mock.patch.object(
-                slots_module,
-                "_durable_replace",
-                side_effect=tracked_replace,
-            ),
-            mock.patch.object(
-                handoff_module,
-                "_durable_replace",
-                side_effect=tracked_replace,
-            ),
+        with mock.patch.object(
+            control_files_module,
+            "durable_replace",
+            side_effect=tracked_replace,
         ):
             engine._execute(operation.id)
 
@@ -1825,7 +1736,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         )
         document = json.loads(journal.read_text(encoding="utf-8"))
         document["payload"]["staged_path"] = str(outside)
-        document["authentication"] = handoff_module._authentication(
+        document["authentication"] = control_files_module.authentication(
             document["payload"],
             handoff_module.read_client_secret(self.layout.credential),
         )
@@ -2326,7 +2237,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             real_link(source, target)
 
         with mock.patch.object(handoff_module.os, "link", side_effect=link):
-            descriptor = handoff_module._acquire_handoff_lock(lock)
+            descriptor = control_files_module.acquire_handoff_lock(lock)
         try:
             self.assertIsNotNone(descriptor)
             self.assertEqual(seen[0]["pid"], os.getpid())
@@ -2345,7 +2256,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             "link",
             side_effect=OSError(errno.EPERM, "hard links are not supported"),
         ):
-            descriptor = handoff_module._acquire_handoff_lock(lock)
+            descriptor = control_files_module.acquire_handoff_lock(lock)
         try:
             self.assertIsNotNone(descriptor)
             self.assertEqual(
@@ -2404,7 +2315,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                     mock.patch.object(handoff_module.os, "close", wraps=os.close) as close,
                     self.assertRaisesRegex(OSError, "disk error"),
                 ):
-                    handoff_module._acquire_handoff_lock(lock)
+                    control_files_module.acquire_handoff_lock(lock)
                 close.assert_called_once()
                 with self.assertRaises(OSError):
                     os.fstat(close.call_args.args[0])

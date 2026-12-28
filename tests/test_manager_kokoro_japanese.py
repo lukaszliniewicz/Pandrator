@@ -20,7 +20,8 @@ from pandrator_manager.components import builtin_registry
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 from pandrator_manager.context import CancellationToken, ManagerContext, WorkspaceLayout
 from pandrator_manager.models import ComputeVariant, DesiredComponentState, OperationKind
-from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
 
 @pytest.fixture(autouse=True)

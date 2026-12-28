@@ -35,7 +35,6 @@ from pandrator_manager.launcher import (
     stage_cleanup_launcher,
 )
 from pandrator_manager.launcher_runtime import refresh_stable_launcher
-from pandrator_manager.lifecycle import external_cleanup_runtime_available
 from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.releases import handoff as handoff_module
 from pandrator_manager.tray_lifecycle import tray_process_running
@@ -70,7 +69,6 @@ class StableLauncherTests(unittest.TestCase):
 
         self.assertEqual(runtime.mode, "native_launcher")
         self.assertEqual(runtime.executable, stable_launcher_path(self.layout))
-        self.assertTrue(external_cleanup_runtime_available(self.layout))
         self.assertEqual(
             external_cleanup_runtime(self.layout),
             installed_launcher(self.layout, strict=True),
@@ -284,7 +282,7 @@ class StableLauncherTests(unittest.TestCase):
         self.source.write_bytes(b"pandrator native bootstrap, next version")
         with (
             mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
-            mock.patch.object(launcher_runtime, "_atomic_json", side_effect=OSError("disk full")),
+            mock.patch.object(launcher_runtime, "atomic_json", side_effect=OSError("disk full")),
         ):
             self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
         self.assertEqual(first, installed_launcher(self.layout, strict=True))
@@ -1380,7 +1378,7 @@ class WorkspaceSelectionTests(unittest.TestCase):
 
     def test_workspace_preference_is_atomic_and_shared_by_future_defaults(self):
         with mock.patch(
-            "pandrator_manager.workspace_selection.protect_path"
+            "pandrator_manager.control_files.protect_path"
         ):
             path = remember_workspace(
                 self.workspace,

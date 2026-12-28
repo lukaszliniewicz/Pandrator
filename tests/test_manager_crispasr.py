@@ -22,7 +22,8 @@ from pandrator_manager.components.crispasr import (
 from pandrator_manager.context import CancellationToken
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.models import ComputeVariant, DesiredComponentState, OperationKind
-from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
 
 class CrispASROfflineTests(unittest.TestCase):

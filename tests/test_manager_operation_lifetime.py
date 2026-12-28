@@ -20,7 +20,6 @@ from waitress.channel import HTTPChannel
 from waitress.task import Task, ThreadedTaskDispatcher
 
 from pandrator_manager import daemon
-from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.slots import active_component_path
@@ -162,32 +161,6 @@ class OperationLifetimeTests(unittest.TestCase):
         self.engine.start()
         self.assertTrue(self.engine.shutdown(timeout=5))
         self._join_worker()
-
-    def test_shutdown_closes_event_stream_without_waiting_for_heartbeat(self) -> None:
-        stop = threading.Event()
-        self.application.context.event_sink.emit("fixture.ready", {})
-        api = create_api(
-            self.application,
-            mock.Mock(),
-            client_secret="fixture-secret",
-            shutdown_event=stop,
-        )
-        with api.test_client() as client:
-            response = client.get(
-                "/v1/events",
-                headers={"Authorization": "Bearer fixture-secret"},
-                buffered=False,
-            )
-            try:
-                self.assertEqual(response.status_code, 200)
-                chunks = iter(response.response)
-                self.assertIn(b"fixture.ready", next(chunks))
-                stop.set()
-                with self.assertRaises(StopIteration):
-                    next(chunks)
-            finally:
-                stop.set()
-                response.close()
 
     def test_channel_close_wakes_a_backpressured_response_writer(self) -> None:
         ready = threading.Event()

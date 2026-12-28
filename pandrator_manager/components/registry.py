@@ -10,8 +10,6 @@ from ..models import (
     ComponentDefinition,
     ComponentInspection,
     DesiredComponentState,
-    HealthResult,
-    ManagedService,
     ResolvedComponentState,
     TaskSpec,
 )
@@ -65,18 +63,6 @@ class ComponentDriver(Protocol):
         inspection: ComponentInspection,
     ) -> tuple[TaskSpec, ...]: ...
 
-    def launch_spec(
-        self,
-        context: ManagerContext,
-        definition: ComponentDefinition,
-        resolved: ResolvedComponentState,
-    ) -> ManagedService | None: ...
-
-    def health_probe(
-        self,
-        context: ManagerContext,
-        service: ManagedService,
-    ) -> HealthResult: ...
 
 
 class ComponentRegistry:
@@ -123,11 +109,6 @@ class ComponentRegistry:
                     )
                 if dependency == component_id:
                     raise ValueError(f"Component {component_id} depends on itself.")
-            for conflict in definition.conflicts:
-                if conflict not in self._definitions:
-                    raise ValueError(
-                        f"Component {component_id} conflicts with unknown component {conflict}."
-                    )
             if definition.service_key:
                 previous = service_keys.setdefault(definition.service_key, component_id)
                 if previous != component_id:
@@ -222,17 +203,3 @@ class ComponentRegistry:
             visit(component_id)
         return tuple(resolved)
 
-    def validate_selection(self, desired: dict[str, DesiredComponentState]) -> None:
-        present = {
-            component_id
-            for component_id, state in desired.items()
-            if state.present
-        }
-        for component_id in present:
-            definition = self.definition(component_id)
-            conflicts = present.intersection(definition.conflicts)
-            if conflicts:
-                raise ValueError(
-                    f"Component {component_id} conflicts with "
-                    f"{', '.join(sorted(conflicts))}."
-                )
