@@ -282,20 +282,6 @@ def test_ensure_running_keeps_a_manager_that_is_working_without_its_page(tmp_pat
     start.assert_not_called()
 
 
-def test_ensure_running_keeps_a_manager_whose_page_did_not_answer(tmp_path):
-    busy = mock.Mock()
-    busy.status.return_value = {"ready": True}
-    busy.recovery_page_ready.side_effect = requests.Timeout("busy computer")
-    with (
-        mock.patch.object(ManagerClient, "discover", return_value=busy),
-        mock.patch.object(ManagerClient, "start_daemon") as start,
-    ):
-        selected = ManagerClient.ensure_running(tmp_path, timeout_seconds=1)
-    assert selected is busy
-    busy.stop_manager.assert_not_called()
-    start.assert_not_called()
-
-
 def test_windows_temp_variables_are_set_and_restored_together(tmp_path):
     from pandrator_manager.environments import temporary
 

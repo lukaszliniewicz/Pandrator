@@ -187,19 +187,10 @@ class ManagerClient:
         try:
             client = cls.discover(workspace)
             client.status()
-            if not cls._page_ready(client):
+            if not client.recovery_page_ready():
                 # A running Manager whose unpacked files are gone cannot serve
-                # its pages, but it may still be installing something.  Keep it
-                # while an operation is running; otherwise replace it.
-                try:
-                    if cls._active_operation(client) is not None:
-                        return client
-                except (
-                    ManagerUnavailable,
-                    ManagerApiError,
-                    requests.RequestException,
-                    OSError,
-                ):
+                # its pages, but it may still be installing something.
+                if not cls._idle(client):
                     return client
                 with contextlib.suppress(
                     ManagerUnavailable,
@@ -225,16 +216,8 @@ class ManagerClient:
             try:
                 client = cls.discover(workspace)
                 client.status()
-                if not cls._page_ready(client):
-                    try:
-                        if cls._active_operation(client) is not None:
-                            return client
-                    except (
-                        ManagerUnavailable,
-                        ManagerApiError,
-                        requests.RequestException,
-                        OSError,
-                    ):
+                if not client.recovery_page_ready():
+                    if not cls._idle(client):
                         return client
                     raise ManagerUnavailable("Manager page is unavailable.")
                 return client
@@ -250,14 +233,19 @@ class ManagerClient:
             f"Manager did not become ready: {last_error or 'timeout'}"
         )
 
-    @staticmethod
-    def _page_ready(client: "ManagerClient") -> bool:
-        """Whether the Manager page exists; a timeout is a busy computer."""
+    @classmethod
+    def _idle(cls, client: "ManagerClient") -> bool:
+        """Whether nothing runs in a Manager; one that does not say is busy."""
 
         try:
-            return client.recovery_page_ready()
-        except requests.Timeout:
-            return True
+            return cls._active_operation(client) is None
+        except (
+            ManagerUnavailable,
+            ManagerApiError,
+            requests.RequestException,
+            OSError,
+        ):
+            return False
 
     @staticmethod
     def _active_operation(client: "ManagerClient") -> dict | None:
