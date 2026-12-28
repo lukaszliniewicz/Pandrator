@@ -32,6 +32,7 @@
     type VoiceProfile
   } from './voice-library-api';
   import ChoiceDialog from './ChoiceDialog.svelte';
+  import DialogError from './DialogError.svelte';
   import { guardEditorNavigation } from './editor-navigation';
   import VoiceManager from './VoiceManager.svelte';
   import VoiceProfileEditor from './VoiceProfileEditor.svelte';
@@ -163,6 +164,7 @@
     action: () => void;
     // The sample tools stay open, so what is unsaved there is not at stake.
     keepsSamples?: boolean;
+    error?: string;
   } | null>(null);
   let sampleTools = $state<VoiceManager>();
   let initialized = $state(false);
@@ -1575,6 +1577,7 @@
       <p class="muted mt-2 text-sm">
         Save the voice profile or discard the draft before leaving.
       </p>
+      <DialogError message={pendingClose.error ?? ''} />
       <div class="mt-5 flex flex-wrap justify-end gap-2">
         <button class="btn btn-secondary" onclick={() => (pendingClose = null)}
           >Keep editing</button
@@ -1588,8 +1591,10 @@
           class="btn btn-primary"
           disabled={saving}
           onclick={async () => {
-            await save();
+            if (pendingClose) pendingClose.error = '';
+            const saved = await save();
             if (!dirty) profileSettled();
+            else if (!saved && pendingClose) pendingClose.error = error;
           }}>Save and continue</button
         >
       </div>

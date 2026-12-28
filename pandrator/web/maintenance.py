@@ -18,9 +18,18 @@ from .models import (
     utcnow,
 )
 
+RETENTION_DAYS = range(1, 3651)
+
+
+def check_preferences(value: Any) -> None:
+    """Refuse a retention that would silently become another one at the next start."""
+    days = value.get("retention_days", 30) if isinstance(value, dict) else 30
+    if type(days) is not int or days not in RETENTION_DAYS:
+        raise ValueError("Logs and temporary history can be kept for 1 to 3,650 days.")
+
 
 def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str, int]:
-    days = max(1, min(3650, int(days)))
+    days = max(RETENTION_DAYS.start, min(RETENTION_DAYS.stop - 1, int(days)))
     cutoff = utcnow() - timedelta(days=days)
     with database.session() as session:
         events = cast(CursorResult[Any], session.execute(delete(JobEvent).where(JobEvent.created_at < cutoff))).rowcount or 0

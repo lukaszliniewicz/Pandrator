@@ -1836,6 +1836,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 else:
                     yield ": heartbeat\n\n"
                 time.sleep(1)
+            # This stream has had its time: come back at once. A browser waits 3 to
+            # 5 seconds by itself, and progress stood still for as long.
+            yield "retry: 500\n\n"
 
         return Response(
             stream(),

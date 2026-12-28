@@ -433,3 +433,20 @@ def test_reads_do_not_create_domain_rows_or_resolve_credentials(case, monkeypatc
         == 200
     )
     assert counts(case) == before
+
+
+def test_a_retention_outside_its_range_is_refused(case, monkeypatch):
+    enable(case, monkeypatch)
+    owner, headers = login(case, "owner")
+    current = owner.get("/api/v1/settings/web.preferences")
+    revision = current.get_json()["revision"] if current.status_code == 200 else 0
+
+    for days in (0, -5, 3651, 1.5, "30", None, True):
+        refused = put(
+            owner, headers, "web.preferences", {"retention_days": days}, revision=revision
+        )
+        assert body(refused, 422)["error"]["message"] == (
+            "Logs and temporary history can be kept for 1 to 3,650 days."
+        )
+    saved = put(owner, headers, "web.preferences", {"retention_days": 3650}, revision=revision)
+    assert body(saved)["value"] == {"retention_days": 3650}

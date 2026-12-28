@@ -161,7 +161,7 @@ def _seed_workspaces_and_artifacts(path: Path) -> dict[str, str]:
                 ),
             ]
             session.add_all(artifacts)
-            session.flush(artifacts)
+            session.flush()
             session.add(
                 ArtifactEdge(
                     parent_artifact_id="artifact-archived-a",

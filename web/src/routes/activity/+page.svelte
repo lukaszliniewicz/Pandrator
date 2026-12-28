@@ -3,6 +3,23 @@
   import { appState } from '$lib/app-state.svelte';
   import JobActivityList from '$lib/JobActivityList.svelte';
   import BackgroundWorkStatus from '$lib/BackgroundWorkStatus.svelte';
+  import { errorMessage } from '$lib/errors';
+
+  let refreshing = $state(false);
+  let error = $state('');
+
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    error = '';
+    try {
+      await appState.refresh();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      refreshing = false;
+    }
+  }
 </script>
 
 <div class="mx-auto max-w-7xl">
@@ -13,10 +30,14 @@
         Inspect durable job logs, errors, retries, and replayable progress.
       </p>
     </div>
-    <button onclick={() => appState.refresh()} class="btn btn-secondary"
-      ><RefreshCw size={16} /> Refresh</button
+    <button onclick={refresh} aria-busy={refreshing} class="btn btn-secondary"
+      ><RefreshCw size={16} class={refreshing ? 'animate-spin' : ''} />
+      {refreshing ? 'Refreshing…' : 'Refresh'}</button
     >
   </header>
+  {#if error}<p role="alert" class="mt-4 text-sm text-[var(--danger)]">
+      {error}
+    </p>{/if}
   <section class="surface mt-7 rounded-2xl p-5">
     <BackgroundWorkStatus jobs={appState.jobs} />
   </section>

@@ -64,16 +64,21 @@
       untrack(() => workspaceState.releaseQueue());
   });
 
-  onMount(() => {
-    const disconnect = store.connect();
-    // The summary is the only generation read retained on other project tabs.
+  // The summary is the only generation read retained on other project tabs.
+  $effect(() => {
+    if (!active) return;
     const interval = window.setInterval(
       () => {
-        if (!active || document.visibilityState === 'hidden') return;
+        if (document.visibilityState === 'hidden') return;
         void store.load(true).catch(() => undefined);
       },
       appState.eventsHealthy ? 10_000 : 2_500
     );
+    return () => window.clearInterval(interval);
+  });
+
+  onMount(() => {
+    const disconnect = store.connect();
     const visible = () => {
       if (document.visibilityState === 'visible')
         void store.load(true).catch(() => undefined);
@@ -81,7 +86,6 @@
     document.addEventListener('visibilitychange', visible);
     return () => {
       disconnect();
-      window.clearInterval(interval);
       document.removeEventListener('visibilitychange', visible);
     };
   });

@@ -25,7 +25,7 @@ const bundle = await build({
             loader: 'js',
             contents:
               args.path === './api'
-                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const keepPageWhileStarting = () => {}; export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
+                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const keepPageWhileStarting = () => {}; export const askServer = async () => "ready"; export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
                 : args.path === './workspace-api'
                   ? 'export const workspaceApi = { list: (...args) => globalThis.stateFixture.workspaces(...args) };'
                   : 'export const appApi = new Proxy({}, {get: (_, key) => (...args) => globalThis.stateFixture[key](...args)});'
@@ -205,6 +205,28 @@ test('responses from the previous account cannot replace the next account’s da
     state.workspaces.map((item) => item.id),
     ['bob-home']
   );
+});
+
+test('asking who is signed in keeps the person when nothing has changed', async (t) => {
+  let name = 'alice';
+  environment(t, {
+    authStatus: async () => {
+      const status = identity('alice');
+      status.principal.display_name = name;
+      return status;
+    },
+    eventSnapshot: async () => snapshot([]),
+    workspaces: async () => ({ items: [workspace('home', 'personal')] })
+  });
+  const state = await client();
+  await state.initialize();
+  await tick();
+  const before = state.principal;
+  await state.refreshIdentity();
+  assert.ok(state.principal === before);
+  name = 'Alice B.';
+  await state.refreshIdentity();
+  assert.equal(state.principal.display_name, 'Alice B.');
 });
 
 test('updating an active project retains its access metadata and other workspace records', async (t) => {

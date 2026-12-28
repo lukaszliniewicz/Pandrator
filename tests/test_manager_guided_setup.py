@@ -552,6 +552,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
         self.assertEqual(before, app.supervisor.spec("pandrator.api"))
 
     def test_frozen_manager_uses_pixi_for_python_backend_bootstrappers(self):
+        from pandrator_manager.environments import pixi_executable
         from pandrator_manager.models import ResolvedComponentState
         from pandrator_manager.runtime_specs import component_runtime_spec
 
@@ -559,7 +560,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
             layout = WorkspaceLayout.from_value(directory)
             layout.ensure_base_directories()
             self._activate_fixture(layout, "qwen_tts")
-            pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+            pixi = pixi_executable(layout)
             resolved = ResolvedComponentState(
                 compute=ComputeVariant.CPU,
                 platform="test",
