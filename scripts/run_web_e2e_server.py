@@ -22,6 +22,7 @@ from pandrator.web.api import create_app
 from pandrator.web.auth import AuthService
 from pandrator.web.jobs import JobQueue, Worker, noop_handler
 from pandrator.web.workflow_handlers import WorkflowHandlers
+from scripts import tone_speech_service
 from scripts.closed_speech_ports import close_speech_ports
 
 close_speech_ports()
@@ -36,6 +37,18 @@ gpu_probe = patch(
 )
 gpu_probe.start()
 atexit.register(gpu_probe.stop)
+# The model that finds the ends of sentences would be downloaded at the first
+# narration. Pandrator then splits by rules, as it does without a connection.
+segmenter = patch(
+    "pandrator.logic.sentence_segmenter._create_segmenter",
+    side_effect=RuntimeError("Browser tests download no models"),
+)
+segmenter.start()
+atexit.register(segmenter.stop)
+port = int(os.environ.get("PANDRATOR_E2E_PORT", "8098"))
+# web/tests/real-audiobook.spec.ts connects this one; no other test sees it.
+speech_service = tone_speech_service.start(port + 100)
+atexit.register(speech_service.shutdown)
 app = create_app(data_root=root, testing=False)
 # Cookies share a host across ports; never replace the running owner's session.
 app.config["SESSION_COOKIE_NAME"] = "pandrator_e2e_session"
@@ -113,7 +126,7 @@ atexit.register(stop_worker)
 serve(
     app,
     host="127.0.0.1",
-    port=int(os.environ.get("PANDRATOR_E2E_PORT", "8098")),
+    port=port,
     # Match the production CLI default: event streams also occupy worker threads.
     threads=12,
     connection_limit=512,
