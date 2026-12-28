@@ -499,15 +499,24 @@ def external_cleanup_runtime(
     """Select a cleanup runtime that will remain after ``layout.root`` moves."""
 
     stable = installed_launcher(layout)
+    frozen = bool(getattr(sys, "frozen", False))
+    executable = current_runtime_executable()
+    if frozen:
+        recorded = _recorded_version(layout)
+        if stable is None or recorded is None or _newer_than(__version__, recorded):
+            return LauncherRuntime(
+                mode="native_launcher",
+                executable=executable,
+                sha256=_sha256(executable),
+                version=__version__,
+            )
     if stable is not None:
         return stable
-    executable = current_runtime_executable()
     if layout.contains(layout.root, executable):
         return None
     return LauncherRuntime(
-        mode=("native_launcher" if bool(getattr(sys, "frozen", False)) else "python"),
+        mode="python",
         executable=executable,
-        sha256=_sha256(executable) if bool(getattr(sys, "frozen", False)) else None,
     )
 
 

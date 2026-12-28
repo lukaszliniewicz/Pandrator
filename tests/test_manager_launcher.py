@@ -440,6 +440,55 @@ class StableLauncherTests(unittest.TestCase):
             ["-m", "pandrator_manager.releases.handoff"],
         )
 
+    def test_a_newer_packaged_manager_is_its_own_cleanup_runtime(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            install_stable_launcher(self.layout, source=self.source)
+        running = self.layout.manager_versions / "0.9.38" / "runtime" / launcher_runtime.launcher_filename()
+        running.parent.mkdir(parents=True)
+        running.write_bytes(b"packaged manager runtime, next version")
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
+            mock.patch.object(
+                launcher_runtime, "current_runtime_executable", return_value=running
+            ),
+        ):
+            runtime = external_cleanup_runtime(self.layout)
+        assert runtime is not None
+        self.assertEqual(runtime.mode, "native_launcher")
+        self.assertEqual(runtime.executable, running.resolve(strict=True))
+        self.assertEqual(runtime.sha256, launcher_runtime._sha256(running))
+        self.assertEqual(runtime.version, "0.9.38")
+        external = Path(self.temporary.name) / "cleanup-copy"
+        staged = stage_cleanup_launcher(runtime, external)
+        self.assertEqual(external.read_bytes(), running.read_bytes())
+        self.assertEqual(staged.executable, external.resolve())
+
+    def test_an_older_packaged_manager_keeps_the_installed_launcher_for_cleanup(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            installed = install_stable_launcher(self.layout, source=self.source)
+        running = self.layout.manager_versions / "0.9.37" / "runtime" / launcher_runtime.launcher_filename()
+        running.parent.mkdir(parents=True)
+        running.write_bytes(b"packaged manager runtime, older version")
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(launcher_runtime, "__version__", "0.9.37"),
+            mock.patch.object(
+                launcher_runtime, "current_runtime_executable", return_value=running
+            ),
+        ):
+            runtime = external_cleanup_runtime(self.layout)
+        self.assertEqual(runtime, installed)
+
+    def test_a_python_runtime_inside_the_installation_is_still_refused(self):
+        running = self.layout.manager_versions / "0.9.37" / "runtime" / "python"
+        running.parent.mkdir(parents=True)
+        running.write_bytes(b"python runtime")
+        with (
+            mock.patch.object(launcher_runtime, "current_runtime_executable", return_value=running),
+        ):
+            self.assertIsNone(external_cleanup_runtime(self.layout))
+
     def test_old_update_helpers_are_removed_on_a_normal_start_and_leftovers_ignored(self):
         helpers = handoff_module.manager_helpers_root(self.layout)
         for name in ("one", "two"):
