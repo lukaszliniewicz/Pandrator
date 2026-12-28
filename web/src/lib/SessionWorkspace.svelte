@@ -1018,8 +1018,9 @@
     )
       return;
     if (appState.eventsHealthy) return;
-    const timer = window.setTimeout(() => load({ initial: false }), 5000);
-    return () => window.clearTimeout(timer);
+    // Again and again: one failed request must not end it.
+    const timer = window.setInterval(() => void load({ initial: false }), 5000);
+    return () => window.clearInterval(timer);
   });
 
   let stageSettingsDialog = $state<{

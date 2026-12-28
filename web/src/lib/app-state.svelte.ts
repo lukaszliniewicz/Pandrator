@@ -278,7 +278,10 @@ class AppState {
       next?.auth_revision ?? 0
     );
     this.authenticated = status.authenticated;
-    this.principal = status.authenticated ? (status.principal ?? null) : null;
+    // The same person keeps the same object. A new one would wake everything
+    // that asks who is signed in, each time the window is looked at again.
+    if (JSON.stringify(this.principal) !== JSON.stringify(next))
+      this.principal = next;
     this.remoteAccess = Boolean(status.remote_access);
     this.securityWarning = String(status.security_warning ?? '');
     setCsrfToken(status.csrf_token);
