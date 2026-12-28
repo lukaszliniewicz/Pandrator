@@ -151,7 +151,7 @@ Windows a folder in use cannot be moved; the Manager waits up to twenty seconds
 for it, then puts everything back and starts again.
 
 If you ended the Manager in Task Manager, its engines still run, as
-`python.exe`, `pixi.exe` or `audiocpp_server.exe` from inside the installation
+`python.exe`, `pixi-….exe` or `audiocpp_server.exe` from inside the installation
 folder, and hold that folder. Start the Manager again and uninstall from there.
 
 Uninstalling keeps your data, which includes downloaded voice models under

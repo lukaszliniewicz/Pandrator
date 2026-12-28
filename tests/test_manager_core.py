@@ -37,6 +37,7 @@ from pandrator_manager.environments import (
     PixiAsset,
     PixiBootstrapper,
     pixi_asset_for,
+    pixi_executable,
 )
 from pandrator_manager.errors import (
     CancellationRequested,
@@ -1929,10 +1930,7 @@ class CoreAdapterTests(unittest.TestCase):
             self.assertEqual(started.returncode, 0, started.stderr)
             self.assertIn("started", started.stdout)
             self.assertIn("--pixi-path", spec.arguments)
-            self.assertIn(
-                str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
-                spec.arguments,
-            )
+            self.assertIn(str(pixi_executable(layout)), spec.arguments)
 
     def test_artifact_spec_and_extractor_reject_unsafe_inputs(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
@@ -2082,20 +2080,20 @@ class CoreAdapterTests(unittest.TestCase):
         windows_asset = pixi_asset_for("Windows", "AMD64")
         linux_x64_asset = pixi_asset_for("Linux", "x86_64")
         linux_arm64_asset = pixi_asset_for("Linux", "arm64")
-        self.assertEqual(PIXI_VERSION, "0.83.0")
+        self.assertEqual(PIXI_VERSION, "0.87.0")
         self.assertEqual(
             (windows_asset.url, windows_asset.sha256, windows_asset.member),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-x86_64-pc-windows-msvc.zip",
-                "77bed9f9d2795c94f9ab5744353892eb82bd3b1eaa09ecbbe7573e22ef70a2f4",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-x86_64-pc-windows-msvc.zip",
+                "1228849939ff63824c5747942f3b18afa6d8daca3803eab22e34f7e9a0587420",
                 "pixi.exe",
             ),
         )
         self.assertEqual(
             (linux_x64_asset.url, linux_x64_asset.sha256, linux_x64_asset.member),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-x86_64-unknown-linux-musl.tar.gz",
-                "064f371e692aaa3400ac581c89da2843c91437f20c2d9155395a5d0037f33551",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-x86_64-unknown-linux-musl.tar.gz",
+                "8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7",
                 "pixi",
             ),
         )
@@ -2106,8 +2104,8 @@ class CoreAdapterTests(unittest.TestCase):
                 linux_arm64_asset.member,
             ),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-aarch64-unknown-linux-musl.tar.gz",
-                "d08403d8f048626ec93ba7b7c56e3b747a5f3a95c4e6e0c815ceb264f5f0b9ce",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-aarch64-unknown-linux-musl.tar.gz",
+                "d30d089b12d00802d01cb5c87a5a74b2259feee045b4fef75956249910c08f34",
                 "pixi",
             ),
         )
@@ -2180,6 +2178,40 @@ class CoreAdapterTests(unittest.TestCase):
             )
             bootstrapper.rollback(operation_staging)
             self.assertFalse(bootstrapper.target.exists())
+
+    def test_a_new_pixi_leaves_the_one_an_older_pandrator_asks_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            layout.ensure_base_directories()
+            suffix = ".exe" if os.name == "nt" else ""
+            before = layout.bin / f"pixi{suffix}"
+            current = layout.bin / f"pixi-{PIXI_VERSION}{suffix}"
+            manifests = {}
+            for name, line in {
+                "0.21.2": 'requires-pixi = "==0.83.0"',
+                "0.21.3": 'requires-pixi = ">=0.83.0"',
+                "none": "",
+                "unreadable": 'requires-pixi = "0.83.*',
+            }.items():
+                manifests[name] = Path(directory) / f"{name}.toml"
+                manifests[name].write_text(f"[workspace]\n{line}\n", encoding="utf-8")
+
+            # A Manager that was only updated: the old Pixi is all there is.
+            before.write_bytes(b"0.83.0")
+            for manifest in (None, *manifests.values()):
+                self.assertEqual(pixi_executable(layout, manifest), before)
+
+            # After the next installation both are there.
+            current.write_bytes(b"new")
+            self.assertEqual(pixi_executable(layout), current)
+            self.assertEqual(pixi_executable(layout, manifests["0.21.2"]), before)
+            for name in ("0.21.3", "none", "unreadable"):
+                self.assertEqual(pixi_executable(layout, manifests[name]), current)
+
+            # A new installation never had the old one.
+            before.unlink()
+            for manifest in (None, *manifests.values()):
+                self.assertEqual(pixi_executable(layout, manifest), current)
 
     def test_pixi_bootstrap_requires_ownership_to_replace_and_restores_previous(self):
         with tempfile.TemporaryDirectory() as directory:
