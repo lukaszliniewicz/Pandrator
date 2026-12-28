@@ -32,7 +32,7 @@ from pandrator.web.sessions import SessionService
 from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
 from pandrator.web.tts_optimization import optimization_unit_key, optimize_texts
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import kept_speech_plan, prepare_web_test_data_root
 
 
 class TtsOptimizationUnitTests(unittest.TestCase):
@@ -228,26 +228,14 @@ class TtsOptimizationResumeTests(unittest.TestCase):
             calls.append(1)
             if len(calls) == 11:
                 raise LLMRequestError("provider refused")
-            user = messages[-1]["content"]
-            payload = json.loads(user[user.index("{") :])
-            case = payload.get("case", payload)
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {
-                        "case_id": case["case_id"],
-                        "decisions": [],
-                        "discoveries": [],
-                        "prosody": [],
-                    }
-                )
-            )
+            return ChatCompletionResult(content=kept_speech_plan(messages))
 
         with mock.patch(
             "pandrator.web.speech_planning.chat_completion_with_metadata",
             side_effect=respond,
         ), self.assertRaisesRegex(LLMRequestError, "provider refused"):
             optimize_texts(
-                [f"Line {index}." for index in range(30)],
+                [f"A {'very ' * index}long line." for index in range(30)],
                 {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
                 SimpleNamespace(),
                 "provider/model",

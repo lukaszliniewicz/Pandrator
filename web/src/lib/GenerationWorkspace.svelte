@@ -4285,6 +4285,7 @@
   />
 {/if}
 {#if ttsServicesOpen}<TtsServicesModal
+    workspaceId={sessionContext?.session?.workspace_id}
     onclose={() => {
       ttsServicesOpen = false;
       speechOptions.load({ editing: !simpleMode });

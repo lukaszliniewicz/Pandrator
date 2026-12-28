@@ -1082,6 +1082,9 @@ export type VoiceRecord = {
   available_sample_count?: number;
   preferred_sample_id?: string | null;
   preferred_sample_transcript_reviewed?: boolean;
+  preferred_sample_duration_seconds?: number | null;
+  /** The longest sample a service takes, by the service's id. */
+  sample_seconds_limits?: Record<string, number>;
 };
 
 export type GoogleVoiceDesignReceipt = {
@@ -1194,9 +1197,11 @@ export type TtsService = {
   auth_mode?: string;
   vertex_project?: string;
   vertex_location?: string;
-  online?: boolean;
-  available?: boolean;
-  availability_reason?: string;
+  /** Empty until the service has been asked. */
+  online?: boolean | null;
+  available?: boolean | null;
+  availability_reason?: string | null;
+  health_checked_at?: string | null;
   models?: string[];
   model_catalog?: TtsModel[];
   default_model?: string;
@@ -1306,6 +1311,8 @@ export type TtsDiscovery = Partial<TtsService> & {
   languages?: string[];
   message?: string;
   confidence?: string;
+  /** It lists models or voices, but how it is asked for speech is a guess. */
+  route_assumed?: boolean;
   error?: string;
 };
 

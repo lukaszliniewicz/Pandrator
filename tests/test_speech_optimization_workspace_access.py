@@ -61,7 +61,7 @@ from pandrator.web.workflow_speech_optimization import (
     optimize_tts,
     save_speech_plan_proposals,
 )
-from tests.web_test_support import AccountCommands, prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, kept_speech_plan, prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.write", "app.run", "app.workspaces.enroll"})
 SRT = "1\n00:00:00,000 --> 00:00:01,000\nHello there.\n"
@@ -701,29 +701,6 @@ def test_model_replacement_latches_even_when_engine_swallows_value_error(speech,
     assert _counts(f)[0] == 1
 
 
-def _kept_plan(messages):
-    """The planner's answer that leaves the text as it is."""
-    user = next(row["content"] for row in messages if row["role"] == "user")
-    payload = json.loads(user[user.index("{") :])
-    case = payload.get("case", payload)
-    return json.dumps(
-        {
-            "case_id": case["case_id"],
-            **(
-                {"speech_template": case["protected_speech_template"]}
-                if "protected_speech_template" in case
-                else {}
-            ),
-            "decisions": [
-                {"span_id": row["id"], "action": "keep", "confidence": "high"}
-                for row in case.get("unresolved_candidates", [])
-            ],
-            "discoveries": [],
-            "prosody": [],
-        }
-    )
-
-
 @pytest.mark.parametrize("after_response", ["revoke", "cancel", "invalid"])
 def test_incurred_receipt_survives_post_response_failure_without_arbitrary_fields(
     speech, after_response
@@ -738,7 +715,7 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
         content = (
             json.dumps({"case_id": "wrong"})
             if after_response == "invalid"
-            else _kept_plan(kwargs["messages"])
+            else kept_speech_plan(kwargs["messages"])
         )
         response = ChatCompletionResult(
             content=content,
@@ -965,7 +942,7 @@ def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     monkeypatch.setattr(
         speech_planning,
         "chat_completion_with_metadata",
-        lambda **kwargs: ChatCompletionResult(content=_kept_plan(kwargs["messages"])),
+        lambda **kwargs: ChatCompletionResult(content=kept_speech_plan(kwargs["messages"])),
     )
 
     snapshots = Mock(wraps=f.database.snapshot_session)

@@ -3101,6 +3101,7 @@
     onclose={closeFullSettings}
   />{/if}
 {#if ttsServicesOpen && TtsServicesModalComponent}<TtsServicesModalComponent
+    workspaceId={session.workspace_id}
     onclose={async () => {
       ttsServicesOpen = false;
       await loadSpeechCatalogues(true, true);
