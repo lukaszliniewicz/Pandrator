@@ -139,11 +139,19 @@ def run_source_cleaning_agent(
             recent_detailed_turns=resolved_config.recent_detailed_turns,
             max_evidence_ledger_chars=resolved_config.max_evidence_ledger_chars,
         )
-        completion_response = completion(
-            messages=request_messages,
-            model_name=resolved_config.model_name,
-            llm_settings=llm_settings,
-        )
+        try:
+            completion_response = completion(
+                messages=request_messages,
+                model_name=resolved_config.model_name,
+                llm_settings=llm_settings,
+            )
+        except llm_handler.LLMRequestError as error:
+            if stop_event is not None and stop_event.is_set():
+                result.warnings.append("Stopped by user request.")
+                break
+            raise SourceCleaningModelError(
+                f"The language model did not answer: {error}"
+            ) from error
         response, call_metadata = _normalize_completion_response(completion_response)
         _record_llm_call(
             result,
@@ -692,16 +700,7 @@ def _coerce_confidence(value: Any) -> float:
 
 
 def _empty_reply_message(completion_response: Any) -> str:
-    provider_error = str(
-        (
-            completion_response.get("error_message")
-            if isinstance(completion_response, dict)
-            else getattr(completion_response, "error_message", "")
-        )
-        or ""
-    ).strip()
-    if provider_error:
-        return f"The language model did not answer: {provider_error}"
+    del completion_response
     return "The language model returned no text."
 
 

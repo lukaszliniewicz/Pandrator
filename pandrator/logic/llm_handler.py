@@ -5,10 +5,13 @@ import re
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable, cast
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .litellm_word_lists import prepare_litellm_import
 from .retry_utils import (
+    MAX_HONOURED_RETRY_AFTER_SECONDS,
+    is_timeout_error,
+    rate_limit_end_text,
     retry_after_seconds,
     retry_delay_seconds,
     retryable_error,
@@ -229,6 +232,36 @@ _litellm_import_error: BaseException | None = None
 _litellm_import_lock = Lock()
 
 
+class LLMRequestError(RuntimeError):
+    """No answer came from the language model provider; the message says why."""
+
+    def __init__(self, message: str, *, status_code: int = 0):
+        super().__init__(message)
+        self.status_code = int(status_code or 0)
+
+
+_SECRET_TOKEN_PATTERNS = (
+    re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{16,}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+)
+
+
+def _redact_error_message(message: Any, request_payload: dict[str, Any]) -> str:
+    text = str(message or "")
+    secrets: list[str] = []
+    for key in ("api_key", "vertex_credentials"):
+        value = request_payload.get(key)
+        if isinstance(value, str) and value and value != PLACEHOLDER_API_KEY:
+            secrets.append(value)
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        if len(secret) >= 4:
+            text = text.replace(secret, "[REDACTED]")
+    for pattern in _SECRET_TOKEN_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text or "The language model provider did not answer."
+
+
 @dataclass
 class ChatCompletionResult:
     content: str = ""
@@ -240,8 +273,6 @@ class ChatCompletionResult:
     finish_reason: str = ""
     assistant_message: dict[str, Any] = field(default_factory=dict)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    # Why no answer came back, when the request failed (empty otherwise).
-    error_message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -695,6 +726,49 @@ def _models_endpoint(api_base: str, provider: str = "") -> str:
     return f"{normalized}/models"
 
 
+def _with_query_params(url: str, params: dict[str, str]) -> str:
+    parts = urlsplit(url)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in params
+    ]
+    query.extend(params.items())
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+    )
+
+
+def _first_models_page_url(endpoint: str, provider: str) -> str:
+    if provider == "anthropic":
+        return _with_query_params(endpoint, {"limit": "1000"})
+    if provider == "gemini":
+        return _with_query_params(endpoint, {"pageSize": "1000"})
+    return endpoint
+
+
+def _next_models_page_url(
+    endpoint: str, provider: str, payload: Any
+) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    if provider == "gemini":
+        token = payload.get("nextPageToken")
+        if isinstance(token, str) and token.strip():
+            return _with_query_params(
+                endpoint, {"pageSize": "1000", "pageToken": token.strip()}
+            )
+        return ""
+    if provider == "anthropic":
+        if payload.get("has_more") is True:
+            last_id = payload.get("last_id")
+            if isinstance(last_id, str) and last_id.strip():
+                return _with_query_params(
+                    endpoint, {"limit": "1000", "after_id": last_id.strip()}
+                )
+    return ""
+
+
 def _model_discovery_headers(provider: str, api_key: str) -> dict[str, str]:
     headers = {
         "Accept": "application/json",
@@ -751,26 +825,35 @@ def _discover_models_at_configured_endpoint(
     if client is None:
         raise RuntimeError(_litellm_unavailable_message("HTTP"))
 
-    response = client.get(
-        url=endpoint,
-        headers=_model_discovery_headers(provider, api_key),
-        follow_redirects=True,
-        timeout=30,
-    )
-    status_code = int(getattr(response, "status_code", 0) or 0)
-    if status_code < 200 or status_code >= 300:
-        content_type = str(
-            (getattr(response, "headers", {}) or {}).get("content-type", "")
-        ).split(";", 1)[0]
-        detail = f"HTTP {status_code}" if status_code else "an invalid HTTP response"
-        if content_type:
-            detail += f" ({content_type})"
-        raise RuntimeError(detail)
-    try:
-        payload = response.json()
-    except Exception as error:
-        raise ValueError("the response was not valid JSON") from error
-    return _models_from_endpoint_payload(payload), endpoint
+    models: list[str] = []
+    page_url = _first_models_page_url(endpoint, provider)
+    seen_urls: set[str] = set()
+    for _page in range(100):
+        if not page_url or page_url in seen_urls:
+            break
+        seen_urls.add(page_url)
+        response = client.get(
+            url=page_url,
+            headers=_model_discovery_headers(provider, api_key),
+            follow_redirects=True,
+            timeout=30,
+        )
+        status_code = int(getattr(response, "status_code", 0) or 0)
+        if status_code < 200 or status_code >= 300:
+            content_type = str(
+                (getattr(response, "headers", {}) or {}).get("content-type", "")
+            ).split(";", 1)[0]
+            detail = f"HTTP {status_code}" if status_code else "an invalid HTTP response"
+            if content_type:
+                detail += f" ({content_type})"
+            raise RuntimeError(detail)
+        try:
+            payload = response.json()
+        except Exception as error:
+            raise ValueError("the response was not valid JSON") from error
+        models.extend(_models_from_endpoint_payload(payload))
+        page_url = _next_models_page_url(endpoint, provider, payload)
+    return models, endpoint
 
 
 def discover_provider_models(
@@ -1329,11 +1412,11 @@ def chat_completion_with_metadata(
         request_overrides = dict(details.get("request_overrides") or {})
     except ValueError as e:
         logging.error("Could not resolve LLM model '%s': %s", model_name, e)
-        return ChatCompletionResult(error_message=str(e))
+        raise LLMRequestError(_redact_error_message(e, {})) from e
 
     timeout_setting = _read_setting(llm_settings, "request_timeout_seconds", 180)
     try:
-        request_timeout = max(10, int(timeout_setting))
+        request_timeout = max(1, int(timeout_setting))
     except (TypeError, ValueError):
         request_timeout = 180
 
@@ -1343,6 +1426,8 @@ def chat_completion_with_metadata(
         "timeout": request_timeout,
     }
     request_payload.update(request_overrides)
+    # LiteLLM and its OpenAI client must not add hidden retries of their own.
+    request_payload["max_retries"] = 0
     if tools:
         request_payload["tools"] = copy.deepcopy(tools)
         if tool_choice is not None:
@@ -1381,16 +1466,12 @@ def chat_completion_with_metadata(
     accumulated_usage: dict[str, Any] = {}
     provider_response_count = 0
     last_error: BaseException | None = None
+    timeout_failures = 0
     logging.info("LiteLLM chat request model=%s max_attempts=%d", resolved_model, max_attempts)
     for attempt in range(1, max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
             logging.info("LiteLLM chat request canceled before attempt %d/%d", attempt, max_attempts)
-            return ChatCompletionResult(
-                model=resolved_model,
-                usage={**accumulated_usage, "provider_response_count": provider_response_count},
-                cost=accumulated_cost if accumulated_cost_sources else None,
-                cost_source=",".join(accumulated_cost_sources),
-            )
+            raise InterruptedError("The language model request was cancelled.")
         error: BaseException | None = None
         if before_request is not None:
             before_request()
@@ -1445,19 +1526,40 @@ def chat_completion_with_metadata(
         last_error = error
         status = status_code_from_error(error)
         retryable = retryable_error(error)
+        if is_timeout_error(error):
+            timeout_failures += 1
+            if timeout_failures > 1:
+                retryable = False
         logging.warning(
             "LiteLLM chat attempt %d/%d failed%s: %s",
             attempt,
             max_attempts,
             f" (HTTP {status})" if status else "",
-            error,
+            _redact_error_message(error, request_payload),
         )
         if not retryable or attempt >= max_attempts:
-            logging.error("LiteLLM chat request failed after %d attempt(s): %s", attempt, error)
+            logging.error(
+                "LiteLLM chat request failed after %d attempt(s): %s",
+                attempt,
+                _redact_error_message(error, request_payload),
+            )
+            break
+        retry_after = retry_after_seconds(error)
+        if retry_after > MAX_HONOURED_RETRY_AFTER_SECONDS:
+            subject = "rate limit" if status == 429 else "Retry-After request"
+            last_error = LLMRequestError(
+                _redact_error_message(
+                    f"The provider's {subject} asks for a wait of "
+                    f"{int(retry_after)} seconds; it ends at "
+                    f"{rate_limit_end_text(retry_after)}.",
+                    request_payload,
+                ),
+                status_code=status,
+            )
             break
         delay = retry_delay_seconds(
             attempt,
-            retry_after=retry_after_seconds(error),
+            retry_after=retry_after,
             base_delay=base_retry_delay,
             maximum_delay=maximum_retry_delay,
         )
@@ -1471,14 +1573,9 @@ def chat_completion_with_metadata(
         )
         if not wait_for_retry(delay, cancel_event):
             logging.info("LiteLLM chat retry wait was canceled.")
-            break
+            raise InterruptedError("The language model request was cancelled.")
 
-    return ChatCompletionResult(
-        model=resolved_model,
-        usage={**accumulated_usage, "provider_response_count": provider_response_count},
-        cost=accumulated_cost if accumulated_cost_sources else None,
-        cost_source=",".join(accumulated_cost_sources),
-        error_message=(
-            (str(last_error) or type(last_error).__name__) if last_error is not None else ""
-        ),
-    )
+    if isinstance(last_error, LLMRequestError):
+        raise last_error
+    message = _redact_error_message(last_error, request_payload)
+    raise LLMRequestError(message, status_code=status_code_from_error(last_error)) from last_error

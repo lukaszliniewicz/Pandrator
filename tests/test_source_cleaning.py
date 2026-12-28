@@ -3680,36 +3680,37 @@ class SourceCleaningGuardTests(unittest.TestCase):
         self.assertEqual(["Stopped by user request."], result.warnings)
 
     def test_empty_reply_carries_the_provider_message(self):
+        def rejected(**_kwargs):
+            raise llm_handler.LLMRequestError("AuthenticationError: invalid API key")
+
         with self.assertRaisesRegex(SourceCleaningModelError, "invalid API key"):
             run_source_cleaning_agent(
                 self._document(),
                 config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
-                completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
-                    error_message="AuthenticationError: invalid API key"
-                ),
+                completion_func=rejected,
             )
 
     def test_empty_reply_as_a_dictionary_carries_the_provider_message(self):
-        with self.assertRaisesRegex(SourceCleaningModelError, "401 Unauthorized"):
+        with self.assertRaisesRegex(SourceCleaningModelError, "returned no text"):
             run_source_cleaning_agent(
                 self._document(),
                 config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
-                completion_func=lambda **_kwargs: {
-                    "content": "",
-                    "error_message": "401 Unauthorized",
-                },
+                completion_func=lambda **_kwargs: {"content": ""},
             )
 
     def test_rejected_key_stops_a_later_phase_of_the_pipeline(self):
         responses = iter(
             [
                 '{"action":"finish","summary":"nothing","confidence":0.5,"operations":[]}',
-                llm_handler.ChatCompletionResult(error_message="401 Unauthorized"),
+                llm_handler.LLMRequestError("401 Unauthorized"),
             ]
         )
 
         def completion(**_kwargs):
-            return next(responses)
+            value = next(responses)
+            if isinstance(value, BaseException):
+                raise value
+            return value
 
         with self.assertRaisesRegex(SourceCleaningModelError, "401 Unauthorized"):
             run_cleaning_pipeline(
@@ -3734,14 +3735,15 @@ class SourceCleaningGuardTests(unittest.TestCase):
             "pandrator.logic.llm_handler._resolve_model_request_details",
             return_value={"model": "openai/test-model", "request_overrides": {}, "model_record": None},
         ):
-            result = llm_handler.chat_completion_with_metadata(
-                messages=[{"role": "user", "content": "hi"}],
-                model_name="openai/test-model",
-                llm_settings=SimpleNamespace(llm_max_attempts=3),
-            )
+            with self.assertRaises(llm_handler.LLMRequestError) as raised:
+                llm_handler.chat_completion_with_metadata(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model_name="openai/test-model",
+                    llm_settings=SimpleNamespace(llm_max_attempts=3),
+                )
 
-        self.assertEqual("", result.content)
-        self.assertIn("Invalid API key provided", result.error_message)
+        self.assertIn("Invalid API key provided", str(raised.exception))
+        self.assertEqual(401, raised.exception.status_code)
 
     def test_phase_budget_of_an_empty_mapping_is_the_legacy_total(self):
         self.assertEqual(
