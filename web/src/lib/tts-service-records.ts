@@ -24,6 +24,15 @@ function recordIdFor(
   );
 }
 
+// What a profile or an answering server says about voice cloning. The server
+// reads it from the saved record, so the first save has to carry it; a value
+// saved before wins.
+const cloning = (candidate: Partial<TtsService>): Partial<TtsService> => ({
+  supports_voice_cloning: candidate.supports_voice_cloning,
+  voice_reference_text: candidate.voice_reference_text,
+  supports_voice_deletion: candidate.supports_voice_deletion
+});
+
 export function recordFrom(
   candidate: Partial<TtsService>,
   existing: Partial<TtsService> = {}
@@ -139,7 +148,10 @@ export function profileRecord(
   profile: TtsService
 ): TtsService {
   const existing = recordById(records, profile.id);
-  return recordFrom(profile, existing ?? { id: profile.id });
+  return recordFrom(profile, {
+    ...cloning(profile),
+    ...(existing ?? { id: profile.id })
+  });
 }
 
 // The record that a switch between external and managed-local writes for one
@@ -207,13 +219,16 @@ export function discoveredRecordFrom(
 ): TtsService {
   const replaced = replacedDiscoveryRecord(records, discovered);
   if (replaced)
-    return recordFrom({ ...discovered, name: replaced.name }, replaced);
+    return recordFrom(
+      { ...discovered, name: replaced.name },
+      { ...cloning(discovered), ...replaced }
+    );
   if (!recordById(records, recordIdFor(discovered)))
-    return recordFrom(discovered);
+    return recordFrom(discovered, cloning(discovered));
   let id = idWithPlace(discovered);
   while (recordById(records, id)) id += '_new';
   return recordFrom(
     { ...discovered, name: `${discovered.name ?? id} (${place(discovered)})` },
-    { id }
+    { ...cloning(discovered), id }
   );
 }

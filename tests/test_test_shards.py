@@ -13,7 +13,7 @@ from scripts import test_shards
 
 FILES = test_shards.discover_test_files()
 TIMES = json.loads(test_shards.DURATIONS.read_text(encoding="utf-8"))
-WORKFLOW = (test_shards.REPO_ROOT / ".github/workflows/web-preview.yml").read_text(encoding="utf-8")
+WORKFLOW = (test_shards.REPO_ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
 
 
 def parts(count, files=FILES, seconds=TIMES["linux"]):

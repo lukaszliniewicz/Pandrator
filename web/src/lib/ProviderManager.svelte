@@ -120,13 +120,13 @@
   let addModelProvider = $state<string | null>(null);
   let modelId = $state('');
   let edit = $state<Model | null>(null);
-  let temperature = $state('');
+  let temperature = $state<number | null>(null);
   let reasoning = $state('');
-  let inputCost = $state('');
-  let cachedCost = $state('');
-  let outputCost = $state('');
+  let inputCost = $state<number | null>(null);
+  let cachedCost = $state<number | null>(null);
+  let outputCost = $state<number | null>(null);
   let contextWindow = $state('262144');
-  let maxOutputTokens = $state('');
+  let maxOutputTokens = $state<number | null>(null);
   let inputModalities = $state<InputModality[]>(['text']);
   let outputModalities = $state<OutputModality[]>(['text']);
   let deletingModel = $state<Model | null>(null);
@@ -448,13 +448,13 @@
 
   function openSettings(model: Model) {
     edit = model;
-    temperature = model.default_temperature?.toString() ?? '';
+    temperature = model.default_temperature ?? null;
     reasoning = model.default_reasoning_effort ?? '';
-    inputCost = model.input_cost_per_million?.toString() ?? '';
-    cachedCost = model.cached_input_cost_per_million?.toString() ?? '';
-    outputCost = model.output_cost_per_million?.toString() ?? '';
+    inputCost = model.input_cost_per_million ?? null;
+    cachedCost = model.cached_input_cost_per_million ?? null;
+    outputCost = model.output_cost_per_million ?? null;
     contextWindow = String(model.context_window_tokens || 262144);
-    maxOutputTokens = model.max_output_tokens?.toString() ?? '';
+    maxOutputTokens = model.max_output_tokens ?? null;
     inputModalities = model.input_modalities?.length
       ? [...model.input_modalities]
       : ['text'];
@@ -475,9 +475,6 @@
       : outputModalities.filter((item) => item !== modality);
   }
 
-  const optionalNumber = (value: string) =>
-    value.trim() === '' ? null : Number(value);
-
   async function saveModel() {
     if (!edit) return;
     try {
@@ -486,16 +483,16 @@
         edit.id,
         edit.revision,
         {
-          default_temperature: optionalNumber(temperature),
+          default_temperature: temperature,
           default_reasoning_effort: reasoning.trim() || null,
-          input_cost_per_million: optionalNumber(inputCost),
-          cached_input_cost_per_million: optionalNumber(cachedCost),
-          output_cost_per_million: optionalNumber(outputCost),
+          input_cost_per_million: inputCost,
+          cached_input_cost_per_million: cachedCost,
+          output_cost_per_million: outputCost,
           context_window_tokens: Math.max(
             4096,
             Number(contextWindow) || 262144
           ),
-          max_output_tokens: optionalNumber(maxOutputTokens),
+          max_output_tokens: maxOutputTokens,
           input_modalities: inputModalities,
           output_modalities: outputModalities
         },
@@ -1135,7 +1132,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (addModelProvider = null) }}
-        class="surface w-full max-w-md rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-model-title"
@@ -1165,7 +1162,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (edit = null) }}
-        class="surface w-full max-w-xl rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
         aria-labelledby="model-settings-title"
@@ -1324,7 +1321,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (deletingModel = null) }}
-        class="surface w-full max-w-md rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="remove-model-title"
@@ -1365,7 +1362,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (deletingProvider = null) }}
-        class="surface w-full max-w-md rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="remove-provider-title"

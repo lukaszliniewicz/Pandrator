@@ -29,6 +29,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its superseded run. On main nothing is
+# cancelled: its run builds the files that a release takes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Test (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -38,7 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-22.04]
-        python: ["3.11", "3.12"]
+        # The packaged Manager runs on 3.12. "Tests" covers 3.11.
+        python: ["3.12"]
 
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +78,7 @@ jobs:
 
       - name: Run manager tests
         shell: bash
-        run: python -m pytest -q --durations=10 tests/test_manager_*.py
+        run: python -m pytest -q -n 3 --dist=loadfile --durations=10 tests/test_manager_*.py
 
   package:
     name: Package and lifecycle (${{ matrix.os }})

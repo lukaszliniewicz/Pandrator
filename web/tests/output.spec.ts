@@ -1785,6 +1785,32 @@ test('Create export accepts legacy audio when nothing was assembled', async ({
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('a cover stays visible in a project with hundreds of recordings', async ({
+  page
+}) => {
+  await signIn(page);
+  const { session } = await createSession(page, 'audiobook');
+  // Newer recordings fill every page of the list that does not ask for covers.
+  await page.route('**/api/v1/artifacts?*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('role') === 'cover') return route.fallback();
+    await route.fulfill({ json: { items: [], total: 501 } });
+  });
+  await page.goto(`/sessions/${session.id}/output`);
+  await page.locator('input[type="file"][accept*="image"]').setInputFiles({
+    name: 'ferry.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==',
+      'base64'
+    )
+  });
+  const cover = page.getByRole('img', { name: 'ferry.png' });
+  await expect(cover).toBeVisible();
+  await page.reload();
+  await expect(cover).toBeVisible();
+});
+
 test('video output replaces the frozen-tail limit with a per-export choice', async ({
   page
 }) => {
