@@ -424,7 +424,8 @@
   async function run(
     stage: Stage,
     confirmed = false,
-    reuseStages: string[] | null = null
+    reuseStages: string[] | null = null,
+    serviceChecked = false
   ) {
     if (stage.key === 'edit_media') {
       location.href = `/sessions/${session.id}/edit`;
@@ -443,7 +444,7 @@
       await generateSelectedPlan();
       return;
     }
-    if (stage.key === 'generate_audio') {
+    if (stage.key === 'generate_audio' && !serviceChecked) {
       const serviceProblem = await generationServiceProblem();
       if (serviceProblem) {
         error = serviceProblem;
@@ -884,13 +885,28 @@
     });
   }
 
+  let starting = $state(false);
+
   async function generateAutomatically() {
+    if (starting) return;
+    starting = true;
+    try {
+      await startGeneration();
+    } finally {
+      starting = false;
+    }
+  }
+
+  // Asking for the speech service takes a moment, in which somebody may open
+  // another tab. The settings dialog that answers is then gone, and nobody
+  // would see a refusal: the run starts, and says itself what is wrong.
+  async function startGeneration() {
     const stage = snapshot?.stages.find(
       (item) => item.key === 'generate_audio'
     );
     if (!stage) return;
     const serviceProblem = await generationServiceProblem();
-    if (serviceProblem) {
+    if (serviceProblem && !disposed) {
       error = serviceProblem;
       return;
     }
@@ -908,14 +924,15 @@
         await run(
           stage,
           true,
-          mismatches.map((item) => item.stage)
+          mismatches.map((item) => item.stage),
+          true
         );
         return;
       }
     } catch {
       /* the settings check is advisory; continue with the run */
     }
-    await run(stage);
+    await run(stage, false, null, true);
   }
 
   // SSR renders stage buttons before their client click handlers are attached.
@@ -1060,11 +1077,14 @@
       </div>
       <button
         onclick={generateAutomatically}
-        disabled={!snapshot?.sources.length ||
+        disabled={starting ||
+          !snapshot?.sources.length ||
           snapshot?.stages.find((item) => item.key === 'generate_audio')
             ?.status === 'running'}
         class="flex shrink-0 items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40"
-        ><Play size={17} /> Generate audio segments</button
+        >{#if starting}<LoaderCircle size={17} class="animate-spin" /> Starting…{:else}<Play
+            size={17}
+          /> Generate audio segments{/if}</button
       >
     </section>
   {/if}

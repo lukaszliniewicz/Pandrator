@@ -183,7 +183,7 @@ test('Translate asks for the language that nobody chose', async ({ page }) => {
   expect(uploaded.ok(), await uploaded.text()).toBeTruthy();
   const started: Record<string, unknown>[] = [];
   await page.route(
-    `**/api/v1/sessions/${session.id}/workflow/translate/run*`,
+    `**/api/v1/sessions/${session.id}/stages/translate/run*`,
     (route) => {
       started.push(route.request().postDataJSON());
       return route.fulfill({
