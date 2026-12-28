@@ -10,7 +10,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-from pandrator_manager import daemon
+from pandrator_manager import autostart, daemon
 from pandrator_manager import launcher as launcher_module
 from pandrator_manager import tray_autostart as tray_autostart_module
 from pandrator_manager.api import create_api
@@ -251,6 +251,29 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         content = adapter._unit_content()
         self.assertIn(f'"{layout.workspace}"', content)
         self.assertIn('"start-manager"', content)
+
+    def test_linux_unit_does_not_read_a_folder_name_as_a_variable(self):
+        workspace = Path(self.temporary.name) / "50% ca$h"
+        workspace.mkdir()
+        adapter = LinuxSystemdAutostart(
+            WorkspaceLayout.from_value(workspace),
+            unit_directory=Path(self.temporary.name) / "units",
+            systemctl="/fixture/systemctl",
+        )
+        with mock.patch.object(
+            autostart,
+            "_manager_start_command",
+            return_value=[
+                f"{workspace}/pandrator-manager",
+                "--workspace",
+                str(workspace),
+                "start-manager",
+            ],
+        ):
+            content = adapter._unit_content()
+        # systemd takes the program's path as it is, and expands the arguments.
+        self.assertIn('/50%% ca$h/pandrator-manager" "--workspace"', content)
+        self.assertIn('/50%% ca$$h" "start-manager"', content)
 
     def test_daemon_start_rewrites_the_existing_autostart_entry(self):
         adapter = mock.Mock()

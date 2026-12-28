@@ -955,6 +955,7 @@ export function settingLabel(key: string): string {
     context_before: 'Previous output cues for continuity',
     context_after: 'Following source cues for continuity',
     generation_prompt: 'Speech direction',
+    openai_audio_instructions: 'How to speak (instructions for the model)',
     azure_speech_style: 'Azure speaking style (optional)',
     azure_speech_style_degree: 'Azure style intensity',
     azure_speech_output_format: 'Azure audio format',

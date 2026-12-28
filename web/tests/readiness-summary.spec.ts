@@ -119,7 +119,7 @@ test('the services page follows its address, and writes the open tab there', asy
   await signIn(page);
   await page.goto('/providers?tab=external');
   await expect(
-    page.getByRole('heading', { name: 'External connections' })
+    page.getByRole('heading', { name: 'Other speech services' })
   ).toBeVisible();
   await page
     .getByRole('button', { name: 'LLM providers', exact: true })

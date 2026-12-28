@@ -3,7 +3,10 @@
   import { appState } from './app-state.svelte';
   import WorkspaceSpeechServices from './WorkspaceSpeechServices.svelte';
   import { speechCatalogueKey } from './tts-catalogue-cache';
+  import ChoiceDialog from './ChoiceDialog.svelte';
+  import DialogError from './DialogError.svelte';
   import { errorMessage } from './errors';
+  import { FormActions } from './form-actions.svelte';
   import {
     CheckCircle2,
     ExternalLink,
@@ -48,8 +51,11 @@
   let editingCredentialReference = $state('');
   let deletePreviousCredential = $state(false);
   let removeCredential = $state(false);
-  let busy = $state('');
-  let error = $state('');
+  let removing = $state<SttService | null>(null);
+  let resetting = $state<SttService | null>(null);
+  let loadError = $state('');
+  const page = new FormActions(reread);
+  const form = new FormActions(reread);
 
   const serviceId = (value: unknown) =>
     String(value ?? '')
@@ -61,92 +67,78 @@
     const scope = { workspaceId };
     const key = speechCatalogueKey(scope);
     const request = ++loadRequest;
-    const catalogue = await speechRecognitionApi.catalogue(scope);
-    if (
-      !alive ||
-      key !== speechCatalogueKey({ workspaceId }) ||
-      request !== loadRequest
-    )
-      return;
-    payload = catalogue;
-    loaded = true;
-    if (payload.can_manage) {
-      const backends = await credentialApi.backends<CredentialBackendProfile>();
-      if (
-        !alive ||
-        key !== speechCatalogueKey({ workspaceId }) ||
-        request !== loadRequest
-      )
-        return;
-      credentialBackends = backends.items.filter(
-        (backend) => !appState.collaborationEnabled || backend.id === 'database'
-      );
+    const current = () =>
+      alive &&
+      key === speechCatalogueKey({ workspaceId }) &&
+      request === loadRequest;
+    try {
+      const catalogue = await speechRecognitionApi.catalogue(scope);
+      if (!current()) return;
+      payload = catalogue;
+      loaded = true;
+      if (catalogue.can_manage) {
+        const backends =
+          await credentialApi.backends<CredentialBackendProfile>();
+        if (!current()) return;
+        credentialBackends = backends.items.filter(
+          (backend) =>
+            !appState.collaborationEnabled || backend.id === 'database'
+        );
+      }
+      loadError = '';
+    } catch (caught) {
+      if (current()) loadError = errorMessage(caught);
     }
   }
+  async function reread() {
+    await load();
+    if (loadError) throw new Error(loadError);
+  }
 
-  async function persist(value: SttSettingsValue) {
-    await settingApi.put<SttSettingsValue>(
+  const records = $derived(payload.value.provider_configs ?? []);
+  const others = (id: unknown) =>
+    records.filter((item) => serviceId(item.id) !== serviceId(id));
+  const savedRecord = (id: unknown) =>
+    records.find((item) => serviceId(item.id) === serviceId(id));
+
+  // Once saved it is saved: reading the page again has an error of its own.
+  async function persist(configs: SttService[]) {
+    const saved = await settingApi.put<SttSettingsValue>(
       'services.stt',
       payload.revision,
-      value,
+      { ...payload.value, provider_configs: configs },
       payload.workspace_id ?? workspaceId
     );
+    payload = { ...payload, value: saved.value, revision: saved.revision };
     await load();
   }
 
-  function recordFrom(
-    candidate: SttService,
-    existing: Partial<SttService> = {}
-  ): SttService {
-    return {
-      ...candidate,
-      ...existing,
-      id: candidate.id,
-      name: candidate.name,
-      adapter: candidate.adapter,
-      api_base: existing.api_base ?? candidate.api_base,
-      transcription_path: candidate.transcription_path,
-      model: existing.model ?? candidate.model,
-      models: candidate.models,
-      api_key_env: candidate.api_key_env,
-      settings: { ...(candidate.settings ?? {}), ...(existing.settings ?? {}) },
-      secret_ref: existing.secret_ref ?? candidate.secret_ref
-    };
-  }
-
-  async function useProfile(profile: SttService) {
-    busy = profile.id;
-    error = '';
-    try {
-      const existing = (payload.value.provider_configs ?? []).find(
-        (item) => serviceId(item.id) === serviceId(profile.id)
-      );
+  // Starts from the profile; of what was saved, only where the key is stays.
+  const useProfile = (profile: SttService) =>
+    (resetting ? form : page).run(profile.id, async () => {
       const sibling =
         profile.id === 'azure_mai_transcribe_2_5'
-          ? payload.value.provider_configs?.find(
-              (item) => serviceId(item.id) === 'azure_mai_transcribe_2'
-            )
+          ? savedRecord('azure_mai_transcribe_2')
           : undefined;
-      const connection = existing ?? {
-        api_base: sibling?.api_base
-      };
-      await persist({
-        ...payload.value,
-        provider_configs: [
-          ...(payload.value.provider_configs ?? []).filter(
-            (item) => serviceId(item.id) !== serviceId(profile.id)
-          ),
-          recordFrom(profile, connection)
-        ]
-      });
-    } catch (caught) {
-      error = errorMessage(caught);
-    } finally {
-      busy = '';
-    }
-  }
+      const existing = savedRecord(profile.id);
+      await persist([
+        ...others(profile.id),
+        {
+          ...profile,
+          api_base:
+            (existing ? undefined : sibling?.api_base) ?? profile.api_base,
+          secret_ref: existing?.secret_ref ?? profile.secret_ref
+        }
+      ]);
+      resetting = null;
+      const service = payload.services.find(
+        (item) => serviceId(item.id) === serviceId(profile.id)
+      );
+      if (service && !service.credential_configured) openSettings(service);
+    });
 
   function openSettings(service: SttService) {
+    form.error = '';
     editing = { ...service, settings: { ...(service.settings ?? {}) } };
     editingApiKey = '';
     editingCredentialBackend =
@@ -169,11 +161,9 @@
     };
   }
 
-  async function saveEditing() {
-    if (!editing) return;
-    busy = editing.id;
-    error = '';
-    try {
+  const saveEditing = () =>
+    form.run('save', async () => {
+      if (!editing) return;
       const baseRecord = { ...editing };
       delete baseRecord.credential_backend;
       delete baseRecord.credential_reference;
@@ -187,45 +177,15 @@
             delete_previous_credential: deletePreviousCredential,
             ...(editingApiKey.trim() ? { api_key: editingApiKey.trim() } : {})
           };
-      await persist({
-        ...payload.value,
-        provider_configs: [
-          ...(payload.value.provider_configs ?? []).filter(
-            (item) => serviceId(item.id) !== serviceId(editing?.id)
-          ),
-          { ...baseRecord, ...credential }
-        ]
-      });
+      await persist([...others(editing.id), { ...baseRecord, ...credential }]);
       editing = null;
-    } catch (caught) {
-      error = errorMessage(caught);
-    } finally {
-      busy = '';
-    }
-  }
+    });
 
-  async function removeService(service: SttService) {
-    if (
-      !window.confirm(
-        `Remove ${service.name}? Its saved settings are removed too, and its API key if Pandrator stores it and nothing else uses it.`
-      )
-    )
-      return;
-    busy = service.id;
-    error = '';
-    try {
-      await persist({
-        ...payload.value,
-        provider_configs: (payload.value.provider_configs ?? []).filter(
-          (item) => serviceId(item.id) !== serviceId(service.id)
-        )
-      });
-    } catch (caught) {
-      error = errorMessage(caught);
-    } finally {
-      busy = '';
-    }
-  }
+  const removeService = (service: SttService) =>
+    form.run('remove', async () => {
+      await persist(others(service.id));
+      removing = null;
+    });
 
   const timestampLabel = (service: SttService) =>
     service.word_timestamps === true
@@ -235,16 +195,12 @@
         ? 'Word timing checked at runtime'
         : 'No word timestamps';
 
-  onMount(() => {
-    void load().catch((caught) => {
-      if (alive) error = errorMessage(caught);
-    });
-  });
+  onMount(load);
 </script>
 
 {#if !loaded}
   <p class="muted" role="status">
-    {error || 'Loading transcription connections…'}
+    {loadError || 'Loading transcription connections…'}
   </p>
 {:else if !payload.can_manage}
   <WorkspaceSpeechServices {workspaceId} {workspaceName} kind="stt" />
@@ -261,7 +217,7 @@
       </div>
     </div>
 
-    {#if error}<div class="error-banner mt-5">{error}</div>{/if}
+    <DialogError message={page.error || loadError} />
 
     {#if payload.services.length}
       <div class="mt-6 grid gap-4 lg:grid-cols-2">
@@ -297,9 +253,10 @@
                 ><button
                   class="btn btn-icon btn-secondary"
                   aria-label={`Remove ${service.name}`}
-                  disabled={busy === service.id}
-                  onclick={() => removeService(service)}
-                  ><Trash2 size={17} /></button
+                  onclick={() => {
+                    form.error = '';
+                    removing = service;
+                  }}><Trash2 size={17} /></button
                 >
               </div>
             </div>
@@ -308,13 +265,13 @@
       </div>
     {:else}
       <div class="surface muted mt-6 p-6 text-sm">
-        No cloud recognizer is connected yet. Choose a profile below.
+        No cloud recognizer is connected yet. Choose one below.
       </div>
     {/if}
 
     <details class="surface mt-6 p-5" open={!payload.services.length}>
       <summary class="cursor-pointer font-semibold"
-        >Compatible service profiles</summary
+        >Services Pandrator already knows</summary
       >
       <div class="mt-4 grid gap-4 lg:grid-cols-2">
         {#each payload.profiles as profile}
@@ -328,13 +285,13 @@
               </div>
               <button
                 class="btn btn-sm btn-secondary shrink-0"
-                disabled={busy === profile.id}
-                onclick={() => useProfile(profile)}
-                >{payload.services.some(
-                  (item) => serviceId(item.id) === serviceId(profile.id)
-                )
-                  ? 'Reset profile'
-                  : 'Use profile'}</button
+                disabled={page.busy()}
+                aria-busy={page.busy(profile.id)}
+                onclick={() => {
+                  if (!savedRecord(profile.id)) return void useProfile(profile);
+                  form.error = '';
+                  resetting = profile;
+                }}>{savedRecord(profile.id) ? 'Reset' : 'Set up'}</button
               >
             </div>
             <div class="muted mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -358,12 +315,24 @@
     >
       <div
         class="surface modal-panel flex w-full max-w-2xl flex-col"
-        use:modalFocus={{ onclose: () => (editing = null) }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="recognition-settings-title"
+        use:modalFocus={{
+          onclose: () => {
+            if (!form.busy()) editing = null;
+          }
+        }}
       >
         <div class="modal-scroll p-5 sm:p-7">
           <div class="flex items-start justify-between gap-4">
             <div>
-              <h2 class="mt-1 text-2xl font-semibold">{editing.name}</h2>
+              <h2
+                id="recognition-settings-title"
+                class="mt-1 text-2xl font-semibold"
+              >
+                {editing.name}
+              </h2>
             </div>
             <button
               class="btn btn-icon btn-secondary"
@@ -487,17 +456,58 @@
           {/if}
         </div>
         <footer
-          class="flex shrink-0 justify-end gap-2 border-t border-[var(--line)] px-5 py-4 sm:px-7"
+          class="shrink-0 border-t border-[var(--line)] px-5 py-4 sm:px-7"
         >
-          <button class="btn btn-secondary" onclick={() => (editing = null)}
-            >Cancel</button
-          ><button
-            class="btn btn-primary"
-            disabled={busy === editing.id}
-            onclick={saveEditing}>Save recognition connection</button
-          >
+          <DialogError message={form.error} />
+          <div class="flex justify-end gap-2" class:mt-3={form.error}>
+            <button
+              class="btn btn-secondary"
+              disabled={form.busy()}
+              onclick={() => (editing = null)}>Cancel</button
+            ><button
+              class="btn btn-primary"
+              disabled={form.busy()}
+              aria-busy={form.busy()}
+              onclick={saveEditing}>{form.busy() ? 'Saving…' : 'Save'}</button
+            >
+          </div>
         </footer>
       </div>
     </div>
+  {/if}
+
+  {#if removing}
+    {@const service = removing}
+    <ChoiceDialog
+      title={`Remove ${service.name}?`}
+      description="Its settings go too, and its key if Pandrator keeps it and nothing else uses it."
+      choices={[
+        {
+          label: 'Remove',
+          primary: true,
+          onselect: () => void removeService(service)
+        }
+      ]}
+      busy={form.busy()}
+      error={form.error}
+      oncancel={() => (removing = null)}
+    />
+  {/if}
+  {#if resetting}
+    {@const profile = resetting}
+    <ChoiceDialog
+      title={`Reset ${profile.name}?`}
+      description="Its address, model and settings go back to what Pandrator suggests. Its key stays."
+      choices={[
+        {
+          label: 'Reset',
+          primary: true,
+          onselect: () => void useProfile(profile)
+        }
+      ]}
+      busy={form.busy()}
+      error={form.error}
+      oncancel={() => (resetting = null)}
+    />
   {/if}
 {/if}

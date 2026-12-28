@@ -46,6 +46,11 @@ from ..control_files import (
     verify_authentication,
     write_authenticated_json,
 )
+from ..desktop import host_process_environment
+from ..environments.temporary import (
+    claim_process_temporary,
+    packaged_process_environment,
+)
 from ..errors import ConflictError, ManagerError, UnsafePathError
 from ..launcher_runtime import (
     LauncherRuntime,
@@ -818,6 +823,8 @@ class ManagerHandoffCoordinator:
                 stderr=subprocess.STDOUT,
                 shell=False,
                 cwd=str(Path.cwd()),
+                # The retiring Manager's temporary folder goes when it has ended.
+                env=host_process_environment(),
                 **options,
             )
         finally:
@@ -1264,15 +1271,20 @@ def run_handoff(
                 payload.operation_id,
             ]
         )
+        environment, temporary_folder = packaged_process_environment(
+            layout, host_process_environment()
+        )
         process = subprocess.Popen(
             launch_command,
             cwd=payload.new_application_root,
+            env=environment,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             shell=False,
             **detached_process_options(),
         )
+        claim_process_temporary(temporary_folder, process)
         launched = LaunchedManagerProcess(
             process, native_launcher=payload.new_runtime_mode == "native_launcher"
         )

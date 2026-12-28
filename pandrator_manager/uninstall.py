@@ -48,6 +48,7 @@ from .control_files import (
 from .control_files import (
     atomic_json as _atomic_json,
 )
+from .desktop import host_process_environment
 from .desktop_entry import remove_desktop_entry
 from .errors import ManagerError
 from .failures import explain_uninstall
@@ -674,6 +675,9 @@ class UninstallHandoffCoordinator:
                 stderr=subprocess.STDOUT,
                 shell=False,
                 cwd=str(control),
+                # Not the Manager's own temporary folder: that one lies in the
+                # installation, which cannot be moved away from under a helper.
+                env=host_process_environment(),
                 **detached_process_options(),
             )
         finally:

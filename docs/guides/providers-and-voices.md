@@ -444,6 +444,23 @@ training directories, incomplete exports, and an existing model ID are
 rejected. User models belong in managed user data, not a versioned service
 source directory.
 
+## A speech server of your own
+
+Under **Providers & services → Speech services → External**, an administrator
+chooses **Add a speech service** and enters the address of the server, with its
+key if it asks for one. **Try it** shows which models and voices it lists, and
+**Hear a sample** plays a sentence before anything is saved. The address may
+have a path, such as `https://example.org/speech/v1`.
+
+If a server lists models but does not say how it is asked for speech, Pandrator
+asks it the way OpenAI's service is asked. Hear a sample first in that case:
+servers for language models list models too, and they cannot speak.
+
+A service has a tick only when it answered, with the time of that answer. **Does
+not answer** comes with the reason. **Reset** under *Services Pandrator already
+knows* takes the address, models and settings back to what Pandrator suggests
+and keeps the key.
+
 ## Native and compatible cloud services
 
 OpenAI, Google Gemini, native ElevenLabs, and compatible custom speech
@@ -515,7 +532,7 @@ Gemini 3.8 is available through this Vertex API, separately from the Cloud
 Text-to-Speech API. See [Google's TTS guide](https://ai.google.dev/gemini-api/docs/speech-generation)
 and [the Vertex setup guide](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/overview).
 
-In **Speech services → Test & refresh**, Pandrator discovers the extended voice
+With **Test** on the service's card, Pandrator reads the extended voice
 library and stored custom voices for the configured account/project. Existing
 prebuilt names such as Kore remain available if discovery fails. Library and
 stored `voice_...` IDs are available only with the 3.8 models. A voice's language

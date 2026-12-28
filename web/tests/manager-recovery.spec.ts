@@ -948,7 +948,8 @@ test('what is chosen for an engine stays until it is applied', async ({
   const audioCpp = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
   audioCpp.definition.models = [
     model('first_q8_0', 'First model'),
-    model('second_q8_0', 'Second model')
+    model('second_q8_0', 'Second model'),
+    model('third_q8_0', 'Third model')
   ];
   audioCpp.desired.options = { models: ['first_q8_0'] };
   audioCpp.inspection.installed_model_ids = ['first_q8_0'];
@@ -1003,7 +1004,7 @@ test('what is chosen for an engine stays until it is applied', async ({
     }
     if (path.startsWith('/api/v1/manager/operations')) {
       submitted = true;
-      audioCpp.inspection.installed_model_ids = ['second_q8_0'];
+      audioCpp.inspection.installed_model_ids = ['second_q8_0', 'third_q8_0'];
       return fulfillJson(route, {
         id: 'operation',
         state: 'succeeded',
@@ -1018,6 +1019,7 @@ test('what is chosen for an engine stays until it is applied', async ({
   const audioCard = page.locator('#component-audio_cpp');
   const first = audioCard.getByRole('checkbox', { name: /First model/ });
   const second = audioCard.getByRole('checkbox', { name: /Second model/ });
+  const third = audioCard.getByRole('checkbox', { name: /Third model/ });
   const showEverything = () =>
     audioCard.getByLabel('I want').selectOption({ label: 'Everything' });
   await expect(first).toBeChecked();
@@ -1025,10 +1027,13 @@ test('what is chosen for an engine stays until it is applied', async ({
   await second.check();
   await first.uncheck();
 
-  // Another engine starts and the list is read again.
+  // Another engine starts and the list is read again. An assistant has added a
+  // model in the meantime.
+  audioCpp.inspection.installed_model_ids = ['first_q8_0', 'third_q8_0'];
   const kokoroCard = page.locator('#component-kokoro');
   await kokoroCard.getByRole('button', { name: 'Start' }).click();
   await expect(kokoroCard.getByText('Running')).toBeVisible();
+  await expect(third).toBeChecked();
   await expect(second).toBeChecked();
   await expect(first).not.toBeChecked();
 
@@ -1058,6 +1063,12 @@ test('what is chosen for an engine stays until it is applied', async ({
 
   // Applied: what is installed is what counts from here on.
   await audioCard.getByRole('button', { name: 'Apply model changes' }).click();
+  await expect.poll(() => planRequests.length).toBe(2);
+  expect(planRequests.at(-1)).toMatchObject({
+    desired: {
+      audio_cpp: { options: { models: ['third_q8_0', 'second_q8_0'] } }
+    }
+  });
   await dialog.getByRole('button', { name: 'Update audio.cpp' }).click();
   await expect.poll(() => submitted).toBe(true);
   await expect(
@@ -1067,6 +1078,7 @@ test('what is chosen for an engine stays until it is applied', async ({
 
   // Removing it needs no model.
   await second.uncheck();
+  await third.uncheck();
   await audioCard.getByRole('button', { name: 'Uninstall' }).click();
   await expect(
     dialog.getByRole('button', { name: 'Uninstall audio.cpp' })
