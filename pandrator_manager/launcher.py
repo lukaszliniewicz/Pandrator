@@ -849,6 +849,15 @@ def _run_launcher_command(
                             f"The desktop tray could not be stopped: {tray_reason}"
                         )
                 installed = install_stable_launcher(layout)
+                try:
+                    from .desktop_entry import install_desktop_entry
+
+                    install_desktop_entry(layout, installed.executable)
+                except (OSError, RuntimeError, ValueError) as error:
+                    warnings.append(
+                        "The application menu entry could not be created: "
+                        f"{error}"
+                    )
                 save_network_configuration(
                     layout,
                     configured_network,
