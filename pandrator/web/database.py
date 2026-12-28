@@ -404,13 +404,13 @@ def database_problem(error: BaseException) -> DatabaseProblem | None:
     """Map a database error to our own code and plain words, without its SQL."""
     if not isinstance(error, (SQLAlchemyError, OSError)):
         return None
-    chain = _error_chain(error)
+    # A plain file error speaks for itself, whatever was handled before it.
+    chain = _error_chain(error) if isinstance(error, SQLAlchemyError) else [error]
     if any(
         isinstance(item, OSError) and item.errno == errno.ENOSPC for item in chain
     ):
         return _DATABASE_DISK_FULL
     if not isinstance(error, SQLAlchemyError):
-        # A missing file stays a missing file, whatever was handled before it.
         return None
     sqlite_error = next(
         (item for item in chain if isinstance(item, sqlite3.Error)), None

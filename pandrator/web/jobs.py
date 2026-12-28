@@ -837,12 +837,17 @@ class JobQueue:
             # first pass finished. Losing that job (dead worker, expired lease)
             # says nothing about the finished audio, so the first pass's own
             # status stands instead of a failure. A cancellation stays one.
-            first_pass = (
-                job.result_json.get("first_pass_status")
-                if isinstance(job.result_json, dict)
-                else None
-            )
-            if isinstance(first_pass, str) and first_pass:
+            # A run the second pass staged under the same job earned nothing yet.
+            result = job.result_json if isinstance(job.result_json, dict) else {}
+            first_pass = result.get("first_pass_status")
+            if (
+                isinstance(first_pass, str)
+                and first_pass
+                and (
+                    job.kind == "generation.run"
+                    or result.get("first_pass_run_id") == run.id
+                )
+            ):
                 status = first_pass
         run.status = status
         run.cancel_requested = False

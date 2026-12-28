@@ -427,6 +427,45 @@ def test_a_hand_marked_chapter_survives_preparing_again(case):
             assert block is not None and block.node_kind == "chapter_marker"
 
 
+def test_a_chapter_marked_before_its_text_was_corrected_survives_too(case):
+    _revision_id, ids = _rebuild(case, SENTENCES)
+    # Each edit writes another block, which starts with what the one before it was.
+    marked = _edit(case, ids[0], node_kind="chapter_marker")
+    _rebuild(case, SENTENCES, force_new=True)
+    corrected = _edit(case, marked, text="Chapter one, corrected.")
+    assert corrected != marked
+    new_revision, new_ids = _rebuild(
+        case, SENTENCES, force_new=True, settings={"max_sentence_length": 50}
+    )
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_in_revision(session, new_revision, new_ids[0])
+        assert block.text == "Chapter one, corrected."
+        assert block.node_kind == "chapter_marker"
+
+
+def test_a_mark_the_source_took_over_and_dropped_again_is_gone(case):
+    _revision_id, ids = _rebuild(case, SENTENCES)
+    _edit(case, ids[0], node_kind="chapter_marker")
+    marked = [{"text": SENTENCES[0], "node_kind": "chapter_marker"}, *SENTENCES[1:]]
+    _rebuild(case, marked, force_new=True)
+    _rebuild(case, [*marked[:-1], "Another last sentence."], force_new=True)
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_in_revision(session, new_revision, new_ids[0])
+        assert block.node_kind == "paragraph"
+
+
+def test_a_correction_whose_sentence_is_split_differently_is_counted(case):
+    _revision_id, ids = _rebuild(case, SENTENCES)
+    _edit(case, ids[2], text="Membership tripled soon afterwards.")
+    new_revision, _new_ids = _rebuild(
+        case,
+        [SENTENCES[0], SENTENCES[1], "Membership doubled", "soon afterwards."],
+        force_new=True,
+    )
+    assert _revision(case, new_revision).operation_json["not_carried"] == {"texts": 1}
+
+
 def test_preparing_again_keeps_removed_chapter_and_corrected_text_in_the_m4b(case):
     sentences = [
         "CHAPTER ONE.",

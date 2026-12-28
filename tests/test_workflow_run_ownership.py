@@ -11,6 +11,7 @@ from pandrator.web.jobs import JobQueue, Worker
 from pandrator.web.models import GenerationPlan, GenerationPlanRevision, GenerationRun, Job, utcnow
 from pandrator.web.session_purge import SessionPurgeService
 from pandrator.web.sessions import SessionService
+from pandrator.web.workflow_generation_finalization import _record_first_pass_status
 from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -107,3 +108,40 @@ def test_starting_the_api_beside_a_healthy_workflow_run_leaves_it_running(owners
     with database.session() as session:
         assert session.get(Job, job.id).status == "running"
         assert session.get(GenerationRun, run_id).status == "running"
+
+
+def test_a_lost_workflow_job_finishes_only_the_run_whose_first_pass_ended(ownership):
+    database, queue, record, revision_id, _paths = ownership
+    job = queue.enqueue(
+        "workflow.continue", {"session_id": record.id}, session_id=record.id
+    )
+    claimed = queue.claim("lost-workflow-worker", lease_seconds=300)
+    assert claimed is not None
+    with database.immediate_session() as session:
+        runs = [
+            GenerationRun(
+                session_id=record.id,
+                plan_revision_id=revision_id,
+                job_id=job.id,
+                sequence_number=number,
+                operation=operation,
+                status="running",
+                settings_snapshot_json={},
+                settings_hash="workflow-run",
+            )
+            for number, operation in ((1, "generate"), (2, "regenerate"))
+        ]
+        session.add_all(runs)
+        session.flush()
+        root_id, child_id = (run.id for run in runs)
+        _record_first_pass_status(session, runs[0], "completed")
+    queue.fail(
+        job.id,
+        "lost-workflow-worker",
+        "worker_lease_lost",
+        "The worker stopped before this job completed.",
+        lease_generation=claimed.lease_generation,
+    )
+    with database.session() as session:
+        assert session.get(GenerationRun, root_id).status == "completed"
+        assert session.get(GenerationRun, child_id).status == "failed"

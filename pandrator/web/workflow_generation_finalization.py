@@ -171,7 +171,11 @@ def _record_first_pass_status(
     if job is None or job.kind not in {"generation.run", "workflow.continue"}:
         return
     result = job.result_json if isinstance(job.result_json, dict) else {}
-    job.result_json = {**result, "first_pass_status": final_status}
+    job.result_json = {
+        **result,
+        "first_pass_status": final_status,
+        "first_pass_run_id": run.id,
+    }
     job.updated_at = utcnow()
 
 
