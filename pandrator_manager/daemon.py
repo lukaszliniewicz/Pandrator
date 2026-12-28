@@ -784,7 +784,7 @@ def run_daemon(
                 logging.exception("Could not close manager API server")
         if supervisor is not None:
             supervisor.shutdown(stop_children=False)
-        if renewal_thread is not None:
+        if renewal_thread is not None and renewal_thread.ident is not None:
             renewal_thread.join(timeout=_RENEWAL_SHUTDOWN_TIMEOUT_SECONDS)
             if renewal_thread.is_alive():
                 logging.warning(
