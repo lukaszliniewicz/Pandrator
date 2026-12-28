@@ -104,7 +104,7 @@
       switching. Changing the service here clears the old model and voice.
     </p>
   {/if}
-  {#if error}<p class="mt-2 text-xs text-red-600" role="status">
+  {#if error}<p class="mt-2 text-xs text-[var(--danger)]" role="status">
       Could not load speech providers: {error}
     </p>{/if}
 </div>

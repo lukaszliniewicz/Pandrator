@@ -107,7 +107,8 @@
             >{/each}</select
         >{#if selectedRun && ['queued', 'running'].includes(selectedRun.status)}<button
             onclick={cancel}
-            class="action text-red-500"><Square size={15} /> Stop</button
+            class="action text-[var(--danger)]"
+            ><Square size={15} /> Stop</button
           >{:else}<button
             onclick={run}
             disabled={!selectedSource}
@@ -116,7 +117,9 @@
           >{/if}
       </div>
     </div>
-    {#if error}<p class="text-sm text-red-500">{error}</p>{/if}<SettingsPanel
+    {#if error}<p class="text-sm text-[var(--danger)]">
+        {error}
+      </p>{/if}<SettingsPanel
       {sessionId}
       section="source_cleaning"
       title="Extraction and agentic loop"

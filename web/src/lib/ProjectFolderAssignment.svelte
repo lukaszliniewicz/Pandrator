@@ -193,7 +193,7 @@
       </p>
     {/if}
     {#if error}<div class="mt-4 text-sm" role="alert">
-        <p class="text-red-500">{error}</p>
+        <p class="text-[var(--danger)]">{error}</p>
         <button class="mt-2 underline" disabled={busy} onclick={reloadSelection}
           >Reload saved memberships</button
         >

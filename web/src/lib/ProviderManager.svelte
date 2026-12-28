@@ -845,7 +845,7 @@
               ><button
                 onclick={() => requestProviderDelete(provider)}
                 aria-label={`Delete ${provider.label}`}
-                class="btn btn-sm btn-secondary text-red-500"
+                class="btn btn-sm btn-secondary text-[var(--danger)]"
                 ><Trash2 size={15} /></button
               >
             </div>
@@ -902,7 +902,7 @@
                     ><button
                       onclick={() => requestModelDelete(model)}
                       aria-label={`Delete ${model.model_id}`}
-                      class="btn btn-sm btn-icon btn-secondary text-red-500"
+                      class="btn btn-sm btn-icon btn-secondary text-[var(--danger)]"
                       ><Trash2 size={16} /></button
                     >
                   </div>

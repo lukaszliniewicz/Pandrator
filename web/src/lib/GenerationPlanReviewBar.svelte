@@ -262,7 +262,7 @@
       </p>{/if}
     {#if error}
       <div class="mt-1 flex flex-wrap items-center gap-2">
-        <p role="alert" class="text-red-600">{error}</p>
+        <p role="alert" class="text-[var(--danger)]">{error}</p>
         <button
           type="button"
           class="underline underline-offset-2"

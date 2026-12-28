@@ -105,5 +105,7 @@
       {/if}
     </section>
   {/if}
-  {#if error}<p role="alert" class="mt-4 text-sm text-red-500">{error}</p>{/if}
+  {#if error}<p role="alert" class="mt-4 text-sm text-[var(--danger)]">
+      {error}
+    </p>{/if}
 </div>

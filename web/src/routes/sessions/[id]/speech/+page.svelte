@@ -84,7 +84,7 @@
       >
     </div>
   </header>
-  {#if error}<p class="text-sm text-red-700" role="alert">
+  {#if error}<p class="text-sm text-[var(--danger)]" role="alert">
       {error}
       <button
         class="btn btn-secondary"

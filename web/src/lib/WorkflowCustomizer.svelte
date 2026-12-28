@@ -201,7 +201,7 @@
         ><X size={19} /></button
       >
     </header>
-    {#if error}<p class="mt-4 text-sm text-red-500">{error}</p>{/if}
+    {#if error}<p class="mt-4 text-sm text-[var(--danger)]">{error}</p>{/if}
     {#if payload}
       {#if session?.workflow_kind !== 'audiobook'}
         <div class="mt-6 rounded-2xl border border-[var(--line)] p-5">

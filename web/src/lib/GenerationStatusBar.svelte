@@ -161,7 +161,7 @@
       >
     {/if}
     {#if error || workspaceState.error || store.status === 'failed'}
-      <p class="w-full text-xs text-red-500" role="alert">
+      <p class="w-full text-xs text-[var(--danger)]" role="alert">
         {error || workspaceState.error || store.error}
       </p>
       {#if store.status === 'failed'}<button

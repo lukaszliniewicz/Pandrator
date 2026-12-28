@@ -183,7 +183,7 @@
       <p class="muted text-sm">{projectName}</p>
     </div>{/snippet}
   {#snippet notices()}
-    {#if error}<p role="alert" class="p-3 text-red-700 dark:text-red-300">
+    {#if error}<p role="alert" class="p-3 text-[var(--danger)]">
         {error}
       </p>{/if}
     {#if notice}<p role="status" class="bg-[var(--accent-soft)] p-3 text-sm">

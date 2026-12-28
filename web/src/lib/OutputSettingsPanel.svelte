@@ -660,7 +660,9 @@
       >
     </div>
   </div>
-  {#if error}<p class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-500">
+  {#if error}<p
+      class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+    >
       {error}
     </p>{/if}{#if message}<p
       class="mt-4 rounded-xl bg-[var(--accent-soft)] p-3 text-sm"

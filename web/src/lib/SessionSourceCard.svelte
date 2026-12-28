@@ -380,7 +380,7 @@
         {sourceInfo.blocked_reason}
       </p>{/if}
     {#if message}<p role="status" class="text-sm">{message}</p>{/if}
-    {#if error && !pending}<p role="alert" class="text-sm text-red-600">
+    {#if error && !pending}<p role="alert" class="text-sm text-[var(--danger)]">
         {error}
       </p>{/if}
   </div>
@@ -442,7 +442,7 @@
           voices and usage records are retained.
         </p>
       {/if}
-      {#if error}<p role="alert" class="mt-3 text-sm text-red-600">
+      {#if error}<p role="alert" class="mt-3 text-sm text-[var(--danger)]">
           {error}
         </p>{/if}
       <div class="mt-5 flex flex-wrap justify-end gap-2">

@@ -184,10 +184,9 @@
   afterNavigate(() => appState.adoptSessionWorkspace(page.params.id ?? ''));
 
   onMount(() => {
+    // Chosen in app.html, before the first paint.
     theme =
-      (localStorage.getItem('pandrator-theme') as 'light' | 'dark') ||
-      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     appState.sidebarCollapsed =
       localStorage.getItem('pandrator-sidebar') === 'collapsed';
     if (!page.url.pathname.startsWith('/share/')) void appState.initialize();
@@ -312,7 +311,9 @@
           class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
         /></label
       >
-      {#if loginError || appState.error}<p class="mt-3 text-sm text-red-500">
+      {#if loginError || appState.error}<p
+          class="mt-3 text-sm text-[var(--danger)]"
+        >
           {loginError || appState.error}
         </p>{/if}
       <button

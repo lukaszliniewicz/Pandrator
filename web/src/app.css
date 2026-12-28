@@ -39,6 +39,9 @@
   --accent-soft: #ede4f7;
   --success: #4e775f;
   --warning: #9b6c2f;
+  --danger: #a8322a;
+  --danger-soft: #f8e4de;
+  --surface-soft: #f8f3e9;
   --search-match: rgb(240 180 40 / 0.55);
   --shadow: 0 18px 45px rgb(64 46 31 / 0.09);
 }
@@ -68,6 +71,9 @@
   --accent-soft: #453a55;
   --success: #79ad8a;
   --warning: #d5a667;
+  --danger: #ee9a8f;
+  --danger-soft: #4b3034;
+  --surface-soft: #322f38;
   --search-match: rgb(214 150 30 / 0.55);
   --shadow: 0 20px 52px rgb(0 0 0 / 0.24);
 }
@@ -336,23 +342,45 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   }
 }
 
-/* Shared speech-control fields, including the character and cast editor. */
-.speech-controls .input {
-  min-width: 0;
-  min-height: 2.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.65rem;
-  background: var(--paper-strong);
-  padding: 0.6rem 0.75rem;
-  color: var(--ink);
-  font-size: 1rem;
-}
-.speech-controls textarea.input {
-  line-height: 1.5;
-}
-@media (min-width: 768px) {
-  .speech-controls .input {
-    font-size: 0.875rem;
+/* The reset takes the frame off every field; this class gives it back. In a
+   layer, so that utilities on the same element still count. */
+@layer components {
+  .input {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 2.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    background: var(--paper-strong);
+    padding: 0.6rem 0.75rem;
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 400;
+  }
+  textarea.input {
+    line-height: 1.5;
+  }
+  ::file-selector-button {
+    margin-right: 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    background: var(--paper-strong);
+    padding: 0.5rem 0.8rem;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  ::file-selector-button:hover {
+    background: var(--accent-soft);
+  }
+  :disabled::file-selector-button {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  @media (min-width: 768px) {
+    .input {
+      font-size: 0.875rem;
+    }
   }
 }
 

@@ -286,7 +286,7 @@
     </p>
     {#if error}<p
         role="alert"
-        class="rounded-xl border border-red-400/40 p-3 text-sm text-red-600"
+        class="rounded-xl border border-red-400/40 p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}

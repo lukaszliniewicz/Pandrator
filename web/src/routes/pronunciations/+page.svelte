@@ -309,7 +309,7 @@
 
     {#if error}
       <div
-        class="flex items-start gap-2 border-b border-red-400/30 bg-red-500/10 px-5 py-3 text-sm text-red-600"
+        class="flex items-start gap-2 border-b border-red-400/30 bg-red-500/10 px-5 py-3 text-sm text-[var(--danger)]"
       >
         <CircleAlert class="mt-0.5 shrink-0" size={16} />{error}
       </div>
@@ -524,7 +524,7 @@
         >
           {#if saveError}<p
               role="alert"
-              class="flex min-w-0 flex-1 items-start gap-2 text-sm text-red-600"
+              class="flex min-w-0 flex-1 items-start gap-2 text-sm text-[var(--danger)]"
             >
               <CircleAlert class="mt-0.5 shrink-0" size={16} />{saveError}
             </p>{/if}

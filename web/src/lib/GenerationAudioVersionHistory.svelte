@@ -131,7 +131,7 @@
       </div>
     </div>
   {/if}
-  {#if error}<p role="alert" class="mt-2 text-sm text-red-700">
+  {#if error}<p role="alert" class="mt-2 text-sm text-[var(--danger)]">
       {error}
       <button
         class="underline"
