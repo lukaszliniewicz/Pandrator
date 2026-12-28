@@ -16,6 +16,7 @@ from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.speaker_labels import strip_matching_speaker_label
 
 from . import plan_blocks
+from .block_content import BLOCK_END_PLAN_KEYS
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -25,7 +26,6 @@ from .models import (
     GenerationSegment,
     Segment,
 )
-from .speech_boundaries import BLOCK_END_PLAN_KEYS
 from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
 from .workflow_text_protocols import (

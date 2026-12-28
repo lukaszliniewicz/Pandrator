@@ -19,13 +19,13 @@ from sqlalchemy import func, select, update
 from pandrator.web import models as m
 from pandrator.web import performance_plans as plans
 from pandrator.web import plan_blocks
+from pandrator.web.block_content import PAUSE_BEFORE_OVERRIDE_KEY
 from pandrator.web.generation_review import revision_history
 from pandrator.web.plan_revision_operations import written_by_an_edit
 from pandrator.web.project_speech_references import (
     get_project_speech_reference,
     put_project_speech_reference,
 )
-from pandrator.web.speech_boundaries import PAUSE_BEFORE_OVERRIDE_KEY
 from tests.test_performance_plans import (
     _adopted,
     _adopted_xml,

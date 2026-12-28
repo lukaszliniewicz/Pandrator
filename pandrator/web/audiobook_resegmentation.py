@@ -15,6 +15,7 @@ from pandrator.logic.speech_markup_edits import join_speech_markup, slice_speech
 from . import models as m
 from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
+from .block_content import BLOCK_END_PLAN_KEYS
 from .generation_cast_runtime import remap_markup
 from .generation_controls import get_generation_controls
 from .project_speech_references import (
@@ -22,7 +23,6 @@ from .project_speech_references import (
     normalize_speech_reference_slot,
     segment_speech_reference_identity,
 )
-from .speech_boundaries import BLOCK_END_PLAN_KEYS
 
 
 def copy_unchanged_annotations(

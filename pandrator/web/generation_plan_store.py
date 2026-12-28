@@ -14,6 +14,7 @@ from sqlalchemy import Connection, event, func, select
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
+from .block_content import PAUSE_BEFORE_OVERRIDE_KEY
 from .credentials import redact_inline_secrets
 from .database import Database
 from .model_base import new_id
@@ -34,7 +35,6 @@ from .plan_revision_operations import (
     PREPARED_FROM_KEY,
 )
 from .sound_project_revisions import activate_speech_revision
-from .speech_boundaries import PAUSE_BEFORE_OVERRIDE_KEY
 
 # On a prepared revision: the source node_kind of each block whose own
 # node_kind is a hand edit.

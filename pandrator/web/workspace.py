@@ -23,6 +23,7 @@ from .access.generation_resource_policy import (
     require_generation_resource_access,
 )
 from .access.voice_policy import require_current_voice_library_read
+from .block_content import BLOCK_END_PLAN_KEYS, PAUSE_BEFORE_OVERRIDE_KEY
 from .database import Database
 from .frozen_scope import RUN_REQUEST_KEYS
 from .generation_history_reads import GenerationHistoryReader
@@ -95,11 +96,7 @@ from .source_library import SourceLibraryService as SourceLibraryService
 
 # Public compatibility re-export used by source-cleaning dispatch.
 from .source_resolution import resolve_primary_source as resolve_primary_source
-from .speech_boundaries import (
-    BLOCK_END_PLAN_KEYS,
-    PAUSE_BEFORE_OVERRIDE_KEY,
-    record_pause_metadata,
-)
+from .speech_boundaries import record_pause_metadata
 from .speech_plan_workspace import (
     HISTORICAL_PLAN_MESSAGE,
     SEGMENT_CHANGED_MESSAGE,

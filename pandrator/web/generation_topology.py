@@ -15,6 +15,7 @@ from pandrator.logic.dubbing.text_units import fragment_separator
 
 from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
+from .block_content import BLOCK_END_PLAN_KEYS
 from .database import Database
 from .jobs import JobQueue
 from .model_base import new_id
@@ -36,7 +37,6 @@ from .project_speech_references import (
 )
 from .projects.speech_reference_models import ProjectSpeechReference
 from .settings_policy import RevisionConflict, stable_hash
-from .speech_boundaries import BLOCK_END_PLAN_KEYS
 
 if TYPE_CHECKING:
     from .performance_plans import CarriedPlan

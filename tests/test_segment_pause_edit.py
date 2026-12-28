@@ -23,8 +23,8 @@ from sqlalchemy import func, select
 
 from pandrator.web import models as m
 from pandrator.web import performance_entries, plan_blocks
+from pandrator.web.block_content import PAUSE_BEFORE_OVERRIDE_KEY
 from pandrator.web.performance_plans import adopted_plan_fits
-from pandrator.web.speech_boundaries import PAUSE_BEFORE_OVERRIDE_KEY
 from pandrator.web.speech_plan_context import plan_signature
 from pandrator.web.speech_plan_workspace import review_speech_plan
 from pandrator_mcp.schemas.generation import (
