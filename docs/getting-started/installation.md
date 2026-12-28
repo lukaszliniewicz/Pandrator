@@ -27,6 +27,8 @@ Use its Windows or Linux download button, or choose a file from the table below.
 | Python 3.11 or 3.12, advanced use | `pandrator_manager-…-py3-none-any.whl` or `pipx install pandrator-manager` |
 | MCP sidecar only | `pandrator_mcp-…-py3-none-any.whl` or `pipx install "pandrator-mcp[credential-stores,manager]"` |
 
+Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NVIDIA card Ubuntu 22.04 and Debian 12 also work. Reserve about 5 GB of free disk space for a first setup; a graphics card is optional.
+
 Every release provides one `SHA256SUMS` file. On Linux, download it beside the
 assets and verify a file with:
 

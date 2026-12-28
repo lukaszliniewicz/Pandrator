@@ -32,10 +32,9 @@ the last accepted takes/plan remain available. Never retry by deleting them.
 Use checked/candidate/applied counts, `pass_completed` and skip reasons when
 available; older receipts may lack these fields.
 
-The explicit repair trigger is an application HTTP endpoint, not an MCP tool.
-It is eligible only for the original, completed, active voiceover with frozen
-repair-enabled settings, not an audio-version/recast run or a second-pass child. If this endpoint is not exposed through an approved
-client, report the limitation rather than constructing an unapproved request.
+For the explicit repair tool, its thresholds and its refusal for casting or
+performance voiceovers, see the
+[MCP operations reference](mcp-operations.md#automatic-timing-repair-and-history-0142).
 Do not trigger recursive repair on child runs or combine it with regroup.
 
 ## Lost response or reload

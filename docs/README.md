@@ -8,6 +8,7 @@ complete.
 
 | Goal | Guide |
 | --- | --- |
+| Follow written tutorials with screenshots | [Tutorials](https://pandrator.liniewicz.eu/en/tutorials) |
 | Install or update Pandrator | [Installation](getting-started/installation.md) |
 | Make an audiobook | [Your first audiobook](getting-started/first-audiobook.md) |
 | Transcribe, correct, or translate subtitles | [Your first subtitles](getting-started/first-subtitles.md) |

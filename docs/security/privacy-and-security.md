@@ -4,6 +4,9 @@ Pandrator stores projects locally. Where their contents are processed depends
 on the service selected for each stage and on how the installation is exposed.
 Check those choices before processing sensitive documents, media or voice samples.
 
+Report a suspected security fault privately through GitHub's private
+vulnerability reporting form; see [SECURITY.md](../../SECURITY.md).
+
 ## Data-flow overview
 
 | Action | Data involved | Where it can go |

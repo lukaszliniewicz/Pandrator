@@ -37,8 +37,9 @@ Legacy `get_work` still returns individual jobs and `followup_work`.
 ## Why work is waiting, and how long it has left
 
 A queued work item carries `queue`: its `lane` (`main` for long work,
-`delivery` for exports, mix previews, bundles and subtitle evidence), its
-`position` in that lane (1 is next), and a `reason`:
+`delivery` for exports, mix previews, bundles, subtitle evidence, repair
+previews and speech plan preparation), its `position` in that lane (1 is
+next), and a `reason`:
 
 - `session_busy`: another job in the same session is running (`blocked_by`
   names it). Jobs in one session run one at a time; subtitle evidence is the
