@@ -85,7 +85,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             "llm_concurrent_calls": 1,
             "llm_tts_batch_size": 1,
             "apply_reviewed_pronunciations": False,
-            "combined_prompt": "Speak: ",
         }
 
     @staticmethod
@@ -101,10 +100,10 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             cost_source="fixture",
         )
 
-    def _segments(self, count=1):
+    def _segments(self, count=1, text="Dr. Jones"):
         _revision, ids = self.handlers._store_generation_plan(
             self.session.id,
-            [{"text": "Dr. Jones", "language": "en"} for _ in range(count)],
+            [{"text": text, "language": "en"} for _ in range(count)],
             settings={},
         )
         return ids
@@ -224,7 +223,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         event = threading.Event()
         event.set()
         with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
             side_effect=AssertionError("Canceled optimization must not call a provider"),
         ) as provider:
             self._inline(ids, self._settings(speech_optimization_mode="legacy"), event)
@@ -333,29 +332,43 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(["Dr. Jones"], output)
         self.assertEqual(previous, self._state(ids[0]))
 
-    def test_missing_mode_uses_legacy_engine_and_reuses_result(self):
+    def _assert_guarded_plan_reused(self, extra):
+        from types import SimpleNamespace
+
+        from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
+
         ids = self._segments()
+        planned = SimpleNamespace(
+            text="Doctor Jones",
+            plan={
+                "prompt_revision": SPEECH_PROMPT_REVISION,
+                "source_hash": self.handlers._optimization_text_hash("Dr. Jones"),
+                "mode_requested": "guarded",
+                "model": "fixture/model",
+            },
+            responses=[],
+        )
         with (
             mock.patch(
-                "pandrator.web.tts_optimization.chat_completion_with_metadata",
-                return_value=self._response(),
-            ) as provider,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text_batch") as batch,
+                "pandrator.web.speech_planning.plan_speech_text",
+                return_value=planned,
+            ) as plan,
+            mock.patch.object(
+                self.handlers, "_save_speech_plan_proposals", return_value=[]
+            ),
         ):
-            first, _model = self._inline(ids, self._settings())
-            second, _model = self._inline(ids, self._settings())
+            first, _model = self._inline(ids, self._settings(**extra))
+            second, _model = self._inline(ids, self._settings(**extra))
         self.assertEqual(["Doctor Jones"], first)
         self.assertEqual(["Doctor Jones"], second)
-        self.assertEqual(1, provider.call_count)
-        single.assert_not_called()
-        batch.assert_not_called()
-        # The plain pass writes no plan of its own, and the block keeps the pause kind its
-        # preparation gave it.
-        self.assertEqual({"pause_kind": "sentence"}, self._state(ids[0])["plan"])
-        usage = self._usage()
-        self.assertEqual(1, len(usage))
-        self._assert_usage(usage[0])
+        self.assertEqual(1, plan.call_count)
+        self.assertEqual("guarded", self._state(ids[0])["plan"]["mode_requested"])
+
+    def test_missing_mode_uses_guarded_plan_and_reuses_result(self):
+        self._assert_guarded_plan_reused({})
+
+    def test_legacy_mode_uses_guarded_plan_and_reuses_result(self):
+        self._assert_guarded_plan_reused({"speech_optimization_mode": "legacy"})
 
     def test_inline_optimization_keeps_pause_settings_on_success(self):
         for mode in ("legacy", "guarded"):
@@ -441,14 +454,20 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                         "cost_sources": ["fixture"],
                     },
                 )
-            callbacks["on_batch"]([(0, "Doctor Jones")])
+            callbacks["on_plan_batch"]([(0, "Doctor Jones", {"version": 1})])
             raise RuntimeError("second batch failed")
 
         with (
             mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fail_second),
             self.assertRaisesRegex(RuntimeError, "second batch failed"),
         ):
-            self._inline(ids, self._settings(speech_optimization_mode="legacy"))
+            self._inline(
+                ids,
+                self._settings(
+                    speech_optimization_mode="guarded",
+                    speech_plan_save_proposals=False,
+                ),
+            )
         self.assertEqual("optimized", self._state(ids[0])["status"])
         self.assertEqual("Doctor Jones", self._state(ids[0])["text"])
         self.assertEqual("failed", self._state(ids[1])["status"])
@@ -461,7 +480,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         previous = self._state(ids[0])
 
         def plain_then_plan(texts, *_args, **callbacks):
-            callbacks["on_batch"]([(0, "Doctor Jones")])
             callbacks["on_plan_batch"]([(0, "Doctor Jones", {})])
             return list(texts), OptimizationUsage()
 
@@ -556,25 +574,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         with self.database.session() as session:
             block = plan_blocks.block_by_id(session, segment_id)
             block.speech_plan_json = {**(block.speech_plan_json or {}), **keys}
-
-    def test_a_re_optimized_block_keeps_its_pauses_in_plain_mode(self):
-        ids = self._segments()
-        self._set_plan(ids[0], self.BLOCK_END)
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            return_value=self._response(),
-        ) as provider:
-            first, _model = self._inline(ids, self._settings(speech_optimization_mode="legacy"))
-            kept = self._state(ids[0])
-            # A plan that holds only those keys is no optimization plan: the second pass
-            # reuses the optimized block instead of asking the model again.
-            second, _model = self._inline(ids, self._settings(speech_optimization_mode="legacy"))
-        self.assertEqual(["Doctor Jones"], first)
-        self.assertEqual(["Doctor Jones"], second)
-        self.assertEqual(1, provider.call_count)
-        self.assertEqual("optimized", kept["status"])
-        self.assertEqual(self.BLOCK_END, kept["plan"])
-        self.assertEqual(self.BLOCK_END, self._state(ids[0])["plan"])
 
     def test_a_re_optimized_block_keeps_its_pauses_in_structured_mode(self):
         ids = self._segments()

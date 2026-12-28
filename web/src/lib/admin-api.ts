@@ -3,12 +3,11 @@ import type {
   ItemPage,
   JobRecord,
   RuntimeCapabilities,
-  RvcModelCatalogue,
   SttCatalogue,
   TtsCatalogue,
   TtsDiscovery
 } from './api-models';
-import { artifactApi, jobApi } from './domain-api';
+import { artifactApi } from './domain-api';
 import {
   fetchTtsCatalogue,
   speechScopeQuery,
@@ -265,20 +264,9 @@ export const managerApi = {
         body
       }
     ),
-  operations: <T>() =>
-    typedApiJson<'/api/v1/manager/operations', 'get', T>(
-      '/api/v1/manager/operations',
-      'get'
-    ),
   operation: <T>(operationId: string) =>
     typedApiJson<'/api/v1/manager/operations/{operationId}', 'get', T>(
       '/api/v1/manager/operations/{operationId}',
-      'get',
-      { path: { operationId } }
-    ),
-  operationTasks: <T>(operationId: string) =>
-    typedApiJson<'/api/v1/manager/operations/{operationId}/tasks', 'get', T>(
-      '/api/v1/manager/operations/{operationId}/tasks',
       'get',
       { path: { operationId } }
     ),
@@ -315,13 +303,6 @@ export const managerApi = {
         body: { service_ids: serviceIds }
       }
     ),
-  logs: <T>(serviceId: string, bytes = 65536) =>
-    apiJson<T>(
-      `/api/v1/manager/logs?${new URLSearchParams({
-        service_id: serviceId,
-        bytes: String(bytes)
-      })}`
-    ),
   mcpPaths: <T>() => apiJson<T>('/api/v1/automation/local-paths'),
   saveMcpPaths: <T>(body: {
     source_roots: Array<{ name: string; path: string }>;
@@ -344,15 +325,6 @@ export const speechServiceApi = {
     workspaceId?: string
   ) =>
     typedApiJson<'/api/v1/services/tts/discover', 'post', TtsDiscovery>(
-      '/api/v1/services/tts/discover',
-      'post',
-      { body, query: speechScopeQuery({ workspaceId }) }
-    ),
-  discoverAs: <T>(
-    body: ApiSchema<'TtsEndpointDiscoveryRequest'>,
-    workspaceId?: string
-  ) =>
-    typedApiJson<'/api/v1/services/tts/discover', 'post', T>(
       '/api/v1/services/tts/discover',
       'post',
       { body, query: speechScopeQuery({ workspaceId }) }
@@ -580,11 +552,6 @@ export const voiceApi = {
 };
 
 export const toolApi = {
-  rvcModels: () =>
-    typedApiJson<'/api/v1/rvc/models', 'get', RvcModelCatalogue>(
-      '/api/v1/rvc/models',
-      'get'
-    ),
   upload: artifactApi.upload,
   artifacts: () => artifactApi.list(),
   training: <T>() =>
@@ -693,6 +660,5 @@ export const diagnosticsApi = {
     typedApiJson<'/api/v1/capabilities', 'get', RuntimeCapabilities>(
       '/api/v1/capabilities',
       'get'
-    ),
-  job: jobApi.get
+    )
 };

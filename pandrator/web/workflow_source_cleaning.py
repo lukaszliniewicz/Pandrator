@@ -13,6 +13,7 @@ from .access.contracts import AccessDenied
 from .access.session_policy import SessionNotFound
 from .access.source_preparation_policy import require_source_cleaning_access
 from .accounts.execution_actor import current_execution_actor
+from .credentials import redact_inline_secrets
 from .job_execution import current_job_lease
 from .models import AgentRun, AgentStep, Artifact, UsageEvent, new_id, utcnow
 from .usage_identity import bind_usage_ownership
@@ -497,7 +498,11 @@ def clean_source(
             session_id=session_id,
             parent_ids=[source_id, baseline_artifact.id],
             settings=settings,
-            metadata={"extraction": extraction, "report": report},
+            metadata={
+                "extraction": extraction,
+                "report": report,
+                "requested_settings": redact_inline_secrets(settings),
+            },
             _prepared=clean_prepared,
         )
         artifact_id, artifact_path = artifact.id, artifact.relative_path

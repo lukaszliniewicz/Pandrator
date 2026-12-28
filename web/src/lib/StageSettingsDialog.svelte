@@ -583,7 +583,6 @@
         ? 'faithful'
         : 'publishable';
     draft.instructions = String(saved.instructions ?? '');
-    draft.optimizationPrompt = String(saved.combined_prompt ?? '');
     draft.optimizationConcurrent = Number(saved.llm_concurrent_calls ?? 1);
     const savedTimingContextMode = String(
       saved.timing_context_mode ??
@@ -620,10 +619,6 @@
       ? (saved.llm_tts_annotation_mode as 'dialogue' | 'speakers')
       : 'off';
     draft.speechAnnotationOnly = Boolean(saved.llm_tts_annotation_only);
-    draft.optimizationMultiStage = Boolean(saved.llm_multi_stage ?? false);
-    draft.optimizationFirstPrompt = String(saved.first_prompt ?? '');
-    draft.optimizationSecondPrompt = String(saved.second_prompt ?? '');
-    draft.optimizationThirdPrompt = String(saved.third_prompt ?? '');
     draft.optimizationEnabled = Boolean(
       saved.llm_tts_optimization ??
       (stage.key === 'optimize_tts' ? stage.enabled : false) ??
@@ -1578,7 +1573,6 @@
           section: 'text',
           value: {
             llm_tts_optimization: draft.optimizationEnabled,
-            llm_processing_enabled: draft.optimizationEnabled,
             llm_tts_document_optimization: draft.documentOptimizationEnabled,
             tts_optimization_model:
               draft.model === 'default' ? '' : draft.model,
@@ -1587,12 +1581,7 @@
             llm_tts_annotation_only: draft.speechAnnotationOnly,
             llm_tts_batch_size: draft.optimizationBatchSize,
             llm_tts_document_batch_size: draft.documentOptimizationBatchSize,
-            llm_concurrent_calls: draft.optimizationConcurrent,
-            llm_multi_stage: draft.optimizationMultiStage,
-            combined_prompt: draft.optimizationPrompt,
-            first_prompt: draft.optimizationFirstPrompt,
-            second_prompt: draft.optimizationSecondPrompt,
-            third_prompt: draft.optimizationThirdPrompt
+            llm_concurrent_calls: draft.optimizationConcurrent
           }
         }
       ];
@@ -1787,12 +1776,7 @@
             ? draft.documentOptimizationBatchSize
             : draft.optimizationBatchSize,
         llm_tts_document_batch_size: draft.documentOptimizationBatchSize,
-        combined_prompt: draft.optimizationPrompt,
-        llm_concurrent_calls: draft.optimizationConcurrent,
-        llm_multi_stage: draft.optimizationMultiStage,
-        first_prompt: draft.optimizationFirstPrompt,
-        second_prompt: draft.optimizationSecondPrompt,
-        third_prompt: draft.optimizationThirdPrompt
+        llm_concurrent_calls: draft.optimizationConcurrent
       };
     } else if (key === 'clean_source')
       stageSettings[key] = {

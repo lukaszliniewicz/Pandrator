@@ -31,7 +31,6 @@ export type GenerationViewPreferences = {
   searchOptions: { matchCase: boolean; wholeWord: boolean };
   searchOpen: boolean;
   searchScope: 'cue' | 'tts';
-  scrollTop: number;
   startOrdinal: number;
   anchorId: string;
 };
@@ -68,7 +67,6 @@ export class GenerationWorkspaceState {
             assembly_silences: item.assembly_silences
           }
         : undefined,
-    onSelect: () => {},
     onError: (message) => {
       this.error = message;
     }

@@ -13,7 +13,6 @@ type GenerationPlaybackOptions<T extends PlaybackItem> = {
   getTake: (
     item: T
   ) => Pick<PlayableTake, 'artifact_id' | 'assembly_silences'> | undefined;
-  onSelect: (id: string) => void;
   onError: (message: string) => void;
 };
 
@@ -147,7 +146,6 @@ export class GenerationPlaybackController<
       return false;
 
     this.activePlayingId = item.id;
-    this.options.onSelect(item.id);
     const audio = new Audio(`/api/v1/artifacts/${take.artifact_id}/content`);
     const pauses = includeInternalSilences
       ? (take.assembly_silences ?? []).filter(

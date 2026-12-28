@@ -7,6 +7,55 @@ from typing import Any
 from pandrator.logic.dubbing.settings import normalize_correction_style
 from pandrator.logic.dubbing.srt_utils import timing_context_mode_from_settings
 
+from .settings_policy import BUILTIN_DEFAULTS, RUNTIME_SETTING_ALIASES
+
+# The hardware and the time limits do not change what a stage makes.
+_WITHOUT_EFFECT = frozenset({
+    "stt_compute_backend",
+    "stt_compute_device",
+    "stt_threads",
+    "qwen_asr_timeout_seconds",
+    "request_timeout_seconds",
+})
+# Options of one recogniser say nothing about a transcript of another.
+_RECOGNISER_OPTIONS = {
+    "moss_": "moss",
+    "parakeet_": "parakeet",
+    "qwen_asr_": "qwen3",
+    "whisper_": "whisper",
+}
+
+
+def _transcription_fingerprint(settings: dict[str, Any]) -> dict[str, Any]:
+    engine = str(settings.get("stt_engine") or "auto").strip().lower()
+    compared: dict[str, Any] = {}
+    for section in ("stt", "subtitles"):
+        aliases = RUNTIME_SETTING_ALIASES.get(section, {})
+        for key, default in BUILTIN_DEFAULTS[section].items():
+            recogniser = next(
+                (name for prefix, name in _RECOGNISER_OPTIONS.items() if key.startswith(prefix)),
+                engine,
+            )
+            if key not in _WITHOUT_EFFECT and engine in {"auto", recogniser}:
+                compared[key] = settings.get(aliases.get(key, key), settings.get(key, default))
+    compared["stt_language"] = settings.get("original_language") or compared["stt_language"]
+    if compared["language_defaults"]:
+        # The language decides these two.
+        del compared["max_chars_per_line"], compared["max_cps"]
+    return compared
+
+
+def _cleaning_fingerprint(settings: dict[str, Any]) -> dict[str, Any]:
+    by_model = {"max_iterations", "phase_max_iterations"}
+    compared = {
+        key: settings.get(key, default)
+        for key, default in BUILTIN_DEFAULTS["source_cleaning"].items()
+        if key not in _WITHOUT_EFFECT and (settings.get("agentic") or key not in by_model)
+    }
+    if settings.get("agentic"):
+        compared["model_name"] = settings.get("model_name") or ""
+    return compared
+
 
 def _stage_settings_fingerprint(stage_key: str, settings: dict[str, Any]) -> dict[str, Any]:
     """Semantic identity of a stage's settings, independent of submission shape.
@@ -16,7 +65,16 @@ def _stage_settings_fingerprint(stage_key: str, settings: dict[str, Any]) -> dic
     arrive flat from a stage dialog or section-shaped from resolved settings,
     and hydrated dictionaries carry volatile provider data (keys, costs).  Both
     caused prerequisite stages such as translation to rerun spuriously.
+
+    A transcription and a cleaned text record the settings they were made with.
+    Both sides are read here with today's defaults, so a setting that an update
+    of Pandrator added or removed is no difference.
     """
+
+    if stage_key == "transcribe":
+        return _transcription_fingerprint(settings)
+    if stage_key == "clean_source":
+        return _cleaning_fingerprint(settings)
 
     def _text(*keys: str) -> str:
         for key in keys:

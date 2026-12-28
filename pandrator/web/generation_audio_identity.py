@@ -48,6 +48,18 @@ _MATERIAL_PROVIDER_IDENTITY_FIELDS = frozenset({
     "speech_path",
 })
 _MATERIAL_PROVIDER_LOOKUP_FIELDS = _MATERIAL_PROVIDER_IDENTITY_FIELDS | {"default_model"}
+# Takes store a hash of these settings, so retired TTS defaults stay in the
+# material settings: the same recorded settings must keep the same hash.
+_RETIRED_TTS_DEFAULTS = {
+    "use_external_server": False,
+    "external_server_url": "",
+    "fishs2_chunk_length": 200,
+    "fishs2_latency": "balanced",
+    "fishs2_normalize": True,
+    "fishs2_prosody_volume": 0,
+    "fishs2_normalize_loudness": True,
+    "kokoro_default_voices": {"en": "af_heart"},
+}
 
 if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
@@ -142,6 +154,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
         **adapt_runtime_settings("tts", snapshot.get("tts") or {}, _service_config_cache),
         **adapt_runtime_settings("audio", snapshot.get("audio") or {}),
     }
+    values = {**_RETIRED_TTS_DEFAULTS, **values}
     inline_reference = values.get("audio_cpp_voice_ref")
     if inline_reference is not None:
         values["inline_voice_reference_hash"] = stable_hash(
@@ -162,6 +175,13 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
             "retry_timeout_seconds",
             "tts_batch_size",
             "tts_concurrent_requests",
+            "combined_prompt",
+            "first_prompt",
+            "second_prompt",
+            "third_prompt",
+            "mix_audio_bitrate",
+            "web_research_source_chars",
+            "boundary_correction_enabled",
             "provider_configs",
             "service_configs",
             "pricing",
@@ -298,9 +318,10 @@ def settings_source_material_diff(
     current_section = current_tts if isinstance(current_tts, dict) else {}
     run_material = _material_settings({"tts": run_section})
     current_material = _material_settings({"tts": current_section})
-    keys = (set(run_section) | set(current_section)) & (
-        set(run_material) | set(current_material)
-    )
+    keys = (
+        (set(run_section) | set(current_section))
+        & (set(run_material) | set(current_material))
+    ) - set(_RETIRED_TTS_DEFAULTS)
     diff: dict[str, dict[str, Any]] = {}
     for key in sorted(keys):
         run_value = run_material.get(key)

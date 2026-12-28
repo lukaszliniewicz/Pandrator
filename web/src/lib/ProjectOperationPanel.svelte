@@ -11,7 +11,7 @@
   import { ApiError, createId } from './api';
   import { errorMessage } from './errors';
   import { browserStorageKey } from './browser-identity';
-  import { translationLanguageName } from './translation-project-display';
+  import { languageLabel } from './language-registry';
 
   let {
     project,
@@ -372,9 +372,9 @@
               {#if child.session_id && !child.session_deleted}<a
                   class="font-semibold text-[var(--accent)]"
                   href={`/sessions/${child.session_id}`}
-                  >{translationLanguageName(child.target_language)}</a
+                  >{languageLabel(child.target_language)}</a
                 >{:else}<span class="font-semibold"
-                  >{translationLanguageName(child.target_language)}</span
+                  >{languageLabel(child.target_language)}</span
                 >{/if}<span>{child.state.replaceAll('_', ' ')}</span>
             </div>
             {#if child.reason || child.error?.message}<p
@@ -388,7 +388,7 @@
               </p>{/if}
             {#if typeof child.progress === 'number' && ['running', 'queued', 'canceling'].includes(child.state)}<progress
                 class="mt-2 w-full"
-                aria-label={`${translationLanguageName(child.target_language)} progress`}
+                aria-label={`${languageLabel(child.target_language)} progress`}
                 max="1"
                 value={child.progress}
               ></progress>{/if}
@@ -470,7 +470,7 @@
             <ul class="mt-3 space-y-2 text-sm">
               {#each manifest.manifest.languages as language (language.branch_id)}<li
                 >
-                  <strong>{translationLanguageName(language.language)}</strong
+                  <strong>{languageLabel(language.language)}</strong
                   >{#if language.reason}<p class="text-[var(--danger)]">
                       {language.reason}
                     </p>{/if}

@@ -4,8 +4,8 @@ import { expect, test, type Page } from '@playwright/test';
 // Regression tests for session A -> B navigation while requests overlap.
 //
 // SvelteKit reuses `routes/sessions/[id]/+layout.svelte` across [id]
-// navigations, so SessionStore/WorkflowStore must retarget and ResourceState
-// must discard late completions for the previous id. All session endpoints
+// navigations, so ResourceState must discard late completions for the
+// previous id. All session endpoints
 // are mocked: these tests create no sessions and write nothing.
 //
 // The navigation test uses injected same-origin anchors (SvelteKit
@@ -72,15 +72,6 @@ async function signIn(page: Page) {
   const closeTour = page.getByRole('button', { name: 'Close tour' });
   if (await closeTour.isVisible()) await closeTour.click();
 }
-
-test('layout TDZ guard: request counter precedes the initial reload', () => {
-  const layout = source('routes/sessions/[id]/+layout.svelte');
-  const declaration = layout.indexOf('let sourceProfileRequest');
-  expect(declaration).toBeGreaterThanOrEqual(0);
-  // loadSourceProfile() bumps the counter synchronously, so the declaration
-  // must precede every call that can reach it during component init.
-  expect(declaration).toBeLessThan(layout.indexOf('reload();'));
-});
 
 test('resource-state records invalidations that arrive mid-flight', () => {
   const state = source('lib/resource-state.svelte.ts');

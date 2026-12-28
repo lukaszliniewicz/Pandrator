@@ -682,12 +682,6 @@ export type AgentStep = {
   created_at?: string;
 };
 
-export type ResolvedSettings = {
-  value: Record<string, unknown>;
-  settings_hash: string;
-  assembly_settings_hash?: string | null;
-};
-
 export type JobLogRecord = {
   id: number;
   event_type: string;
@@ -1198,7 +1192,6 @@ export type TtsService = {
   request_fields?: unknown;
   request_defaults?: Record<string, unknown>;
   auth_mode?: string;
-  direct_http?: boolean;
   vertex_project?: string;
   vertex_location?: string;
   online?: boolean;

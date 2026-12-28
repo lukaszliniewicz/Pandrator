@@ -8,7 +8,7 @@
   } from '@lucide/svelte';
   import StageInputPicker from './StageInputPicker.svelte';
   import SessionSourceCard from './SessionSourceCard.svelte';
-  import TranslationVersions from './TranslationVersions.svelte';
+  import ProjectLanguageBoundary from './ProjectLanguageBoundary.svelte';
   import VoiceSetupCard from './VoiceSetupCard.svelte';
   import SpeechPlanCard from './SpeechPlanCard.svelte';
   import WorkflowStageCard from './WorkflowStageCard.svelte';
@@ -897,7 +897,6 @@
     try {
       await persistSection('text', {
         llm_tts_optimization: generationEnabled,
-        llm_processing_enabled: generationEnabled,
         llm_tts_document_optimization: documentEnabled
       });
       await updateOutcomeTransformations({
@@ -1246,7 +1245,7 @@
         </p>{/if}
       {#if scope !== 'language' && (simpleMode || !sourceCardStage)}{@render sessionSource()}{/if}
       {#if scope === 'all' && session.workflow_kind !== 'audiobook' && !session.included_stages_json.includes('translate')}
-        <TranslationVersions sessionId={session.id} plannedOnly />
+        <ProjectLanguageBoundary plannedOnly />
       {/if}
       {#snippet voiceSetup()}
         {#if session.workflow_kind === 'audiobook' || (session.workflow_kind === 'voiceover' && session.included_stages_json.includes('generate_audio'))}
@@ -1284,7 +1283,6 @@
               {planNotice}
             </p>{/if}
           <SpeechPlanCard
-            showCasting={false}
             workflowKind={session.workflow_kind}
             multiVoice={speechMultiVoice}
             sessionId={session.id}
@@ -1370,7 +1368,7 @@
               />
             {/if}
             {#if scope === 'all' && stage.key === 'translate' && stage.included && session.workflow_kind !== 'audiobook'}
-              <TranslationVersions sessionId={session.id} />
+              <ProjectLanguageBoundary />
             {/if}
           {/snippet}
           {#snippet inputControls()}
