@@ -26,11 +26,22 @@ from .multilingual_setup import (
 )
 from .outcome_plans import OutcomePlanService, derive_legacy_outcome
 from .projects.identity import create_session_project, sync_project_name
+from .settings_policy import CHAPTER_PAUSE_MARKER
 from .workflow_stage_types import stage_keys_from_input
 
 
 class RevisionConflict(RuntimeError):
     pass
+
+
+def _new_project_audio(session_id: str) -> SessionSetting:
+    """Mark a new project, so the default chapter pauses apply to it."""
+    return SessionSetting(
+        session_id=session_id,
+        section="audio",
+        value_json={CHAPTER_PAUSE_MARKER: 1},
+        revision=0,
+    )
 
 
 class SessionService:
@@ -158,6 +169,8 @@ class SessionService:
                 ))
             if seed_voice_mode and workflow_kind in {"audiobook", "voiceover"}:
                 db_session.add(SessionSetting(session_id=record.id, section="tts", value_json={"voice_mode_version": 1}, revision=0))
+            if seed_voice_mode:
+                db_session.add(_new_project_audio(record.id))
             return record
         with self.database.session() as session:
             create_session_project(
@@ -173,6 +186,8 @@ class SessionService:
                 ))
             if seed_voice_mode and workflow_kind in {"audiobook", "voiceover"}:
                 session.add(SessionSetting(session_id=record.id, section="tts", value_json={"voice_mode_version": 1}, revision=0))
+            if seed_voice_mode:
+                session.add(_new_project_audio(record.id))
             session.expunge(record)
         return record
 

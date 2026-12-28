@@ -432,6 +432,58 @@ def test_playlist_and_run_show_chapter_pauses_at_a_marker(case):
     assert _pauses(case, generation_run_id=run["id"]) == [3000, 1750, 700]
 
 
+def test_a_project_from_before_the_chapter_pauses_keeps_its_pauses(case):
+    """Only a new project gets the default chapter pauses; an older one gets what is set."""
+    _mark_chapter_marker(case, case["segment_ids"][1])
+    sid = case["session_id"]
+    url = f"/api/v1/sessions/{sid}/settings/audio"
+
+    def replace(value: dict, key: str) -> dict:
+        current = case["client"].get(url).get_json()
+        response = case["client"].put(
+            url,
+            json={"value": value},
+            headers={
+                **case["headers"],
+                "If-Match": f'"{current["revision"]}"',
+                "Idempotency-Key": key,
+            },
+        )
+        assert response.status_code == 200, response.get_json()
+        return case["client"].get(url).get_json()
+
+    # A new project keeps them when its settings are replaced or cleared, and no
+    # read shows how the server knows the project.
+    assert replace({"paragraph_silence_ms": 900}, "chapter-new-set")["override"] == {
+        "paragraph_silence_ms": 900
+    }
+    assert _pauses(case) == [3000, 1750, 700]
+    assert replace({}, "chapter-new-clear")["override"] == {}
+    assert _pauses(case) == [3000, 1750, 700]
+
+    # The same project as an earlier version left it: no stored audio settings.
+    with case["services"]["database"].session() as session:
+        session.delete(session.get(m.SessionSetting, (sid, "audio")))
+    run_id = _add_run(case, {"audio": {"paragraph_silence_ms": 700}}, sequence_number=904)
+    assert _pauses(case) == [700, 700, 700]
+    assert _pauses(case, generation_run_id=run_id) == [700, 700, 700]
+    read = case["client"].get(url).get_json()
+    for key in ("chapter_silence_ms", "chapter_title_silence_ms"):
+        assert read["builtin"][key] == read["effective"][key] == 0
+
+    # Another setting changes nothing, and a caller cannot make the project a new one.
+    changed = replace({"paragraph_silence_ms": 700, "chapter_pause_version": 1}, "chapter-old-other")
+    assert changed["override"] == {"paragraph_silence_ms": 700}
+    assert _pauses(case) == [700, 700, 700]
+
+    replace({"chapter_title_silence_ms": 1200}, "chapter-old-own")
+    assert _pauses(case) == [700, 1200, 700]
+    _global_audio_defaults(case, chapter_silence_ms=2500, chapter_pause_version=1)
+    assert _pauses(case) == [2500, 1200, 700]
+    replace({}, "chapter-old-clear")
+    assert _pauses(case) == [2500, 700, 700]
+
+
 def test_settings_patch_changes_the_next_runs_chapter_pause(case):
     _mark_chapter_marker(case, case["segment_ids"][1])
     base = f"/api/v1/sessions/{case['session_id']}/settings/audio"

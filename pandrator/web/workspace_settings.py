@@ -52,11 +52,13 @@ from .project_settings_policy import validate_project_speech_preferences
 from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
 from .settings_policy import (
     BUILTIN_DEFAULTS,
+    CHAPTER_PAUSE_MARKER,
     RUNTIME_SETTING_ALIASES,
     SETTING_SECTIONS,
     RevisionConflict,
     _merge,
     _secret_free,
+    audio_builtin_defaults,
     clamp_mix_levels,
     normalize_stt_engine_aliases,
     normalize_subtitle_limit_override,
@@ -70,6 +72,7 @@ from .settings_policy import (
     validate_trailing_breath_setting,
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
+    without_chapter_pause_marker,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .source_resolution import classify_source, resolve_media_source
@@ -947,9 +950,14 @@ class WorkspaceSettingsService:
             else {}
         )
         override_value = override.value_json if override else {}
+        builtin = BUILTIN_DEFAULTS[section]
         if section == "stt":
             global_value, _ = split_legacy_stt_settings(global_value, reject_conflicts=False)
             override_value, _ = split_legacy_stt_settings(override_value, reject_conflicts=False)
+        elif section == "audio":
+            builtin = audio_builtin_defaults(override_value)
+            global_value = without_chapter_pause_marker(global_value)
+            override_value = without_chapter_pause_marker(override_value)
         elif section == "output":
             global_value = clamp_mix_levels(global_value)
             override_value = clamp_mix_levels(override_value or {})
@@ -1085,7 +1093,7 @@ class WorkspaceSettingsService:
             if "subtitle_selection" in global_value or "subtitle_selection" in override_value:
                 session_context.pop("subtitle_selection", None)
         effective = _merge(
-            BUILTIN_DEFAULTS[section],
+            builtin,
             normalize_tts_voice_aliases(global_value) if section == "tts" else global_value,
             session_context,
             normalize_tts_voice_aliases(override_value) if section == "tts" else override_value,
@@ -1140,7 +1148,7 @@ class WorkspaceSettingsService:
         result = {
             "section": section,
             "workspace_id": workspace_id,
-            "builtin": deepcopy(BUILTIN_DEFAULTS[section]),
+            "builtin": deepcopy(builtin),
             "global": deepcopy(global_value),
             "override": deepcopy(override_value),
             "session_context": session_context,
@@ -1420,6 +1428,7 @@ class WorkspaceSettingsService:
         if session_record.status == "purging":
             raise RevisionConflict("Session deletion has started; its settings can no longer change.")
         if section == "audio":
+            value = without_chapter_pause_marker(value)
             validate_audio_pause_settings(value)
             if session_record.workflow_kind != "audiobook":
                 value.pop("trailing_breath_removal_enabled", None)
@@ -1548,6 +1557,18 @@ class WorkspaceSettingsService:
             SessionSetting,
             (session_id, section),
         )
+        stored_value = value
+        if (
+            section == "audio"
+            and record is not None
+            and isinstance(record.value_json, dict)
+            and CHAPTER_PAUSE_MARKER in record.value_json
+        ):
+            # A replaced or cleared section is still that of the same project.
+            stored_value = {
+                **value,
+                CHAPTER_PAUSE_MARKER: record.value_json[CHAPTER_PAUSE_MARKER],
+            }
         if record is None:
             if expected_revision != 0:
                 raise RevisionConflict(
@@ -1556,7 +1577,7 @@ class WorkspaceSettingsService:
             record = SessionSetting(
                 session_id=session_id,
                 section=section,
-                value_json=value,
+                value_json=stored_value,
                 revision=1,
             )
             session.add(record)
@@ -1571,7 +1592,7 @@ class WorkspaceSettingsService:
                     revision=record.revision,
                 )
             )
-            record.value_json = value
+            record.value_json = stored_value
             record.revision += 1
             record.updated_at = utcnow()
         session.flush()

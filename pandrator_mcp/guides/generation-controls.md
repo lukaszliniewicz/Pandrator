@@ -155,7 +155,9 @@ default. Structural pauses and explicit segment overrides take priority.
 heading, applied after the block before a chapter marker and after a block
 marked `boundary_after="chapter"`; `audio.chapter_title_silence_ms` (default
 1750) is the pause after the spoken chapter title, after a chapter marker
-block. At a chapter break the longest applicable pause wins, including the
+block. A project made before these settings
+existed has neither pause until it is set in the project or in the workspace defaults.
+At a chapter break the longest applicable pause wins, including the
 voice-change minimum, and a manually set segment pause overrides it. A chapter
 marker block whose own markup ends with `boundary_after="chapter"` gets the
 chapter title pause after it, not the chapter pause, which already

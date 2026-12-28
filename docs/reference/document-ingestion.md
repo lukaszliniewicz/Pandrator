@@ -446,6 +446,10 @@ settings apply to narration too:
 | `chapter_silence_ms` | `3000` ms | Assembly pause before a chapter heading; the longer of this and the regular pause applies. |
 | `chapter_title_silence_ms` | `1750` ms | Assembly pause after a spoken chapter title; the longer of this and the regular pause applies. |
 
+The two chapter pauses apply to new projects. A project made before they existed, and a copy
+of one, sounds as before: both are 0 there until somebody sets them in the project or in the
+workspace defaults.
+
 Narration segments and TTS blocks are related but not interchangeable. Editing
 or resegmenting the generation plan stales only the takes of blocks whose text
 or boundaries changed; unchanged blocks keep their takes.
