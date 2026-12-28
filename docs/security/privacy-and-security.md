@@ -41,8 +41,9 @@ For language models and speech services, a key saved in Connections comes
 before one in the environment, and a key or a variable such as
 `OPENAI_API_KEY` is used only for the service it belongs to. An endpoint of
 your own, such as an OpenAI-compatible server, gets a key only when you enter
-one for it or name a variable for it in Connections. Pandrator does not read
-`.env` files.
+one for it or name a variable for it in Connections. A speech server with a
+variable of its own, such as `VOXCPM_API_KEY`, gets that one wherever the
+server runs. Pandrator does not read `.env` files.
 
 Protect the data directory and use full-disk encryption where appropriate.
 Never place tokens in prompts, source artifacts, issue reports, Git, MCP tool

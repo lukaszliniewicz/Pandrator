@@ -146,7 +146,7 @@ def test_cjk_languages_use_the_matching_fontconfig_face(
     if shutil.which("fc-match") is None:
         pytest.skip("fontconfig is not installed")
     probe = subprocess.run(
-        ["fc-match", "-f", "%{family}\t%{index}", f":lang={fontconfig_language}"],
+        ["fc-match", "-f", "%{family[0]}\t%{index}", f":lang={fontconfig_language}"],
         check=True,
         capture_output=True,
         text=True,

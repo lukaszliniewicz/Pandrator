@@ -28,6 +28,7 @@ from pandrator_mcp.targets import LocalSourceRoot, TargetProfile
 from pandrator_mcp.tools.e2e import (
     _open_contained_file,
     _safe_tts_service,
+    _voice_is_valid_for_model,
     browse_local_sources,
     configure_tts,
     create_text_source,
@@ -1258,3 +1259,39 @@ def test_configure_tts_keeps_chosen_model_and_voice_when_style_changes():
         assert changed.result["selection"]["model_origin"] == "default"
         assert changed.result["selection"]["voice_origin"] == "default"
         assert set(changed.result["selection"]["defaults_applied"]) == {"model", "voice"}
+
+
+def test_a_search_for_a_model_asks_for_the_details_of_that_model():
+    row = {
+        "id": "openai",
+        "name": "OpenAI",
+        "models": ["first", "second"],
+        "default_model": "first",
+    }
+    details = {name: {"id": name, "voice_mode": "prebuilt"} for name in row["models"]}
+
+    def catalogue(**arguments):
+        model = arguments.get("model")
+        return _tts_catalog_payload(
+            {**row, "model_catalog": [details[model]]} if model else row
+        )
+
+    application = mock.Mock()
+    application.tts_catalog.side_effect = catalogue
+    application.list_voices.return_value = {"items": []}
+    runtime = SimpleNamespace(require_application=lambda: application)
+    for query, model in (("second", "second"), ("open", "first"), ("first", "first")):
+        result = tts_catalog(runtime, TtsCatalogInput(query=query, detail="full"))
+        assert [item["id"] for item in result["services"][0]["model_catalog"]] == [model]
+
+
+def test_the_default_voice_of_a_service_is_not_every_models_voice():
+    service = {
+        "default_voice": "Ava",
+        "default_voices": {"flash": "Nova"},
+        "voices": ["Ava", "Nova"],
+        "voice_catalogues": {"flash": ["Nova", "Orion"]},
+    }
+    assert not _voice_is_valid_for_model(service, {}, "azure", "flash", "Ava")
+    assert _voice_is_valid_for_model(service, {}, "azure", "flash", "Orion")
+    assert _voice_is_valid_for_model(service, {}, "azure", "standard", "Ava")

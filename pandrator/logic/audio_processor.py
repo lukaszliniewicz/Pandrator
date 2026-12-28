@@ -140,7 +140,12 @@ def _optimize_image(image_path: str, target_format: str = 'JPEG', max_size: tupl
     with Image.open(image_path) as img:
         if img.mode.startswith('I'):
             # Pillow cuts 16-bit greys off at 255 instead of scaling them.
-            img = img.convert('I').point(lambda grey: grey / 256).convert('L')
+            transparent = img.info.get('transparency')
+            exact = img.convert('I')
+            img = exact.point(lambda grey: grey / 256).convert('L')
+            if isinstance(transparent, int):
+                visible = [0 if grey == transparent else 255 for grey in range(65536)]
+                img.putalpha(exact.point(visible, 'L'))
         if img.mode != 'RGB':
             if img.mode in {'RGBA', 'LA'} or (img.mode == 'P' and 'transparency' in img.info):
                 rgba = img.convert('RGBA')

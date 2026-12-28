@@ -269,7 +269,10 @@ _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret)"
     r"\s*[:=]\s*[^\s,;]+"
 )
-_PATH_TOKEN = re.compile(r"(?<![\w:/])(?:[A-Za-z]:)?[\\/][^\s'\"`<>|)]+")
+# A folder's name may contain spaces: up to the last separator that follows.
+_PATH_TOKEN = re.compile(
+    r"(?<![\w:/])(?:[A-Za-z]:)?[\\/](?:[^\\/'\"`<>|:\r\n]*[\\/])*[^\s'\"`<>|)]*"
+)
 
 
 def _redact_native_text(value: object) -> str:

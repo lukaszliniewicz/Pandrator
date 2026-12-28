@@ -796,12 +796,21 @@ def _catalog_scope_arguments(arguments: TtsCatalogInput, requested_service: str 
     return scope
 
 
-def _detail_model_for_service(service: dict[str, Any], requested_model: str) -> str:
+def _detail_model_for_service(
+    service: dict[str, Any], requested_model: str, query: str = ""
+) -> str:
     models = [str(value) for value in service.get("models") or []]
     if requested_model:
         match = _catalog_value(models, requested_model)
         if match:
             return match
+    wanted = query.casefold().strip()
+    named = f"{service.get('id') or ''} {service.get('name') or ''}".casefold()
+    if wanted and wanted not in named:
+        # The search is for a model, so the details are those of one it finds.
+        found = [value for value in models if wanted in value.casefold()]
+        if found and str(service.get("default_model") or "") not in found:
+            return found[0]
     default = str(service.get("default_model") or "").strip()
     if default:
         return default
@@ -845,7 +854,9 @@ def tts_catalog(
                         for value in advertised
                     ):
                         continue
-                detail_model = _detail_model_for_service(item, arguments.model or "")
+                detail_model = _detail_model_for_service(
+                    item, arguments.model or "", arguments.query or ""
+                )
                 if not detail_model:
                     detail_services.append(item)
                     continue
@@ -1054,10 +1065,12 @@ def _voice_is_valid_for_model(
     model_default = (
         defaults.get(model) if isinstance(defaults, dict) and model else None
     )
-    if voice.casefold() in {
-        str(service.get("default_voice") or "").casefold(),
-        str(model_default or "").casefold(),
-    }:
+    catalogues = service.get("voice_catalogues")
+    own_voices = catalogues.get(model) if isinstance(catalogues, dict) and model else None
+    if voice.casefold() == str(model_default or "").casefold():
+        return True
+    # A model with a list of its own does not have to know the service's default.
+    if not own_voices and voice.casefold() == str(service.get("default_voice") or "").casefold():
         return True
     return bool(_managed_voice_id(catalog, service_id, voice))
 

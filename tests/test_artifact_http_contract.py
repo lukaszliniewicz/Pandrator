@@ -692,7 +692,8 @@ def test_cover_stays_in_role_cover_listing_and_by_id_with_many_takes(harness: Ha
         cover_path, kind="image", role="cover", session_id=harness.session_id
     )
     with harness.database.session() as session:
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        # Newer than the cover, which so falls out of the first 500.
+        base = datetime.now(timezone.utc) + timedelta(minutes=1)
         artifacts = []
         for index in range(501):
             artifacts.append(

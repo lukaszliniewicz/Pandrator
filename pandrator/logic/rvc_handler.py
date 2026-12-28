@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 
 import requests
 from pydub import AudioSegment
@@ -91,7 +92,7 @@ def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegmen
 
 _MODEL_RESERVED_NAMES = frozenset({
     "CON", "PRN", "AUX", "NUL",
-    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789"),
+    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
 })
 
 
@@ -101,11 +102,11 @@ def _clean_model_name(value: str) -> str:
         character if character.isalnum() or character in "_-." else "_"
         for character in cleaned
     ).strip("._-")
-    while len(cleaned.encode("utf-8")) > 100:
-        cleaned = cleaned[:-1].rstrip("._-")
+    cleaned = cleaned.encode("utf-8")[:100].decode("utf-8", "ignore").rstrip("._-")
     if not cleaned:
         return "model"
-    if cleaned.upper() in _MODEL_RESERVED_NAMES:
+    # Windows keeps "CON.v1" for the device as well.
+    if cleaned.split(".", 1)[0].upper() in _MODEL_RESERVED_NAMES:
         return f"_{cleaned}"
     return cleaned
 
@@ -125,19 +126,75 @@ def upload_rvc_model(
     *,
     model_name: str | None = None,
 ) -> str:
-    """Copy a model into the shared model directory and refresh the service."""
+    """Put a model into the shared model directory and refresh the service.
+
+    The files are copied beside the directory first, so a failed copy changes
+    nothing. The model that had the name before is kept until
+    ``discard_replaced_rvc_model`` or ``restore_replaced_rvc_model``.
+    """
     model_name = (
         _clean_model_name(model_name)
         if model_name is not None
         else rvc_model_name(os.path.basename(pth_file))
     )
     model_dir = os.path.join(rvc_models_dir, model_name)
-    os.makedirs(model_dir, exist_ok=True)
+    os.makedirs(rvc_models_dir, exist_ok=True)
+    replaced = _replaced_model_dir(rvc_models_dir, model_name)
+    os.makedirs(os.path.dirname(replaced), exist_ok=True)
+    if os.path.isdir(replaced):
+        # Left by an installation that was broken off.
+        if os.path.isdir(model_dir):
+            shutil.rmtree(replaced)
+        else:
+            os.replace(replaced, model_dir)
+    staged = tempfile.mkdtemp(prefix="new-", dir=os.path.dirname(replaced))
+    try:
+        os.chmod(staged, 0o755)
+        shutil.copy(pth_file, os.path.join(staged, f"{model_name}.pth"))
+        index_ext = os.path.splitext(index_file)[1]
+        shutil.copy(index_file, os.path.join(staged, f"{model_name}{index_ext}"))
+        had_model = os.path.isdir(model_dir)
+        if had_model:
+            os.replace(model_dir, replaced)
+        try:
+            os.replace(staged, model_dir)
+        except OSError:
+            if had_model:
+                os.replace(replaced, model_dir)
+            raise
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+    _refresh_rvc_models()
+    return model_name
 
-    shutil.copy(pth_file, os.path.join(model_dir, f"{model_name}.pth"))
-    index_ext = os.path.splitext(index_file)[1]
-    shutil.copy(index_file, os.path.join(model_dir, f"{model_name}{index_ext}"))
 
+def _replaced_model_dir(rvc_models_dir: str, model_name: str) -> str:
+    # Beside the model directory: the service lists every folder inside it.
+    return os.path.join(
+        os.path.dirname(os.path.abspath(rvc_models_dir)), ".rvc-replaced", model_name
+    )
+
+
+def discard_replaced_rvc_model(rvc_models_dir: str, model_name: str) -> None:
+    """The new model is recorded: the one before it is not needed any more."""
+    shutil.rmtree(_replaced_model_dir(rvc_models_dir, model_name), ignore_errors=True)
+
+
+def restore_replaced_rvc_model(rvc_models_dir: str, model_name: str) -> None:
+    """The new model could not be recorded: take it out, and put the old one back."""
+    model_dir = os.path.join(rvc_models_dir, model_name)
+    replaced = _replaced_model_dir(rvc_models_dir, model_name)
+    try:
+        if os.path.isdir(model_dir):
+            shutil.rmtree(model_dir)
+        if os.path.isdir(replaced):
+            os.replace(replaced, model_dir)
+    except OSError as error:
+        logging.error("The RVC model %s could not be put back: %s", model_name, error)
+    _refresh_rvc_models()
+
+
+def _refresh_rvc_models() -> None:
     try:
         response = requests.post(
             f"{RVC_API_URL}/v1/models/refresh",
@@ -145,6 +202,4 @@ def upload_rvc_model(
         )
         response.raise_for_status()
     except requests.RequestException as exc:
-        logging.warning("RVC model was copied, but the service refresh failed: %s", exc)
-
-    return model_name
+        logging.warning("The RVC service could not refresh its models: %s", exc)

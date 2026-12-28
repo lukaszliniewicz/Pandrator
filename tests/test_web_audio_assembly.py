@@ -110,6 +110,18 @@ class AudioCompositionTests(unittest.TestCase):
                         embedded.load()
                         self.assertEqual("JPEG", embedded.format)
 
+    def test_the_transparent_grey_of_a_16_bit_cover_becomes_white(self):
+        from pandrator.logic.audio_processor import _optimize_image
+
+        with tempfile.TemporaryDirectory() as directory:
+            cover = Path(directory) / "grey16.png"
+            for transparency, expected in ((32768, 255), (None, 128)):
+                options = {} if transparency is None else {"transparency": transparency}
+                Image.new("I;16", (8, 8), color=32768).save(cover, **options)
+                with Image.open(io.BytesIO(_optimize_image(str(cover)))) as embedded:
+                    pixel = embedded.convert("RGB").getpixel((4, 4))
+                self.assertLess(max(abs(part - expected) for part in pixel), 4)
+
     def test_transparent_cover_is_placed_on_white(self):
         from pandrator.logic.audio_processor import _optimize_image
 
