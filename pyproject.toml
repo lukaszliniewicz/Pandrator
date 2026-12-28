@@ -129,7 +129,7 @@ extend-exclude = [".pixi", "build", "dist", "pandrator/web/static"]
 select = ["E4", "E7", "E9", "F", "I", "B"]
 
 [tool.basedpyright]
-include = ["pandrator", "pandrator_manager", "pandrator_mcp", "pandrator_installer"]
+include = ["pandrator", "pandrator_manager", "pandrator_mcp"]
 exclude = ["**/build", "**/dist", "**/.venv", "**/__pycache__", "pandrator/web/static"]
 typeCheckingMode = "standard"
 pythonVersion = "3.11"
@@ -139,6 +139,6 @@ reportUnnecessaryTypeIgnoreComment = "error"
 failOnWarnings = true
 
 [tool.vulture]
-paths = ["pandrator", "pandrator_manager", "pandrator_mcp", "pandrator_installer", "scripts"]
+paths = ["pandrator", "pandrator_manager", "pandrator_mcp", "scripts"]
 exclude = ["*/build/*", "*/dist/*", "*/.venv/*", "*/.pixi/*"]
 min_confidence = 100

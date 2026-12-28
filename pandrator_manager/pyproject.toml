@@ -39,7 +39,6 @@ dev = [
 pandrator-manager = "pandrator_manager.cli:main"
 pandrator-manager-launcher = "pandrator_manager.launcher:main"
 pandrator-tray = "pandrator_manager.tray:main"
-pandrator-installer = "pandrator_manager.compat:main"
 
 [project.urls]
 Homepage = "https://github.com/lukaszliniewicz/Pandrator"
