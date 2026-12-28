@@ -9,6 +9,7 @@ from uuid import uuid4
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.model_acquisition import require_model_acquisition
 from pandrator.logic.xtts_model_paths import (
+    XTTS_MODEL_BUNDLE_FILENAMES,
     promote_training_model_directory,
     resolve_training_model_target,
     validate_training_model_name,
@@ -24,12 +25,6 @@ WHISPERX_PIXI_EXE_ENV = 'WHISPERX_PIXI_EXE'
 WHISPERX_PIXI_MANIFEST_ENV = 'WHISPERX_PIXI_MANIFEST'
 PANDRATOR_DUBBING_CACHE_DIR_ENV = 'PANDRATOR_DUBBING_CACHE_DIR'
 DEFAULT_WHISPER_CACHE_ROOT = os.path.join(PROJECT_ROOT, 'cache')
-XTTS_MODEL_BUNDLE_FILENAMES = (
-    'config.json',
-    'model.pth',
-    'speakers_xtts.pth',
-    'vocab.json',
-)
 
 
 def _deduplicate_paths(paths: list[str]) -> list[str]:
@@ -153,7 +148,7 @@ def _resolve_trainer_dir(roots: list[str]) -> str:
     return trainer_candidates[0]
 
 
-def _resolve_xtts_models_dir(roots: list[str], trainer_dir: str) -> str:
+def _resolve_xtts_models_dir() -> str:
     managed_models_root = str(os.environ.get("PANDRATOR_MODELS_DIR", "")).strip()
     if managed_models_root:
         # Pandrator Manager supplies this stable root to both the trainer and
@@ -161,47 +156,7 @@ def _resolve_xtts_models_dir(roots: list[str], trainer_dir: str) -> str:
         # through the wrapper's lifecycle registry, without a second
         # provider-settings catalogue.
         return os.path.join(managed_models_root, "xtts")
-    model_dir_candidates = [
-        os.path.abspath(os.path.join(trainer_dir, '..', 'xtts-api-server', 'xtts_models')),
-        os.path.abspath(os.path.join(trainer_dir, '..', 'xtts2_api', 'xtts_models')),
-    ]
-
-    for root in roots:
-        model_dir_candidates.extend(
-            [
-                os.path.join(root, 'xtts-api-server', 'xtts_models'),
-                os.path.join(root, 'xtts2_api', 'xtts_models'),
-            ]
-        )
-
-    existing_models_dir = _first_existing_path(
-        _deduplicate_paths(model_dir_candidates),
-        os.path.isdir,
-    )
-    if existing_models_dir:
-        return existing_models_dir
-
-    return model_dir_candidates[0]
-
-
-def _detect_legacy_conda_paths(roots: list[str]) -> tuple[str, str, str]:
-    conda_executable_candidates = [
-        os.path.join(root, 'conda', 'Scripts', 'conda.exe')
-        for root in roots
-    ]
-    trainer_conda_env_candidates = [
-        os.path.join(root, 'conda', 'envs', TRAINER_ENV_NAME)
-        for root in roots
-    ]
-    whisperx_conda_env_candidates = [
-        os.path.join(root, 'conda', 'envs', WHISPERX_ENV_NAME)
-        for root in roots
-    ]
-
-    legacy_conda_executable = _first_existing_path(conda_executable_candidates, os.path.isfile) or ''
-    legacy_trainer_conda_env = _first_existing_path(trainer_conda_env_candidates, os.path.isdir) or ''
-    legacy_whisperx_conda_env = _first_existing_path(whisperx_conda_env_candidates, os.path.isdir) or ''
-    return legacy_conda_executable, legacy_trainer_conda_env, legacy_whisperx_conda_env
+    return os.path.join(PROJECT_ROOT, "models", "xtts")
 
 
 def _build_trainer_subprocess_env(paths: dict[str, str]) -> dict[str, str]:
@@ -217,18 +172,14 @@ def get_training_paths() -> dict[str, str]:
     roots = _candidate_roots()
     trainer_dir = _resolve_trainer_dir(roots)
     trainer_script = os.path.join(trainer_dir, 'easy_xtts_trainer.py')
-    legacy_conda_executable, legacy_trainer_conda_env, legacy_whisperx_conda_env = _detect_legacy_conda_paths(roots)
 
     return {
         'pixi_executable': _resolve_pixi_executable(roots),
         'trainer_manifest': _resolve_manifest_path(roots, TRAINER_ENV_NAME),
         'trainer_dir': trainer_dir,
         'trainer_script': trainer_script,
-        'xtts_models_dir': _resolve_xtts_models_dir(roots, trainer_dir),
+        'xtts_models_dir': _resolve_xtts_models_dir(),
         'whisperx_manifest': _resolve_manifest_path(roots, WHISPERX_ENV_NAME),
-        'legacy_conda_executable': legacy_conda_executable,
-        'legacy_trainer_conda_env': legacy_trainer_conda_env,
-        'legacy_whisperx_conda_env': legacy_whisperx_conda_env,
     }
 
 
@@ -251,30 +202,6 @@ def validate_training_environment() -> tuple[bool, str]:
 
     if missing:
         message_lines = ['XTTS trainer setup is incomplete:', *missing]
-
-        if (
-            paths['legacy_conda_executable']
-            or paths['legacy_trainer_conda_env']
-            or paths['legacy_whisperx_conda_env']
-        ):
-            message_lines.extend(
-                [
-                    '',
-                    'Legacy Conda trainer artifacts were detected during migration:',
-                ]
-            )
-            if paths['legacy_conda_executable']:
-                message_lines.append(f"- Conda executable: {paths['legacy_conda_executable']}")
-            if paths['legacy_trainer_conda_env']:
-                message_lines.append(f"- Trainer env: {paths['legacy_trainer_conda_env']}")
-            if paths['legacy_whisperx_conda_env']:
-                message_lines.append(f"- WhisperX env: {paths['legacy_whisperx_conda_env']}")
-
-            message_lines.append(
-                'Run Pandrator Installer -> Update Pandrator to migrate this workspace to '
-                'Pixi manifests in envs/easy_xtts_trainer/pixi.toml and envs/whisperx_installer/pixi.toml.'
-            )
-
         message = '\n'.join(message_lines)
         logging.error(message)
         return False, message

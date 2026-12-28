@@ -37,7 +37,6 @@ _TRANSPORT_FIELDS = (
     "vertex_location",
     "connection_mode",
     "managed_service_id",
-    "direct_http",
     "credential_required",
     "request_fields",
     "request_defaults",

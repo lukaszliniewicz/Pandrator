@@ -367,37 +367,11 @@ def _validate_generation_layout(
         )
 
 
-def _unavailable_reason(row: dict[str, Any]) -> str:
-    availability = row.get("availability")
-    availability = availability if isinstance(availability, dict) else {}
-    missing = availability.get("missing_files")
-    manifest = row.get("weight_manifest")
-    manifest = manifest if isinstance(manifest, dict) else {}
-    files = manifest.get("files")
-    unhashed = (
-        [
-            item.get("path", "unknown")
-            for item in files
-            if isinstance(files, list) and isinstance(item, dict)
-            if not isinstance(item.get("sha256"), str)
-            or not _SHA256_RE.fullmatch(item.get("sha256", ""))
-        ]
-        if isinstance(files, list)
-        else []
-    )
-    details: list[str] = []
-    if isinstance(missing, list) and missing:
-        details.append("missing files: " + ", ".join(str(item) for item in missing[:4]))
-    if unhashed:
-        details.append("files without SHA-256 pins: " + ", ".join(unhashed[:4]))
-    if not details:
-        details.append("the inventory does not verify the complete model package")
-    return "Unavailable because " + "; ".join(details) + "."
 
 
 def build_registry(
     inventory: dict[str, Any],
-) -> tuple[dict[str, ModelSpec], list[dict[str, str | bool]]]:
+) -> dict[str, ModelSpec]:
     """Build a registry from inventory data, rejecting unsafe eligible rows."""
 
     if not isinstance(inventory, dict) or not isinstance(inventory.get("packages"), list):
@@ -411,7 +385,6 @@ def build_registry(
         if isinstance(family, dict) and isinstance(family.get("id"), str)
     }
     models: dict[str, ModelSpec] = {}
-    unavailable: list[dict[str, str | bool]] = []
     for row in inventory["packages"]:
         if not isinstance(row, dict):
             continue
@@ -557,7 +530,7 @@ def build_registry(
             "Pinned inventory is missing verified Yue 2 or MiniMax H3 packages: "
             + ", ".join(sorted(missing_generation_ids))
         )
-    return models, sorted(unavailable, key=lambda item: item["id"])
+    return models
 
 
 def _load_inventory(path: Path | None = None) -> dict[str, Any]:
@@ -571,7 +544,7 @@ def _load_inventory(path: Path | None = None) -> dict[str, Any]:
     return loaded
 
 
-_MODELS, _UNAVAILABLE_MODELS = build_registry(_load_inventory())
+_MODELS = build_registry(_load_inventory())
 
 
 def model_ids() -> tuple[str, ...]:
@@ -598,8 +571,6 @@ def all_models() -> tuple[ModelSpec, ...]:
     return tuple(get_model(model_id) for model_id in model_ids())
 
 
-def unavailable_models() -> list[dict[str, str | bool]]:
-    return [dict(item) for item in _UNAVAILABLE_MODELS]
 
 
 def seed_maximum(model_id: str) -> int:

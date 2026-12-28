@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -112,17 +111,6 @@ def configured_tts_provider_ids(
             if isinstance(records, list):
                 for record in records:
                     remember(record)
-
-        legacy = str(settings.get("openai_audio_endpoints_json") or "").strip()
-        if not legacy:
-            continue
-        try:
-            records = json.loads(legacy)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            continue
-        if isinstance(records, list):
-            for record in records:
-                remember(record)
 
     return frozenset(configured)
 

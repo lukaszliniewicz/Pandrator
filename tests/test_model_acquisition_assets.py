@@ -69,21 +69,28 @@ def test_audio_cpp_denies_corrupt_miss_but_allows_verified_cache_and_manager_reu
             lambda _path: pytest.fail("disk-space work ran before authorization"),
         )
         with pytest.raises(ModelAcquisitionDenied):
-            audio_cpp_assets.ensure_trusted_file(spec, denied_path, opener=_unexpected_opener)
+            audio_cpp_assets._ensure_trusted_file_locked(spec, denied_path, None, None, opener=_unexpected_opener, manager_source=None)
         with pytest.raises(ModelAcquisitionDenied):
-            audio_cpp_assets.ensure_trusted_file(
-                spec, tmp_path / "missing" / "probe.gguf", opener=_unexpected_opener
+            audio_cpp_assets._ensure_trusted_file_locked(
+                spec,
+                tmp_path / "missing" / "probe.gguf",
+                None,
+                None,
+                opener=_unexpected_opener,
+                manager_source=None,
             )
     assert denied_path.read_bytes() == b"preserve this corrupt file"
 
     manager_source = tmp_path / "manager" / "probe.gguf"
     manager_source.parent.mkdir()
     manager_source.write_bytes(payload)
-    reused_path = audio_cpp_assets.ensure_trusted_file(
+    reused_path = audio_cpp_assets._ensure_trusted_file_locked(
         spec,
         tmp_path / "reused" / "probe.gguf",
-        manager_source=manager_source,
+        None,
+        None,
         opener=_unexpected_opener,
+        manager_source=manager_source,
     )
     assert reused_path.read_bytes() == payload
 
@@ -97,7 +104,7 @@ def test_audio_cpp_denies_corrupt_miss_but_allows_verified_cache_and_manager_reu
 
     with model_acquisition_scope(authorize):
         assert (
-            audio_cpp_assets.ensure_trusted_file(spec, downloaded_path, opener=opener).read_bytes()
+            audio_cpp_assets._ensure_trusted_file_locked(spec, downloaded_path, None, None, opener=opener, manager_source=None).read_bytes()
             == payload
         )
     assert len(opens) == 1
@@ -105,8 +112,8 @@ def test_audio_cpp_denies_corrupt_miss_but_allows_verified_cache_and_manager_reu
 
     # A verified cache hit does not consult the authorizer or opener.
     assert (
-        audio_cpp_assets.ensure_trusted_file(
-            spec, downloaded_path, opener=_unexpected_opener
+        audio_cpp_assets._ensure_trusted_file_locked(
+            spec, downloaded_path, None, None, opener=_unexpected_opener, manager_source=None
         ).read_bytes()
         == payload
     )
@@ -114,8 +121,13 @@ def test_audio_cpp_denies_corrupt_miss_but_allows_verified_cache_and_manager_reu
 
     allowed[0] = False
     with model_acquisition_scope(authorize), pytest.raises(ModelAcquisitionDenied):
-        audio_cpp_assets.ensure_trusted_file(
-            spec, tmp_path / "revoked" / "probe.gguf", opener=_unexpected_opener
+        audio_cpp_assets._ensure_trusted_file_locked(
+            spec,
+            tmp_path / "revoked" / "probe.gguf",
+            None,
+            None,
+            opener=_unexpected_opener,
+            manager_source=None,
         )
     assert len(authorization_calls) == 2
     assert len(opens) == 1

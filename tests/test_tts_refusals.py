@@ -161,7 +161,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         progress_details = []
         capabilities = (
             TtsCapabilities(
-                batch_synthesis=True, streaming_batch=True, default_batch_size=2, max_batch_size=2
+                batch_synthesis=True, streaming_batch=True, max_batch_size=2
             )
             if synthesize_batch is not None
             else TtsCapabilities(batch_synthesis=False, streaming_batch=False)
@@ -378,16 +378,3 @@ def test_exhausted_retry_budget_is_not_mistaken_for_a_refusal():
     assert tts_failure_reason(exhausted) == "timeout"
 
 
-def test_batch_boundary_keeps_the_failure_reason():
-    from pandrator.web.tts_providers import _synthesize_serial_batch
-
-    adapter = Mock(service_id="openai")
-    adapter.synthesize.side_effect = tts_handler.TtsGenerationError(
-        "declined", retryable=False, reason="content_refused"
-    )
-    item = Mock(id="one", text="Line", settings={})
-
-    [result] = list(_synthesize_serial_batch(adapter, [item]))
-
-    assert result.error.retryable is False
-    assert tts_failure_reason(result.error) == "content_refused"

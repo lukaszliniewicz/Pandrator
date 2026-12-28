@@ -153,7 +153,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
     from pandrator.logic import tts_handler
     from pandrator.logic.audio_cpp_parameters import (
         request_parameters_for_family,
-        validate_audio_cpp_model_options,
+        validate_model_options,
     )
 
     from .settings_policy import (
@@ -257,7 +257,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
                 model_metadata if isinstance(model_metadata, dict) else {},
             )
             family = str(metadata.get("family") or "").strip()
-            normalized_options = validate_audio_cpp_model_options(
+            normalized_options = validate_model_options(
                 family,
                 raw_selected_options or {},
             )

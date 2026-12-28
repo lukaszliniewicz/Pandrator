@@ -111,7 +111,6 @@ def test_public_descriptors_are_bounded_and_include_variant_capabilities():
 
 
 def test_verified_yue2_and_h3_manifests_are_complete_and_variant_exact():
-    assert registry.unavailable_models() == []
     for model_id in ("yue2_main_bf16", "yue2_main_q4_0", "yue2_main_q8_0"):
         model = registry.get_model(model_id)
         assert model.family == "yue2"

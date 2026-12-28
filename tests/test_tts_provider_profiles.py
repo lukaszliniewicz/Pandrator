@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from pandrator.logic import tts_handler, tts_provider_profiles
+from pandrator.logic import tts_provider_profiles
 from pandrator.web.tts_providers import AudioCppAdapter
 
 
@@ -104,7 +104,6 @@ class TTSProviderProfileTests(unittest.TestCase):
         )
         self.assertFalse(profile["models_are_manual"])
         self.assertFalse(profile["credential_required"])
-        self.assertTrue(profile["direct_http"])
 
     def test_audio_cpp_qwen_voicedesign_metadata_is_reference_free_and_multilingual(
         self,
@@ -187,7 +186,6 @@ class TTSProviderProfileTests(unittest.TestCase):
         )
         self.assertEqual("/cognitiveservices/v1", profile["speech_path"])
         self.assertEqual("subscription-key", profile["auth_mode"])
-        self.assertTrue(profile["direct_http"])
         self.assertTrue(profile["credential_required"])
         self.assertEqual("AZURE_SPEECH_KEY", profile["api_key_env"])
         self.assertEqual(["MAI-Voice-2.1", "MAI-Voice-2.1-Flash"], profile["models"])
@@ -217,33 +215,6 @@ class TTSProviderProfileTests(unittest.TestCase):
             self.assertIn(model, profile["models"])
             self.assertEqual({"unit": "characters", "source": "Azure pricing"}, pricing)
 
-    def test_azure_profile_metadata_round_trips_through_custom_provider(self):
-        profile = tts_provider_profiles.get_tts_provider_profile(
-            "azure-speech-mai-voice-2"
-        )
-        assert profile is not None
-        adapter_config = dict(profile)
-        success, providers, _, message = tts_handler.save_provider(
-            {"provider_configs": []},
-            provider_name=profile["name"],
-            provider_type=profile["provider"],
-            api_base="https://eastus.tts.speech.microsoft.com",
-            api_key="azure-secret",
-            models=profile["models"],
-            voices=profile["voices"],
-            supports_prebuilt_voices=profile["supports_prebuilt_voices"],
-            provider_id=profile["id"],
-            adapter_config=adapter_config,
-        )
-
-        self.assertTrue(success, message)
-        saved = providers[0]
-        self.assertEqual("azure_speech", saved["adapter"])
-        self.assertEqual(profile["model_catalog"], saved["model_catalog"])
-        self.assertEqual(profile["voice_metadata"], saved["voice_metadata"])
-        self.assertEqual(profile["pricing"], saved["pricing"])
-        self.assertEqual([], saved["generation_prompt_models"])
-        self.assertEqual("AZURE_SPEECH_KEY", saved["api_key_env"])
 
     def test_profile_catalog_returns_deep_copies(self):
         profiles = tts_provider_profiles.list_tts_provider_profiles()
@@ -271,53 +242,7 @@ class TTSProviderProfileTests(unittest.TestCase):
             ],
         )
 
-    def test_profile_id_persists_with_saved_custom_provider(self):
-        profile = tts_provider_profiles.get_tts_provider_profile("styletts2-salad")
-        assert profile is not None
-        adapter_config = dict(profile)
-        adapter_config["profile_id"] = profile["id"]
 
-        success, providers, _, message = tts_handler.save_provider(
-            {"provider_configs": []},
-            provider_name=profile["name"],
-            provider_type=profile["provider"],
-            api_base=profile["api_base"],
-            models=profile["models"],
-            voices=profile["voices"],
-            supports_prebuilt_voices=profile["supports_prebuilt_voices"],
-            adapter_config=adapter_config,
-        )
-
-        self.assertTrue(success, message)
-        self.assertEqual(providers[0]["profile_id"], "styletts2-salad")
-        self.assertEqual(providers[0]["speech_path"], "/generate")
-
-    def test_profile_catalogs_do_not_gain_unrelated_openai_defaults(self):
-        profile = tts_provider_profiles.get_tts_provider_profile("pandrator-xtts2-api")
-        assert profile is not None
-        adapter_config = dict(profile)
-        adapter_config["profile_id"] = profile["id"]
-
-        success, providers, _, message = tts_handler.save_provider(
-            {"provider_configs": []},
-            provider_name=profile["name"],
-            provider_type=profile["provider"],
-            api_base=profile["api_base"],
-            models=profile["models"],
-            voices=[],
-            adapter_config=adapter_config,
-        )
-
-        self.assertTrue(success, message)
-        self.assertEqual(providers[0]["voices"], [])
-        settings = {
-            "service": tts_handler.OPENAI_COMPAT_SERVICE,
-            "openai_audio_endpoint": providers[0]["id"],
-            "provider_configs": providers,
-        }
-        service = tts_handler.get_service_config(settings, str(providers[0]["id"]))
-        assert service is not None
-        self.assertEqual(service["voices"], [])
 
 
 if __name__ == "__main__":

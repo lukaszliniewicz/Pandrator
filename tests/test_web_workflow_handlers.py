@@ -4705,7 +4705,6 @@ A single reviewed cue.
                 return_value=TtsCapabilities(
                     batch_synthesis=True,
                     streaming_batch=True,
-                    default_batch_size=10,
                     max_batch_size=32,
                 ),
             ),

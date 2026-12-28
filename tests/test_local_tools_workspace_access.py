@@ -372,7 +372,7 @@ def test_original_owner_training_admission_list_retry_cancel_and_rvc_discovery(t
         assert f.services.training.cancel(retried.id)["status"] == "canceled"
     health = []
     monkeypatch.setattr(rvc_handler, "is_rvc_available", lambda: health.append(True) or True)
-    monkeypatch.setattr(rvc_handler, "get_rvc_models", lambda _root: ["synthetic-local-model"])
+    monkeypatch.setattr(rvc_handler, "get_rvc_models", lambda: ["synthetic-local-model"])
     response = f.users.owner.get("/api/v1/rvc/models")
     assert response.status_code == 200 and response.get_json()["items"] == ["synthetic-local-model"]
     assert health == [True]

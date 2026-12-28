@@ -318,7 +318,6 @@ def _openai_profile(
     voices_path: str = "",
     notes: str = "",
     auth_mode: str = "bearer",
-    direct_http: bool = False,
     speech_path: str = "/v1/audio/speech",
     supports_prebuilt_voices: bool = True,
     models_are_manual: bool = False,
@@ -347,7 +346,6 @@ def _openai_profile(
         "voices": voices or [],
         "supports_prebuilt_voices": supports_prebuilt_voices,
         "auth_mode": auth_mode,
-        "direct_http": direct_http,
         "models_are_manual": models_are_manual,
         "credential_required": credential_required,
         "notes": notes,
@@ -398,7 +396,6 @@ def _audio_cpp_profile() -> dict:
         "supports_voice_deletion": False,
         "voice_reference_text": "optional",
         "auth_mode": "none",
-        "direct_http": True,
         "models_are_manual": False,
         "credential_required": False,
         "notes": (
@@ -478,7 +475,6 @@ def _elevenlabs_profile() -> dict:
         "voices": [],
         "supports_prebuilt_voices": True,
         "auth_mode": "xi-api-key",
-        "direct_http": True,
         "credential_required": True,
         "notes": (
             "Eleven v4 uses the native dialogue API; v4 Turbo uses its realtime WebSocket route. "
@@ -551,7 +547,6 @@ def _azure_speech_profile() -> dict:
         },
         "supports_prebuilt_voices": True,
         "auth_mode": "subscription-key",
-        "direct_http": True,
         "credential_required": True,
         "api_key_env": "AZURE_SPEECH_KEY",
         "notes": (
@@ -600,7 +595,6 @@ TTS_PROVIDER_PROFILES = [
         [],
         notes="Enter your Azure resource URL and add each deployed TTS model/deployment name manually.",
         auth_mode="api-key",
-        direct_http=True,
         speech_path="/openai/v1/audio/speech?api-version=preview",
         supports_prebuilt_voices=False,
         models_are_manual=True,

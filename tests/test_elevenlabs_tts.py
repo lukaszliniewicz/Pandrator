@@ -459,7 +459,6 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
             retryable=False,
         )
         catalogue = TtsCatalogueService(Mock(), Mock(), providers)
-        catalogue._resolved_api_key = Mock(return_value="invalid")
         services = [
             {
                 "id": "elevenlabs",
@@ -468,7 +467,7 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
             }
         ]
 
-        catalogue._refresh(services)
+        catalogue._refresh(services, resolved_api_keys=["invalid"])
 
         service = services[0]
         self.assertTrue(service["online"])
