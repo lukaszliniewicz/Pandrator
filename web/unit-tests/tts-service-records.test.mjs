@@ -54,6 +54,27 @@ function testLookupIgnoresTheAddress() {
   assert.equal(recordById(records, undefined), undefined);
 }
 
+function testTheFirstSaveKeepsVoiceCloning() {
+  const profile = service('experimental', {
+    supports_voice_cloning: true,
+    voice_reference_text: 'optional'
+  });
+  const first = profileRecord([], profile);
+  assert.equal(first.supports_voice_cloning, true);
+  assert.equal(first.voice_reference_text, 'optional');
+  // What was saved before wins over what the profile says now.
+  const again = profileRecord(
+    [{ ...first, supports_voice_cloning: false }],
+    profile
+  );
+  assert.equal(again.supports_voice_cloning, false);
+  const found = discoveredRecordFrom(
+    [],
+    service('found', { supports_voice_cloning: true })
+  );
+  assert.equal(found.supports_voice_cloning, true);
+}
+
 function testSavingOneServiceKeepsTheOtherAndItsKey() {
   const voxcpm = saved('voxcpm');
   const records = saveRecord(
@@ -259,6 +280,7 @@ const tests = [
   testServersThatDifferOnlyInTheirSchemeAreFoundAgain,
   testOneServiceHoweverItsIdIsWritten,
   testLookupIgnoresTheAddress,
+  testTheFirstSaveKeepsVoiceCloning,
   testSavingOneServiceKeepsTheOtherAndItsKey,
   testSavingAgainReplacesOnlyTheSameId,
   testUsingAProfileAtAKnownAddressAddsItsOwnRecord,

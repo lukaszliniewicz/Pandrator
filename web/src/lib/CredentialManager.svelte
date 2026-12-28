@@ -115,6 +115,15 @@
   }
 
   async function remove(item: CredentialProfile) {
+    const stored = ['database', 'keyring'].includes(item.credential_source);
+    if (
+      !window.confirm(
+        stored
+          ? `Remove the ${item.label} key? Pandrator deletes its copy and cannot show the key again.`
+          : `Remove the ${item.label} key from Pandrator? The key itself stays where it is kept.`
+      )
+    )
+      return;
     busy = item.id;
     error = '';
     notice = '';
