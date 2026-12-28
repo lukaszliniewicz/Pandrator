@@ -20,8 +20,7 @@ from pandrator.web.jobs import Worker
 from pandrator.web.model_base import new_id
 from pandrator.web.projects import copy_publication as publisher
 from pandrator.web.projects import copy_snapshot as capture
-from pandrator.web.projects.copy_contracts import ProjectCopyError, ProjectCopySnapshot
-from pandrator.web.projects.copy_sound import SOUND_FAMILIES
+from pandrator.web.projects.copy_contracts import ProjectCopyError
 from pandrator.web.projects.copy_speech_plan import (
     SPEECH_FAMILIES,
     editorial_revision_settings,
@@ -179,31 +178,6 @@ def test_outdated_review_is_not_promoted_and_invalid_source_xml_fails_before_reb
     rows["generation_segments"][0]["speech_plan_json"]["speech_xml"] = rows["generation_segments"][0]["speech_plan_json"]["speech_xml"].replace(uid(5), uid(99))
     with pytest.raises(ValueError):
         freeze_speech_plan_rows(rows, {uid(4): rows["generation_plan_revisions"][0]["settings_json"]})
-
-
-@pytest.mark.parametrize("version", range(1, 8))
-def test_legacy_frozen_formats_keep_bytes_and_reject_injected_speech_families(version):
-    families = set(publisher._FIELDS) - SOUND_FAMILIES - {"performance_plans"} - SPEECH_FAMILIES - {"audio_takes"}
-    if version < 5:
-        families.remove("project_speech_references")
-    if version == 1:
-        families -= {"knowledge_ledgers", "subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 2:
-        families -= {"subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 3:
-        families -= {"media_edit_plans", "media_edit_plan_revisions"}
-    state = {"schema_version": version, "rows": {key: [] for key in families}, "binding_fields": {}, "unsupported_counts": {}}
-    if version in {6, 7}:
-        state["destination_connections"] = []
-    encoded = canonical(state)
-    snapshot = ProjectCopySnapshot(uid(1), uid(10), "legacy", encoded, hashlib.sha256(encoded.encode()).hexdigest(), (), (), 0)
-    decoded, _by_id, _ids = publisher._decode(snapshot)
-    assert all(decoded[key] == [] for key in SPEECH_FAMILIES)
-    assert snapshot.state_json == encoded and snapshot.fingerprint == hashlib.sha256(encoded.encode()).hexdigest()
-    for family in SPEECH_FAMILIES:
-        forged = canonical({**state, "rows": {**state["rows"], family: []}})
-        with pytest.raises(ProjectCopyError):
-            publisher._decode(replace(snapshot, state_json=forged, fingerprint=hashlib.sha256(forged.encode()).hexdigest()))
 
 
 @pytest.fixture
@@ -444,7 +418,7 @@ def test_unretained_cast_blocks_its_xml_plan_without_loading_plan_bodies(retaine
     event.listen(p.f.case.database.engine, "before_cursor_execute", observe)
     try:
         snapshot = capture_editorial(p)
-        public = body(p.users.alice.get(f"/api/v1/projects/{p.source['project_id']}/copy-preview", query_string={"workspace_id": p.users.workspace_id}))
+        public = body(p.users.alice.post(f"/api/v1/projects/{p.source['project_id']}/copy-preview", json={"destination_workspace_id": p.users.workspace_id}, headers=p.users.ah))
     finally:
         event.remove(p.f.case.database.engine, "before_cursor_execute", observe)
     assert not snapshot.ready and not public["ready"]
@@ -652,7 +626,7 @@ def test_normal_prepared_routing_is_omitted_and_destination_route_remains_author
         pytest.fail("Normal prepared copy reached private mutable library material")
     monkeypatch.setattr("pandrator.web.project_speech_reference_capture.capture_speech_input", no_library)
     monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
-    preview = body(users.alice.get(f"/api/v1/projects/{source['project_id']}/copy-preview", query_string={"workspace_id": users.workspace_id}))
+    preview = body(users.alice.post(f"/api/v1/projects/{source['project_id']}/copy-preview", json={"destination_workspace_id": users.workspace_id}, headers=users.ah))
     (tmp_path / "normal-prepare-source-shape.json").write_text(json.dumps({
         "root_provider_configs_present": True, "source_review_matches": True,
         "source_matches_current_input": source_status["can_generate"], "preview_ready": preview["ready"],

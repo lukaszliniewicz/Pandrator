@@ -9,11 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field
 _UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 
-class ProjectCopyPreviewQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    workspace_id: str = Field(min_length=1, max_length=36)
-
-
 class ProjectCopyConnectionChoice(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     requirement_id: str = Field(pattern=r"^[0-9a-f]{64}$")

@@ -171,9 +171,6 @@ def test_fixed_operations_match_catalog_and_http_openapi(operation: Any) -> None
         assert public["requestBody"]["content"]["application/json"]["schema"]["$ref"] == (
             "#/components/schemas/ProjectCopyPreviewRequest"
         )
-        legacy = document["paths"][action.path]["get"]
-        assert legacy["operationId"] == "getProjectCopyPreview"
-        assert {item["name"] for item in legacy["parameters"]} == {"projectId", "workspace_id"}
     elif operation.action == "copy_current_project":
         assert set(parameters) == {"projectId", "Idempotency-Key"}
         assert parameters["Idempotency-Key"]["in"] == "header"
