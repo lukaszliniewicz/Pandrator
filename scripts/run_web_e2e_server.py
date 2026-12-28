@@ -22,6 +22,9 @@ from pandrator.web.api import create_app
 from pandrator.web.auth import AuthService
 from pandrator.web.jobs import JobQueue, Worker, noop_handler
 from pandrator.web.workflow_handlers import WorkflowHandlers
+from scripts.closed_speech_ports import close_speech_ports
+
+close_speech_ports()
 
 root = Path(tempfile.mkdtemp(prefix="pandrator-playwright-"))
 atexit.register(lambda: shutil.rmtree(root, ignore_errors=True))

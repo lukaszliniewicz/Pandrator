@@ -61,6 +61,7 @@
   let loading = $state(true);
   let saving = $state(false);
   let error = $state('');
+  let saveError = $state('');
   let query = $state('');
   let status = $state('');
   let scope = $state('');
@@ -110,6 +111,7 @@
   function createEntry() {
     editing = null;
     form = blankForm();
+    saveError = '';
     editorOpen = true;
   }
 
@@ -125,13 +127,16 @@
       status: item.status,
       notes: item.notes ?? ''
     };
+    saveError = '';
     editorOpen = true;
   }
 
   async function save() {
     if (!form.source_form.trim() || !form.phonetic.trim()) return;
     saving = true;
-    error = '';
+    saveError = '';
+    // Another entry may be open by the time the answer comes.
+    const submitted = form;
     const payload = {
       ...form,
       source_form: form.source_form.trim(),
@@ -151,10 +156,10 @@
       } else {
         await pronunciationApi.create<Pronunciation>(payload);
       }
-      editorOpen = false;
+      if (form === submitted) editorOpen = false;
       await load();
     } catch (caught) {
-      error = errorMessage(caught);
+      if (form === submitted) saveError = errorMessage(caught);
     } finally {
       saving = false;
     }
@@ -265,7 +270,7 @@
       <select bind:value={scope} aria-label="Scope filter"
         ><option value="">All scopes</option><option value="global"
           >Global</option
-        ><option value="project">Project</option></select
+        ><option value="session">Project</option></select
       >
       <input
         bind:value={language}
@@ -457,7 +462,7 @@
           >
           <label class="field"
             ><span>Scope</span><select bind:value={form.scope}
-              ><option value="global">Global</option><option value="project"
+              ><option value="global">Global</option><option value="session"
                 >One project</option
               ></select
             ></label
@@ -486,8 +491,14 @@
           >
         </div>
         <footer
-          class="flex justify-end gap-3 border-t border-[var(--line)] px-6 py-4"
+          class="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4"
         >
+          {#if saveError}<p
+              role="alert"
+              class="flex min-w-0 flex-1 items-start gap-2 text-sm text-red-600"
+            >
+              <CircleAlert class="mt-0.5 shrink-0" size={16} />{saveError}
+            </p>{/if}
           <button
             type="button"
             onclick={() => (editorOpen = false)}

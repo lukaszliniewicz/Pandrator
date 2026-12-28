@@ -205,6 +205,12 @@
   }
 
   async function removeService(service: SttService) {
+    if (
+      !window.confirm(
+        `Remove ${service.name}? Its saved settings are removed too, and its API key if Pandrator stores it and nothing else uses it.`
+      )
+    )
+      return;
     busy = service.id;
     error = '';
     try {

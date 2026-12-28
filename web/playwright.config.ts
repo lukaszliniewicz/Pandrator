@@ -8,6 +8,8 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './tests',
+  // A test.only left in a spec would make a run green without the others.
+  forbidOnly: Boolean(process.env.CI),
   fullyParallel: false,
   workers: 1,
   // Routed pages bypass the browser cache. Cold Windows loads can consume
