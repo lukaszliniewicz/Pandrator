@@ -675,3 +675,37 @@ def test_cancellation_and_runtime_identity_change_stop_before_publication(domain
         assert candidate is not None and candidate.state == "queued"
         assert candidate.artifact_id is None
     assert list((paths.root / "sounds" / "audio").glob("*.wav")) == []
+
+
+def test_sound_job_shows_the_engines_failure_reason(domain, monkeypatch, tmp_path):
+    database, _paths, _artifacts, _jobs, sounds, _identity = domain
+    script = tmp_path / "stand-in-audiocpp"
+    script.write_text(
+        "#!/bin/sh\n"
+        "echo 'error: unsupported audio backend for this model' >&2\n"
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"stand-in model")
+    monkeypatch.setattr(
+        "pandrator.logic.audio_cpp_assets.resolve_executable",
+        lambda settings: script,
+    )
+    monkeypatch.setattr(
+        "pandrator.logic.audio_cpp_assets.ensure_model",
+        lambda model_id, settings, *, cancel_event, progress: model,
+    )
+    sounds.settings_provider = lambda: {
+        "audio_cpp_executable": str(script),
+        "audio_cpp_cache_dir": str(tmp_path),
+        "audio_cpp_timeout_seconds": 5,
+    }
+    request = {"prompt": "distant thunder", "duration_seconds": 1.0, "seed": 77}
+    receipt = _admit(database, sounds, request, sounds.prepare_generation(request))
+    payload, owner = _claim(database, receipt)
+    with pytest.raises(RuntimeError) as caught:
+        _run_with_lease(sounds, payload, owner)
+    message = str(caught.value)
+    assert "unsupported audio backend for this model" in message
+    assert "audio.cpp audio.cpp" not in message
