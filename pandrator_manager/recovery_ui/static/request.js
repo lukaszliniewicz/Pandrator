@@ -2,6 +2,8 @@ export const UNREACHABLE = "manager_unreachable";
 
 let csrf = "";
 let sessionExpiredHandler = () => {};
+/** @type {() => Promise<boolean>} */
+let resumeSession = async () => false;
 
 export function setCsrf(value) {
   csrf = String(value || "");
@@ -13,6 +15,11 @@ export function hasCsrf() {
 
 export function setSessionExpiredHandler(handler) {
   sessionExpiredHandler = handler;
+}
+
+/** How to take up the browser's session again: true when it is still there. */
+export function setSessionResumer(resume) {
+  resumeSession = resume;
 }
 
 export function idempotencyKey() {
@@ -35,7 +42,9 @@ export function idempotencyKey() {
 }
 
 export function unreachable(cause) {
-  const error = /** @type {any} */ (new Error("The Manager is not answering.", { cause }));
+  const error = /** @type {any} */ (
+    new Error("The Manager is not answering.", { cause })
+  );
   error.code = UNREACHABLE;
   return error;
 }
@@ -48,11 +57,28 @@ export async function send(path, options) {
   }
 }
 
+async function attempt(path, options) {
+  const response = await send(path, options);
+  const payload = await response.json().catch((cause) => {
+    if (cause instanceof SyntaxError && !response.ok) return {};
+    throw unreachable(cause);
+  });
+  const envelope = payload.error || {};
+  return {
+    response,
+    payload,
+    envelope,
+    expired:
+      response.status === 401 && envelope.code === "authentication_required",
+  };
+}
+
 export async function requestJson(path, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
-  if (!["GET", "HEAD"].includes(method)) {
-    if (!csrf) {
+  const changes = !["GET", "HEAD"].includes(method);
+  if (changes) {
+    if (!csrf && !(await resumeSession())) {
       throw new Error("Open a fresh recovery link before making changes.");
     }
     headers.set("X-CSRF-Token", csrf);
@@ -61,23 +87,25 @@ export async function requestJson(path, options = {}) {
     }
     headers.set("Content-Type", "application/json");
   }
-  const response = await send(path, { ...options, method, headers });
-  const payload = await response.json().catch((cause) => {
-    if (cause instanceof SyntaxError && !response.ok) return {};
-    throw unreachable(cause);
-  });
+  let answer = await attempt(path, { ...options, method, headers });
+  if (answer.expired && changes) {
+    // Another tab has renewed the session. The key makes sure it happens once.
+    const refused = csrf;
+    if ((await resumeSession().catch(() => false)) && csrf !== refused) {
+      headers.set("X-CSRF-Token", csrf);
+      answer = await attempt(path, { ...options, method, headers });
+    }
+  }
+  const { response, payload, envelope, expired } = answer;
   if (!response.ok) {
-    const envelope = payload.error || {};
-    const authenticationExpired =
-      response.status === 401 && envelope.code === "authentication_required";
-    if (authenticationExpired) {
+    if (expired) {
       csrf = "";
       sessionExpiredHandler();
     }
     const error = /** @type {any} */ (
       new Error(
         envelope.message ||
-          (authenticationExpired
+          (expired
             ? "This browser authorization expired or was revoked. Open Pandrator Manager again from Pandrator, the tray icon, or the launcher."
             : `Manager returned HTTP ${response.status}.`),
       )
