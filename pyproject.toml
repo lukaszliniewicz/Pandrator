@@ -37,7 +37,7 @@ dependencies = [
   "SudachiDict-core==20250129",
   "Unidecode>=1.3,<2",
   "wtpsplit-lite==0.2.0",
-  "yt-dlp>=2026.8.19",
+  "yt-dlp>=2026.12.12",
   "pydantic>=2.10,<3",
   "psutil>=6,<8",
   "requests>=2.32,<3",
@@ -112,6 +112,9 @@ testpaths = ["tests"]
 # forbid environment reads (tests/test_host_credential_policy.py) then crash
 # the run after they pass, so the plugin stays off.
 addopts = "--strict-markers -p no:huggingface_hub"
+# After ten minutes in one test, print where every thread stands. The test goes
+# on; the job's own limit ends it, and the log then names the test.
+faulthandler_timeout = 600
 
 [tool.ruff]
 required-version = "==0.17.3"
