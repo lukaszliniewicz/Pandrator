@@ -27,7 +27,6 @@ def apply_cleaning_operations(
     document: SourceDocument,
     operations: list[dict[str, Any]],
     default_metadata: dict[str, str] | None = None,
-    output_dir: str | None = None,
     max_replace_lines: int = 5,
     max_replacement_chars: int = 1000,
     trusted_operations: int = 0,
@@ -478,7 +477,6 @@ def apply_cleaning_operations(
 
     original_lines = document.plain_lines()
     cleaned_text = "\n\n".join(cleaned_lines)
-    diff_text = _build_diff(original_lines, cleaned_lines)
 
     report = {
         "source_type": document.source_type,
@@ -504,12 +502,8 @@ def apply_cleaning_operations(
         skipped_operations=skipped,
         warnings=warnings,
         deleted_block_ids=sorted(deleted_block_ids),
-        diff_text=diff_text,
         report=report,
     )
-
-    if output_dir:
-        write_cleaning_artifacts(document, operations, result, output_dir)
 
     return result
 
@@ -522,7 +516,6 @@ def write_cleaning_artifacts(
 ) -> dict[str, str]:
     os.makedirs(output_dir, exist_ok=True)
     paths = {
-        "raw_index": os.path.join(output_dir, "raw_index.json"),
         "raw_text": os.path.join(output_dir, "raw_text.txt"),
         "cleaned_text": os.path.join(output_dir, "cleaned_text.txt"),
         "cleaning_rules": os.path.join(output_dir, "cleaning_rules.json"),
@@ -530,7 +523,6 @@ def write_cleaning_artifacts(
         "diff": os.path.join(output_dir, "diff.patch"),
     }
 
-    _write_json(paths["raw_index"], document.to_dict())
     _write_text(paths["raw_text"], document.plain_text())
     _write_text(paths["cleaned_text"], result.cleaned_text)
     _write_json(
@@ -542,7 +534,13 @@ def write_cleaning_artifacts(
         },
     )
     _write_json(paths["cleaning_report"], result.report)
-    _write_text(paths["diff"], result.diff_text)
+    _write_text(
+        paths["diff"],
+        _build_diff(
+            document.plain_lines(),
+            result.cleaned_text.split("\n\n") if result.cleaned_text else [],
+        ),
+    )
     return paths
 
 

@@ -9,12 +9,10 @@ import threading
 import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Iterable, cast
+from typing import Callable, Iterable
 
 import numpy as np
-from pydub import AudioSegment
 
-from pandrator.logic.local_audio_decode import load_local_audio_segment
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 
 from .media_process import (
@@ -28,7 +26,6 @@ from .trailing_breath import apply_tail, detect_tail
 
 OUTPUT_FORMATS = {"wav", "mp3", "m4b", "opus", "flac"}
 STREAMING_BACKEND = "streaming"
-PYDUB_BACKEND = "pydub"
 PCM_SAMPLE_WIDTH_BYTES = 2
 PCM_COPY_FRAMES = 64 * 1024
 
@@ -77,7 +74,6 @@ class AudioAssemblyPart:
     silence_after_ms: int = 0
     fade_in_ms: int = 0
     fade_out_ms: int = 0
-    crossfade_after_ms: int = 0
     label: str = ""
     internal_silences: tuple[AudioSilenceInsertion, ...] = ()
     remove_breath: bool = False
@@ -97,7 +93,6 @@ class AudioAssemblyPart:
             "silence_after_ms",
             "fade_in_ms",
             "fade_out_ms",
-            "crossfade_after_ms",
         ):
             value = int(getattr(self, field_name) or 0)
             if value < 0:
@@ -109,13 +104,11 @@ class AudioAssemblyPart:
 class AudioChapter:
     part_index: int
     title: str
-    expected_start_ms: int
 
     def __post_init__(self) -> None:
         if int(self.part_index) < 0:
             raise ValueError("Chapter part_index cannot be negative.")
         object.__setattr__(self, "part_index", int(self.part_index))
-        object.__setattr__(self, "expected_start_ms", max(0, int(self.expected_start_ms or 0)))
         object.__setattr__(self, "title", str(self.title or "").strip())
 
 
@@ -165,11 +158,6 @@ class AudioAssemblyPlan:
         for chapter in self.chapters:
             if chapter.part_index >= len(self.parts):
                 raise ValueError("Chapter part_index is outside the assembly plan.")
-        if any(part.crossfade_after_ms for part in self.parts):
-            raise ValueError(
-                "Crossfade instructions are reserved in AudioAssemblyPlan but "
-                "are not enabled by the current workspace settings."
-            )
 
 
 @dataclass(frozen=True)
@@ -184,18 +172,6 @@ class AudioAssemblyResult:
     part_end_frames: tuple[int, ...] = ()
     # Absolute output frames, including ramps, indexed by part.
     breath_ranges: tuple[tuple[int, int] | None, ...] = ()
-
-
-def resolve_assembly_backend(explicit: str | None = None) -> str:
-    value = str(explicit or os.environ.get("PANDRATOR_AUDIO_ASSEMBLER") or STREAMING_BACKEND)
-    normalized = value.strip().lower().replace("_", "-")
-    if normalized in {"streaming", "ffmpeg", "bounded"}:
-        return STREAMING_BACKEND
-    if normalized in {"pydub", "legacy", "legacy-pydub"}:
-        return PYDUB_BACKEND
-    raise ValueError(
-        "PANDRATOR_AUDIO_ASSEMBLER must be 'streaming' (default) or 'pydub'."
-    )
 
 
 def preferred_pcm_format(
@@ -245,16 +221,13 @@ def build_audio_assembly_plan(
 
     ordered = tuple(parts)
     timeline_ms = 0
-    starts: list[int] = []
     for part in ordered:
         timeline_ms += part.silence_before_ms
-        starts.append(timeline_ms)
         timeline_ms += part.expected_duration_ms + part.silence_after_ms + sum(item.duration_ms for item in part.internal_silences)
     chapter_values = tuple(
         AudioChapter(
             part_index=int(part_index),
             title=str(title),
-            expected_start_ms=starts[int(part_index)],
         )
         for part_index, title in chapters
     )
@@ -269,63 +242,6 @@ def build_audio_assembly_plan(
             channels=channels,
         ),
     )
-
-
-def compose_audio(
-    parts: Iterable[tuple[AudioSegment, int]],
-    settings: dict[str, Any] | None = None,
-) -> AudioSegment:
-    """Legacy in-memory composition retained for rollback compatibility."""
-
-    values = list(parts)
-    if not values:
-        raise ValueError("At least one audio take is required for assembly.")
-    options = settings or {}
-    fade_enabled = bool(options.get("fade_enabled", options.get("enable_fade", False)))
-    fade_in = max(0, int(options.get("fade_in_ms", options.get("fade_in_duration", 0)) or 0))
-    fade_out = max(0, int(options.get("fade_out_ms", options.get("fade_out_duration", 0)) or 0))
-    combined = AudioSegment.empty()
-    for index, (source, silence_after_ms) in enumerate(values):
-        audio = source
-        if fade_enabled:
-            if fade_in:
-                audio = audio.fade_in(min(fade_in, len(audio)))
-            if fade_out:
-                audio = audio.fade_out(min(fade_out, len(audio)))
-        combined += audio
-        if index < len(values) - 1 and int(silence_after_ms or 0) > 0:
-            combined += AudioSegment.silent(
-                duration=max(0, int(silence_after_ms)),
-                frame_rate=max(8000, int(audio.frame_rate or 24000)),
-            )
-    return combined
-
-
-def export_audio(
-    audio: AudioSegment,
-    destination: Path,
-    output_format: str,
-    bitrate: str = "192k",
-) -> None:
-    """Legacy Pydub export using Pandrator's supported containers/codecs."""
-
-    normalized = str(output_format or "wav").strip().lower()
-    if normalized not in OUTPUT_FORMATS:
-        raise ValueError(f"Unsupported audio output format: {output_format}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    options: dict[str, Any] = {}
-    ffmpeg_format = normalized
-    if normalized == "wav":
-        options["codec"] = "pcm_s16le"
-    elif normalized == "mp3":
-        options.update(codec="libmp3lame", bitrate=bitrate)
-    elif normalized == "m4b":
-        ffmpeg_format = "mp4"
-        options.update(codec="aac", bitrate=bitrate)
-    elif normalized == "opus":
-        options.update(codec="libopus", bitrate=bitrate)
-    exported = cast(BinaryIO, audio.export(destination, format=ffmpeg_format, **options))
-    exported.close()
 
 
 def _fade_filter(part: AudioAssemblyPart) -> str:
@@ -743,122 +659,10 @@ def _assemble_streaming(
     )
 
 
-def _assemble_pydub(
-    plan: AudioAssemblyPlan,
-    destination: Path,
-    *,
-    cancel_event: threading.Event | None,
-    progress: Callable[[float, str], None] | None,
-    before_io: Callable[[], None] | None = None,
-) -> AudioAssemblyResult:
-    """Compatibility path matching the pre-Phase-3 in-memory behavior."""
-
-    encoding = plan.encoding
-    combined = AudioSegment.silent(duration=0, frame_rate=encoding.sample_rate_hz)
-    combined = combined.set_channels(encoding.channels).set_sample_width(
-        encoding.sample_width_bytes
-    )
-    chapters_by_part: dict[int, list[int]] = {}
-    for chapter_index, chapter in enumerate(plan.chapters):
-        chapters_by_part.setdefault(chapter.part_index, []).append(chapter_index)
-    chapter_starts = [0] * len(plan.chapters)
-    part_durations: list[int] = []
-    part_start_frames: list[int] = []
-    part_end_frames: list[int] = []
-    breath_ranges: list[tuple[int, int] | None] = []
-    for index, part in enumerate(plan.parts):
-        if cancel_event is not None and cancel_event.is_set():
-            raise MediaProcessCancelled("Audio assembly was canceled.")
-        if part.silence_before_ms:
-            combined += AudioSegment.silent(
-                duration=part.silence_before_ms,
-                frame_rate=encoding.sample_rate_hz,
-            ).set_channels(encoding.channels)
-        part_start_frames.append(int(combined.frame_count()))
-        for chapter_index in chapters_by_part.get(index, ()):
-            chapter_starts[chapter_index] = len(combined)
-        if before_io is not None:
-            before_io()
-        audio = (
-            load_local_audio_segment(part.path)
-            .set_frame_rate(encoding.sample_rate_hz)
-            .set_channels(encoding.channels)
-            .set_sample_width(encoding.sample_width_bytes)
-        )
-        bounds = None
-        if part.remove_breath:
-            count = int(audio.frame_count())
-            boundaries = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, count)
-            pcm = cast(bytes, audio.raw_data)
-            bounds = _breath_bounds(
-                encoding, count, boundaries,
-                lambda start, data=pcm, width=audio.frame_width: data[start * width:],
-            )
-            if bounds is not None:
-                audio = audio._spawn(apply_tail(
-                    pcm, encoding.sample_rate_hz, encoding.channels, bounds, ends_at_eof=bounds[1] == count,
-                ))
-        if part.fade_in_ms:
-            audio = audio.fade_in(min(part.fade_in_ms, len(audio)))
-        if part.fade_out_ms:
-            audio = audio.fade_out(min(part.fade_out_ms, len(audio)))
-        # Pydub fades can round the last partial millisecond away.
-        rendered_frames = int(audio.frame_count())
-        if bounds is not None:
-            bounds = (bounds[0], min(bounds[1], rendered_frames))
-        offsets = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, rendered_frames)
-        breath_ranges.append(_output_bounds(bounds, part_start_frames[-1], offsets))
-        if offsets:
-            chunks = []
-            previous = 0
-            for offset, silence_frames in (*offsets, (int(audio.frame_count()), 0)):
-                chunks.append(cast(bytes, audio.raw_data)[previous * audio.frame_width:offset * audio.frame_width])
-                chunks.append(b"\0" * (silence_frames * audio.frame_width))
-                previous = offset
-            audio = audio._spawn(b"".join(chunks))
-        part_durations.append(len(audio))
-        combined += audio
-        part_end_frames.append(int(combined.frame_count()))
-        if part.silence_after_ms:
-            combined += AudioSegment.silent(
-                duration=part.silence_after_ms,
-                frame_rate=encoding.sample_rate_hz,
-            ).set_channels(encoding.channels)
-        if progress is not None:
-            progress(
-                0.75 * ((index + 1) / len(plan.parts)),
-                f"Loaded audio segment {index + 1} of {len(plan.parts)}",
-            )
-    if cancel_event is not None and cancel_event.is_set():
-        raise MediaProcessCancelled("Audio assembly was canceled.")
-    with tempfile.TemporaryDirectory(prefix=".assembly-pydub-", dir=destination.parent) as temporary:
-        encoded = Path(temporary) / f"encoded.{encoding.output_format}"
-        if before_io is not None:
-            before_io()
-        export_audio(combined, encoded, encoding.output_format, encoding.bitrate)
-        if cancel_event is not None and cancel_event.is_set():
-            raise MediaProcessCancelled("Audio assembly was canceled.")
-        if before_io is not None:
-            before_io()
-        os.replace(encoded, destination)
-    return AudioAssemblyResult(
-        duration_ms=len(combined),
-        part_duration_ms=tuple(part_durations),
-        chapter_starts_ms=tuple(chapter_starts),
-        backend=PYDUB_BACKEND,
-        sample_rate_hz=combined.frame_rate,
-        total_frames=int(combined.frame_count()),
-        part_start_frames=tuple(part_start_frames),
-        part_end_frames=tuple(part_end_frames),
-        breath_ranges=tuple(breath_ranges),
-    )
-
-
 def assemble_audio_plan(
     plan: AudioAssemblyPlan,
     destination: str | os.PathLike[str],
     *,
-    backend: str | None = None,
     work_dir: str | os.PathLike[str] | None = None,
     ffmpeg_executable: str | None = None,
     cancel_event: threading.Event | None = None,
@@ -871,15 +675,6 @@ def assemble_audio_plan(
         before_io()
     output = Path(destination)
     output.parent.mkdir(parents=True, exist_ok=True)
-    selected_backend = resolve_assembly_backend(backend)
-    if selected_backend == PYDUB_BACKEND:
-        return _assemble_pydub(
-            plan,
-            output,
-            cancel_event=cancel_event,
-            progress=progress,
-            before_io=before_io,
-        )
     return _assemble_streaming(
         plan,
         output,

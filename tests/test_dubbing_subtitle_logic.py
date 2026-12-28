@@ -1,18 +1,12 @@
-import io
-import os
-import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from pandrator.logic import dubbing_handler, llm_handler
+from pandrator.logic import ffmpeg_subtitles
 from pandrator.logic.dubbing import (
-    equalization,
     languages,
     srt_utils,
     video_muxing,
-    zoom,
 )
 from pandrator.logic.dubbing.models import SubtitleSegment
 
@@ -32,13 +26,13 @@ SAMPLE_SRT = """7
 
 class DubbingSubtitleLogicTests(unittest.TestCase):
     def test_broken_ffmpeg_probe_is_not_mistaken_for_libass_support(self):
-        dubbing_handler._FFMPEG_SUBTITLES_SUPPORT_CACHE.clear()
+        ffmpeg_subtitles._FFMPEG_SUBTITLES_SUPPORT_CACHE.clear()
         with mock.patch.object(
-            dubbing_handler.subprocess,
+            ffmpeg_subtitles.subprocess,
             "run",
             return_value=SimpleNamespace(returncode=1, stdout="dynamic loader failure"),
         ):
-            self.assertFalse(dubbing_handler._ffmpeg_supports_subtitles_filter("broken-ffmpeg"))
+            self.assertFalse(ffmpeg_subtitles._ffmpeg_supports_subtitles_filter("broken-ffmpeg"))
 
     def test_parse_and_renumber_srt(self):
         segments = srt_utils.parse_srt(SAMPLE_SRT)
@@ -82,45 +76,6 @@ class DubbingSubtitleLogicTests(unittest.TestCase):
         self.assertIn("00:00:01.000 --> 00:00:02.000", webvtt)
         self.assertNotIn("SPEAKER", webvtt)
         self.assertEqual("I think so No.\n", transcript)
-
-    def test_merge_subtitles_respects_speaker_labels_and_timing(self):
-        merged_srt, diarization_detected = srt_utils.merge_subtitles_with_speaker_awareness(
-            SAMPLE_SRT,
-            merge_threshold=250,
-        )
-
-        self.assertTrue(diarization_detected)
-        merged_segments = srt_utils.parse_srt(merged_srt)
-        self.assertEqual(len(merged_segments), 2)
-        self.assertEqual(merged_segments[0].text, "I think so")
-        self.assertEqual(merged_segments[0].end_ms, 2500)
-        self.assertEqual(merged_segments[1].text, "No.")
-        self.assertNotIn("[SPEAKER_", merged_srt)
-
-    def test_merge_subtitles_keeps_different_speakers_separate(self):
-        srt_content = """1
-00:00:01,000 --> 00:00:02,000
-[SPEAKER_00]: I think
-
-2
-00:00:02,050 --> 00:00:02,500
-[SPEAKER_01]: so
-"""
-
-        merged_srt, diarization_detected = srt_utils.merge_subtitles_with_speaker_awareness(
-            srt_content,
-            merge_threshold=250,
-        )
-
-        self.assertTrue(diarization_detected)
-        self.assertEqual(len(srt_utils.parse_srt(merged_srt)), 2)
-
-    def test_remove_speaker_labels(self):
-        cleaned = srt_utils.remove_speaker_labels(SAMPLE_SRT)
-
-        self.assertNotIn("[SPEAKER_", cleaned)
-        self.assertIn("I think", cleaned)
-        self.assertIn("No.", cleaned)
 
     def test_legacy_human_readable_speaker_label_is_imported_as_metadata(self):
         segments = srt_utils.parse_srt(
@@ -270,175 +225,16 @@ fourth fragment
             [[1, 2], [3, 4]],
         )
 
-    def test_zoom_vtt_parse_group_and_chunk(self):
-        vtt = io.StringIO(
-            """WEBVTT
-
-1
-00:00:01.000 --> 00:00:02.000
-Alice: Hello there.
-
-2
-00:00:02.100 --> 00:00:03.000
-Alice: More detail.
-
-3
-00:00:04.000 --> 00:00:05.000
-Bob: Reply.
-"""
-        )
-
-        utterances = zoom.parse_zoom_vtt(vtt)
-        grouped = zoom.group_zoom_utterances(utterances)
-        chunks = zoom.create_transcript_chunks_from_grouped(grouped, char_limit=35)
-
-        self.assertEqual(
-            utterances,
-            [
-                {"speaker": "Alice", "text": "Hello there."},
-                {"speaker": "Alice", "text": "More detail."},
-                {"speaker": "Bob", "text": "Reply."},
-            ],
-        )
-        self.assertEqual(
-            grouped,
-            [
-                {"speaker": "Alice", "text": "Hello there. More detail."},
-                {"speaker": "Bob", "text": "Reply."},
-            ],
-        )
-        self.assertEqual(len(chunks), 2)
-        self.assertTrue(chunks[0].startswith("Alice:"))
-
-    def test_correct_zoom_vtt_content_uses_pandrator_llm_request_shape(self):
-        calls = []
-
-        def fake_completion(**kwargs):
-            calls.append(kwargs)
-            return llm_handler.ChatCompletionResult(
-                content="Alice:\nHello there.\n\nBob:\nReply.",
-                cost=0.02,
-            )
-
-        result = zoom.correct_zoom_vtt_content(
-            """WEBVTT
-
-00:00:01.000 --> 00:00:02.000
-Alice: hello there
-
-00:00:03.000 --> 00:00:04.000
-Bob: reply
-""",
-            {
-                "correction_model": "anthropic/claude-sonnet-4-6",
-                "llm_provider_configs": llm_handler.get_provider_configs(None),
-                "llm_char": 6000,
-            },
-            completion_func=fake_completion,
-        )
-
-        self.assertEqual(result.transcript_text, "Alice:\nHello there.\n\nBob:\nReply.")
-        self.assertEqual(result.cost, 0.02)
-        self.assertEqual(result.response_count, 1)
-        self.assertEqual(calls[0]["model_name"], "anthropic/claude-sonnet-4-6")
-        self.assertIn("Preserve the speaker labels", calls[0]["messages"][0]["content"])
-        self.assertNotIn("max_tokens", calls[0])
-
-    def test_correct_zoom_vtt_content_uses_default_llm_when_dubbing_provider_is_deepl(self):
-        calls = []
-
-        def fake_completion(**kwargs):
-            calls.append(kwargs)
-            return llm_handler.ChatCompletionResult(content="Alice:\nHello.")
-
-        result = zoom.correct_zoom_vtt_content(
-            """WEBVTT
-
-00:00:01.000 --> 00:00:02.000
-Alice: hello
-""",
-            {
-                "translation_backend": "deepl",
-                "correction_model": "default",
-                "llm_default_model": "openai/gpt-5.4-mini",
-            },
-            completion_func=fake_completion,
-        )
-
-        self.assertEqual(result.transcript_text, "Alice:\nHello.")
-        self.assertEqual(calls[0]["model_name"], "default")
-        self.assertEqual(
-            calls[0]["llm_settings"]["default_model"],
-            "openai/gpt-5.4-mini",
-        )
-
-    def test_correct_zoom_vtt_file_writes_corrected_transcript(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            vtt_path = os.path.join(temp_dir, "meeting.vtt")
-            Path(vtt_path).write_text(
-                """WEBVTT
-
-00:00:01.000 --> 00:00:02.000
-Alice: hello
-""",
-                encoding="utf-8",
-            )
-
-            result = zoom.correct_zoom_vtt_file(
-                vtt_path,
-                temp_dir,
-                {
-                    "correction_model": "anthropic/claude-sonnet-4-6",
-                },
-                completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(content="Alice:\nHello."),
-            )
-
-            self.assertTrue(result.output_path.endswith("meeting_corrected_transcript.txt"))
-            self.assertEqual(Path(result.output_path).read_text(encoding="utf-8"), "Alice:\nHello.")
-
-    def test_equalize_subtitle_text_wraps_long_lines(self):
-        equalized = equalization.equalize_subtitle_text(
-            "This subtitle line is too long and should be wrapped near a word boundary.",
-            max_line_length=38,
-            max_lines=2,
-        )
-
-        lines = equalized.splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(
-            " ".join(lines),
-            "This subtitle line is too long and should be wrapped near a word boundary.",
-        )
-        self.assertLessEqual(len(lines[0]), 38)
-
     def test_ffmpeg_subtitle_language_code_maps_target_language(self):
         self.assertEqual(languages.ffmpeg_subtitle_language_code("pl"), "pol")
         self.assertEqual(languages.ffmpeg_subtitle_language_code("Japanese"), "jpn")
         self.assertEqual(languages.ffmpeg_subtitle_language_code(""), "eng")
-
-    def test_build_soft_subtitle_command_uses_language_metadata(self):
-        command = video_muxing.build_add_subtitles_command(
-            synced_video_path="video.mp4",
-            equalized_srt_path="subs.srt",
-            temp_output_path="out.mp4",
-            subtitle_mode="soft",
-            subtitle_language="pl",
-        )
-
-        self.assertEqual(command[0], "ffmpeg")
-        self.assertIn("mov_text", command)
-        self.assertIn("title=Polish", command)
-        self.assertIn("handler_name=Polish", command)
-        self.assertIn("language=pol", command)
-        self.assertIn("+faststart", command)
-        self.assertEqual(command[-1], "out.mp4")
 
     def test_build_burned_subtitle_command_escapes_filter_path(self):
         command = video_muxing.build_add_subtitles_command(
             synced_video_path="video.mp4",
             equalized_srt_path=r"C:\tmp\name,with[chars].srt",
             temp_output_path="out.mp4",
-            subtitle_mode="burned",
             ffmpeg_executable="ffmpeg-libass",
         )
 
@@ -458,8 +254,7 @@ Alice: hello
                     synced_video_path="video.mp4",
                     equalized_srt_path="subs.srt",
                     temp_output_path="out.mp4",
-                    subtitle_mode="burned",
-                    video_resolution=resolution,
+                            video_resolution=resolution,
                 )
 
                 filter_arg = command[command.index("-vf") + 1]
@@ -475,8 +270,7 @@ Alice: hello
                 "video.mp4",
                 "subs.srt",
                 "out.mp4",
-                subtitle_mode="burned",
-                video_resolution="900p",
+                    video_resolution="900p",
             )
 
     def test_build_burned_subtitle_command_supports_vaapi_quality_and_aac(self):
@@ -484,7 +278,6 @@ Alice: hello
             synced_video_path="video.mp4",
             equalized_srt_path="subs.srt",
             temp_output_path="out.mp4",
-            subtitle_mode="burned",
             video_encoder="h264_vaapi",
             video_quality=22,
             video_speed="fast",
@@ -507,8 +300,7 @@ Alice: hello
                 "video.mp4",
                 "subs.srt",
                 "out.mp4",
-                subtitle_mode="burned",
-                video_quality=60,
+                    video_quality=60,
             )
 
     def test_build_replace_video_audio_command_maps_video_and_audio_streams(self):

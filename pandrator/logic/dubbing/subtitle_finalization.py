@@ -1672,16 +1672,6 @@ def compose_transcript_segments_with_ownership(
     )
 
 
-def compose_transcript_segments(
-    metadata_path_or_normalized_transcript: str | Path | NormalizedTranscript | Any,
-    settings: dict[str, Any] | None = None,
-) -> list[SubtitleSegment]:
-    return compose_transcript_segments_with_ownership(
-        metadata_path_or_normalized_transcript,
-        settings,
-    ).segments
-
-
 def compose_from_transcript_json(
     metadata_path: str | Path,
     settings: dict[str, Any] | None = None,
@@ -1695,12 +1685,3 @@ def compose_from_transcript_json(
         report["overlaps_clamped"] = composition.overlaps_clamped
         report["overlaps_unresolved"] = composition.overlaps_unresolved
     return compose_srt(composition.segments)
-
-
-def compose_from_crispasr_json(
-    metadata_path: str | Path,
-    settings: dict[str, Any] | None = None,
-) -> str:
-    """Backward-compatible name for the engine-neutral transcript composer."""
-
-    return compose_from_transcript_json(metadata_path, settings)

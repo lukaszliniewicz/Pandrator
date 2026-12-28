@@ -130,28 +130,6 @@ class TranscriptAdapter:
     parse: AdapterParser
 
 
-_CUSTOM_ADAPTERS: list[TranscriptAdapter] = []
-
-
-def register_transcript_adapter(
-    name: str,
-    accepts: AdapterPredicate,
-    parser: AdapterParser,
-) -> None:
-    """Register a higher-priority adapter for a future transcript format."""
-
-    normalized_name = str(name or "").strip().casefold()
-    if not normalized_name:
-        raise ValueError("Transcript adapter name must not be empty.")
-    unregister_transcript_adapter(normalized_name)
-    _CUSTOM_ADAPTERS.insert(0, TranscriptAdapter(normalized_name, accepts, parser))
-
-
-def unregister_transcript_adapter(name: str) -> None:
-    normalized_name = str(name or "").strip().casefold()
-    _CUSTOM_ADAPTERS[:] = [adapter for adapter in _CUSTOM_ADAPTERS if adapter.name != normalized_name]
-
-
 def _speaker(value: Any) -> str:
     speaker = "" if value is None else str(value).strip().rstrip(":").strip()
     if len(speaker) >= 2 and (speaker[0], speaker[-1]) in {("(", ")"), ("[", "]")}:
@@ -172,22 +150,6 @@ def _identifier_from(item: dict[str, Any], explicit: Any = "") -> str:
         if value is not None and str(value).strip():
             return str(value).strip()
     return ""
-
-
-def format_speaker_label(value: Any) -> str:
-    """Return a safe, non-spoken subtitle label for an opaque speaker ID."""
-
-    speaker = _speaker(value)
-    if not speaker:
-        return ""
-    match = re.fullmatch(r"speaker[\s_-]*(.+)", speaker, flags=re.IGNORECASE)
-    if match:
-        speaker = match.group(1).strip()
-    moss = re.fullmatch(r"s(\d+)", speaker, flags=re.IGNORECASE)
-    if moss:
-        speaker = moss.group(1)
-    safe = re.sub(r"\s+", "_", speaker)
-    return f"SPEAKER_{safe}"
 
 
 def _confidence(item: dict[str, Any]) -> float | None:
@@ -566,7 +528,7 @@ _BUILTIN_ADAPTERS = (
 def normalize_transcript(payload: Any, *, format_hint: str = "") -> NormalizedTranscript:
     if isinstance(payload, NormalizedTranscript):
         return payload
-    adapters = (*_CUSTOM_ADAPTERS, *_BUILTIN_ADAPTERS)
+    adapters = _BUILTIN_ADAPTERS
     hint = str(format_hint or "").strip().casefold()
     if hint:
         adapters = tuple(adapter for adapter in adapters if adapter.name == hint)

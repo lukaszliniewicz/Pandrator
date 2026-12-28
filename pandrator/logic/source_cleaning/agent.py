@@ -43,14 +43,13 @@ _INSPECTION_ACTIONS = {
 @dataclass
 class SourceCleaningAgentConfig:
     model_name: str = "default"
-    phase_name: str = "full"
+    phase_name: str = "metadata"
     max_iterations: int = 30
     max_tool_result_chars: int = 12000
     max_evidence_ledger_chars: int = 10000
     recent_detailed_turns: int = 1
     max_batch_commands: int = 8
     remove_footnotes: bool = False
-    filter_citations: bool = True
     max_finish_reviews: int = 2
     require_verified_finish_for_long_sources: bool = True
     # Operations already scheduled by an earlier deterministic pass. They are
@@ -179,7 +178,7 @@ def run_source_cleaning_agent(
             continue
 
         action = str(command.get("action") or "").strip()
-        if action in {"finish", "propose_operations"}:
+        if action == "finish":
             proposed_operations = [
                 operation
                 for operation in command.get("operations") or []
@@ -280,10 +279,10 @@ def run_source_cleaning_agent(
                 )
                 continue
 
-            # For chapter_marking and the legacy full pass, run the chapter-completeness
-            # review. For the boilerplate phase, run a lightweight boilerplate finish
-            # review. Other deletion-only phases accept proposals immediately.
-            _run_chapter_review = resolved_config.phase_name in {"full", "chapter_marking"}
+            # For chapter_marking, run the chapter-completeness review. For the
+            # boilerplate phase, run a lightweight boilerplate finish review.
+            # Other deletion-only phases accept proposals immediately.
+            _run_chapter_review = resolved_config.phase_name == "chapter_marking"
             _run_boilerplate_review = resolved_config.phase_name == "boilerplate"
 
             if _run_chapter_review:
@@ -568,7 +567,7 @@ def execute_tool_action(
                     if isinstance(batch_command.get("arguments"), dict)
                     else {}
                 )
-                if batch_action in {"batch", "finish", "propose_operations", "evaluate_operations"}:
+                if batch_action in {"batch", "finish", "evaluate_operations"}:
                     batch_observation: Any = {
                         "error": f"Action '{batch_action}' is not allowed inside a batch."
                     }

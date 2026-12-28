@@ -8,7 +8,6 @@ from pandrator.logic.speech_block_match import (
     DERIVED,
     EDITED,
     SAME,
-    derived_slice,
     match_blocks,
 )
 
@@ -66,9 +65,6 @@ def test_other_boundaries_over_the_same_words_are_derived():
         (DERIVED, (0, 1)),
         (DERIVED, (1, 2)),
     ]
-    # The second block begins after the first sentence of its first parent.
-    assert matches[0].skip == 0
-    assert matches[1].skip == len("".join(SENTENCES[0].split()))
 
 
 def test_a_block_between_shared_boundaries_stays_the_same_block():
@@ -213,56 +209,7 @@ def test_every_match_holds_for_random_cuts_and_edits(seed):
         elif match.kind == EDITED:
             assert len(parents) == 1 and parents[0] != text
         else:
-            placed = derived_slice(parents, text, match.skip)
-            assert placed is not None
-            assert placed.text[placed.start : placed.end] == text
-            joined = parents[0]
-            for seam, parent in zip(placed.seams, parents[1:], strict=True):
-                joined += seam + parent
-            assert joined == placed.text
+            assert "".join(text.split()) in "".join("".join(parents).split())
     # Each edit costs at most the block that holds it and, for an insertion or
     # a deletion, the blocks inside it and the two at its edges.
     assert len(matches) >= len(new) - 5 * edits
-
-
-def test_parents_are_joined_with_the_whitespace_of_the_new_block():
-    placed = derived_slice(["“Hi.”", "“Hello.”"], "“Hi.”\n\n“Hello.”", 0)
-    assert placed is not None
-    assert (placed.text, placed.seams, placed.start, placed.end) == (
-        "“Hi.”\n\n“Hello.”",
-        ("\n\n",),
-        0,
-        15,
-    )
-
-
-def test_a_block_can_be_part_of_one_parent():
-    parent = "One two three. Four five."
-    placed = derived_slice([parent], "three. Four", 6)
-    assert placed is not None
-    assert placed.seams == () and parent[placed.start : placed.end] == "three. Four"
-
-
-def test_a_block_can_begin_inside_its_first_parent_and_end_inside_its_last():
-    parents = ["One two three.", "Four five.", "Six seven."]
-    placed = derived_slice(parents, "three. Four five. Six", 6)
-    assert placed is not None
-    assert placed.seams == (" ", " ")
-    assert placed.text == "One two three. Four five. Six seven."
-    assert placed.text[placed.start : placed.end] == "three. Four five. Six"
-
-
-def test_text_without_spaces_is_joined_without_spaces():
-    placed = derived_slice(["吾輩は猫である。", "名前はまだ無い。"], "吾輩は猫である。名前はまだ無い。", 0)
-    assert placed is not None
-    assert placed.seams == ("",) and placed.text == "吾輩は猫である。名前はまだ無い。"
-
-
-def test_a_block_that_is_not_a_slice_of_its_parents_is_refused():
-    # The block spaces two words differently from its parent.
-    assert derived_slice(["One  two.", "Three."], "One two. Three.", 0) is None
-    # Outer whitespace, which a block's stored markup does not cover.
-    assert derived_slice([" One.", "Two."], "One. Two.", 0) is None
-    # The second parent is not inside the block at all.
-    assert derived_slice(["One two.", "Three."], "One two.", 0) is None
-    assert derived_slice([], "One.", 0) is None

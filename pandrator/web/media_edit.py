@@ -925,12 +925,9 @@ class MediaEditService:
                                 "accepted_cue_count",
                                 "accepted_token_count",
                                 "overlap_cluster_count",
-                                "oversized_cluster_count",
                                 "oversized_cue_count",
                                 "ctc_request_count",
                                 "first_pass_batch_count",
-                                "cluster_retries",
-                                "individual_retries",
                                 "outside_media_count",
                             )
                             if key in timing_metadata

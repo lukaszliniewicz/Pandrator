@@ -41,29 +41,6 @@ from .text_units import join_fragments
 _SPACE_RE = re.compile(r"\s+")
 _TOKEN_RE = re.compile(r"\S+")
 _ALNUM_RE = re.compile(r"[^\W_]+", re.UNICODE)
-_SENTENCE_RE = re.compile(r"[.!?]+[\"'\u201d\u2019)\]}]*$")
-_CLAUSE_RE = re.compile(r"[,;:]+[\"'\u201d\u2019)\]}]*$")
-_INITIAL_RE = re.compile(r"^[A-Za-z]\.$")
-_ABBREVIATIONS = {
-    "adm.",
-    "br.",
-    "capt.",
-    "col.",
-    "dr.",
-    "e.g.",
-    "etc.",
-    "fig.",
-    "gen.",
-    "i.e.",
-    "jr.",
-    "mr.",
-    "mrs.",
-    "ms.",
-    "prof.",
-    "rev.",
-    "sr.",
-    "st.",
-}
 
 
 class AnchorContractError(ValueError):
@@ -151,19 +128,6 @@ def _join_text(parts: list[str]) -> str:
     return join_fragments(parts)
 
 
-def _sentence_boundary(token_text: str) -> bool:
-    stripped = token_text.strip("\"'\u201c\u201d\u2018\u2019)]}")
-    if _INITIAL_RE.fullmatch(stripped):
-        return False
-    if stripped.casefold() in _ABBREVIATIONS:
-        return False
-    return bool(_SENTENCE_RE.search(token_text))
-
-
-def _clause_boundary(token_text: str) -> bool:
-    return bool(_CLAUSE_RE.search(token_text))
-
-
 def _boundary_reason(
     tokens: list[_Token],
     start: int,
@@ -172,9 +136,6 @@ def _boundary_reason(
     cue_start: int,
     cue_end: int,
     *,
-    max_chars: int,
-    max_span_ms: int,
-    pause_ms: int,
     language_code: str = "en",
 ) -> str | None:
     """Identify a timed candidate, not a decision to split immediately."""
@@ -680,9 +641,7 @@ def _project_run(group: list[tuple], *, min_chars: int, max_chars: int,
     candidates = {}
     for position in range(1, len(tokens)):
         reason = _boundary_reason(tokens, 0, position, matched, group[0][0]['start_ms'],
-                                  group[-1][0]['end_ms'], max_chars=max_chars,
-                                  max_span_ms=max_span_ms, pause_ms=pause_ms,
-                                  language_code=language_code)
+                                  group[-1][0]['end_ms'], language_code=language_code)
         if reason:
             candidates[position] = reason
     tail_window = _join_text([t.text for t in tokens[-16:]])

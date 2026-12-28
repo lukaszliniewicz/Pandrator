@@ -69,21 +69,6 @@ class DataPathsTests(unittest.TestCase):
             with self.assertRaises(PathBoundaryError):
                 paths.managed_path("../escape.txt")
 
-    def test_external_paths_require_an_allowlisted_root(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            tempfile.TemporaryDirectory() as other,
-        ):
-            source = Path(directory) / "source.txt"
-            source.write_text("hello", encoding="utf-8")
-            paths = DataPaths.from_value(other).ensure()
-            self.assertEqual(
-                paths.allowed_external_path(source, [directory]), source.resolve()
-            )
-            with self.assertRaises(PathBoundaryError):
-                paths.allowed_external_path(source, [other])
-
-
 class SchemaUpgradeTests(unittest.TestCase):
     def test_legacy_api_tokens_gain_compatible_admin_scopes(self):
         with tempfile.TemporaryDirectory() as directory:

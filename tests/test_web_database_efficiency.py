@@ -35,7 +35,7 @@ from pandrator.web.sessions import SessionService
 from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
 from pandrator.web.workflows import WorkflowService, _latest_jobs_by_kind
 from pandrator.web.workspace import OutcomePlanService
-from scripts.phase0_baseline import (
+from tests.support.phase0 import (
     benchmark_generation_assembly,
     benchmark_workflow_snapshot,
 )

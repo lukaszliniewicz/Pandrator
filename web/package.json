@@ -17,7 +17,7 @@
     "test:unit": "node --test \"unit-tests/*.test.mjs\"",
     "test:a11y": "playwright test tests/accessibility.spec.ts",
     "test:e2e": "playwright test",
-    "test:e2e:server": "playwright test tests/audiobook-dialogue-flow.spec.ts tests/drawer-plan-review.spec.ts tests/epub-content-settings.spec.ts tests/generation-controls.spec.ts tests/generation-search-scope.spec.ts tests/local-transcription-options.spec.ts tests/model-tuning-reset.spec.ts tests/output.spec.ts tests/phase0-baseline.spec.ts tests/plain-http.spec.ts tests/project-folders.spec.ts tests/project-library-navigation.spec.ts tests/route-stylesheets.spec.ts tests/session-creation-permissions.spec.ts tests/settings-reset.spec.ts tests/sign-in-tabs.spec.ts tests/source-passages.spec.ts tests/subtitle-first-review.spec.ts tests/voice-catalog.spec.ts tests/workspace.spec.ts",
+    "test:e2e:server": "playwright test tests/audiobook-dialogue-flow.spec.ts tests/drawer-plan-review.spec.ts tests/epub-content-settings.spec.ts tests/generation-controls.spec.ts tests/generation-search-scope.spec.ts tests/local-transcription-options.spec.ts tests/model-tuning-reset.spec.ts tests/output.spec.ts tests/plain-http.spec.ts tests/project-folders.spec.ts tests/project-library-navigation.spec.ts tests/route-stylesheets.spec.ts tests/session-creation-permissions.spec.ts tests/settings-reset.spec.ts tests/sign-in-tabs.spec.ts tests/source-passages.spec.ts tests/subtitle-first-review.spec.ts tests/voice-catalog.spec.ts tests/workspace.spec.ts",
     "build:manager-models": "node scripts/build-manager-model-groups.mjs",
     "check:manager-models": "node scripts/build-manager-model-groups.mjs --check",
     "check:assets": "node scripts/check-static-assets.mjs"

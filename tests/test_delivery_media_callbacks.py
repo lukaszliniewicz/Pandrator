@@ -90,7 +90,7 @@ def test_video_renderers_gate_each_actual_launch(mode, tmp_path, monkeypatch):
         lambda _executable: {"libx264"},
     )
     monkeypatch.setattr(
-        "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles",
+        "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
         lambda: "ffmpeg-libass",
     )
 

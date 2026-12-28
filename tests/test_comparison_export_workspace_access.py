@@ -59,7 +59,6 @@ def _pcm(path: Path, amplitude: int):
 
 @pytest.fixture
 def comparison(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("PANDRATOR_AUDIO_ASSEMBLER", "streaming")
     paths = prepare_web_test_data_root(tmp_path)
     database = Database(paths.database)
     auth = AuthService(database)

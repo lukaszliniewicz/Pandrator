@@ -17,7 +17,6 @@ from pandrator.logic.dubbing.natural_boundaries import (
 from pandrator.logic.dubbing.speech_blocks import (
     UnsplittableSpeechBlockError,
     _break_cost,
-    _split_further,
     create_speech_blocks,
 )
 
@@ -137,25 +136,7 @@ def test_hindi_danda_marks_are_sentence_boundaries(left, following):
     assert (offset, "sentence") in candidates
     assert classify_boundary(left, following, language_code="hi") == 0
     assert speech_blocks._sentence_is_complete(left)
-    assert speech_blocks._TERMINAL_SENTENCE_RE.search(left)
     assert _break_cost(text, offset, set()) < 0
-
-
-@pytest.mark.parametrize(
-    "text,expected,max_chars",
-    [
-        ("आज का दिन बहुत सुंदर है। कल फिर मिलेंगे।", ["आज का दिन बहुत सुंदर है।", "कल फिर मिलेंगे।"], 30),
-        ("उन्होंने कहा, “यह बिल्कुल ठीक है।” फिर हम आगे चले।", ["उन्होंने कहा, “यह बिल्कुल ठीक है।”", "फिर हम आगे चले।"], 40),
-        ("पहला वचन पूरा हुआ ॥ दूसरा वचन अब शुरू हुआ।", ["पहला वचन पूरा हुआ ॥", "दूसरा वचन अब शुरू हुआ।"], 30),
-    ],
-)
-def test_hindi_fallback_splits_after_danda_marks(text, expected, max_chars, monkeypatch):
-    monkeypatch.setattr(speech_blocks, "SentenceSplitter", None)
-
-    assert speech_blocks._split_subtitle_text(text, "hi", 5, max_chars) == expected
-
-
-# -- speech blocks -------------------------------------------------------------
 
 
 def test_single_token_beyond_cap_raises_actionable_error():
@@ -222,13 +203,6 @@ def test_safe_conjunction_bonus_is_tiered_and_conservative():
     assert _break_cost(
         long_text, 24, set(), frozenset({24})
     ) == _break_cost(long_text, 24, set()) - 21.0  # 18 onset + 3 bare
-
-
-def test_bare_conjunction_needs_substantial_sides_in_hint_split():
-    assert _split_further("Tom and Jerry", "en", 60, 5) == ["Tom and Jerry"]
-    assert _split_further("Go although rain falls", "en", 60, 5) == [
-        "Go although rain falls"
-    ]
 
 
 def test_partition_avoids_tiny_fragments_when_a_natural_option_exists():

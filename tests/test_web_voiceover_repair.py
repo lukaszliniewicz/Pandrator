@@ -2402,7 +2402,6 @@ class VoiceoverRepairTests(unittest.TestCase):
                     speed_up_percent=120,
                     allow_slowdown=slowdown,
                     diagnostics=diagnostics,
-                    backend="streaming",
                 )
                 cursor = 0
                 for index, group in enumerate(groups):

@@ -50,19 +50,6 @@ from .natural_boundaries import (
 #: settings/API/UI agent can tell which assessment produced a passage.
 SOURCE_PASSAGE_POLICY_VERSION = "source_provisional_v1"
 
-#: Setting names whose values are recorded per row in ``boundary_selection``.
-#: Numeric defaults live with the caller (60 min / 160 preferred / +20
-#: lookahead / 8000 ms span / 650 ms pause); this tuple only names them for
-#: provenance so a second agent can coordinate exact keys.
-SOURCE_POLICY_SETTING_KEYS = (
-    "soft_min_chars",
-    "preferred_chars",
-    "sentence_lookahead_chars",
-    "max_span_ms",
-    "pause_ms",
-    "language_code",
-)
-
 #: Languages whose Latin abbreviation protection is applied.  Unknown, mixed
 #: or CJK codes use universal guards only (see module docstring).
 _LATIN_ABBREVIATION_LANGUAGES = frozenset({
@@ -415,7 +402,6 @@ __all__ = [
     "FILLER_SCRAP_MAX_WORDS",
     "FILLER_WORDS",
     "SOURCE_PASSAGE_POLICY_VERSION",
-    "SOURCE_POLICY_SETTING_KEYS",
     "head_until_genuine",
     "hold_short_sentence_reason",
     "is_filler_sentence",

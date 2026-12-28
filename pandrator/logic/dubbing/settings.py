@@ -317,6 +317,8 @@ def migrate_dubbing_payload(
                 f"Invalid transcription_vocal_isolation {raw_isolation!r}."
             ) from error
     chunk_mode = str(migrated.get("qwen_asr_chunk_mode") or "auto").strip().lower()
+    if chunk_mode == "none":
+        chunk_mode = "fixed"
     migrated["qwen_asr_chunk_mode"] = (
         chunk_mode if chunk_mode in QWEN3_CHUNK_MODES else "auto"
     )
@@ -439,69 +441,3 @@ def migrate_dubbing_payload(
     return migrated
 
 
-def normalize_dubbing_state(
-    dubbing_state: Any,
-    provider_configs: list[dict[str, Any]] | None = None,
-) -> None:
-    """Normalize an in-memory DubbingSettings-like object in place."""
-    payload = migrate_dubbing_payload(vars(dubbing_state), provider_configs)
-    for field_name in (
-        "stt_engine",
-        "stt_backend",
-        "stt_model_quantization",
-        "stt_compute_backend",
-        "stt_language",
-        "stt_threads",
-        "stt_chunk_seconds",
-        "stt_chunk_overlap_seconds",
-        "stt_hotwords",
-        "stt_transcribe_style",
-        "stt_lid_backend",
-        "stt_beam_size",
-        "parakeet_decoder",
-        "qwen_asr_model",
-        "transcription_vocal_isolation",
-        "qwen_asr_chunk_seconds",
-        "qwen_asr_max_tokens",
-        "qwen_asr_chunk_mode",
-        "qwen_asr_timeout_seconds",
-        "qwen_asr_clamp_timestamps",
-        "moss_max_chunk_seconds",
-        "moss_chunk_overlap_seconds",
-        "moss_vad_enabled",
-        "moss_ctc_alignment_enabled",
-        "moss_ctc_aligner_model",
-        "moss_ctc_padding_seconds",
-        "crispasr_vad_enabled",
-        "crispasr_vad_model",
-        "crispasr_vad_threshold",
-        "crispasr_vad_min_speech_ms",
-        "crispasr_vad_min_silence_ms",
-        "crispasr_vad_max_speech_seconds",
-        "crispasr_vad_speech_pad_ms",
-        "caption_alignment_method",
-        "caption_alignment_ctc_model",
-        "caption_alignment_padding_ms",
-        "caption_alignment_batch_seconds",
-        "caption_alignment_min_confidence",
-        "caption_alignment_fallback_coverage",
-        "speech_block_min_chars",
-        "speech_block_max_chars",
-        "speech_block_merge_threshold",
-        "speech_block_continuation_threshold_ms",
-        "speech_block_max_internal_gap_ms",
-        "speech_block_generation_mode",
-        "speech_block_regroup_enabled",
-        "speech_block_regroup_max_mismatch_ms",
-        "speech_block_regroup_max_mismatch_percent",
-        "speech_block_regroup_max_gap_ms",
-        "speech_block_regroup_max_passages",
-        "speech_block_regroup_max_boundary_shift_ms",
-        "timing_context_enabled",
-        "timing_context_gap_ms",
-        "correction_model",
-        "correction_style",
-        "translation_backend",
-        "translation_model",
-    ):
-        setattr(dubbing_state, field_name, payload[field_name])

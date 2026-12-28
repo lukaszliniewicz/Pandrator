@@ -377,7 +377,6 @@ def clean_source(
             config=source_cleaning.SourceCleaningPipelineConfig(
                 model_name=model_name,
                 remove_footnotes=bool(settings.get("remove_footnotes", False)),
-                filter_citations=bool(settings.get("filter_citations", True)),
                 total_max_iterations=total_iterations,
                 phase_max_iterations=phase_iterations
                 if isinstance(phase_iterations, dict)
