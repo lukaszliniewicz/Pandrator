@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import psutil
@@ -87,6 +89,67 @@ def tray_process_running(layout: WorkspaceLayout) -> bool:
     return process is not None and not error
 
 
+def _user_service(pid: int | str) -> str | None:
+    """The systemd service that a process of this user runs in, if any."""
+
+    try:
+        groups = Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in groups.splitlines():
+        unit = line.rpartition("/")[2]
+        if line.startswith("0::") and unit.endswith(".service"):
+            return unit
+    return None
+
+
+def tray_ends_with_this_process(layout: WorkspaceLayout) -> bool:
+    """Whether stopping the tray would make systemd stop this process too.
+
+    A desktop starts the tray at login as a service, and a Manager that the
+    tray started belongs to it. Before version 250 systemd stops everything in
+    a service when its first process ends.
+    """
+
+    if not sys.platform.startswith("linux"):
+        return False
+    process, _error, _stale = _inspect_tray_process(layout)
+    if process is None:
+        return False
+    unit = _user_service(process.pid)
+    if unit is None or unit != _user_service("self"):
+        return False
+    try:
+        answer = subprocess.run(
+            ["systemctl", "--user", "show", unit, "--property=ExitType", "--value"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return answer.stdout.strip() != "cgroup"
+
+
+def _starter(process: psutil.Process) -> list[psutil.Process]:
+    """The packaged program's first process, which waits for the tray to end."""
+
+    try:
+        parent = process.parent()
+        if (
+            parent is not None
+            and parent.pid != os.getpid()
+            and parent.exe() == process.exe()
+        ):
+            return [parent]
+    except (OSError, psutil.Error):
+        pass
+    return []
+
+
 def stop_tray_background(
     layout: WorkspaceLayout,
     *,
@@ -104,6 +167,7 @@ def stop_tray_background(
         return False, ""
 
     try:
+        starter = _starter(process)
         process.terminate()
         _gone, alive = psutil.wait_procs(
             [process],
@@ -118,6 +182,8 @@ def stop_tray_background(
             )
             if still_alive:
                 return False, "The desktop tray did not exit before uninstall."
+        # Windows does not let go of the launcher's file before this one ends.
+        psutil.wait_procs(starter, timeout=max(0.1, timeout_seconds))
     except psutil.NoSuchProcess:
         pass
     except (OSError, psutil.Error) as error:

@@ -424,7 +424,8 @@ class ArtifactDownloader:
                                 )
                             raise IncompleteDownload(
                                 "Artifact download ended early: "
-                                f"{received_start + received} of {whole_size} bytes."
+                                f"{received_start + received} of "
+                                f"{whole_size or 'an unknown number of'} bytes."
                             ) from error
                         if not chunk:
                             continue

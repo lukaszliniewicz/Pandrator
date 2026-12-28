@@ -91,6 +91,7 @@ async def _watch_status_notifier_watcher(
     service_name: str,
     watcher_event: asyncio.Event,
     quit_event: asyncio.Event,
+    registered: asyncio.Event,
 ) -> None:
     registered_owner: str | None = None
     last_error: str | None = None
@@ -115,6 +116,7 @@ async def _watch_status_notifier_watcher(
             else:
                 registered_owner = owner
                 last_error = None
+                registered.set()
         elif owner is None:
             registered_owner = None
         try:
@@ -594,6 +596,7 @@ async def _serve(
     *,
     engine_provider: Callable[[], EngineMenuSnapshot] | None = None,
     engine_action: Callable[[str, str], None] | None = None,
+    host_wait_seconds: float | None = None,
 ) -> None:
     try:
         bus = await MessageBus(bus_type=BusType.SESSION).connect()
@@ -619,6 +622,7 @@ async def _serve(
     poll_task = None
     watcher_task = None
     watcher_event = asyncio.Event()
+    registered = asyncio.Event()
     watcher_handler = None
     try:
         bus.export("/StatusNotifierItem", notifier)
@@ -667,8 +671,16 @@ async def _serve(
                 service_name,
                 watcher_event,
                 quit_event,
+                registered,
             )
         )
+        if host_wait_seconds is not None:
+            try:
+                await asyncio.wait_for(registered.wait(), host_wait_seconds)
+            except TimeoutError:
+                raise StatusNotifierUnavailable(
+                    "This desktop has no place for StatusNotifier icons."
+                ) from None
         if engine_provider is not None:
             poll_task = asyncio.create_task(
                 _poll_engine_status(
@@ -704,11 +716,19 @@ def run_status_notifier(
     *,
     engine_provider: Callable[[], EngineMenuSnapshot] | None = None,
     engine_action: Callable[[str, str], None] | None = None,
+    host_wait_seconds: float | None = None,
 ) -> None:
+    """Show the icon until somebody quits it.
+
+    Without ``host_wait_seconds`` it waits for a tray host as long as it
+    takes; with it, StatusNotifierUnavailable says that none came in time.
+    """
+
     asyncio.run(
         _serve(
             actions,
             engine_provider=engine_provider,
             engine_action=engine_action,
+            host_wait_seconds=host_wait_seconds,
         )
     )

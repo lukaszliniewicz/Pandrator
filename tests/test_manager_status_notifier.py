@@ -184,6 +184,28 @@ asyncio.run(main())
     assert "registered" in result.stdout
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or shutil.which("dbus-run-session") is None,
+    reason="A disposable dbus-run-session is required",
+)
+def test_a_desktop_without_a_tray_host_gets_the_other_icon():
+    script = (
+        "from pandrator_manager.tray.status_notifier import ("
+        "StatusNotifierUnavailable, run_status_notifier)\n"
+        "try:\n"
+        "    run_status_notifier({}, host_wait_seconds=0.3)\n"
+        "except StatusNotifierUnavailable:\n"
+        "    print('falls back')\n"
+    )
+    result = subprocess.run(
+        ["dbus-run-session", "--", sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert "falls back" in result.stdout, result.stdout + result.stderr
+
+
 def test_backend_client_import_does_not_load_interactive_launcher():
     result = subprocess.run(
         [

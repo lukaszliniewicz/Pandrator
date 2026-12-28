@@ -42,6 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 _ResultT = TypeVar("_ResultT")
 _TRAY_LOG_BYTES = 1024 * 1024
 _TRAY_LOG_BACKUPS = 3
+_TRAY_HOST_WAIT_SECONDS = 30.0
 _LOST_CONNECTION = (
     ManagerUnavailable,
     requests.ConnectionError,
@@ -557,6 +558,11 @@ def main(argv: list[str] | None = None) -> int:
         client = ManagerClient.ensure_running(layout.workspace)
         application = TrayApplication(client)
         if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            only_native = bool(
+                os.environ.get("WAYLAND_DISPLAY")
+                or os.environ.get("XDG_SESSION_TYPE", "").casefold() == "wayland"
+                or not os.environ.get("DISPLAY")
+            )
             try:
                 from .status_notifier import run_status_notifier
 
@@ -569,14 +575,13 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     engine_provider=application.engine_snapshot,
                     engine_action=application.control_engine,
+                    # At login the desktop's tray may come later than this one.
+                    # A small window manager on X11 never has one.
+                    host_wait_seconds=None if only_native else _TRAY_HOST_WAIT_SECONDS,
                 )
                 return 0
             except (ImportError, RuntimeError) as error:
-                if (
-                    os.environ.get("WAYLAND_DISPLAY")
-                    or os.environ.get("XDG_SESSION_TYPE", "").casefold() == "wayland"
-                    or not os.environ.get("DISPLAY")
-                ):
+                if only_native:
                     print(
                         f"Pandrator native tray is unavailable: {error}",
                         file=sys.stderr,

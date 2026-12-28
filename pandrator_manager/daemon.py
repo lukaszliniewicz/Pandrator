@@ -430,7 +430,11 @@ def _renew_launcher_and_tray(
         ):
             return False
         from .tray import tray_available
-        from .tray_lifecycle import stop_tray_background, tray_process_running
+        from .tray_lifecycle import (
+            stop_tray_background,
+            tray_ends_with_this_process,
+            tray_process_running,
+        )
 
         tray_running = tray_process_running(layout)
         if tray_running:
@@ -440,6 +444,12 @@ def _renew_launcher_and_tray(
                     "The stable launcher was not renewed because the running tray "
                     "cannot be restarted: %s",
                     reason,
+                )
+                return False
+            if tray_ends_with_this_process(layout):
+                logging.info(
+                    "The stable launcher was not renewed because the system "
+                    "would stop the Manager together with its tray."
                 )
                 return False
         stopped_tray = False

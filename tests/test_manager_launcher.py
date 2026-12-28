@@ -14,7 +14,7 @@ from unittest import mock
 
 import psutil
 
-from pandrator_manager import __version__, daemon, launcher_runtime
+from pandrator_manager import __version__, daemon, launcher_runtime, tray_lifecycle
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
@@ -890,6 +890,12 @@ class LauncherRenewalTests(unittest.TestCase):
         self.layout.workspace.mkdir()
         self.processes: list[subprocess.Popen] = []
         self.addCleanup(self._stop_processes)
+        # The tests themselves may run inside a systemd service.
+        service = mock.patch(
+            "pandrator_manager.tray_lifecycle._user_service", return_value=None
+        )
+        service.start()
+        self.addCleanup(service.stop)
 
     def _stop_processes(self) -> None:
         for process in self.processes:
@@ -1105,6 +1111,46 @@ class LauncherRenewalTests(unittest.TestCase):
         self.assertTrue(tray_process_running(self.layout))
         self.assertIsNone(tray.poll())
         self.assertEqual(stable_launcher_path(self.layout).read_bytes(), b"old launcher")
+
+    def test_a_tray_whose_service_holds_the_manager_is_left_alone(self):
+        launcher_source = self.root / "old-launcher"
+        launcher_source.write_bytes(b"old launcher")
+        self._install_launcher_at("0.9.39", launcher_source)
+        tray = self._spawn_tray_from(Path(sys.executable))
+        for exit_type, ends_together in (("main", True), ("", True), ("cgroup", False)):
+            answer = subprocess.CompletedProcess([], 0, stdout=f"{exit_type}\n")
+            with (
+                self.subTest(exit_type=exit_type),
+                mock.patch.object(tray_lifecycle.sys, "platform", "linux"),
+                mock.patch.object(
+                    tray_lifecycle, "_user_service", return_value="tray.service"
+                ),
+                mock.patch.object(
+                    tray_lifecycle.subprocess, "run", return_value=answer
+                ),
+            ):
+                self.assertEqual(
+                    tray_lifecycle.tray_ends_with_this_process(self.layout),
+                    ends_together,
+                )
+        self.assertFalse(tray_lifecycle.tray_ends_with_this_process(self.layout))
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(daemon, "refresh_stable_launcher") as refresh,
+            mock.patch(
+                "pandrator_manager.tray.tray_available", return_value=(True, "")
+            ),
+            mock.patch.object(
+                tray_lifecycle, "tray_ends_with_this_process", return_value=True
+            ),
+        ):
+            self.assertFalse(
+                daemon._renew_launcher_and_tray(
+                    self.layout, _FakeStore(), threading.Event(), clock=_FakeClock()
+                )
+            )
+        refresh.assert_not_called()
+        self.assertIsNone(tray.poll())
 
     def test_a_launcher_that_cannot_be_written_still_brings_the_tray_back(self):
         launcher_source = self.root / "old-launcher"
