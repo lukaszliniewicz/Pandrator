@@ -1375,3 +1375,65 @@ def test_the_voice_cache_is_bounded(case, monkeypatch):
     assert book["segment_ids"][0] not in {key[1] for key in speech_boundaries._voice_cache}
     _resolve(book, snapshot, MINIMUM_ON, run_id="run-d")
     assert len(calls) > 3 and len(speech_boundaries._voice_cache) == 2
+
+
+def _as_started_by_an_earlier_version(case, run_id: str) -> None:
+    """Take what later versions add out of a run's audio settings."""
+    with case["services"]["database"].session() as session:
+        run = session.get(m.GenerationRun, run_id)
+        snapshot = dict(run.settings_snapshot_json)
+        snapshot["audio"] = {
+            key: value for key, value in snapshot["audio"].items() if not key.startswith("chapter_")
+        }
+        run.settings_snapshot_json = snapshot
+
+
+def _older_book(case) -> dict:
+    book = _book(case)
+    services = book["services"]
+    services["workspace_settings"].update(book["session_id"], "output", 0, {"format": "wav"})
+    with services["database"].session() as session:
+        session.delete(session.get(m.SessionSetting, (book["session_id"], "audio")))
+    return book
+
+
+def test_a_book_finished_with_the_pauses_of_its_run_stays_current(case):
+    """Up to 0.21.2 a pause changed after the run did not reach its assembly."""
+    book = _older_book(case)
+    services = book["services"]
+    run_id = services["generation"].start(book["session_id"])["id"]
+    _as_started_by_an_earlier_version(book, run_id)
+    _complete_with_takes(book, run_id)
+    assembly_id, manifest = _assemble(book, run_id)
+    assert manifest == [700, 700, 700, 0]
+
+    # The earlier version stored the new setting beside the pauses of the run.
+    _update_audio(book, paragraph_silence_ms=1500)
+    with services["database"].session() as session:
+        assembly = session.get(m.OutputAssembly, assembly_id)
+        stored = deepcopy(assembly.settings_json)
+        stored["resolved"]["audio"]["paragraph_silence_ms"] = 1500
+        assembly.settings_json = stored
+    assert _current_assembly(book, run_id) == assembly_id
+
+    # A pause set by hand since then, or another setting, does make it out of date.
+    block_id = book["segment_ids"][0]
+    with services["database"].session() as session:
+        revision = plan_blocks.block_by_id(session, block_id).revision
+    services["generation"].update_segment(block_id, revision, {"silence_after_ms": 200})
+    assert _current_assembly(book, run_id) is None
+    assert _assemble(book, run_id)[1] == [200, 1500, 1500, 0]
+
+
+def test_a_block_without_its_pause_kind_keeps_the_pause_of_an_earlier_run(case):
+    """Up to 0.21.2 speech optimisation during a run took the pause kind off a block."""
+    book = _older_book(case)
+    services = book["services"]
+    _update_audio(book, paragraph_silence_ms=1500)
+    run_id = services["generation"].start(book["session_id"])["id"]
+    _as_started_by_an_earlier_version(book, run_id)
+    _complete_with_takes(book, run_id)
+    with services["database"].session() as session:
+        for block_id in book["segment_ids"]:
+            plan_blocks.block_by_id(session, block_id).speech_plan_json = {}
+    assert _assemble(book, run_id)[1] == [1500, 1500, 1500, 0]

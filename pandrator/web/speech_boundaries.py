@@ -14,7 +14,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import func, select
@@ -881,6 +881,32 @@ def _freeze_with_current_cast(
     freeze_boundaries(session, revision_id, snapshot, segments=rows)
 
 
+def started_before_chapter_pauses(run_snapshot: Mapping[str, Any]) -> bool:
+    """Whether a run is from before its pause lengths were resolved at assembly.
+
+    Every run since has the chapter pauses among its audio settings, 0 included.
+    """
+    audio = run_snapshot.get("audio")
+    return not (isinstance(audio, Mapping) and "chapter_silence_ms" in audio)
+
+
+def boundaries_of_an_earlier_run(
+    session, revision_id: str, run_snapshot: Mapping[str, Any]
+) -> dict[str, dict[str, Any]] | None:
+    """The pauses an assembly of a run from before that change was made with.
+
+    They came from the settings the run started with, so audio finished then has
+    them even where the project's settings had changed in between. A pause set
+    by hand since is in the result. None for a later run.
+    """
+    if not started_before_chapter_pauses(run_snapshot):
+        return None
+    audio = run_snapshot.get("audio")
+    return resolve_run_boundaries(
+        session, revision_id, run_snapshot, audio if isinstance(audio, Mapping) else {}
+    )
+
+
 def resolve_run_boundaries(
     session,
     revision_id: str,
@@ -935,12 +961,19 @@ def resolve_run_boundaries(
     before_marker = _before_marker_ids(session, revision_id, blocks, audio)
     render_snapshot = dict(run_snapshot)
     caches = _RenderCaches()
+    earlier_run = started_before_chapter_pauses(run_snapshot)
     result: dict[str, dict[str, Any]] = {}
     voices: dict[str, list[str]] = {}
     for block in blocks:
         frozen = frozen_entries.get(block.id)
         known_voices = None
         if isinstance(frozen, Mapping):
+            if earlier_run and block.pause_kind is None:
+                # Up to 0.21.2, speech optimisation during a run took the pause
+                # kind off the block. The run still has the length it stood for.
+                block = replace(
+                    block, stored_ms=int(frozen.get("silence_after_ms") or 0)
+                )
             boundary = frozen.get("boundary_after")
             text_hash = frozen.get("text_hash")
             known_voices = frozen.get("voices")

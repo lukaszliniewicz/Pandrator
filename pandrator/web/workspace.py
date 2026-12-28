@@ -6,6 +6,7 @@ import hashlib
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from copy import deepcopy
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -511,8 +512,13 @@ def output_assembly_matches(
     expected_snapshot: dict[str, Any],
     expected_settings_hash: str,
     expected_plan_revision_id: str,
+    earlier_boundaries: Callable[[], dict[str, Any] | None] | None = None,
 ) -> bool:
-    """Use one compatibility-aware freshness rule for every export path."""
+    """Use one compatibility-aware freshness rule for every export path.
+
+    ``earlier_boundaries`` gives the pauses audio of the run was finished with
+    before 0.21.3; such audio stays current until a setting changes.
+    """
 
     if assembly.status != "completed" or not assembly.artifact_id:
         return False
@@ -531,7 +537,9 @@ def output_assembly_matches(
     stored_boundaries = stored_resolved.get("speech_boundaries")
     if isinstance(stored_boundaries, dict):
         if not _assembly_boundaries_match(stored_boundaries, expected_boundaries):
-            return False
+            earlier = earlier_boundaries() if earlier_boundaries is not None else None
+            if earlier is None or not _assembly_boundaries_match(stored_boundaries, earlier):
+                return False
     elif not _legacy_assembly_boundaries_match(
         settings_container,
         expected_boundaries,
@@ -592,6 +600,13 @@ def find_matching_output_assembly(
             )
         ).all()
     )
+    from .speech_boundaries import boundaries_of_an_earlier_run
+
+    earlier_boundaries = cache(
+        lambda: boundaries_of_an_earlier_run(
+            session, run.plan_revision_id, run.settings_snapshot_json or {}
+        )
+    )
     match = next(
         (
             candidate
@@ -602,6 +617,7 @@ def find_matching_output_assembly(
                 expected_snapshot=expected_snapshot,
                 expected_settings_hash=expected_settings_hash,
                 expected_plan_revision_id=run.plan_revision_id,
+                earlier_boundaries=earlier_boundaries,
             )
         ),
         None,
