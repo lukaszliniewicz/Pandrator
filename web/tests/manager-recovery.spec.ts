@@ -1101,6 +1101,7 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
   page
 }) => {
   const kokoro = component('kokoro', 'Kokoro', 'tts.kokoro');
+  kokoro.definition.compute_variants = ['cpu', 'cuda'];
   kokoro.inspection.installed_revision =
     'abcdef1234567890abcdef1234567890abcdef12';
   kokoro.desired = {

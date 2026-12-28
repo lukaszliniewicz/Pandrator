@@ -101,7 +101,12 @@
 
 <svelte:window onfocus={lookAgain} />
 
-<div role="status" aria-label="Transcription check" class="[&>*]:mt-4">
+<div
+  role="status"
+  aria-label="Transcription check"
+  aria-busy={checking}
+  class="[&>*]:mt-4"
+>
   {#if answer?.state === 'missing'}
     <div class="rounded-xl border border-[var(--warning)] p-4 text-sm">
       {#if !(languageSaid && answer.code === 'language_unsupported')}<p>
