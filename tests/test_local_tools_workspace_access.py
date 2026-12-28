@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from dataclasses import replace
 from datetime import timedelta
@@ -580,6 +581,38 @@ def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(
     with execution_actor_scope(t.owner), t.f.case.database.snapshot_session() as session:
         with pytest.raises(AccessDenied):
             require_local_tool_workspace(session, Op.RVC_READ)
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_an_interrupted_model_installation_is_settled_by_its_record(tools, monkeypatch, recorded):
+    t = tools
+    monkeypatch.setattr(rvc_handler, "_refresh_rvc_models", lambda: None)
+    monkeypatch.setattr(rvc_handler, "is_rvc_available", lambda: True)
+    first = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    outcome = t.f.services.jobs.get(first.id)
+    assert outcome.status == "succeeded", outcome.error_message
+    name = outcome.result_json["model_name"]
+    root = t.f.services.paths.models / "rvc"
+    kept = root.parent / ".rvc-replaced" / name
+    # The program stopped after it had put a new model in place, either before
+    # or after that model was recorded.
+    shutil.copytree(root / name, kept)
+    stale = kept if recorded else root / name
+    (stale / f"{name}.pth").write_bytes(b"not the recorded model")
+    if not recorded:
+        (stale / "pandrator-model.json").unlink()
+    monkeypatch.setattr(rvc_handler.shutil, "copy", failing_copy)
+    again = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    assert t.f.services.jobs.get(again.id).status == "failed"
+    assert (root / name / f"{name}.pth").read_bytes() == b"synthetic weights"
+    assert (root / name / "pandrator-model.json").is_file()
+    assert not kept.exists()
+
+
+def failing_copy(*_args, **_kwargs):
+    raise OSError("No space left on device")
 
 
 def test_a_model_of_another_workspace_is_not_overwritten(tools, monkeypatch):

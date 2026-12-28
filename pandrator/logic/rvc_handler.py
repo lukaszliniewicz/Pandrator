@@ -142,11 +142,10 @@ def upload_rvc_model(
     replaced = _replaced_model_dir(rvc_models_dir, model_name)
     os.makedirs(os.path.dirname(replaced), exist_ok=True)
     if os.path.isdir(replaced):
-        # Left by an installation that was broken off.
+        # An installation was broken off before anybody recorded its model.
         if os.path.isdir(model_dir):
-            shutil.rmtree(replaced)
-        else:
-            os.replace(replaced, model_dir)
+            shutil.rmtree(model_dir)
+        os.replace(replaced, model_dir)
     staged = tempfile.mkdtemp(prefix="new-", dir=os.path.dirname(replaced))
     try:
         os.chmod(staged, 0o755)
@@ -173,6 +172,11 @@ def _replaced_model_dir(rvc_models_dir: str, model_name: str) -> str:
     return os.path.join(
         os.path.dirname(os.path.abspath(rvc_models_dir)), ".rvc-replaced", model_name
     )
+
+
+def replaced_rvc_model_is_kept(rvc_models_dir: str, model_name: str) -> bool:
+    """Whether an installation of this name ended before it was settled."""
+    return os.path.isdir(_replaced_model_dir(rvc_models_dir, model_name))
 
 
 def discard_replaced_rvc_model(rvc_models_dir: str, model_name: str) -> None:

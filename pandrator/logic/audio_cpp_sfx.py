@@ -76,6 +76,13 @@ def _runtime_status(
             if previous_key[0] == key[0] and previous_key != key:
                 _runtime_hashes.pop(previous_key, None)
     result = audio_cpp_cli.probe(executable)
+    try:
+        unchanged = _runtime_stat_key(executable) == key
+    except (OSError, RuntimeError):
+        unchanged = False
+    if not unchanged:
+        # The version may belong to another file than the key and its hash.
+        return executable, None, None, "audio.cpp changed while its version was read; try again."
     if result.version is None:
         reason = result.error or "Could not determine the audio.cpp version."
         if reason.startswith("Could not determine"):

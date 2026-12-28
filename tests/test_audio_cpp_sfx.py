@@ -294,6 +294,18 @@ def test_runtime_identity_hashes_and_caches_exact_runtime(tmp_path, monkeypatch)
     assert len(version_calls) == len(hash_calls) == 1
 
 
+def test_a_runtime_replaced_during_the_version_probe_is_not_identified(tmp_path, monkeypatch):
+    executable = _runtime_file(tmp_path, monkeypatch, content=b"first binary")
+
+    def run(_command, **_kwargs):
+        executable.write_bytes(b"another, longer binary")
+        return _version_result("audio.cpp 0.9.1\n")
+
+    monkeypatch.setattr(sfx.subprocess, "run", run)
+    with pytest.raises(sfx.AudioCppSfxError, match="changed while its version was read"):
+        sfx.runtime_identity({})
+
+
 def test_compiled_backends_are_cached_and_reprobed_when_binary_changes(tmp_path, monkeypatch):
     executable = _runtime_file(tmp_path, monkeypatch, content=b"runtime-one")
     outputs = iter(

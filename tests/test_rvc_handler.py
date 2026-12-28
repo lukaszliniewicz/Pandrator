@@ -128,6 +128,17 @@ class RVCReplacementTests(unittest.TestCase):
                 self._install(b"new")
         self.assertEqual(before, self._files())
 
+    def test_a_retry_after_a_broken_off_installation_starts_from_the_recorded_model(self):
+        self._install(b"recorded")
+        rvc_handler.discard_replaced_rvc_model(str(self.models), "alpha")
+        recorded = self._files()
+        self._install(b"never recorded")
+        self.assertTrue(rvc_handler.replaced_rvc_model_is_kept(str(self.models), "alpha"))
+        with patch("pandrator.logic.rvc_handler.shutil.copy", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self._install(b"retry")
+        self.assertEqual(recorded, self._files())
+
     def test_a_first_model_that_is_not_recorded_is_taken_out(self):
         self._install(b"new")
         rvc_handler.restore_replaced_rvc_model(str(self.models), "alpha")

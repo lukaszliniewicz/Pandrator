@@ -1371,16 +1371,16 @@ def upload_rvc_model(
     replacing = (model_root / requested_name).exists()
     with context.database.session() as session:
         # All workspaces share the models of the RVC service and their names.
-        owners = session.execute(
-            select(Artifact.relative_path, Artifact.workspace_id).where(
-                Artifact.role == "rvc_model"
-            )
-        ).all()
-    if replacing and any(
-        owner != workspace_id
-        and Path(manifest_path).parent.name.casefold() == requested_name.casefold()
-        for manifest_path, owner in owners
-    ):
+        recorded = [
+            row
+            for row in session.execute(
+                select(
+                    Artifact.relative_path, Artifact.workspace_id, Artifact.content_hash
+                ).where(Artifact.role == "rvc_model")
+            ).all()
+            if Path(row.relative_path).parent.name.casefold() == requested_name.casefold()
+        ]
+    if replacing and any(row.workspace_id != workspace_id for row in recorded):
         raise ValueError(
             f"Another workspace has an RVC model called {requested_name}. "
             "Give the .pth file another name and upload it again."
@@ -1395,6 +1395,16 @@ def upload_rvc_model(
             artifact_ids=[pth_artifact.id, index_artifact.id], expected_workspace_id=workspace_id,
         )
     model_root.mkdir(parents=True, exist_ok=True)
+    if rvc_handler.replaced_rvc_model_is_kept(str(model_root), requested_name):
+        # The last installation of this name stopped half-way. Its model counts
+        # only if it was recorded; otherwise the one before it comes back.
+        manifest = model_root / requested_name / "pandrator-model.json"
+        if manifest.is_file() and sha256_file(manifest) in {
+            row.content_hash for row in recorded
+        }:
+            rvc_handler.discard_replaced_rvc_model(str(model_root), requested_name)
+        else:
+            rvc_handler.restore_replaced_rvc_model(str(model_root), requested_name)
     with context.database.session() as session:
         _local_tool_worker_workspace(
             session, payload, LocalToolOperation.RVC_MODEL_WRITE,

@@ -915,8 +915,10 @@ def command_session_export(args) -> int:
             **result,
             "contents": "files only",
             "note": (
-                "This export carries files and their lineage only. Project settings, "
-                "speech plans and editing work are not included."
+                "This export carries files, their lineage, and the project's language, "
+                "preset and stages. A file can hold the text of the project. Voice and "
+                "other settings, prepared speech plans and editing work are not restored "
+                "by an import."
             ),
         }
         _emit(result, args.json)
@@ -1106,6 +1108,7 @@ def command_rvc_upload(args) -> int:
             job = JobQueue(database).enqueue_in_session(
                 session, "rvc.model.upload", {"pth_artifact_id": weights.id, "index_artifact_id": index.id},
                 workspace_id=owner.workspace_id,
+                resource_keys=["service:rvc"],
             )
         _emit(_job_dict(job), args.json)
         return 0
@@ -1322,12 +1325,13 @@ def build_parser() -> argparse.ArgumentParser:
     session_export = session_commands.add_parser(
         "export",
         help=(
-            "Export a session's files (not its settings, speech plans or editing work) "
-            "to a bundle."
+            "Export a session's files to a bundle, without what an import cannot "
+            "restore: settings, prepared speech plans and editing work."
         ),
         description=(
-            "Export a session's files to a bundle. This carries files and their "
-            "lineage only, not the project's settings, speech plans or editing work."
+            "Export a session's files, their lineage, and its language, preset and "
+            "stages to a bundle. A file can hold the text of the project. An import "
+            "does not restore settings, prepared speech plans or editing work."
         ),
     )
     session_export.add_argument("session_id")
@@ -1340,8 +1344,9 @@ def build_parser() -> argparse.ArgumentParser:
         "import",
         help="Import a session bundle made by 'session export'.",
         description=(
-            "Import the files in a session bundle made by 'session export'. "
-            "Project settings, speech plans and editing work are not in it."
+            "Import the files, language, preset and stages of a session bundle made "
+            "by 'session export'. Settings, prepared speech plans and editing work "
+            "are not restored."
         ),
     )
     session_import.add_argument("bundle")
