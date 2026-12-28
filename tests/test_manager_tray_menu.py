@@ -261,7 +261,7 @@ class TrayApplicationEngineTests(unittest.TestCase):
         client.components.return_value = [component()]
         client.services.return_value = [service()]
         called = threading.Event()
-        client.runtime.side_effect = lambda *_args: called.set()
+        client.runtime.side_effect = lambda *_args, **_kwargs: called.set()
         application = TrayApplication(client)
 
         application.control_engine("tts.kokoro", "start")
@@ -270,6 +270,7 @@ class TrayApplicationEngineTests(unittest.TestCase):
         client.runtime.assert_called_once_with(
             "start",
             ("tts.kokoro",),
+            idempotency_key=mock.ANY,
         )
 
     def test_pystray_menu_exposes_engine_state_and_action(self):
@@ -302,7 +303,7 @@ class TrayApplicationEngineTests(unittest.TestCase):
         client.components.return_value = [component()]
         client.services.return_value = [service(), mcp_service()]
         called = threading.Event()
-        client.runtime.side_effect = lambda *_args: called.set()
+        client.runtime.side_effect = lambda *_args, **_kwargs: called.set()
         application = TrayApplication(client)
         application.engine_snapshot()
 
@@ -318,7 +319,11 @@ class TrayApplicationEngineTests(unittest.TestCase):
             self.assertEqual("Start MCP", mcp_group.submenu.items[0].text)
             mcp_group.submenu.items[0].action()
         self.assertTrue(called.wait(5))
-        client.runtime.assert_called_once_with("start", ("pandrator.mcp",))
+        client.runtime.assert_called_once_with(
+            "start",
+            ("pandrator.mcp",),
+            idempotency_key=mock.ANY,
+        )
 
 
 if __name__ == "__main__":

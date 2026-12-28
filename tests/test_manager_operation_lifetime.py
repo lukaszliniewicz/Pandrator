@@ -531,6 +531,99 @@ class OperationLifetimeTests(unittest.TestCase):
                 for engine in engines:
                     self.assertTrue(engine.shutdown(timeout=5))
 
+    def test_daemon_waits_for_renewal_before_releasing_the_instance_lock(self) -> None:
+        renewal_started = threading.Event()
+        renewal_release = threading.Event()
+        renewal_finished = threading.Event()
+        descriptor_removed = threading.Event()
+        server_run = threading.Event()
+        failures: list[BaseException] = []
+        events: list[str] = []
+        layout = self.application.context.layout
+        supervisor = mock.Mock()
+        supervisor.restore_desired.return_value = {}
+        server = mock.Mock()
+        server.effective_port = 12345
+        server._map = {}
+
+        def run_server() -> None:
+            server_run.set()
+            if not renewal_started.wait(5):
+                raise RuntimeError("Fixture renewal did not start")
+
+        server.run.side_effect = run_server
+
+        def renewal(_layout, _store, _shutdown) -> None:
+            renewal_started.set()
+            if not renewal_release.wait(5):
+                raise RuntimeError("Fixture renewal release timed out")
+            events.append("renewal_finished")
+            renewal_finished.set()
+
+        def remove_descriptor(*_args) -> None:
+            events.append("descriptor_removed")
+            descriptor_removed.set()
+
+        def run() -> None:
+            try:
+                daemon.run_daemon(
+                    self.temporary.name,
+                    register_silero=False,
+                    handoff_child="fixture",
+                )
+            except BaseException as error:
+                failures.append(error)
+
+        with (
+            mock.patch.object(
+                daemon, "create_application", return_value=self.application
+            ),
+            mock.patch.object(
+                daemon, "ProcessSupervisor", return_value=supervisor
+            ),
+            mock.patch.object(daemon, "OperationEngine", return_value=mock.Mock()),
+            mock.patch.object(daemon, "create_api", return_value=object()),
+            mock.patch.object(daemon, "create_server", return_value=server),
+            mock.patch.object(daemon, "pandrator_runtime_specs", return_value=()),
+            mock.patch.object(
+                daemon, "installed_component_runtime_specs", return_value=()
+            ),
+            mock.patch.object(
+                daemon, "_renew_launcher_and_tray", side_effect=renewal
+            ),
+            mock.patch.object(
+                daemon, "_remove_descriptor", side_effect=remove_descriptor
+            ),
+            mock.patch.object(daemon, "tidy_kept_downloads"),
+            mock.patch.object(daemon.signal, "signal"),
+            mock.patch.object(daemon.logging, "basicConfig"),
+            mock.patch.object(
+                daemon,
+                "RotatingFileHandler",
+                return_value=logging.NullHandler(),
+            ),
+        ):
+            worker = threading.Thread(target=run)
+            try:
+                worker.start()
+                self.assertTrue(server_run.wait(5))
+                self.assertFalse(descriptor_removed.wait(0.2))
+                self.assertTrue(worker.is_alive())
+                self.assertEqual(events, [])
+                renewal_release.set()
+                worker.join(timeout=5)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(failures, [])
+                self.assertTrue(renewal_finished.is_set())
+                self.assertEqual(
+                    events, ["renewal_finished", "descriptor_removed"]
+                )
+                self.assertFalse(layout.instance_lock.exists())
+            finally:
+                renewal_release.set()
+                worker.join(timeout=5)
+                self.assertFalse(worker.is_alive())
+
     def test_daemon_retains_workspace_until_request_handlers_finish(self) -> None:
         self._assert_daemon_retains_workspace("request")
 

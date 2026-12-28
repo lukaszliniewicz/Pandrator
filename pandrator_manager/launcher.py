@@ -611,13 +611,15 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 ),
             )
+            from .tray import desktop_session_available
             from .tray_lifecycle import stop_tray_background
 
-            tray_stopped, tray_reason = stop_tray_background(layout)
-            if tray_reason:
-                warnings.append(
-                    f"The desktop tray could not be stopped: {tray_reason}"
-                )
+            if desktop_session_available():
+                tray_stopped, tray_reason = stop_tray_background(layout)
+                if tray_reason:
+                    warnings.append(
+                        f"The desktop tray could not be stopped: {tray_reason}"
+                    )
             installed = install_stable_launcher(layout)
             save_network_configuration(
                 layout,
