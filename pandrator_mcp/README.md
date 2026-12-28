@@ -348,14 +348,22 @@ non-secret target file at
 `managed-local`.
 
 Generate a host fragment only in a private local terminal. The acknowledgement
-flag is required because the fragment contains the HTTP bearer:
+flag is required for an entry that contains the HTTP bearer:
 
 ```console
 pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
 pandrator-manager --workspace /path/to/parent mcp-config claude-code --include-credential
 pandrator-manager --workspace /path/to/parent mcp-config opencode --include-credential
 pandrator-manager --workspace /path/to/parent mcp-config antigravity --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config cursor --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config vscode --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
 ```
+
+`claude-desktop` needs no acknowledgement flag: it prints a key-free entry that
+starts the Manager's `mcp-stdio` bridge for the managed target. The bridge
+finds the installed Pandrator when it runs, so no version folder or Python path
+is written into the file.
 
 Merge it into the host's private user configuration. Do not commit it or paste
 it into a prompt. In a development or custom installation without the Manager
@@ -772,6 +780,9 @@ pandrator-mcp host-config codex --target production
 pandrator-mcp host-config claude-code --target production
 pandrator-mcp host-config opencode --target production
 pandrator-mcp host-config antigravity --target production
+pandrator-mcp host-config claude-desktop --target production
+pandrator-mcp host-config cursor --target production
+pandrator-mcp host-config vscode --target production
 ```
 
 The generated command is always:
@@ -789,6 +800,9 @@ Use `--executable ABSOLUTE_PATH` if the host does not inherit the shell's
 | Claude Code | stdio `mcpServers` JSON | `.mcp.json` |
 | OpenCode | `mcp` local-command JSON | `opencode.json` |
 | Antigravity | stdio `mcpServers` JSON | `.agents/mcp_config.json` |
+| Claude Desktop | stdio `mcpServers` JSON without `type` | `claude_desktop_config.json` |
+| Cursor | stdio `mcpServers` JSON with `type` | `.cursor/mcp.json` |
+| VS Code | stdio `servers` JSON with `type` | `.vscode/mcp.json` |
 
 Merge the fragment into an existing host file rather than overwriting
 unrelated servers. Give each Pandrator target a separate entry. Never add an

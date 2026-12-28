@@ -90,6 +90,50 @@ changes are reloaded on the next browse/import/download operation, so an
 application restart is unnecessary. The lower-level `pandrator-mcp target`
 commands remain available to development and custom installations.
 
+## Claude Desktop, Cursor and VS Code
+
+The commands below use the managed local setup. For a remote target, run
+`pandrator-mcp host-config <program> --target NAME` instead and place the entry
+in the same file.
+
+### Claude Desktop
+
+```console
+pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
+```
+
+Open `claude_desktop_config.json` in `%APPDATA%\Claude\` on Windows,
+`~/.config/Claude/` on Linux, or `~/Library/Application Support/Claude/` on
+macOS. In the program, Settings, Developer, Edit Config opens the same file.
+Add the `mcpServers` entry beside the servers already there; do not replace the
+file. Quit Claude Desktop completely and start it again. The entry starts a
+small bridge that finds the installed Pandrator when it runs, so it needs no
+key and keeps working after updates. Details:
+<https://modelcontextprotocol.io/docs/develop/connect-local-servers>.
+
+### Cursor (now Grok Build)
+
+```console
+pandrator-manager --workspace /path/to/parent mcp-config cursor --include-credential
+```
+
+Open `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in one
+project. Add the `mcpServers` entry beside the servers already there; do not
+replace the file. Restart Cursor. Details:
+<https://docs.grok.com/build/agents-window/mcp>.
+
+### VS Code
+
+```console
+pandrator-manager --workspace /path/to/parent mcp-config vscode --include-credential
+```
+
+Open your own `mcp.json` with the command "MCP: Open User Configuration", or
+`.vscode/mcp.json` in one project. Add the `servers` entry beside the servers
+already there; do not replace the file. Use "Start" above the entry, or restart
+VS Code. Details:
+<https://code.visualstudio.com/docs/agents/reference/mcp-configuration>.
+
 ## Stdio and remote targets
 
 Stdio starts one MCP process for one named target. Its generated host fragment

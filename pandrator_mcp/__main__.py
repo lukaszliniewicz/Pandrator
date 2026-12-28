@@ -26,7 +26,12 @@ from .enrollment import (
     registry_for_store,
 )
 from .errors import PandratorMcpError
-from .host_config import render_host_config, render_http_host_config
+from .host_config import (
+    HOST_IDS,
+    HTTP_HOST_IDS,
+    render_host_config,
+    render_http_host_config,
+)
 from .http import MCP_HTTP_HOST, MCP_HTTP_PATH, MCP_HTTP_PORT, read_bearer_token, run_http_server
 from .network_policy import TargetMode
 from .server import build_server
@@ -515,12 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     host_config.add_argument(
         "host",
-        choices=(
-            "codex",
-            "claude-code",
-            "opencode",
-            "antigravity",
-        ),
+        choices=HOST_IDS,
     )
     host_config.add_argument("--target", required=True)
     host_config.add_argument(
@@ -543,12 +543,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     managed_host_config.add_argument(
         "host",
-        choices=(
-            "codex",
-            "claude-code",
-            "opencode",
-            "antigravity",
-        ),
+        choices=HTTP_HOST_IDS,
     )
     managed_host_config.add_argument("--workspace", type=Path, required=True)
     managed_host_config.add_argument(

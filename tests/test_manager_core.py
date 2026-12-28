@@ -209,6 +209,194 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
             run.call_args.args[1],
         )
 
+    def test_mcp_config_claude_desktop_prints_a_program_without_a_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            output = StringIO()
+            error = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=mock.Mock(layout=layout),
+                ),
+                redirect_stdout(output),
+                redirect_stderr(error),
+            ):
+                result = manager_cli_main(
+                    [
+                        "--workspace",
+                        directory,
+                        "mcp-config",
+                        "claude-desktop",
+                    ]
+                )
+
+        self.assertEqual(0, result, error.getvalue())
+        payload = json.loads(output.getvalue())
+        self.assertEqual(
+            {
+                "mcpServers": {
+                    "pandrator": {
+                        "command": sys.executable,
+                        "args": [
+                            "-m",
+                            "pandrator_manager",
+                            "--workspace",
+                            str(layout.workspace),
+                            "mcp-stdio",
+                        ],
+                    }
+                }
+            },
+            payload,
+        )
+        self.assertNotIn("Authorization", output.getvalue())
+        self.assertNotIn("Bearer", output.getvalue())
+
+    def test_mcp_config_claude_desktop_uses_the_packaged_stable_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            launcher = layout.bin / "pandrator-manager-launcher"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("", encoding="utf-8")
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=mock.Mock(layout=layout),
+                ),
+                mock.patch.object(sys, "frozen", True, create=True),
+                redirect_stdout(output),
+            ):
+                result = manager_cli_main(
+                    ["--workspace", directory, "mcp-config", "claude-desktop"]
+                )
+
+        self.assertEqual(0, result)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(
+            str(launcher),
+            payload["mcpServers"]["pandrator"]["command"],
+        )
+        self.assertEqual(
+            [
+                "--workspace",
+                str(layout.workspace),
+                "mcp-stdio",
+            ],
+            payload["mcpServers"]["pandrator"]["args"],
+        )
+
+    def test_mcp_config_cursor_and_vscode_request_the_http_entries(self):
+        for host in ("cursor", "vscode"):
+            with tempfile.TemporaryDirectory() as directory:
+                layout = WorkspaceLayout.from_value(directory)
+                rendered = '{"mcpServers": {"pandrator": {}}}\n'
+                completed = subprocess.CompletedProcess(
+                    args=(),
+                    returncode=0,
+                    stdout=rendered,
+                    stderr="",
+                )
+                output = StringIO()
+                with (
+                    mock.patch(
+                        "pandrator_manager.cli.ManagerClient.ensure_running",
+                        return_value=mock.Mock(layout=layout),
+                    ),
+                    mock.patch(
+                        "pandrator_manager.cli.subprocess.run",
+                        return_value=completed,
+                    ) as run,
+                    redirect_stdout(output),
+                ):
+                    result = manager_cli_main(
+                        [
+                            "--workspace",
+                            directory,
+                            "mcp-config",
+                            host,
+                            "--include-credential",
+                        ]
+                    )
+                self.assertEqual(0, result)
+                self.assertEqual(rendered, output.getvalue())
+                command = run.call_args.args[0]
+                self.assertIn("managed-host-config", command)
+                self.assertIn(host, command)
+                self.assertIn("--include-credential", command)
+
+    def test_mcp_stdio_without_an_install_says_so_on_stderr_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = StringIO()
+            error = StringIO()
+            with redirect_stdout(output), redirect_stderr(error):
+                result = manager_cli_main(
+                    ["--workspace", directory, "mcp-stdio"]
+                )
+            self.assertEqual(2, result)
+            self.assertEqual("", output.getvalue())
+            lines = error.getvalue().strip().splitlines()
+            self.assertEqual(1, len(lines))
+            self.assertIn("not installed or has not been started", lines[0])
+
+    def test_mcp_stdio_replaces_the_process_with_the_managed_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            python = (
+                layout.root
+                / ".pixi"
+                / "envs"
+                / "default"
+                / "bin"
+                / "python"
+            )
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
+            layout.mcp_configuration.write_text("{}", encoding="utf-8")
+            calls = []
+
+            def fake_execve(path, argv, environment):
+                calls.append((path, argv, environment))
+                raise SystemExit(0)
+
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.os.execve",
+                    side_effect=fake_execve,
+                ),
+                mock.patch("pandrator_manager.cli.os.chdir") as chdir,
+                mock.patch(
+                    "pandrator_manager.cli.application_root",
+                    return_value=layout.root,
+                ),
+                redirect_stdout(output),
+            ):
+                with self.assertRaises(SystemExit):
+                    manager_cli_main(["--workspace", directory, "mcp-stdio"])
+
+            self.assertEqual("", output.getvalue())
+            chdir.assert_called_once_with(layout.root)
+            self.assertEqual(1, len(calls))
+            path, argv, environment = calls[0]
+            self.assertEqual(str(python), path)
+            self.assertEqual(
+                [
+                    str(python),
+                    "-m",
+                    "pandrator_mcp",
+                    "stdio",
+                    "--target",
+                    "managed-local",
+                    "--config",
+                    str(layout.mcp_configuration),
+                ],
+                argv,
+            )
+            self.assertIn("PATH", environment)
+
     def test_mcp_paths_list_combines_sources_with_output_readiness(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
