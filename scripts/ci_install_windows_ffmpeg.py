@@ -1,10 +1,10 @@
-"""Install the FFmpeg build the Windows installer pins, for a CI job.
+"""Install the FFmpeg build the tests pin, for a CI job.
 
-Chocolatey serves whatever FFmpeg is newest, so the Windows jobs ran against
-a build that no managed install uses, and its feed fails often enough to fail
-jobs. This downloads the archive the installer downloads, checks the same
-SHA-256, unpacks it under the runner's temporary directory and adds its
-``bin`` directory to the PATH of the job's later steps.
+Chocolatey serves whatever FFmpeg is newest, and its feed fails often enough
+to fail jobs. This downloads the pinned archive, kept at the version of FFmpeg
+in pixi.lock, checks its SHA-256, unpacks it under the runner's temporary
+directory and adds its ``bin`` directory to the PATH of the job's later steps.
+No managed installation uses this build.
 """
 
 from __future__ import annotations
@@ -20,11 +20,12 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from pandrator_installer.constants import (  # noqa: E402
-    FFMPEG_SUBTITLES_WINDOWS_ZIP_SHA256,
-    FFMPEG_SUBTITLES_WINDOWS_ZIP_URL,
+FFMPEG_WINDOWS_ZIP_URL = (
+    "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/"
+    "ffmpeg-8.1.2-essentials_build.zip"
+)
+FFMPEG_WINDOWS_ZIP_SHA256 = (
+    "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec"
 )
 
 ATTEMPTS = 4
@@ -58,12 +59,12 @@ def main() -> int:
     root = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "pandrator-ffmpeg"
     root.mkdir(parents=True, exist_ok=True)
     archive = root / "ffmpeg.zip"
-    download(FFMPEG_SUBTITLES_WINDOWS_ZIP_URL, archive)
+    download(FFMPEG_WINDOWS_ZIP_URL, archive)
     digest = file_sha256(archive)
-    if digest != FFMPEG_SUBTITLES_WINDOWS_ZIP_SHA256:
+    if digest != FFMPEG_WINDOWS_ZIP_SHA256:
         print(
             f"The FFmpeg archive has SHA-256 {digest}, "
-            f"not the pinned {FFMPEG_SUBTITLES_WINDOWS_ZIP_SHA256}.",
+            f"not the pinned {FFMPEG_WINDOWS_ZIP_SHA256}.",
             file=sys.stderr,
         )
         return 1
