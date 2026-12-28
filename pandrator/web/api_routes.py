@@ -61,7 +61,7 @@ from .auth import (
     ALL_SCOPES,
     BOOTSTRAP_TOKEN_SECONDS,
     MCP_BOOTSTRAP_SCOPES,
-    LoginThrottle,
+    check_sign_in_password,
     issue_manager_browser_token,
     normalize_scopes,
 )
@@ -248,7 +248,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     database = services.database
     auth = services.auth
     login_throttle = services.login_throttle
-    account_login_throttle = LoginThrottle(max_attempts=20, initial_block_seconds=30)
+    account_login_throttle = services.account_login_throttle
     capability_service = services.capabilities
     jobs = services.jobs
     work = services.work
@@ -506,6 +506,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     @app.post("/api/v1/auth/bootstrap")
     def auth_bootstrap():
+        request.max_content_length = 8 * 1024
         payload = BootstrapRequest.model_validate(request.get_json(silent=True) or {})
         grant = bootstrap.consume_grant(payload.token)
         if grant is not None and grant.kind == "owner_session" and auth.collaboration_enabled():
@@ -575,12 +576,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def auth_manager_bootstrap():
         """Mint a least-privilege automation token for the loopback Manager."""
 
-        payload = ManagerBootstrapRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        request.max_content_length = 8 * 1024
         authentication_error = manager_authentication_error()
         if authentication_error is not None:
             return authentication_error
+        payload = ManagerBootstrapRequest.model_validate(
+            request.get_json(silent=True) or {}
+        )
         try:
             account = auth.initial_account()
         except PermissionError:
@@ -625,51 +627,42 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def auth_login():
         request.max_content_length = 8 * 1024
         payload = LoginRequest.model_validate(request.get_json(silent=True) or {})
-        client_key = request.remote_addr or "unknown"
-        collaboration = auth.collaboration_enabled()
-        throttle_enabled = collaboration or not _is_loopback_address(client_key)
-        account_key = (
-            (payload.login_name or "").strip().casefold()
-            if collaboration else "solo-owner"
+        outcome = check_sign_in_password(
+            auth,
+            client_throttle=login_throttle,
+            account_throttle=account_login_throttle,
+            client_key=request.remote_addr or "unknown",
+            login_name=payload.login_name,
+            password=payload.password,
+            collaboration=auth.collaboration_enabled(),
+            remote_mode=services.remote_mode,
+            security_event=context.guards.security_event,
         )
-        retry_after = max(
-            login_throttle.retry_after(client_key),
-            account_login_throttle.retry_after(account_key),
-        ) if throttle_enabled else 0
-        if retry_after:
-            context.guards.security_event("authentication_throttled", 429)
+        if outcome.throttled:
             response, status = error_response(
                 "login_throttled",
                 "Too many failed sign-in attempts. Try again later.",
                 429,
-                {"retry_after_seconds": retry_after},
+                {"retry_after_seconds": outcome.retry_after},
             )
-            response.headers["Retry-After"] = str(retry_after)
+            response.headers["Retry-After"] = str(outcome.retry_after)
             return response, status
-        account = auth.authenticate_login(payload.login_name, payload.password)
-        if account is None:
-            context.guards.security_event("authentication_failed", 401)
-            retry_after = (
-                max(login_throttle.record_failure(client_key),
-                    account_login_throttle.record_failure(account_key))
-                if throttle_enabled else 0
-            )
+        if outcome.account is None:
             response, status = error_response(
                 "invalid_credentials",
                 "The sign-in details are incorrect.",
                 401,
-                {"retry_after_seconds": retry_after} if retry_after else None,
+                {"retry_after_seconds": outcome.retry_after}
+                if outcome.retry_after
+                else None,
             )
-            if retry_after:
-                response.headers["Retry-After"] = str(retry_after)
+            if outcome.retry_after:
+                response.headers["Retry-After"] = str(outcome.retry_after)
             return response, status
-        if throttle_enabled:
-            login_throttle.reset(client_key)
-            account_login_throttle.reset(account_key)
         try:
             establish_browser_session(
-                auth, account, subject=f"user:{account.user_id}",
-                principal_kind="owner_session", scopes=auth.browser_scopes(account)
+                auth, outcome.account, subject=f"user:{outcome.account.user_id}",
+                principal_kind="owner_session", scopes=auth.browser_scopes(outcome.account)
             )
         except (PermissionError, ValueError):
             return error_response("invalid_credentials", "The sign-in details are incorrect.", 401)
@@ -714,9 +707,16 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.post("/api/v1/auth/tokens")
     @require_auth
     def token_create():
-        payload = TokenCreateRequest.model_validate(request.get_json(silent=True) or {})
         principal = context.guards.principal()
         assert principal is not None
+        if principal.kind != "owner_session" or principal.browser_session_id is None:
+            return error_response(
+                "browser_session_required",
+                "API tokens can be created only in a signed-in browser session; "
+                "to create one on the command line, run 'pandrator auth token create'.",
+                403,
+            )
+        payload = TokenCreateRequest.model_validate(request.get_json(silent=True) or {})
         identity = services.identity.snapshot(observed_origin=request.url_root)
         expires_at = (
             utcnow() + timedelta(days=payload.expires_in_days)

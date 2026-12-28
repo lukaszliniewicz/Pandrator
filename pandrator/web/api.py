@@ -41,6 +41,7 @@ def create_app(
     capability_ttl_seconds: int | None = None,
     background_maintenance: bool | None = None,
     public_origin: str | None = None,
+    remote_mode: bool = False,
 ) -> Flask:
     """Compose the dependency graph, HTTP lifecycle, and domain routes."""
 
@@ -52,6 +53,7 @@ def create_app(
         bootstrap_tokens=bootstrap_tokens,
         capability_ttl_seconds=capability_ttl_seconds,
         public_origin=public_origin,
+        remote_mode=remote_mode,
         background_checkpoints=maintenance_enabled,
     )
     try:
