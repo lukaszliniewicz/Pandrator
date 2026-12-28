@@ -894,6 +894,8 @@ def test_resegmentation_retains_only_terminal_explicit_pause(case):
     descendants = rows(case, response.get_json()["plan_revision_id"])[:2]
     assert "silence_override_ms" not in descendants[0].speech_plan_json
     assert descendants[1].speech_plan_json["silence_override_ms"] == 0
+    # With the pause from before, it still counts as set by hand at the next preparation.
+    assert "silence_before_override_ms" in descendants[1].speech_plan_json
     assert rows(case, case["revision_id"])[1].speech_plan_json["silence_override_ms"] == 0
 
 

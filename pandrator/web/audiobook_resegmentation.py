@@ -22,6 +22,7 @@ from .project_speech_references import (
     normalize_speech_reference_slot,
     segment_speech_reference_identity,
 )
+from .speech_boundaries import BLOCK_END_PLAN_KEYS
 
 
 def copy_unchanged_annotations(
@@ -551,7 +552,7 @@ def prepare_resegmentation(
                 **(
                     {
                         key: value for key, value in (terminal_source.speech_plan_json or {}).items()
-                        if key in {"silence_override_ms", "pause_kind"}
+                        if key in BLOCK_END_PLAN_KEYS
                     } if terminal_source else {}
                 ),
                 "speech_xml": slice_speech_markup(
