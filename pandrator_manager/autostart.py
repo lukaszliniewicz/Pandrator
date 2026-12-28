@@ -257,7 +257,9 @@ class LinuxSystemdAutostart:
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
 
     def _unit_content(self) -> str:
-        command = _manager_start_command(self.layout)
+        program, *arguments = _manager_start_command(self.layout)
+        # systemd reads "$name" in the arguments as a variable, not in the program.
+        command = [program, *(value.replace("$", "$$") for value in arguments)]
         return "\n".join(
             (
                 "[Unit]",
