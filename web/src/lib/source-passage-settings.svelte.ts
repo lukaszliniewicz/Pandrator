@@ -20,7 +20,8 @@ import {
 /** Owns the dialog draft and rejects results from an older source or opening. */
 export class SourcePassageSettingsState {
   values = $state({ ...SOURCE_PASSAGE_DEFAULTS });
-  available = $state(true);
+  /** Why the saved values could not be read; the defaults are shown then. */
+  settingsError = $state('');
   overrideCount = $state(0);
   settingsPayload = $state<SettingsPayload | null>(null);
   touched = $state(false);
@@ -57,8 +58,14 @@ export class SourcePassageSettingsState {
     this.touched = false;
     this.overrideCount = 0;
     this.settingsPayload = null;
+    await this.loadSettings();
+  }
+
+  /** Read the saved values, keeping what was typed meanwhile. */
+  async loadSettings() {
     const opening = this.opening;
     const edit = this.edit;
+    this.settingsError = '';
     try {
       const settings = await sessionApi.settings(
         this.sessionId,
@@ -66,12 +73,12 @@ export class SourcePassageSettingsState {
       );
       if (!this.active || opening !== this.opening) return;
       this.settingsPayload = settings;
-      if (edit === this.edit)
+      if (edit === this.edit && !this.touched)
         this.values = coerceSourcePassageValues(settings.effective);
       this.overrideCount = Object.keys(settings.override ?? {}).length;
-      this.available = true;
-    } catch {
-      if (this.active && opening === this.opening) this.available = false;
+    } catch (caught) {
+      if (this.active && opening === this.opening)
+        this.settingsError = errorMessage(caught);
     }
   }
 
@@ -232,9 +239,9 @@ export class SourcePassageSettingsState {
           );
           if (!this.current(source)) return;
           this.overrideCount = Object.keys(settings.override ?? {}).length;
-          this.available = true;
-        } catch {
-          if (this.current(source)) this.available = false;
+          this.settingsError = '';
+        } catch (caught) {
+          if (this.current(source)) this.settingsError = errorMessage(caught);
         }
       } else {
         this.rebuildError = message;

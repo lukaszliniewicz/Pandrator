@@ -2,6 +2,7 @@ import { isJobStatus } from './job-status';
 import { errorMessage } from './errors';
 import {
   ApiError,
+  askServer,
   exchangeBootstrapToken,
   keepPageWhileStarting,
   renewCsrfTokenWith,
@@ -24,7 +25,7 @@ import {
   type PandratorServerEvent
 } from './invalidation';
 import { ResourceState } from './resource-state.svelte';
-import { askServer, ConnectionWatch } from './connection-watch';
+import { ConnectionWatch } from './connection-watch';
 import { browserStorageKey, setBrowserIdentity } from './browser-identity';
 import type { WorkspaceRecord } from './workspace-api';
 import {
@@ -590,6 +591,12 @@ class AppState {
       this.eventsHealthy = false;
       this.watch.start();
     }, 3000);
+  }
+
+  /** The server has newer files than the ones this page was opened with. */
+  pageIsOutdated() {
+    this.updated = true;
+    if (this.connection === 'open') this.connection = 'updated';
   }
 
   /** An open page waits for a server that is starting; true when it does. */

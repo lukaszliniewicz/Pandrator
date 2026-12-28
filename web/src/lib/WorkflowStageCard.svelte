@@ -38,6 +38,7 @@
     runLabel = '',
     historyLoading = false,
     runDisabled = false,
+    starting = false,
     outputsOnly = false,
     onpreviewversion,
     inputControls,
@@ -62,6 +63,8 @@
     runLabel?: string;
     historyLoading?: boolean;
     runDisabled?: boolean;
+    /** Its start is being checked and sent. */
+    starting?: boolean;
     outputsOnly?: boolean;
     onpreviewversion?: (artifact: StageArtifact) => void;
     inputControls?: Snippet;
@@ -314,12 +317,14 @@
           type="button"
           class="btn btn-primary btn-sm"
           disabled={runDisabled || stage.status === 'unavailable'}
+          aria-busy={starting}
           onclick={stage.status === 'failed' &&
           stage.agent_run_id &&
           stage.resumable
             ? onresume
             : onrun}
         >
+          {#if starting}<LoaderCircle size={14} class="animate-spin" />{/if}
           {stage.status === 'failed'
             ? stage.resumable
               ? 'Resume'
@@ -682,9 +687,13 @@
                   ? onresume
                   : onrun}
                 disabled={runDisabled || stage.status === 'unavailable'}
+                aria-busy={starting}
                 class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
               >
-                <Play size={16} />
+                {#if starting}<LoaderCircle
+                    size={16}
+                    class="animate-spin"
+                  />{:else}<Play size={16} />{/if}
                 {stage.status === 'failed' &&
                 stage.agent_run_id &&
                 stage.resumable
@@ -726,9 +735,13 @@
                   ? onresume
                   : onrun}
                 disabled={runDisabled || stage.status === 'unavailable'}
+                aria-busy={starting}
                 class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
               >
-                <Play size={16} />
+                {#if starting}<LoaderCircle
+                    size={16}
+                    class="animate-spin"
+                  />{:else}<Play size={16} />{/if}
                 {stage.key === 'export'
                   ? 'Export now'
                   : stage.status === 'failed' &&

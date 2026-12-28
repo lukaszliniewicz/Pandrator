@@ -37,6 +37,7 @@
   } from './api-models';
   import { jobApi } from './domain-api';
   import { onDestroy, onMount } from 'svelte';
+  import DialogError from './DialogError.svelte';
   import ChoiceDialog from './ChoiceDialog.svelte';
   import GuidedTour from './GuidedTour.svelte';
   import SettingsModal from './SettingsModal.svelte';
@@ -170,6 +171,7 @@
   let uploadingSample = $state(false);
   let removingProviders = $state<Record<string, boolean>>({});
   let deleteDialogOpen = $state(false);
+  let deleteError = $state('');
   let deleteProviderSelection = $state<Record<string, boolean>>({});
   let editingVoice = $state(false);
   let savingVoice = $state(false);
@@ -587,6 +589,7 @@
     deleteProviderSelection = Object.fromEntries(
       providerRegistrations.map(({ serviceId }) => [serviceId, false])
     );
+    deleteError = '';
     deleteDialogOpen = true;
   }
 
@@ -683,7 +686,7 @@
       workspaceId === workspace &&
       selection === voiceSelection &&
       selected?.id === voiceId;
-    error = '';
+    deleteError = '';
     try {
       for (const serviceId of Object.keys(deleteProviderSelection).filter(
         (id) => deleteProviderSelection[id]
@@ -702,10 +705,7 @@
       await loadVoices();
     } catch (caught) {
       if (current())
-        report(
-          caught,
-          'The local voice was retained because cleanup did not finish: '
-        );
+        deleteError = `The voice was not deleted. ${errorMessage(caught)}`;
     } finally {
       deletingVoice = false;
     }
@@ -2411,6 +2411,7 @@
         If selected link or provider cleanup fails, the local voice will be
         retained so you can retry without losing its samples.
       </p>
+      <DialogError message={deleteError} />
       <div class="mt-6 flex justify-end gap-2">
         <button
           type="button"

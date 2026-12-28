@@ -16,14 +16,17 @@
     speech plans, and audio takes stay unchanged until you explicitly rebuild as
     a new branch.
   </p>
-  {#if !state.available}<p
-      role="status"
-      class="mt-2 rounded-lg bg-amber-500/10 p-2 text-xs text-amber-700"
+  {#if state.settingsError}<div
+      role="alert"
+      class="mt-2 rounded-lg bg-amber-500/10 p-2 text-xs"
     >
-      The source-passage settings section is not available on this backend yet.
-      Built-in defaults are shown; saving them will be retried once the backend
-      update lands.
-    </p>{/if}
+      The saved values could not be read, so they cannot be changed now. {state.settingsError}
+      <button
+        type="button"
+        class="underline underline-offset-2"
+        onclick={() => void state.loadSettings()}>Read them again</button
+      >
+    </div>{/if}
   <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
     {#each SOURCE_PASSAGE_CONTROLS as control}
       <div class="text-xs font-semibold">
@@ -36,7 +39,7 @@
         /><input
           id={`sp-${control.key}`}
           type="number"
-          disabled={state.rebuildLoading}
+          disabled={state.rebuildLoading || Boolean(state.settingsError)}
           min={control.min}
           max={control.max}
           step={control.step}
