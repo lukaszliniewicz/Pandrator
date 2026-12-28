@@ -38,7 +38,7 @@ def wav_bytes() -> bytes:
 
 @pytest.fixture(autouse=True)
 def synthetic_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SDK_PACKET_KEY", " fixture-key ")
+    monkeypatch.setenv("SDK_PACKET_KEY", " environment-key ")
 
 
 def endpoint(provider: str = "openai") -> dict[str, object]:
@@ -47,7 +47,7 @@ def endpoint(provider: str = "openai") -> dict[str, object]:
         "provider": provider,
         "base_url": BASE,
         "api_key_env": "SDK_PACKET_KEY",
-        "api_key": "explicit-fixture-key",
+        "api_key": "fixture-key",
     }
 
 
