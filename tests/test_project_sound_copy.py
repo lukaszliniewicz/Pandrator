@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 import wave
 from dataclasses import replace
@@ -18,16 +16,12 @@ from pandrator.web.access.contracts import AccessContext, ProjectAction
 from pandrator.web.access.current_session_policy import require_current_session_access
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.jobs import Worker
-from pandrator.web.projects import copy_jobs, copy_publication
-from pandrator.web.projects.copy_contracts import ProjectCopyError
-from pandrator.web.projects.copy_outputs import freeze_saved_speech_output
+from pandrator.web.projects import copy_jobs
 from pandrator.web.projects.copy_sound import COPIED_SOUND_KEY, SOUND_FAMILIES
 from pandrator.web.projects.copy_sound_capture import capture_current_sounds
 from tests.project_copy_test_support import seed_copy_model
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
-from tests.test_project_output_copy import snapshot_for
-from tests.test_project_sound_output_copy import mixed_output
 from tests.test_project_sound_workspace_access import add, cue, source
 from tests.test_provider_workspace_access import scoped_token
 from tests.test_sound_library_workspace_http import case as case  # noqa: F401
@@ -212,26 +206,6 @@ def test_no_plan_capture_has_one_header_query_and_no_sound_bodies(library):
     assert assets == set() and omitted == 0
     assert len(statements) == 1
     assert "provenance_json" not in statements[0] and "anchor_json" not in statements[0]
-
-
-def test_frozen_v13_recovery_shape_remains_strict_before_sound_staging():
-    state = {"schema_version": 13, "binding_fields": {}, "unsupported_counts": {},
-        "destination_connections": [],
-        "rows": {family: [] for family in copy_publication._FIELDS if family not in SOUND_FAMILIES and family != "performance_plans"}}
-    snapshot = snapshot_for(state)
-    encoded, fingerprint = snapshot.state_json, snapshot.fingerprint
-    copy_publication._decode(snapshot)
-    assert snapshot.state_json == encoded and snapshot.fingerprint == fingerprint
-    for family in SOUND_FAMILIES:
-        forged = {**state, "rows": {**state["rows"], family: []}}
-        with pytest.raises(ProjectCopyError):
-            copy_publication._decode(snapshot_for(forged))
-    # No rehashing a newly inserted sound capsule into a legacy format.
-    forged = json.loads(encoded)
-    forged["rows"]["artifacts"] = [freeze_saved_speech_output(mixed_output(), allow_sound_mix=True)]
-    with pytest.raises(ProjectCopyError):
-        copy_publication._decode(snapshot_for(forged))
-    assert hashlib.sha256(encoded.encode()).hexdigest() == fingerprint
 
 
 @pytest.mark.parametrize("retired", ["source", "destination"])

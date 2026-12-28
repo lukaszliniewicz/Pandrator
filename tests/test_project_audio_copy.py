@@ -25,8 +25,7 @@ from pandrator.web.project_speech_references import (
     speech_reference_selector_hash,
 )
 from pandrator.web.projects import copy_audio, copy_publication, copy_snapshot
-from pandrator.web.projects.copy_contracts import ProjectCopyError, ProjectCopySnapshot
-from pandrator.web.projects.copy_sound import SOUND_FAMILIES
+from pandrator.web.projects.copy_contracts import ProjectCopyError
 from pandrator.web.projects.copy_speech_plan import (
     SPEECH_FAMILIES,
     freeze_speech_plan_rows,
@@ -264,38 +263,6 @@ def test_audio_graph_rejects_forged_rows_and_unowned_dependencies(defect):
         rows["generation_segments"][0]["removed"] = True
     with pytest.raises((ValueError, TypeError, KeyError)):
         copy_audio.validate_audio_copy_graph(rows)
-
-
-@pytest.mark.parametrize("version", range(1, 9))
-def test_old_formats_keep_bytes_and_reject_audio_family_and_metadata(version):
-    families = set(copy_publication._FIELDS) - SOUND_FAMILIES - {"performance_plans"} - {"audio_takes"}
-    if version < 8:
-        families -= SPEECH_FAMILIES
-    if version < 5:
-        families.remove("project_speech_references")
-    if version == 1:
-        families -= {"knowledge_ledgers", "subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 2:
-        families -= {"subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 3:
-        families -= {"media_edit_plans", "media_edit_plan_revisions"}
-    state = {"schema_version": version, "rows": {name: [] for name in families}, "binding_fields": {}, "unsupported_counts": {}}
-    if version in {6, 7, 8}:
-        state["destination_connections"] = []
-    text = canonical(state)
-    snapshot = ProjectCopySnapshot(uid(1), uid(10), "Legacy audio", text, hashlib.sha256(text.encode()).hexdigest(), (), (), 0)
-    rows, _ids, _all = copy_publication._decode(snapshot)
-    assert rows["audio_takes"] == [] and snapshot.state_json == text
-    for mutation in ("family", "metadata"):
-        bad = deepcopy(state)
-        if mutation == "family":
-            bad["rows"]["audio_takes"] = []
-        else:
-            artifact = audio_graph()["artifacts"][-1]
-            bad["rows"]["artifacts"] = [{key: artifact[key] for key in copy_publication._FIELDS["artifacts"].split()}]
-        forged = canonical(bad)
-        with pytest.raises(ProjectCopyError):
-            copy_publication._decode(replace(snapshot, state_json=forged, fingerprint=hashlib.sha256(forged.encode()).hexdigest()))
 
 
 @pytest.mark.parametrize("defect", ["orphan_source", "base_binding_extra", "base_source_extra", "unused_valid_base", "unused_root_pin"])

@@ -201,7 +201,6 @@ def test_the_reviewable_stage_refuses_a_split_of_the_adopted_revision(case):
             lambda value, detail=None: None,
             threading.Event(),
             resolved_snapshot={"tts": dict(settings)},
-            settings_hash="caller-hash",
             job_id=job.id,
         )
 
@@ -255,7 +254,6 @@ def test_the_stage_passes_once_the_revision_is_acknowledged(case):
             lambda value, detail=None: None,
             threading.Event(),
             resolved_snapshot={"tts": dict(SETTINGS)},
-            settings_hash="caller-hash",
             job_id=job.id,
         )
 

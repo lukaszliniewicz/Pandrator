@@ -4,7 +4,6 @@ from sqlalchemy import select
 
 from pandrator.web import models as m
 from pandrator.web import performance_entries, plan_blocks, speech_sound_cues
-from pandrator.web import performance_plans as plans
 from pandrator.web.sound_project_commands import write_version
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
@@ -53,7 +52,7 @@ def test_three_edits_create_one_adopted_plan_and_replay(case):
     with case["services"]["database"].session() as session:
         all_plans = list(session.scalars(select(m.PerformancePlan)))
         assert len(all_plans) == 1
-        annotations = plans._annotations(session, all_plans[0])
+        annotations = performance_entries.annotations(session, all_plans[0])
         assert set(case["segment_ids"]).issubset(annotations)
         plan_blocks.block_by_id(session, case["segment_ids"][0]).revision += 1
     replay = _post(case, "selection-batch", body, key="selection-batch-replay")

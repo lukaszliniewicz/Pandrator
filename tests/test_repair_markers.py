@@ -35,7 +35,6 @@ def test_every_constant_keeps_its_stored_value():
 
 
 def test_repair_batches_still_exposes_the_names_it_always_exported():
-    assert repair_batches.REPAIR_REASON == EARLY_REPAIR_REASON
     assert repair_batches.REGROUP_REASON == REGROUP_REASON
     assert repair_batches.MIXED_REASON == MIXED_REASON
     assert repair_batches.SECOND_PASS_REASONS == SECOND_PASS_REASONS

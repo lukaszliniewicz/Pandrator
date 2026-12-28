@@ -70,7 +70,6 @@ from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
-    _hash,
     plan_audio_identities,
 )
 from pandrator.web.generation_performance_snapshot import (
@@ -81,6 +80,7 @@ from pandrator.web.generation_performance_snapshot import (
 )
 from pandrator.web.performance_validity import REVIEW_MESSAGE
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.settings_policy import stable_hash
 from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_cast_retention_integration import cast_project as cast_project  # noqa: F401
 from tests.test_evidence_access_routes import body, headers
@@ -520,8 +520,8 @@ def test_cast_identities_match_the_uncached_reference(varied_plan):
     # A single-part cast identity hashes the retained pin of its character
     # (`_with_performance`: one request, references sorted by hash).
     for segment_id, pin in ((fred, plan.c.fred.pin), (wilma, plan.c.wilma.pin)):
-        retained = _hash({"retained_content_hash": pin["content_hash"]})
-        assert identities[segment_id]["voice_reference_hash"] == _hash([[retained]])
+        retained = stable_hash({"retained_content_hash": pin["content_hash"]})
+        assert identities[segment_id]["voice_reference_hash"] == stable_hash([[retained]])
 
 
 def test_identity_pass_cost_stays_bounded(varied_plan):

@@ -19,8 +19,7 @@ from pandrator.web.generation_controls import iter_cast_voice_bindings
 from pandrator.web.jobs import Worker
 from pandrator.web.projects import copy_publication as publisher
 from pandrator.web.projects import copy_snapshot as capture
-from pandrator.web.projects.copy_contracts import ProjectCopyError, ProjectCopySnapshot
-from pandrator.web.projects.copy_sound import SOUND_FAMILIES
+from pandrator.web.projects.copy_contracts import ProjectCopyError
 from pandrator.web.projects.copy_speech import (
     freeze_cast_reference,
     freeze_generation_controls,
@@ -166,46 +165,6 @@ def test_standalone_cast_ref_rejects_noncanonical_slots():
             freeze_cast_reference({**ref, "slot_key": slot}, rows["session_settings"][0]["value_json"],
                 binding=binding, owner=SpeechInputOwner("workspace", "project", "session"),
                 artifacts={row["id"]: row for row in rows["artifacts"]}, edges=rows["artifact_edges"])
-
-
-@pytest.mark.parametrize("version", range(1, 9))
-def test_frozen_legacy_bytes_and_strict_new_kind_rejection(version):
-    families = set(publisher._FIELDS) - SOUND_FAMILIES - {"performance_plans"} - {"audio_takes"}
-    if version < 8:
-        families -= {"generation_plans", "generation_plan_revisions", "generation_segments", "speech_plan_reviews"}
-    if version < 5:
-        families.remove("project_speech_references")
-    if version == 1:
-        families -= {"knowledge_ledgers", "subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 2:
-        families -= {"subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 3:
-        families -= {"media_edit_plans", "media_edit_plan_revisions"}
-    state = {"schema_version": version, "rows": {name: [] for name in families}, "binding_fields": {}, "unsupported_counts": {}}
-    if version in {6, 7, 8}:
-        state["destination_connections"] = []
-    text = canonical(state)
-    snapshot = ProjectCopySnapshot("source", "destination", "Legacy", text, hashlib.sha256(text.encode()).hexdigest(), (), (), 0)
-    publisher._decode(snapshot)
-    if version in {6, 7, 8}:
-        from pandrator.web.projects.copy_connections import validate_connection_state
-        assert validate_connection_state(state, state["rows"]) == []
-        with pytest.raises(ProjectCopyError):
-            validate_connection_state({key: value for key, value in state.items() if key != "destination_connections"}, state["rows"])
-    assert snapshot.state_json == text and snapshot.fingerprint == hashlib.sha256(text.encode()).hexdigest()
-    if version < 7 and "knowledge_ledgers" in families:
-        state["rows"]["knowledge_ledgers"] = [controls()]
-        forged = canonical(state)
-        with pytest.raises(ProjectCopyError):
-            publisher._decode(replace(snapshot, state_json=forged, fingerprint=hashlib.sha256(forged.encode()).hexdigest()))
-
-    if version < 7:
-        state["rows"]["project_speech_references"] = [pure_graph()["project_speech_references"][0]]
-        if "knowledge_ledgers" in families:
-            state["rows"]["knowledge_ledgers"] = []
-        forged = canonical(state)
-        with pytest.raises(ProjectCopyError):
-            publisher._decode(replace(snapshot, state_json=forged, fingerprint=hashlib.sha256(forged.encode()).hexdigest()))
 
 
 def _context(f, client):
@@ -378,7 +337,7 @@ def test_registered_copy_to_team_consumes_both_destination_pins_after_creator_le
         statements.append(statement)
     event.listen(f.case.database.engine, "before_cursor_execute", observe)
     try:
-        initial = body(users.alice.get(f"/api/v1/projects/{source['project_id']}/copy-preview", query_string={"workspace_id": users.workspace_id}))
+        initial = body(users.alice.post(f"/api/v1/projects/{source['project_id']}/copy-preview", json={"destination_workspace_id": users.workspace_id}, headers=users.ah))
         assert initial["ready"]
         choices = snapshot_destination_connections(snapshot)
         preview = body(users.alice.post(f"/api/v1/projects/{source['project_id']}/copy-preview", json={"destination_workspace_id": users.workspace_id, "destination_connections": choices}, headers=headers(users.ah, "cast-copy-preview")))

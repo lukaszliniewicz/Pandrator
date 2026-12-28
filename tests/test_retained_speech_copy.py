@@ -88,9 +88,10 @@ def test_public_copy_rebinds_retained_reference_without_private_library_access(d
     )
     assert removed.status_code == 200 and not path.exists()
     preview = body(
-        f.users.alice.get(
+        f.users.alice.post(
             f"/api/v1/projects/{source['project_id']}/copy-preview",
-            query_string={"workspace_id": f.users.workspace_id},
+            json={"destination_workspace_id": f.users.workspace_id},
+            headers=f.users.ah,
         )
     )
     assert preview["ready"], preview["blockers"]

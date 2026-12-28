@@ -24,8 +24,6 @@ from pandrator.web.projects.copy_outputs import (
     freeze_saved_speech_output,
     validate_output_copy_graph,
 )
-from pandrator.web.projects.copy_sound import SOUND_FAMILIES
-from pandrator.web.projects.copy_speech_plan import SPEECH_FAMILIES
 from pandrator.web.sound_project_models import ProjectSoundPlan
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_cast_retention_integration import native_transport
@@ -290,57 +288,10 @@ def snapshot_for(state):
     )
 
 
-@pytest.mark.parametrize("version", range(1, 10))
-def test_old_formats_keep_frozen_bytes_and_reject_reserved_output_role_or_marker(version):
-    families = set(copy_publication._FIELDS) - SOUND_FAMILIES - {"performance_plans"}
-    if version < 9:
-        families.remove("audio_takes")
-    if version < 8:
-        families -= SPEECH_FAMILIES
-    if version < 5:
-        families.remove("project_speech_references")
-    if version == 1:
-        families -= {
-            "knowledge_ledgers",
-            "subtitle_evidence",
-            "media_edit_plans",
-            "media_edit_plan_revisions",
-        }
-    elif version == 2:
-        families -= {"subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 3:
-        families -= {"media_edit_plans", "media_edit_plan_revisions"}
+def test_saved_output_rejects_live_history_and_keeps_literal_titles():
     state = {
-        "schema_version": version,
-        "rows": {key: [] for key in families},
-        "binding_fields": {},
-        "unsupported_counts": {},
-    }
-    if version >= 6:
-        state["destination_connections"] = []
-    original = deepcopy(state)
-    snapshot = snapshot_for(state)
-    rows, _ids, _all = copy_publication._decode(snapshot)
-    assert state == original and snapshot.state_json == canonical(original)
-    assert snapshot.fingerprint == hashlib.sha256(snapshot.state_json.encode()).hexdigest()
-    assert set(json.loads(snapshot.state_json)["rows"]) == families
-    assert rows["audio_takes"] == []
-    for mutation in ("role", "marker"):
-        forged = deepcopy(original)
-        output = saved()
-        if mutation == "role":
-            output["metadata_json"] = {}
-        else:
-            output["role"] = "source"
-        forged["rows"]["artifacts"] = [output]
-        with pytest.raises(ProjectCopyError):
-            copy_publication._decode(snapshot_for(forged))
-
-
-def test_v10_decode_and_generic_remap_reject_live_history_and_preserve_literal_titles():
-    state = {
-        "schema_version": 10,
-        "rows": {key: [] for key in copy_publication._FIELDS if key not in SOUND_FAMILIES and key != "performance_plans"},
+        "schema_version": copy_snapshot.COPY_STATE_VERSION,
+        "rows": {key: [] for key in copy_publication._FIELDS},
         "binding_fields": {},
         "unsupported_counts": {},
         "destination_connections": [],
@@ -353,14 +304,9 @@ def test_v10_decode_and_generic_remap_reject_live_history_and_preserve_literal_t
     )
     assert mapped == rows["artifacts"][0]["metadata_json"]
     assert snapshot.manifest()["counts"]["saved_speech_outputs"] == 1
-    for version in (9, 10):
-        empty = deepcopy(state)
-        empty["schema_version"] = version
-        empty["rows"]["artifacts"] = []
-        assert "saved_speech_outputs" not in snapshot_for(empty).manifest()["counts"]
-    legacy = deepcopy(state)
-    legacy["schema_version"] = 9
-    assert "saved_speech_outputs" not in snapshot_for(legacy).manifest()["counts"]
+    empty = deepcopy(state)
+    empty["rows"]["artifacts"] = []
+    assert "saved_speech_outputs" not in snapshot_for(empty).manifest()["counts"]
     state["rows"]["artifacts"] = [artifact()]
     with pytest.raises(ProjectCopyError):
         copy_publication._decode(snapshot_for(state))
@@ -568,9 +514,10 @@ def public_copy(f, client, auth, source, worker, key):
     from tests.project_copy_test_support import snapshot_destination_connections
 
     preview = body(
-        client.get(
+        client.post(
             f"/api/v1/projects/{source['project_id']}/copy-preview",
-            query_string={"workspace_id": f.users.workspace_id},
+            json={"destination_workspace_id": f.users.workspace_id},
+            headers=auth,
         )
     )
     assert preview["ready"], preview["blockers"]

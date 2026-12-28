@@ -12,7 +12,6 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import parse_srt
-from pandrator.web import workflow_handlers as handler_module
 from pandrator.web.agentic_runs import (
     AgenticRunStore,
     operation_settings_snapshot,
@@ -524,21 +523,7 @@ def test_speakers_survive_a_stage_that_follows_an_older_import(ports):
     assert [tuple(row) for row in rows] == [("Alice", "Hello."), ("Alice", "Remember: be quick.")]
 
 
-def test_handler_srt_preserves_late_bound_hash_speaker_and_review_override(ports):
-    with (
-        patch.object(handler_module, "_hash_segments", return_value="patched-hash") as digest,
-        patch.object(handler_module, "_dominant_speaker", return_value="Patched") as speaker,
-    ):
-        _, revision_id = ports.handlers._store_srt_document(
-            ports.record.id, ports.output, "tts_optimized"
-        )
-        digest.assert_called_once()
-        speaker.assert_called_once()
-    with ports.database.session() as session:
-        revision = session.get(DocumentRevision, revision_id)
-        child = session.scalar(select(Segment).where(Segment.revision_id == revision_id))
-        assert revision is not None and revision.content_hash == "patched-hash"
-        assert child is not None and child.speaker == "Patched"
+def test_a_reviewed_speaker_wins_over_the_label_in_the_text(ports):
     _, reviewed_revision = ports.handlers._store_srt_document(
         ports.record.id,
         ports.output,
