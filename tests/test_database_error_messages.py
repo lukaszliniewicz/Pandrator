@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import sqlite3
 
@@ -127,3 +128,14 @@ def test_a_missing_file_is_not_called_a_database_error():
     problem = database_problem(other)
     assert problem is not None
     assert (problem.code, problem.status) == (DATABASE_ERROR_CODE, 500)
+
+
+def test_a_missing_file_after_a_full_disk_is_a_missing_file():
+    try:
+        try:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        except OSError:
+            raise FileNotFoundError(errno.ENOENT, "No such file")  # noqa: B904
+    except OSError as error:
+        assert isinstance(error.__context__, OSError)
+        assert database_problem(error) is None
