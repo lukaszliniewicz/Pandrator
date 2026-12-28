@@ -646,7 +646,6 @@ def source_passage_effective_snapshot(
     from .workspace_settings import WorkspaceSettingsService
 
     fetched = WorkspaceSettingsService.get_in_session(
-        WorkspaceSettingsService.__new__(WorkspaceSettingsService),
         session,
         session_id,
         "source_passages",

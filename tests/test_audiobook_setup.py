@@ -18,12 +18,10 @@ from pandrator.web.models import (
     SessionSettingHistory,
     WorkspaceSetting,
 )
+from pandrator.web.outcome_plans import OutcomePlanService
 from pandrator.web.sessions import SessionService
-from pandrator.web.workspace import (
-    OutcomePlanService,
-    RevisionConflict,
-    WorkspaceSettingsService,
-)
+from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

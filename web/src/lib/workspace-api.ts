@@ -3,7 +3,6 @@ import { apiJson, type ApiMutationAttempt } from './api';
 export type InstallationMode = {
   mode: 'solo' | 'collaboration';
   revision: number;
-  collaboration_available: boolean;
   collaboration_enabled: boolean;
 };
 export type WorkspaceRecord = {

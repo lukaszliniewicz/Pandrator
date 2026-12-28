@@ -167,7 +167,6 @@ test('a member sees the release form only for holds they created', async ({
     status.installation = {
       ...(status.installation ?? {}),
       mode: 'collaboration',
-      collaboration_available: true,
       collaboration_enabled: true
     };
     status.principal = {

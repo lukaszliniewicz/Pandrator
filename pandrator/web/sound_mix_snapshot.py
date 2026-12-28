@@ -35,7 +35,6 @@ class PreparedSoundMix:
     sound_plan_id: str | None
     sound_plan_revision: int
     speech_plan_revision_id: str | None
-    active_speech_plan_revision_id: str | None
     base_artifact_id: str
     base_content_hash: str
     base_path: Path
@@ -43,8 +42,6 @@ class PreparedSoundMix:
     timeline_artifact_id: str | None
     timeline_content_hash: str | None
     timeline_path: Path | None
-    timeline_metadata: dict[str, Any] | None
-    anchor_metadata: dict[str, Any]
     rate: int
     channels: int
     base_frames: int
@@ -112,7 +109,6 @@ def prepare_sound_mix(
             sound_plan_id=snapshot["plan"]["id"],
             sound_plan_revision=snapshot["plan"]["revision"],
             speech_plan_revision_id=snapshot["plan"]["speech_plan_revision_id"],
-            active_speech_plan_revision_id=snapshot["active_speech_plan_revision_id"],
             base_artifact_id=base["id"],
             base_content_hash=str(base["content_hash"]),
             base_path=base_path,
@@ -120,8 +116,6 @@ def prepare_sound_mix(
             timeline_artifact_id=timeline["id"] if timeline else None,
             timeline_content_hash=timeline["content_hash"] if timeline else None,
             timeline_path=timeline_path,
-            timeline_metadata=deepcopy(timeline.get("metadata_json") or {}) if timeline else None,
-            anchor_metadata={},
             rate=0,
             channels=0,
             base_frames=0,
@@ -174,7 +168,6 @@ def prepare_sound_mix(
         sound_plan_id=snapshot["plan"]["id"],
         sound_plan_revision=snapshot["plan"]["revision"],
         speech_plan_revision_id=snapshot["plan"]["speech_plan_revision_id"],
-        active_speech_plan_revision_id=snapshot["active_speech_plan_revision_id"],
         base_artifact_id=base["id"],
         base_content_hash=str(base["content_hash"]),
         base_path=base_path,
@@ -182,8 +175,6 @@ def prepare_sound_mix(
         timeline_artifact_id=timeline["id"] if timeline else None,
         timeline_content_hash=timeline["content_hash"] if timeline else None,
         timeline_path=timeline_path,
-        timeline_metadata=deepcopy(timeline.get("metadata_json") or {}) if timeline else None,
-        anchor_metadata=anchor_metadata,
         rate=rate,
         channels=channels,
         base_frames=base_frames,
@@ -195,7 +186,7 @@ def prepare_sound_mix(
         request_fingerprint="",
         payload={},
     )
-    _verify_input_files(prepared, snapshot, before_io=before_io)
+    verify_prepared_files(prepared, before_io=before_io)
     fingerprint_inputs = {
         "renderer_version": SOUND_MIX_RENDERER_VERSION,
         "pins": pins,
@@ -241,39 +232,6 @@ def prepare_sound_mix(
     }
     prepared = replace(prepared, request_fingerprint=request_fingerprint, payload=payload)
     return prepared
-
-
-def _verify_input_files(
-    prepared: PreparedSoundMix,
-    snapshot: dict[str, Any],
-    *,
-    before_io: Callable[[], None] | None = None,
-) -> None:
-    if not prepared.has_cues:
-        return
-    artifacts = {"base": snapshot["base"]}
-    if snapshot["timeline"] is not None:
-        artifacts["timeline"] = snapshot["timeline"]
-    for cue in prepared.cues:
-        artifacts[f"cue:{cue['cue_id']}"] = snapshot["variants"][cue["variant_id"]]["artifact"]
-    for take_id in prepared.source_take_ids:
-        if f"take:{take_id}" not in prepared.source_paths:
-            continue
-        take = snapshot["take_data"].get(take_id)
-        if take and take.get("artifact"):
-            artifacts[f"take:{take_id}"] = take["artifact"]
-    paths = {
-        "base": prepared.base_path,
-        **({"timeline": prepared.timeline_path} if prepared.timeline_path else {}),
-        **{f"cue:{cue_id}": path for cue_id, path in prepared.source_paths.items()},
-        **{key: path for key, path in prepared.source_paths.items() if key.startswith("take:")},
-    }
-    for key, artifact in artifacts.items():
-        path = paths.get(key)
-        if before_io is not None:
-            before_io()
-        if path is None or not path.is_file() or sha256_file(path) != artifact.get("content_hash"):
-            raise ValueError(f"Sound-mix input content hash changed: {artifact.get('id')}.")
 
 
 def verify_prepared_files(

@@ -207,7 +207,6 @@ async function openReview(
         instance_id: 'review-test',
         installation: {
           collaboration_enabled: false,
-          collaboration_available: false,
           revision: 0
         },
         public_links: { enabled: false, configured: false },

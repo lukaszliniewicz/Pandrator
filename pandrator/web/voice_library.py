@@ -266,7 +266,6 @@ def voice_payload(
         "name": voice.name,
         "language": voice.language,
         "description": voice.description,
-        "rvc_model_ref": voice.rvc_model_ref,
         "voice_category": voice_category,
         "profile": normalized_profile(metadata.get("profile")),
         "metadata_json": metadata,

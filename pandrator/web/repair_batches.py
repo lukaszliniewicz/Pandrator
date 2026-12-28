@@ -34,8 +34,6 @@ from .generation_review import revision_history
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
 
-# Kept importable here, under the names this module has always exported.
-REPAIR_REASON = EARLY_REPAIR_REASON
 GUARD_KEY = "repair_batch_snapshot"
 GUARD_VERSION = 1
 
@@ -180,10 +178,10 @@ def _batch_reason(batch) -> str:
     reasons = {row.get("reason") for row in batch["attempts"] if row.get("reason")}
     if reasons == {REGROUP_REASON}:
         return REGROUP_REASON
-    if reasons == {REPAIR_REASON}:
-        return REPAIR_REASON
+    if reasons == {EARLY_REPAIR_REASON}:
+        return EARLY_REPAIR_REASON
     if not reasons:
-        return REPAIR_REASON
+        return EARLY_REPAIR_REASON
     return MIXED_REASON
 
 

@@ -81,39 +81,6 @@ class SessionService:
             session.expunge(record)
             return record
 
-    def find_active_by_name(self, name: str) -> SessionRecord | None:
-        """Return the newest active session whose display name matches exactly."""
-        with self.database.session() as session:
-            record = self.find_active_by_name_in_session(session, name)
-            if record is not None:
-                session.expunge(record)
-            return record
-
-    @staticmethod
-    def find_active_by_name_in_session(
-        session: Session,
-        name: str,
-    ) -> SessionRecord | None:
-        normalized = str(name or "").strip().casefold()
-        if not normalized:
-            return None
-        records = list(
-            session.scalars(
-                select(SessionRecord)
-                .where(SessionRecord.trashed_at.is_(None))
-                .order_by(SessionRecord.updated_at.desc())
-            ).all()
-        )
-        return next(
-            (
-                item
-                for item in records
-                if str(item.name or "").strip().casefold()
-                == normalized
-            ),
-            None,
-        )
-
     def create(
         self,
         name: str,

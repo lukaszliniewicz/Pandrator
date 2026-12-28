@@ -408,10 +408,8 @@ def _run_generation(
             item.id: {
                 "text": item.text,
                 "optimized_text": item.optimized_text,
-                "speaker": item.speaker,
                 "language": context._usable_language(item.language),
                 "voice": str(item.voice or "").strip() or None,
-                "status": item.status,
             }
             for item in selected_segments
         }
@@ -444,8 +442,8 @@ def _run_generation(
                 run.updated_at = utcnow()
         raise ValueError("No generation segments match this request.")
 
+    from .output_assembly_lifecycle import mark_output_assemblies_stale
     from .settings_policy import adapt_runtime_settings
-    from .workspace import mark_output_assemblies_stale
 
     progress(0.0, "Loading speech provider settings")
     tts_settings = {
@@ -775,7 +773,7 @@ def _run_generation(
     # particular, a first-class service's explicit base URL must reach the
     # legacy synthesis boundary instead of the source provider's URL.
     tts_urls = context._tts_urls(selected_tts_runtime or tts_settings)
-    from .speech_plan_workspace import segment_performance_settings
+    from .generation_performance_snapshot import segment_performance_settings
 
     if operation != "rvc":
         # The selected-only setting set may switch provider.  Do not reuse

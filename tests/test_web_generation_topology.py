@@ -26,7 +26,8 @@ from pandrator.web.models import (
     OutputAssembly,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workspace import GenerationService, RevisionConflict, stable_hash
+from pandrator.web.settings_policy import RevisionConflict, stable_hash
+from pandrator.web.workspace import GenerationService
 
 
 def written_values(
@@ -308,19 +309,10 @@ class GenerationTopologyTests(unittest.TestCase):
         owner = GenerationTopologyService(self.database, generation.jobs)
         with self.database.session() as session:
             segment = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
-            split_options = {
-                "display_cursor": 2, "speech_cursor": 2, "display_length": 4,
-                "speech_length": 4, "display_value": "A🙂 B", "speech_value": "A🙂 B",
-                "operation_event": {"source_references": ["source-uuid-1"]},
-                "parent_segment_id": segment.id, "parent_speech_plan_ids": [],
-            }
             examples = (
                 ("_segment_copy_values", (segment,), {}),
                 ("_provenance_source_refs", (segment.speech_block_provenance_json,), {}),
-                ("_clip_local_ranges", ([[0, 4]], 0, 2), {}),
-                ("_split_provenance", (segment.speech_block_provenance_json,), split_options),
                 ("_speech_plan_ids", ({"id": "speech-plan"},), {}),
-                ("_companion_offset", ("A🙂 B", "A🙂 B", 2), {"selected_layer": "display", "provenance": {}}),
                 ("_merge_provenance", ({}, {}), {"display_offset": 5, "speech_offset": 5, "event": {}}),
                 ("_clone_available_takes_batch", (session, []), {}),
                 ("_recompute_alignment_groups", ([],), {}),

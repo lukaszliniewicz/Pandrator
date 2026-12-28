@@ -441,11 +441,17 @@ def test_source_compatibility_metadata_is_exact_and_bound(change):
 @pytest.mark.parametrize("reviewed", [True, False])
 def test_legacy_source_hash_preserves_version1_exact_bytes(reviewed):
     from pandrator.web.generation_audio_identity import (
-        _hash,
         audio_cpp_reference_identity,
-        audio_cpp_source_reference_hash,
         voice_reference_hash,
     )
+    from pandrator.web.settings_policy import stable_hash as _hash
+
+    def audio_cpp_source_reference_hash(
+        sample_id: str, artifact_id: str, audio_hash: str, reviewed_reference_text: str,
+    ) -> str:
+        return voice_reference_hash([audio_cpp_reference_identity(
+            sample_id, artifact_id, audio_hash, reviewed_reference_text, True,
+        )])
 
     reference = {"sample_id": "sample", "artifact_id": "artifact", "content_hash": "a" * 64,
         "transcript_hash": _hash("Reviewed text." if reviewed else "")}

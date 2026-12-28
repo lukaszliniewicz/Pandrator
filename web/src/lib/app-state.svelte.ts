@@ -53,7 +53,6 @@ class AppState {
   authenticated = $state(false);
   instanceId = $state('');
   collaborationEnabled = $state(false);
-  collaborationAvailable = $state(false);
   installationRevision = $state(0);
   publicLinksEnabled = $state(false);
   publicLinksConfigured = $state(false);
@@ -264,9 +263,6 @@ class AppState {
     this.instanceId = status.instance_id ?? this.instanceId;
     this.collaborationEnabled = Boolean(
       status.installation?.collaboration_enabled
-    );
-    this.collaborationAvailable = Boolean(
-      status.installation?.collaboration_available
     );
     this.installationRevision = status.installation?.revision ?? 0;
     this.publicLinksEnabled = Boolean(status.public_links?.enabled);

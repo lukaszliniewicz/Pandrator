@@ -17,7 +17,7 @@ def snapshot_guard(
     from .generation_controls import get_generation_controls
     from .performance_plans import SPEAKER_PLAN_WAIVER_KEY
     from .settings_policy import stable_hash
-    from .speech_plan_workspace import plan_signature as read_plan_signature
+    from .speech_plan_context import plan_signature as read_plan_signature
 
     require_current_session_access(session, session_id)
     workspace = voice_creation_workspace(

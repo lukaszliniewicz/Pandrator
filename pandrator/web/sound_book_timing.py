@@ -7,13 +7,7 @@ from typing import Any
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord
 
-from .sound_mix_plan import map_base_frame
-
-
-def _integer(value: Any, name: str, *, positive: bool = False) -> int:
-    if type(value) is not int or value < (1 if positive else 0):
-        raise ValueError(f"Sound-mix {name} must be an integer.")
-    return value
+from .sound_mix_plan import _integer, map_base_frame
 
 
 def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -26,11 +20,11 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
     if not isinstance(plan, dict):
         raise ValueError("Mixed book metadata must contain its frame_plan.")
 
-    rate = _integer(plan.get("rate"), "frame-plan rate", positive=True)
+    rate = _integer(plan.get("rate"), "frame-plan rate", minimum=1)
     if not 8000 <= rate <= 192000:
         raise ValueError("Sound-mix frame-plan rate is outside the supported range.")
-    base_frames = _integer(plan.get("base_frames"), "base frame count", positive=True)
-    total_frames = _integer(plan.get("total_frames"), "total frame count", positive=True)
+    base_frames = _integer(plan.get("base_frames"), "base frame count", minimum=1)
+    total_frames = _integer(plan.get("total_frames"), "total frame count", minimum=1)
     insertions = plan.get("insertions")
     if not isinstance(insertions, list):
         raise ValueError("Sound-mix frame-plan insertions must be a list.")
@@ -40,7 +34,7 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
         if not isinstance(insertion, Mapping):
             raise ValueError("Sound-mix frame-plan insertions must be objects.")
         anchor = _integer(insertion.get("base_frame"), "insertion base frame")
-        added = _integer(insertion.get("added_frames"), "insertion length", positive=True)
+        added = _integer(insertion.get("added_frames"), "insertion length", minimum=1)
         if anchor > base_frames:
             raise ValueError("Sound-mix insertion is outside the base audio.")
         added_frames += added
@@ -51,8 +45,8 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
     if not isinstance(timeline, Mapping):
         raise ValueError("Mixed book metadata has no audio timeline.")
     if (
-        _integer(timeline.get("sample_rate_hz"), "audio sample rate", positive=True) != rate
-        or _integer(timeline.get("total_frames"), "audio frame count", positive=True)
+        _integer(timeline.get("sample_rate_hz"), "audio sample rate", minimum=1) != rate
+        or _integer(timeline.get("total_frames"), "audio frame count", minimum=1)
         != total_frames
     ):
         raise ValueError("Mixed book audio timeline does not match its frame plan.")
@@ -62,9 +56,9 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
         if not isinstance(base_timeline, Mapping):
             raise ValueError("Mixed book base audio timeline must be an object.")
         if (
-            _integer(base_timeline.get("sample_rate_hz"), "base sample rate", positive=True)
+            _integer(base_timeline.get("sample_rate_hz"), "base sample rate", minimum=1)
             != rate
-            or _integer(base_timeline.get("total_frames"), "base audio frame count", positive=True)
+            or _integer(base_timeline.get("total_frames"), "base audio frame count", minimum=1)
             != base_frames
         ):
             raise ValueError("Mixed book base timeline does not match its frame plan.")
@@ -72,17 +66,13 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
     return plan
 
 
-def _row_frame(value: Any, name: str, *, positive: bool = False) -> int:
-    return _integer(value, name, positive=positive)
-
-
 def take_base_bounds(metadata: Mapping[str, Any], row: Mapping[str, Any]) -> tuple[int, int]:
     """Return a take's original base-audio bounds after validating its mapped row."""
 
     if not isinstance(metadata, Mapping) or not isinstance(row, Mapping):
         raise ValueError("Book audio metadata and take rows must be objects.")
-    start = _row_frame(row.get("start_frame"), "take start frame")
-    end = _row_frame(row.get("end_frame"), "take end frame", positive=True)
+    start = _integer(row.get("start_frame"), "take start frame")
+    end = _integer(row.get("end_frame"), "take end frame", minimum=1)
     if end <= start:
         raise ValueError("Book take frame bounds must have positive length.")
 
@@ -90,10 +80,10 @@ def take_base_bounds(metadata: Mapping[str, Any], row: Mapping[str, Any]) -> tup
     if plan is None:
         return start, end
 
-    base_start = _row_frame(row.get("base_start_frame"), "take base start frame")
-    base_end = _row_frame(row.get("base_end_frame"), "take base end frame", positive=True)
-    base_frames = _integer(plan.get("base_frames"), "base frame count", positive=True)
-    total_frames = _integer(plan.get("total_frames"), "total frame count", positive=True)
+    base_start = _integer(row.get("base_start_frame"), "take base start frame")
+    base_end = _integer(row.get("base_end_frame"), "take base end frame", minimum=1)
+    base_frames = _integer(plan.get("base_frames"), "base frame count", minimum=1)
+    total_frames = _integer(plan.get("total_frames"), "total frame count", minimum=1)
     if base_start >= base_end or base_end > base_frames:
         raise ValueError("Book take base frame bounds are outside the original audio.")
     if start >= end or end > total_frames:
@@ -118,16 +108,16 @@ def rebase_book_words(
     if not isinstance(aligned, AlignedBookText):
         raise ValueError("Book timing must be validated aligned text.")
     base_start, base_end = take_base_bounds(metadata, row)
-    mapped_start = _row_frame(row.get("start_frame"), "take start frame")
-    mapped_end = _row_frame(row.get("end_frame"), "take end frame", positive=True)
+    mapped_start = _integer(row.get("start_frame"), "take start frame")
+    mapped_end = _integer(row.get("end_frame"), "take end frame", minimum=1)
     plan = _frame_plan(metadata)
     if plan is None:
         timeline = metadata.get("audio_timeline")
         if not isinstance(timeline, Mapping):
             raise ValueError("Book audio metadata has no audio timeline.")
-        rate = _integer(timeline.get("sample_rate_hz"), "audio sample rate", positive=True)
+        rate = _integer(timeline.get("sample_rate_hz"), "audio sample rate", minimum=1)
     else:
-        rate = _integer(plan.get("rate"), "frame-plan rate", positive=True)
+        rate = _integer(plan.get("rate"), "frame-plan rate", minimum=1)
 
     if cue_mode not in {"segments", "passages"}:
         raise ValueError("Book cue mode must be segments or passages.")

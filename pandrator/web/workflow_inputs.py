@@ -446,55 +446,32 @@ def select_workflow_input(
     db_session: Session | None = None,
 ) -> dict[str, Any]:
     """Atomically select an exact, hash-verified producer input for one consumer."""
-    normalized_consumer = str(consumer or "").strip().lower()
-    normalized_role = str(role or "").strip().lower()
-    normalized_artifact_id = str(artifact_id or "").strip()
-    if normalized_consumer not in WORKFLOW_INPUT_CONSUMERS:
-        raise ValueError("consumer must be 'translation' or 'generation'.")
-    if normalized_role not in WORKFLOW_INPUT_ROLES:
-        raise ValueError("Unknown workflow input role.")
-    if normalized_consumer == "translation" and normalized_role == "translation":
-        raise ValueError("Translation cannot use a translation artifact as its input.")
-    if not normalized_artifact_id:
-        raise ValueError("artifact_id is required.")
-    if normalized_consumer == "translation" and expected_translation_settings_revision is None:
-        raise ValueError("Translation input selection requires its settings revision.")
-
-    if (
-        isinstance(expected_outcome_revision, bool)
-        or not isinstance(expected_outcome_revision, int)
-        or expected_outcome_revision < 0
-        or isinstance(expected_selection_revision, bool)
-        or not isinstance(expected_selection_revision, int)
-        or expected_selection_revision < 0
-    ):
-        raise ValueError("Expected revisions must be non-negative integers.")
-    if expected_translation_settings_revision is not None and (
-        isinstance(expected_translation_settings_revision, bool)
-        or not isinstance(expected_translation_settings_revision, int)
-        or expected_translation_settings_revision < 0
-    ):
-        raise ValueError("Expected translation settings revision must be non-negative.")
-    if normalized_consumer == "generation" and expected_translation_settings_revision is not None:
-        raise ValueError(
-            "Translation settings revision is only valid for translation input selection."
-        )
-
-    values = {
-        "session_id": session_id,
-        "consumer": normalized_consumer,
-        "role": normalized_role,
-        "artifact_id": normalized_artifact_id,
-        "expected_outcome_revision": expected_outcome_revision,
-        "expected_selection_revision": expected_selection_revision,
-        "expected_translation_settings_revision": expected_translation_settings_revision,
-        "expected_text_settings_revision": expected_text_settings_revision,
-    }
     if db_session is not None:
-        return select_workflow_input_in_session(services, db_session, **values)
+        return select_workflow_input_in_session(
+            services,
+            db_session,
+            session_id,
+            consumer,
+            role,
+            artifact_id,
+            expected_outcome_revision=expected_outcome_revision,
+            expected_selection_revision=expected_selection_revision,
+            expected_translation_settings_revision=expected_translation_settings_revision,
+            expected_text_settings_revision=expected_text_settings_revision,
+        )
     with _service(services, "database").immediate_session() as session:
-        return select_workflow_input_in_session(services, session, **values)
-
+        return select_workflow_input_in_session(
+            services,
+            session,
+            session_id,
+            consumer,
+            role,
+            artifact_id,
+            expected_outcome_revision=expected_outcome_revision,
+            expected_selection_revision=expected_selection_revision,
+            expected_translation_settings_revision=expected_translation_settings_revision,
+            expected_text_settings_revision=expected_text_settings_revision,
+        )
 
 def select_workflow_input_in_session(
     services: Any,

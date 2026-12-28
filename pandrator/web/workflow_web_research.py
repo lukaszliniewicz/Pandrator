@@ -254,28 +254,18 @@ def run_stage_web_research(
             usage_stage="web_research",
             usage_settings={**settings, "web_research_model": model_name},
         )
-    try:
-        cues = parse_srt(source_path.read_text(encoding="utf-8-sig"))
-        speaker_map = context._subtitle_speaker_map(source_artifact, source_path)
-        records = [
-            {
-                "id": cue.index,
-                "start_ms": cue.start_ms,
-                "end_ms": cue.end_ms,
-                "speaker": str(speaker_map.get(cue.index) or cue.speaker or ""),
-                "text": cue.text,
-            }
-            for cue in cues
-        ]
-    except (OSError, ValueError):
-        records = [
-            {"id": index, "text": text}
-            for index, text in enumerate(
-                source_path.read_text(encoding="utf-8-sig").splitlines(),
-                start=1,
-            )
-            if text.strip()
-        ]
+    cues = parse_srt(source_path.read_text(encoding="utf-8-sig"))
+    speaker_map = context._subtitle_speaker_map(source_artifact, source_path)
+    records = [
+        {
+            "id": cue.index,
+            "start_ms": cue.start_ms,
+            "end_ms": cue.end_ms,
+            "speaker": str(speaker_map.get(cue.index) or cue.speaker or ""),
+            "text": cue.text,
+        }
+        for cue in cues
+    ]
 
     mode = str(settings.get("web_research_mode") or "global").strip().lower()
     if mode not in {"global", "per_chunk"}:

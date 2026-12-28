@@ -11,16 +11,14 @@ from werkzeug.datastructures import FileStorage
 
 from pandrator.runtime import DataPaths
 
-from .access.contracts import AccessContext, AccessDenied
+from .access.contracts import AccessContext
 from .access.voice_policy import require_voice_run_access
-from .accounts.execution_actor import UserActor, current_execution_actor
 from .artifacts import ArtifactService
 from .database import Database
 from .jobs import JobQueue
-from .models import Job, Voice, VoiceSample
+from .models import Job, VoiceSample
 from .stt_resources import audio_cpp_resource_keys
 from .voice_execution_identity import voice_execution_workspace
-from .voice_identity import voice_creation_workspace
 from .voice_library import is_bundled_voice
 
 logger = logging.getLogger(__name__)
@@ -38,7 +36,7 @@ def queue_voice_recording(
     noise_reduction: str,
     replace_sample_id: str | None = None,
     workspace_id: str | None = None,
-    access_context: AccessContext | None = None,
+    access_context: AccessContext,
 ) -> Job:
     """Save input, then commit its artifact and job together.
 
@@ -46,22 +44,13 @@ def queue_voice_recording(
     becomes durable only when both rows commit; on failure, discard only this
     request's temporary file. Existing samples remain owned by the worker.
     """
-    if access_context is None and isinstance(current_execution_actor.get(), UserActor):
-        raise AccessDenied()
     with database.snapshot_session() as session:
-        if access_context is not None:
-            voice = require_voice_run_access(
-                session, access_context, voice_id, workspace_id=workspace_id
-            )
-            selected_workspace_id = voice.workspace_id
-            if is_bundled_voice(voice):
-                raise ValueError("Samples cannot be added to the bundled reference voice.")
-        else:
-            workspace = voice_creation_workspace(session, workspace_id=workspace_id)
-            selected_workspace_id = workspace.id
-            voice = session.get(Voice, voice_id)
-        if voice is None:
-            raise ValueError("Voice not found.")
+        voice = require_voice_run_access(
+            session, access_context, voice_id, workspace_id=workspace_id
+        )
+        selected_workspace_id = voice.workspace_id
+        if is_bundled_voice(voice):
+            raise ValueError("Samples cannot be added to the bundled reference voice.")
         if voice.revision != expected_revision:
             raise ValueError("The voice changed before the recording could be uploaded.")
         if replace_sample_id is not None:
@@ -96,16 +85,11 @@ def queue_voice_recording(
             audio_cpp_resource_keys() if noise_reduction == "deepfilternet2" else []
         )
         with database.immediate_session() as session:
-            if access_context is not None:
-                voice = require_voice_run_access(
-                    session, access_context, voice_id, workspace_id=selected_workspace_id
-                )
-                if is_bundled_voice(voice):
-                    raise ValueError("Samples cannot be added to the bundled reference voice.")
-            else:
-                voice = session.get(Voice, voice_id)
-            if voice is None:
-                raise ValueError("Voice was removed before the recording could be queued.")
+            voice = require_voice_run_access(
+                session, access_context, voice_id, workspace_id=selected_workspace_id
+            )
+            if is_bundled_voice(voice):
+                raise ValueError("Samples cannot be added to the bundled reference voice.")
             if voice.revision != expected_revision:
                 raise ValueError("The voice changed before the recording could be queued.")
             if replace_sample_id is not None:

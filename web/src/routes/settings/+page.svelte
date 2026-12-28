@@ -294,13 +294,11 @@
           secrets.
         </p>
         {#if appState.isAdministrator}
-          {#if appState.collaborationAvailable}<a
-              class="btn btn-secondary mt-5 mr-2"
-              href="/settings/collaboration"
-              >{appState.collaborationEnabled
-                ? 'Collaboration settings'
-                : 'Enable collaboration'}</a
-            >{/if}
+          <a class="btn btn-secondary mt-5 mr-2" href="/settings/collaboration"
+            >{appState.collaborationEnabled
+              ? 'Collaboration settings'
+              : 'Enable collaboration'}</a
+          >
           <a class="btn btn-secondary mt-5" href="/settings/users"
             >Manage users</a
           >

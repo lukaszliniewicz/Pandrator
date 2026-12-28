@@ -33,7 +33,6 @@ COMPACT_SEGMENT_FIELDS = (
     "audio_reuse_reason", "has_reusable_take",
     "history_take_id", "effective_take",
 )
-EXTRA_SEGMENT_FIELDS = {"take_count", "active_take_id", "has_usable_take"}
 PROJECTABLE_SEGMENT_FIELDS = set(COMPACT_SEGMENT_FIELDS) | {
     "node_kind", "paragraph_break_after", "speaker", "speech_block_provenance",
     "alignment_group", "optimized_text", "speech_plan", "optimization_reviewed",

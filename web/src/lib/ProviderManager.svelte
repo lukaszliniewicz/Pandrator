@@ -472,10 +472,18 @@
       : outputModalities.filter((item) => item !== modality);
   }
 
+  // Known at once, before every connection has been read again: opening the
+  // settings a second time must start from what was just saved.
+  function takeSaved(saved: Model) {
+    models[saved.provider_id] = (models[saved.provider_id] ?? []).map((item) =>
+      item.id === saved.id ? saved : item
+    );
+  }
+
   async function saveModel() {
     if (!edit) return;
     try {
-      await providerApi.updateModel<Model>(
+      const saved = await providerApi.updateModel<Model>(
         edit.provider_id,
         edit.id,
         edit.revision,
@@ -495,6 +503,7 @@
         },
         workspaceId
       );
+      takeSaved(saved);
       edit = null;
       notice = 'Model defaults saved.';
       await load();

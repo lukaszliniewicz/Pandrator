@@ -120,12 +120,6 @@ def _take_data_in_session(
     return result
 
 
-def _int(value: Any, label: str, *, minimum: int = 0) -> int:
-    if type(value) is not int or value < minimum:
-        raise ValueError(f"{label} must be an integer greater than or equal to {minimum}.")
-    return value
-
-
 def _variant_normalized_frames(variant: dict[str, Any], rate: int) -> int | None:
     frames, source_rate = variant.get("frame_count"), variant.get("sample_rate")
     if type(frames) is int and frames > 0 and type(source_rate) is int and source_rate > 0:

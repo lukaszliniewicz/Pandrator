@@ -16,13 +16,14 @@ from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_provider_workspace_access import scoped_token
 from tests.test_voice_lifecycle_idempotency import silent_wav
+from tests.web_test_support import import_sound
 
 
 def seed(services, workspace, name):
     path = services.paths.uploads / f"{name}.wav"
     path.write_bytes(silent_wav())
     with execution_actor_scope(HostActor("pandrator-cli")):
-        candidate = services.sounds.import_audio(path, name, workspace_id=workspace)["candidate"]
+        candidate = import_sound(services, path, name, workspace_id=workspace)["candidate"]
         with services.database.immediate_session() as session:
             item = services.sounds.save_in_session(
                 session, {"candidate_id": candidate["id"], "name": name}, workspace_id=workspace
@@ -108,7 +109,7 @@ def test_http_member_save_attach_update_archive_and_discard_preserve_revisions(l
     with execution_actor_scope(HostActor("pandrator-cli")):
         path = f.services.paths.uploads / "new-shared.wav"
         path.write_bytes(silent_wav())
-        candidate = f.services.sounds.import_audio(path, "New shared", workspace_id=u.workspace_id)["candidate"]
+        candidate = import_sound(f.services, path, "New shared", workspace_id=u.workspace_id)["candidate"]
     query = {"workspace_id": u.workspace_id}
     payload = {"candidate_id": candidate["id"], "item_id": f.shared[1]["id"], "expected_revision": 1}
     saved = body(u.alice.post("/api/v1/sounds/save", query_string=query, json=payload,
@@ -129,7 +130,7 @@ def test_http_member_save_attach_update_archive_and_discard_preserve_revisions(l
     assert u.bob.delete(f"/api/v1/sounds/candidates/{candidate['id']}", query_string=query,
         headers=headers(u.bh, "member-discard-attached")).status_code == 422
     with execution_actor_scope(HostActor("pandrator-cli")):
-        unsaved = f.services.sounds.import_audio(path, "Discard me", workspace_id=u.workspace_id)["candidate"]
+        unsaved = import_sound(f.services, path, "Discard me", workspace_id=u.workspace_id)["candidate"]
     discarded = body(u.alice.delete(f"/api/v1/sounds/candidates/{unsaved['id']}", query_string=query,
         headers=headers(u.ah, "member-discard-unsaved")))
     assert discarded["status"] == "discarded"
@@ -200,7 +201,7 @@ def test_solo_receipt_payload_remains_canonical_without_workspace_query(case, mo
     path = services.paths.uploads / "solo-sound.wav"
     path.write_bytes(silent_wav())
     with execution_actor_scope(HostActor("pandrator-cli")):
-        candidate = services.sounds.import_audio(path, "Solo sound", workspace_id=workspace)["candidate"]
+        candidate = import_sound(services, path, "Solo sound", workspace_id=workspace)["candidate"]
     captured = []
     original = services.idempotency.begin
     def observe(*args, **kwargs):

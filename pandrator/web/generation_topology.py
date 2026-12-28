@@ -21,6 +21,7 @@ from .jobs import JobQueue
 from .model_base import new_id
 from .models import (
     AudioTake,
+    Document,
     DocumentRevision,
     GenerationPlan,
     GenerationPlanRevision,
@@ -174,11 +175,15 @@ class GenerationTopologyService:
             require_generation_content_write(session, "session", session_id)
             if session.get(SessionRecord, session_id) is None:
                 raise KeyError(session_id)
-            if (
-                source_revision_id
-                and session.get(DocumentRevision, source_revision_id) is None
-            ):
-                raise KeyError(source_revision_id)
+            if source_revision_id:
+                source_revision = session.get(DocumentRevision, source_revision_id)
+                source_document = (
+                    session.get(Document, source_revision.document_id)
+                    if source_revision is not None
+                    else None
+                )
+                if source_document is None or source_document.session_id != session_id:
+                    raise KeyError(source_revision_id)
             plan = session.scalar(
                 select(GenerationPlan).where(GenerationPlan.session_id == session_id)
             )
@@ -1633,7 +1638,7 @@ class GenerationTopologyService:
         elif action == "resegment":
             from .audiobook_resegmentation import prepare_resegmentation
             from .performance_plans import adopted_plan_id
-            from .speech_plan_workspace import plan_signature
+            from .speech_plan_context import plan_signature
             replacement_by_old, mappings = prepare_resegmentation(
                 self, session, session_id, current, active_segments, operation,
             )

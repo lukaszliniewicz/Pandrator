@@ -75,7 +75,6 @@ class GenerationBindingContext:
     _structured_speaker: Callable[[Any], str]
     _speech_block_settings: Callable[[dict[str, Any]], tuple[int, int, int, int, int]]
     _speech_block_generation_mode: Callable[[dict[str, Any]], str]
-    _next_available_path: Callable[[Path], Path]
     _generation_segmentation_settings: Callable[[dict[str, Any]], dict[str, Any]]
     _logger: logging.Logger
 
@@ -514,7 +513,7 @@ def materialize_subtitle_generation_plan(
             publication_session, context.database, session_id, previous_revision_id, revision_id
         )
     if revision_id != previous_revision_id:
-        destination = context._next_available_path(
+        destination = (
             context._operation_dir(session_id, "speech-blocks")
             / f"{source_path.stem}-speech-blocks.json"
         )

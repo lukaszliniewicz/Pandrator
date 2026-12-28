@@ -23,6 +23,7 @@ from pandrator.web.models import Artifact, Job, Project, SessionRecord, SoundVar
 from pandrator.web.sessions import SessionService
 from pandrator.web.sound_mix_snapshot import prepare_sound_mix
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sound_project_revisions import clone_sound_plan
 from pandrator.web.sound_project_service import ProjectSoundService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -261,13 +262,13 @@ def test_clone_rejects_foreign_workspace_before_plan_and_same_workspace_clone_ke
     foreign_before = _sound_plan_rows(sound, foreign_target_id)
     with sound.database.immediate_session() as db:
         with pytest.raises(ValueError, match="workspace"):
-            sound.project_sounds.clone_in_session(
+            clone_sound_plan(
                 db, source_id, foreign_target_id, {}, carry_media_assets=True
             )
     assert _sound_plan_rows(sound, foreign_target_id) == foreign_before == ((), ())
 
     with sound.database.immediate_session() as db:
-        cloned = sound.project_sounds.clone_in_session(
+        cloned = clone_sound_plan(
             db, source_id, same_workspace_target_id, {}, carry_media_assets=True
         )
     assert cloned["cue_count"] == 1
@@ -310,7 +311,7 @@ def test_tampered_foreign_variant_is_rejected_before_plan_projection_or_audio_re
     monkeypatch.setattr(sound_mix_manifest, "run_media_process", fail_if_audio_is_read)
     monkeypatch.setattr("pandrator.web.sound_mix_snapshot.sha256_file", fail_if_audio_is_read)
     monkeypatch.setattr(
-        "pandrator.web.sound_mix_snapshot._verify_input_files", fail_if_audio_is_read
+        "pandrator.web.sound_mix_snapshot.verify_prepared_files", fail_if_audio_is_read
     )
     with sound.database.snapshot_session() as db:
         with pytest.raises(ValueError, match="workspace"):
