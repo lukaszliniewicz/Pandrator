@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
-  import { beforeNavigate, goto } from '$app/navigation';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { page as route } from '$app/state';
   import {
     ArrowLeft,
@@ -32,6 +31,8 @@
     type VoiceCollection,
     type VoiceProfile
   } from './voice-library-api';
+  import ChoiceDialog from './ChoiceDialog.svelte';
+  import { guardEditorNavigation } from './editor-navigation';
   import VoiceManager from './VoiceManager.svelte';
   import VoiceProfileEditor from './VoiceProfileEditor.svelte';
   import VoiceDesignDialog from './VoiceDesignDialog.svelte';
@@ -158,7 +159,12 @@
     return () => focus?.destroy?.();
   });
   let playing = $state('');
-  let pendingClose = $state<(() => void) | null>(null);
+  let pendingClose = $state<{
+    action: () => void;
+    // The sample tools stay open, so what is unsaved there is not at stake.
+    keepsSamples?: boolean;
+  } | null>(null);
+  let sampleTools = $state<VoiceManager>();
   let initialized = $state(false);
   let sequence = 0;
   let auxiliarySequence = 0;
@@ -172,6 +178,8 @@
       JSON.stringify({ editName, editDescription, editCategory, profile }) !==
         editBaseline
   );
+  // Recordings and corrected transcripts are kept by the sample tools only.
+  const samplesUnsaved = $derived(sampleTools?.hasUnsaved() ?? false);
   const parameters = $derived({
     query,
     language,
@@ -262,7 +270,8 @@
         detail = result.items.find((v) => v.id === id) ?? null;
     }
   }
-  async function closeSamples() {
+  const closeSamples = () => requestClose(() => void hideSamples());
+  async function hideSamples() {
     samplesOpen = false;
     try {
       await refreshDetail();
@@ -329,23 +338,25 @@
     alive = false;
   });
   export function requestClose(close: () => void) {
-    if (dirty) pendingClose = close;
+    if (dirty || samplesUnsaved) pendingClose = { action: close };
     else close();
   }
-  beforeNavigate((event) => {
-    if (!dirty) return;
-    if (event.willUnload) {
-      event.cancel();
-      return;
-    }
-    const url = event.to?.url;
-    if (url) {
-      event.cancel();
-      pendingClose = () => {
-        editing = false;
-        void goto(url.href);
-      };
-    }
+  guardEditorNavigation({
+    dirty: () => dirty || samplesUnsaved,
+    pending: () => false,
+    requestLeave: (action) => (pendingClose = { action })
+  });
+  // The profile is asked about first, then what the sample tools hold.
+  function profileSettled() {
+    if (!pendingClose || (samplesUnsaved && !pendingClose.keepsSamples)) return;
+    const { action } = pendingClose;
+    pendingClose = null;
+    action();
+  }
+  // A recording can also be saved while the question about it is open.
+  $effect(() => {
+    if (pendingClose && !dirty && !samplesUnsaved && !saving)
+      untrack(profileSettled);
   });
   function openDetail(voice: CatalogVoice, target?: HTMLButtonElement) {
     opener = target ?? null;
@@ -651,7 +662,7 @@
   {:else}
     <button
       class="muted mb-5 flex min-h-10 items-center gap-2 text-sm font-semibold"
-      onclick={() => (detail ? closeDetail() : void closeSamples())}
+      onclick={() => (detail ? closeDetail() : closeSamples())}
       ><ArrowLeft size={16} />Back to voices</button
     >
   {/if}
@@ -699,7 +710,7 @@
           <button
             class="btn"
             class:btn-primary={!samplesOpen}
-            onclick={() => void closeSamples()}>Profile</button
+            onclick={closeSamples}>Profile</button
           ><button
             class="btn"
             class:btn-primary={samplesOpen}
@@ -715,9 +726,10 @@
       {#if editing}
         <form
           class="mt-6 space-y-5"
-          onsubmit={(event) => {
+          onsubmit={async (event) => {
             event.preventDefault();
-            void save();
+            // Somebody may have asked to leave while it was being saved.
+            if ((await save()) && !dirty) profileSettled();
           }}
         >
           <div class="grid gap-3 sm:grid-cols-2">
@@ -760,8 +772,11 @@
               type="button"
               class="btn btn-secondary"
               disabled={saving}
-              onclick={() => requestClose(() => (editing = false))}
-              >Cancel</button
+              onclick={() => {
+                if (dirty)
+                  pendingClose = { action: () => {}, keepsSamples: true };
+                else editing = false;
+              }}>Cancel</button
             ><button
               class="btn btn-primary"
               disabled={saving || !editName.trim()}
@@ -888,7 +903,7 @@
         {#if detail.kind === 'managed'}<button
             class="btn mt-6"
             onclick={() =>
-              samplesOpen ? void closeSamples() : (samplesOpen = true)}
+              samplesOpen ? closeSamples() : (samplesOpen = true)}
             >{samplesOpen
               ? 'Hide sample tools'
               : 'Manage samples and provider links'}</button
@@ -897,10 +912,11 @@
     </article>
     {#if samplesOpen && detail.kind === 'managed'}<div class="mt-5">
         <VoiceManager
+          bind:this={sampleTools}
           workspaceId={writeWorkspaceId ?? workspaceId}
           {sessionId}
           {canEdit}
-          onback={() => void closeSamples()}
+          onback={closeSamples}
           initialVoice={detail.id}
           initialService={service}
           embedded
@@ -946,10 +962,11 @@
       to add another recording.
     </p>
     <VoiceManager
+      bind:this={sampleTools}
       workspaceId={writeWorkspaceId ?? workspaceId}
       {sessionId}
       {canEdit}
-      onback={() => void closeSamples()}
+      onback={closeSamples}
       embedded
       referencesOnly
       focused
@@ -1542,7 +1559,7 @@
         }
       }}
     />{/key}{/if}
-{#if pendingClose}<div
+{#if pendingClose && dirty}<div
     class="fixed inset-0 z-[90] grid place-items-center bg-black/40 p-4"
   >
     <div
@@ -1564,25 +1581,35 @@
         ><button
           class="btn btn-secondary"
           onclick={() => {
-            const close = pendingClose;
-            pendingClose = null;
             editing = false;
-            close?.();
+            profileSettled();
           }}>Discard</button
         ><button
           class="btn btn-primary"
           disabled={saving}
           onclick={async () => {
-            if (await save()) {
-              const close = pendingClose;
-              pendingClose = null;
-              close?.();
-            }
+            await save();
+            if (!dirty) profileSettled();
           }}>Save and continue</button
         >
       </div>
     </div>
-  </div>{/if}
+  </div>{:else if pendingClose && samplesUnsaved && !pendingClose.keepsSamples}<ChoiceDialog
+    title="Leave without saving?"
+    description="A recording or a changed transcript in the sample tools has not been saved. If you leave now, it is lost."
+    cancelLabel="Stay here"
+    oncancel={() => (pendingClose = null)}
+    choices={[
+      {
+        label: 'Discard',
+        onselect: () => {
+          const close = pendingClose?.action;
+          pendingClose = null;
+          close?.();
+        }
+      }
+    ]}
+  />{/if}
 
 <style>
   .catalog-library :global(.input) {

@@ -80,7 +80,7 @@
 >
   <div
     use:modalFocus={{ onclose, initialFocus: '#session-fork-name' }}
-    class="surface w-full max-w-lg rounded-3xl p-6 sm:p-7"
+    class="surface max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-3xl p-6 sm:p-7"
     role="dialog"
     aria-modal="true"
     aria-labelledby="session-fork-title"
