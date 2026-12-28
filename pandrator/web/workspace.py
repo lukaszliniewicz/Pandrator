@@ -88,6 +88,7 @@ from .settings_policy import validate_stt_settings as validate_stt_settings
 from .settings_policy import (
     validate_voiceover_repair_settings as validate_voiceover_repair_settings,
 )
+from .settings_policy import without_zero_chapter_pauses
 from .sound_project_revisions import unplace_edited_words
 from .source_library import SourceLibraryService as SourceLibraryService
 
@@ -183,7 +184,7 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
         "language",
         "cover_artifact_id",
     )
-    audio = dict(snapshot.get("audio") or {})
+    audio = without_zero_chapter_pauses(snapshot.get("audio") or {})
     # Preserve the assembly hashes of runs saved before this opt-in existed.
     if audio.get("trailing_breath_removal_enabled") is False:
         audio.pop("trailing_breath_removal_enabled")
@@ -1032,8 +1033,17 @@ class GenerationService(GenerationHistoryReader):
                     ),
                 }
             else:
-                if "silence_override_ms" not in pause_metadata:
-                    pause_metadata[PAUSE_BEFORE_OVERRIDE_KEY] = segment.silence_after_ms
+                # Noted on the first edit, also over a supplied pause: the note is
+                # what tells this pause from a supplied one later. A manual pause
+                # from before the note existed gives its kind's setting.
+                if PAUSE_BEFORE_OVERRIDE_KEY not in pause_metadata:
+                    pause_metadata[PAUSE_BEFORE_OVERRIDE_KEY] = (
+                        self._cleared_pause(
+                            session, segment, None, pause_metadata.get("pause_kind")
+                        )
+                        if "silence_override_ms" in pause_metadata
+                        else segment.silence_after_ms
+                    )
                 pause_metadata["silence_override_ms"] = max(0, int(changes["silence_after_ms"]))
         old_effective_speech = segment.optimized_text or segment.text
         old_speech_xml = (segment.speech_plan_json or {}).get("speech_xml")
@@ -1502,6 +1512,8 @@ class GenerationService(GenerationHistoryReader):
             edited_by_revision.setdefault(segment.plan_revision_id, []).append(
                 segment.id
             )
+        # Only these blocks have new words; a pause edit moves no sound.
+        reworded = {revision: tuple(ids) for revision, ids in edited_by_revision.items()}
         if edited_by_revision:
             session.flush()
         # The active revision's plan follows the pause edits with its other
@@ -1516,7 +1528,7 @@ class GenerationService(GenerationHistoryReader):
                 block_ids,
                 fitted_before=fitted_before[revision_id],
             )
-            unplace_edited_words(session, session_id, revision_id, block_ids)
+            unplace_edited_words(session, session_id, revision_id, reworded[revision_id])
         if active_revision_id is not None:
             self._follow_pause_edits(session, active_revision_id, pause_followed)
         if assembly_changed:
@@ -3723,7 +3735,8 @@ class GenerationService(GenerationHistoryReader):
         else:
             snapshot["speech_boundaries"] = freeze_current_boundaries(
                 session, plan_revision_id, snapshot.get("audio") or {},
-                self.settings.get_in_session(session, session_id, "tts")["effective"],
+                # With the connection and provider defaults, as the playlist reads it.
+                self.settings.resolve_in_session(session, session_id, ["tts"])[0]["tts"],
             )
         settings_hash = stable_hash(snapshot)
         assembly_settings = {

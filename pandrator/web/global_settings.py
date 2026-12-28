@@ -49,6 +49,7 @@ from .settings_policy import (
     validate_stt_replacement,
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
+    without_chapter_pause_marker,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .workspace_settings import migrate_legacy_subtitle_settings
@@ -283,6 +284,7 @@ class GlobalSettingsService:
                 )
             if setting_key == "defaults.audio":
                 validate_audio_pause_settings(prepared_value)
+                prepared_value = without_chapter_pause_marker(prepared_value)
             if setting_key == "defaults.output":
                 if not isinstance(prepared_value, dict):
                     raise ValueError("The output defaults must be an object.")

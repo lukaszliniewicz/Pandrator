@@ -1049,7 +1049,8 @@ def optimize_generation_texts(
     if cancel_event.is_set():
         return output, model_name
 
-    with context.database.session() as session:
+    # Read and written in one write transaction, so a pause set meanwhile is kept.
+    with context.database.immediate_session() as session:
         # The wording this pass writes is run output, like a take: it belongs to
         # the block, and every revision that lists the block sees it. Edits by
         # people and tools go through block_successors.own_block instead.
@@ -1118,7 +1119,7 @@ def optimize_generation_texts(
                     default_language=pending_languages[local_index],
                 )
             plan["proposals"] = proposals
-            with context.database.session() as session:
+            with context.database.immediate_session() as session:
                 segment = load_block(session, segment_ids[position])
                 if segment is None:
                     continue
@@ -1152,7 +1153,7 @@ def optimize_generation_texts(
         recorded_unit_usage = True
 
     def settle_unfinished() -> None:
-        with context.database.session() as session:
+        with context.database.immediate_session() as session:
             for position in pending_positions:
                 segment = load_block(session, segment_ids[position])
                 if segment is None or segment.optimization_status != "running":

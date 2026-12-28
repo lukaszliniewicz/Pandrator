@@ -1011,6 +1011,18 @@ def without_chapter_pause_marker(value: Any) -> dict[str, Any]:
     return {key: item for key, item in value.items() if key != CHAPTER_PAUSE_MARKER}
 
 
+def without_zero_chapter_pauses(audio: dict[str, Any]) -> dict[str, Any]:
+    """Audio settings to compare with finished audio.
+
+    0 adds no pause, so it reads the same as audio saved before the settings existed.
+    """
+    return {
+        key: item
+        for key, item in audio.items()
+        if key not in CHAPTER_PAUSE_KEYS or item != 0
+    }
+
+
 def validate_audio_pause_settings(value: dict[str, Any]) -> None:
     """Validate supplied pause overrides without restricting unrelated audio settings."""
     if not isinstance(value, dict):

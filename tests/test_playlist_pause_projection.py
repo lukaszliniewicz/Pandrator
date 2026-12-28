@@ -483,6 +483,36 @@ def test_a_project_from_before_the_chapter_pauses_keeps_its_pauses(case):
     replace({}, "chapter-old-clear")
     assert _pauses(case) == [2500, 700, 700]
 
+    # Nor do the other settings reads show or take the marker.
+    settings = GlobalSettingsService(case["services"]["database"], case["services"]["paths"])
+    assert settings.defaults("audio")["value"] == {"chapter_silence_ms": 2500}
+    resolved, _ = case["services"]["workspace_settings"].resolve(
+        sid, ["audio"], {"audio": {"chapter_pause_version": 1}}
+    )
+    assert "chapter_pause_version" not in resolved["audio"]
+
+
+def test_an_assembly_from_before_the_chapter_pauses_stays_current(case):
+    """The finished audio of an older project is not called out of date by the upgrade."""
+    book = _book(case)
+    services = book["services"]
+    services["workspace_settings"].update(book["session_id"], "output", 0, {"format": "wav"})
+    with services["database"].session() as session:
+        session.delete(session.get(m.SessionSetting, (book["session_id"], "audio")))
+    run_id = services["generation"].start(book["session_id"])["id"]
+    _complete_with_takes(book, run_id)
+    assembly_id, manifest = _assemble(book, run_id)
+    assert manifest == [700, 700, 700, 0]
+    with services["database"].session() as session:
+        # What is stored and compared is what the earlier version stored.
+        stored = session.get(m.OutputAssembly, assembly_id).settings_json
+        assert not {"chapter_silence_ms", "chapter_title_silence_ms"} & set(
+            stored["resolved"]["audio"]
+        )
+    assert _current_assembly(book, run_id) == assembly_id
+    _update_audio(book, chapter_silence_ms=3000)
+    assert _current_assembly(book, run_id) is None
+
 
 def test_settings_patch_changes_the_next_runs_chapter_pause(case):
     _mark_chapter_marker(case, case["segment_ids"][1])
@@ -1050,6 +1080,18 @@ def test_no_run_speaker_change_gets_the_voice_change_pause_as_a_run_does(case, m
     assert (len(calls["plan"]), len(calls["cast"])) == (1, 1)
     assert _assembled(book) == [1500, 250, 250]
     assert (len(calls["plan"]), len(calls["cast"])) == (2, 2)
+
+    # Both read casting from the speech connection as well.
+    services = book["services"]
+    tts = services["workspace_settings"].get(book["session_id"], "tts")
+    services["workspace_settings"].update(
+        book["session_id"], "tts", tts["revision"],
+        {key: value for key, value in tts["override"].items() if key != "casting_enabled"},
+    )
+    GlobalSettingsService(services["database"], services["paths"]).replace(
+        "services.tts", {"casting_enabled": True}, "*"
+    )
+    assert _pauses(book) == _assembled(book) == [1500, 250, 250]
 
 
 def test_no_run_page_freezes_the_cast_of_its_rows_only(case, monkeypatch):

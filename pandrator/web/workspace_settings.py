@@ -1711,6 +1711,7 @@ class WorkspaceSettingsService:
         for section, values in resolved.items():
             if self._validate_section(section) == "audio":
                 validate_trailing_breath_setting(values)
+                values.pop(CHAPTER_PAUSE_MARKER, None)
                 if "trailing_breath_removal_enabled" not in snapshots[section]["effective"]:
                     values.pop("trailing_breath_removal_enabled", None)
         # What the stored layers alone resolve to, for the host-field check.

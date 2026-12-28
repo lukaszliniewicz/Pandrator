@@ -107,7 +107,7 @@ class UpdateGenerationSegmentInput(GenerationSegmentChangesInput):
             )
         if self.clear_silence_after and self.silence_after_ms is not None:
             raise ValueError(
-                "clear_silence_after cannot be combined with silence_after_ms."
+                "clear_silence_after cannot be combined with silence_after_ms. Send one of them."
             )
         return self
 
@@ -164,7 +164,7 @@ class GenerationSegmentBatchChangesInput(ToolInput):
     def validate_pause_clear(self):
         if self.clear_silence_after and self.silence_after_ms is not None:
             raise ValueError(
-                "clear_silence_after cannot be combined with silence_after_ms."
+                "clear_silence_after cannot be combined with silence_after_ms. Send one of them."
             )
         return self
 

@@ -1117,6 +1117,16 @@ def test_a_record_with_its_own_pause_or_spoken_form_wins(case):
     assert "compiled_text" not in spoken.speech_plan_json
 
 
+def test_a_pause_set_by_hand_over_a_supplied_one_is_kept_once_the_source_has_none(case):
+    _, ids = _rebuild(
+        case, [{"text": SENTENCES[0], "silence_after_ms": 500}, *SENTENCES[1:]]
+    )
+    edited = _manual_pause(case, ids, 1200)
+    assert _block(case, edited).speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == 500
+    _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert _block(case, new_ids[0]).speech_plan_json["silence_override_ms"] == 1200
+
+
 def test_manual_pause_keeps_unchanged_block_and_updates_baseline_on_reinsert(case):
     _, ids = _rebuild(case, SENTENCES, settings={"sentence_silence_ms": 250})
     assert _block(case, ids[0]).silence_after_ms == 250
