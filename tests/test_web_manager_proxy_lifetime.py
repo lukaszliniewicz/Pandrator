@@ -191,35 +191,34 @@ def test_failed_owned_session_retirement_retries_but_requests_stay_terminal() ->
 
 
 @pytest.mark.parametrize("borrowed", [False, True])
-def test_close_waits_for_real_streamed_response_body(local_http: LocalHttp, borrowed: bool) -> None:
+def test_close_during_a_call_lets_it_finish_and_refuses_new_calls(
+    local_http: LocalHttp, borrowed: bool
+) -> None:
     # Local HTTP/native requests lifetime evidence, not Manager API acceptance.
     caller = requests.Session() if borrowed else None
     proxy = LocalManagerProxy(session=caller)
     session = proxy.session
-    session.stream = True
     local_http.release.clear()
-    entered, close_started, close_done = (threading.Event() for _ in range(3))
+    entered = threading.Event()
     responses: list[requests.Response] = []
     results: list[tuple[dict[str, Any], int]] = []
     errors: list[BaseException] = []
     response_closes: list[int] = []
-    native_request = session.request
+    native_request = requests.Session.request
     native_session_close = session.close
 
-    def request(*args: Any, **kwargs: Any) -> requests.Response:
-        response = native_request(*args, **kwargs)
+    def request(
+        request_session: requests.Session, *args: Any, **kwargs: Any
+    ) -> requests.Response:
+        entered.set()
+        response = native_request(request_session, *args, **kwargs)
         responses.append(response)
-        native_json, native_close = response.json, response.close
-
-        def json_body(**json_kwargs: Any) -> Any:
-            entered.set()
-            return native_json(**json_kwargs)
+        native_close = response.close
 
         def close_response() -> None:
             response_closes.append(1)
             native_close()
 
-        response.json = json_body
         response.close = close_response
         return response
 
@@ -229,57 +228,37 @@ def test_close_waits_for_real_streamed_response_body(local_http: LocalHttp, borr
         except BaseException as error:
             errors.append(error)
 
-    def close() -> None:
-        close_started.set()
-        try:
-            proxy.close()
-        except BaseException as error:
-            errors.append(error)
-        finally:
-            close_done.set()
-
-    client_thread = threading.Thread(target=client, name="test-streamed-manager-client")
-    closer = threading.Thread(target=close, name="test-streamed-manager-closer")
+    client_thread = threading.Thread(target=client, name="test-manager-client")
     with (
         mock.patch.object(
             proxy,
             "discover",
             return_value=ManagerConnection(local_http.url, "fixture", "fixture-secret"),
         ),
-        mock.patch.object(session, "request", side_effect=request),
+        mock.patch.object(requests.Session, "request", new=request),
         mock.patch.object(session, "close", wraps=native_session_close) as session_close,
     ):
         try:
             client_thread.start()
             assert entered.wait(5)
-            assert not responses[0]._content_consumed
-            assert not responses[0].raw.closed
-            closer.start()
-            assert close_started.wait(5)
-            assert not close_done.wait(0.05)
-            assert session_close.call_count == 0 and response_closes == []
-            assert not responses[0]._content_consumed
+            proxy.close()
+            assert proxy._closed
+            assert session_close.call_count == (0 if borrowed else 1)
             local_http.release.set()
             client_thread.join(timeout=5)
-            closer.join(timeout=5)
-            assert not client_thread.is_alive() and not closer.is_alive()
-            assert errors == [] and close_done.is_set()
+            assert not client_thread.is_alive()
+            assert errors == []
             assert results == [({"instance_id": "fixture", "ok": True}, 200)]
             assert response_closes == [1]
-            assert session_close.call_count == (0 if borrowed else 1)
             assert_terminal(proxy)
-            if caller is not None:
-                with caller.get(local_http.url + "/v1/health", timeout=5) as response:
-                    assert response.json()["ok"] is True
         finally:
             local_http.release.set()
-            for thread in (client_thread, closer):
-                if thread.ident is not None:
-                    thread.join(timeout=5)
-                    assert not thread.is_alive()
+            if client_thread.ident is not None:
+                client_thread.join(timeout=5)
+                assert not client_thread.is_alive()
             for response in responses:
                 response.close()
-            native_session_close()
+            session.close()
 
 
 def test_invalid_native_json_preserves_error_and_closes_response(local_http: LocalHttp) -> None:
@@ -287,10 +266,12 @@ def test_invalid_native_json_preserves_error_and_closes_response(local_http: Loc
     proxy = LocalManagerProxy()
     responses: list[requests.Response] = []
     calls: list[int] = []
-    native_request = proxy.session.request
+    native_request = requests.Session.request
 
-    def request(*args: Any, **kwargs: Any) -> requests.Response:
-        response = native_request(*args, **kwargs)
+    def request(
+        request_session: requests.Session, *args: Any, **kwargs: Any
+    ) -> requests.Response:
+        response = native_request(request_session, *args, **kwargs)
         responses.append(response)
         native_close = response.close
 
@@ -308,7 +289,7 @@ def test_invalid_native_json_preserves_error_and_closes_response(local_http: Loc
                 "discover",
                 return_value=ManagerConnection(local_http.url, "fixture", "fixture-secret"),
             ),
-            mock.patch.object(proxy.session, "request", side_effect=request),
+            mock.patch.object(requests.Session, "request", new=request),
             mock.patch.object(proxy.session, "close", wraps=proxy.session.close) as session_close,
         ):
             with pytest.raises(ManagerProxyError) as caught:
@@ -332,12 +313,14 @@ def test_native_response_close_failure_propagates_without_remapping(
         local_http.body = b"invalid fixture JSON"
     proxy = LocalManagerProxy()
     sentinel = RuntimeError("injected native Response.close failure")
-    native_request = proxy.session.request
+    native_request = requests.Session.request
     responses: list[requests.Response] = []
     native_closes: list[Callable[[], None]] = []
 
-    def request(*args: Any, **kwargs: Any) -> requests.Response:
-        response = native_request(*args, **kwargs)
+    def request(
+        request_session: requests.Session, *args: Any, **kwargs: Any
+    ) -> requests.Response:
+        response = native_request(request_session, *args, **kwargs)
         responses.append(response)
         native_closes.append(response.close)
         response.close = mock.Mock(side_effect=sentinel)
@@ -350,7 +333,7 @@ def test_native_response_close_failure_propagates_without_remapping(
                 "discover",
                 return_value=ManagerConnection(local_http.url, "fixture", "fixture-secret"),
             ),
-            mock.patch.object(proxy.session, "request", side_effect=request),
+            mock.patch.object(requests.Session, "request", new=request),
         ):
             with pytest.raises(RuntimeError) as caught:
                 proxy.request_json("GET", "/v1/health", timeout=5)

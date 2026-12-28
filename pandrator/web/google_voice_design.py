@@ -563,8 +563,17 @@ def design_google_voice(
             raise ValueError("Google voice creation was cancelled before dispatch.")
         resolve_current()
 
-    if cancel_event.is_set():
+    def discard_queued_voice() -> dict[str, Any]:
+        try:
+            with context.database.immediate_session() as session:
+                current = prove(session)
+                session.delete(current)
+        except Exception:
+            pass
         return {}
+
+    if cancel_event.is_set():
+        return discard_queued_voice()
     service, credential = resolve_current()
     scope = _scope_for_payload(
         service_id,
@@ -583,7 +592,7 @@ def design_google_voice(
         before_io=before_auth,
     )
     if cancel_event.is_set():
-        return {}
+        return discard_queued_voice()
     progress(0.2, "Creating Google voice")
     before_auth()
     with context.database.immediate_session() as session:
@@ -621,7 +630,12 @@ def design_google_voice(
         dispatched = True
 
     def mark_failure(
-        state: str, warning: str, *, error_code: str | None = None, status: int | None = None
+        state: str,
+        warning: str,
+        *,
+        error_code: str | None = None,
+        status: int | None = None,
+        delete_voice: bool = False,
     ) -> None:
         # A remote failure marker is retained independently; Voice metadata may
         # only be updated under current authority and the original full binding.
@@ -636,6 +650,8 @@ def design_google_voice(
                 current.metadata_json = metadata
                 current.revision += 1
                 current.updated_at = utcnow()
+                if delete_voice:
+                    session.delete(current)
         except Exception:
             return
 
@@ -657,7 +673,7 @@ def design_google_voice(
             # A lost actor leaves the prepared token/creating marker available
             # for a freshly proved lease takeover. Never spend to repair it.
             if cancel_event.is_set():
-                mark_failure("queued", "")
+                mark_failure("queued", "", delete_voice=True)
             raise
         status = (
             exc.status_code
@@ -669,7 +685,13 @@ def design_google_voice(
             assert type(status) is int
             error_code, warning = rejection
             effect.rejected(token, status)
-            mark_failure("rejected", warning, error_code=error_code, status=status)
+            mark_failure(
+                "rejected",
+                warning,
+                error_code=error_code,
+                status=status,
+                delete_voice=True,
+            )
             raise RuntimeError(warning) from None
         effect.failed(token)
         mark_failure("uncertain", _UNCERTAIN_WARNING)

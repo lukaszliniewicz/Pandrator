@@ -544,6 +544,11 @@ class VoiceTranscriptReview(StrictModel):
     language: str | None = Field(default=None, max_length=40)
     expected_voice_revision: int | None = Field(default=None, ge=1)
 
+    @field_validator("transcript", mode="before")
+    @classmethod
+    def strip_transcript(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
 
 class VoiceDesignedSampleCreate(StrictModel):
     artifact_id: str = Field(min_length=1, max_length=160)
@@ -560,14 +565,6 @@ class RvcModelUploadRequest(StrictModel):
 class RvcConvertRequest(StrictModel):
     source_artifact_id: str
     session_id: str | None = None
-    settings: dict[str, Any] = Field(default_factory=dict)
-
-
-class TrainingCreateRequest(StrictModel):
-    model_name: str = Field(min_length=1, max_length=255)
-    source_artifact_id: str
-    source_text_artifact_id: str | None = None
-    voice_id: str | None = None
     settings: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -998,6 +995,19 @@ class TtsEndpointDiscoveryRequest(StrictModel):
     base_url: str = Field(min_length=8, max_length=2048)
     service_id: str | None = Field(default=None, min_length=1, max_length=160)
     api_key: str | None = Field(default=None, max_length=65536)
+
+
+class TtsDiscoverSampleRequest(StrictModel):
+    base_url: str = Field(min_length=8, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=65536)
+    speech_path: str = Field(min_length=1, max_length=2048)
+    adapter: Literal["openai_compatible", "generic_json"]
+    provider: str = Field(min_length=1, max_length=64)
+    request_fields: dict[str, str] = Field(default_factory=dict)
+    request_defaults: dict[str, Any] = Field(default_factory=dict)
+    model: str = Field(default="", max_length=300)
+    voice: str = Field(default="", max_length=300)
+    text: str = Field(min_length=1, max_length=300)
 
 
 class TtsVoicePreviewRequest(StrictModel):
@@ -2096,7 +2106,6 @@ SCHEMA_MODELS = {
         ManagerRuntimeRequest,
         RvcModelUploadRequest,
         RvcConvertRequest,
-        TrainingCreateRequest,
         SettingUpdate,
         BundleExportRequest,
         BundleImportRequest,
@@ -2130,6 +2139,7 @@ SCHEMA_MODELS = {
         OutputAssemblyCreateRequest,
         OutputMixPreviewRequest,
         TtsEndpointDiscoveryRequest,
+        TtsDiscoverSampleRequest,
         AgentRunCreateRequest,
         DispatchRunCreateRequest,
         DispatchRunTerminationRequest,

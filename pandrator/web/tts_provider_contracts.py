@@ -19,7 +19,7 @@ from .tts_catalogue_projection import normalize_service_id
 
 @dataclass(frozen=True, slots=True)
 class TtsHealth:
-    online: bool
+    online: bool | None
     available: bool
     reason: str = ""
 

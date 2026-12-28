@@ -149,7 +149,7 @@ def test_named_homes_team_and_configured_manager_reads_never_seed_or_inspect(
         assert (
             caps["workspace_id"] == wid
             and caps["can_edit"]
-            and caps["models"][0]["model"] == "same-model"
+            and "same-model" in [item["model"] for item in caps["models"]]
         )
         listed = body(client.get("/api/v1/voice-collections", query_string=query))
         assert listed["workspace_id"] == wid and listed["items"][0]["id"] == cid

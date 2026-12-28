@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import wave
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -22,7 +23,47 @@ from .artifacts import ArtifactService, sha256_file
 from .database import Database
 from .models import Artifact, User, Voice, VoiceSample, utcnow
 from .projects.artifact_identity import resolve_artifact_ownership
+from .speech_input_contracts import (
+    AUDIO_CPP_MAX_REFERENCE_SECONDS,
+    AUDIO_LIMIT,
+)
 from .voice_identity import voice_creation_workspace, voice_sample_workspace, voice_workspace
+
+AUDIO_CPP_MAX_REFERENCE_BYTES = AUDIO_LIMIT
+
+
+def voice_sample_duration_seconds(path: Path) -> float | None:
+    try:
+        with wave.open(str(path), "rb") as wav:
+            rate = wav.getframerate()
+            if rate <= 0:
+                return None
+            return wav.getnframes() / rate
+    except (OSError, EOFError, wave.Error):
+        return None
+
+
+def audio_cpp_reference_too_long(path: Path) -> bool:
+    try:
+        if path.stat().st_size > AUDIO_CPP_MAX_REFERENCE_BYTES:
+            return True
+    except OSError:
+        return False
+    duration = voice_sample_duration_seconds(path)
+    return duration is not None and duration > AUDIO_CPP_MAX_REFERENCE_SECONDS
+
+
+def audio_cpp_reference_too_long_message(duration_seconds: float | None) -> str:
+    limit = int(AUDIO_CPP_MAX_REFERENCE_SECONDS)
+    if duration_seconds is None:
+        return (
+            f"The voice sample is too long for audio.cpp. "
+            f"Use a sample of up to {limit} s."
+        )
+    return (
+        f"The voice sample is {round(duration_seconds)} s long. "
+        f"audio.cpp takes samples of up to {limit} s. Crop it and try again."
+    )
 
 BUNDLED_VOICE_KEY = "pandrator-sample-male-v1"
 BUNDLED_VOICE_NAME = "Pandrator sample voice"
@@ -212,10 +253,18 @@ def voice_payload(
         for sample in samples
         if sample_file_status(session, paths, sample)[0] == "ready"
     }
-    newest_available = next(
-        (sample.id for sample in samples if sample.id in available_ids),
+    newest_available_sample = next(
+        (sample for sample in samples if sample.id in available_ids),
         None,
     )
+    newest_available = newest_available_sample.id if newest_available_sample else None
+    sample_duration_seconds = None
+    if newest_available_sample is not None:
+        status, sample_path = sample_file_status(
+            session, paths, newest_available_sample
+        )
+        if status == "ready" and sample_path is not None:
+            sample_duration_seconds = voice_sample_duration_seconds(sample_path)
     metadata = deepcopy(voice.metadata_json or {})
     voice_category = str(metadata.get("voice_category") or "").strip().casefold()
     if voice_category not in {"male", "female", "androgynous", "unspecified"}:
@@ -274,6 +323,9 @@ def voice_payload(
         "sample_count": len(samples),
         "available_sample_count": len(available_ids),
         "preferred_sample_id": newest_available,
+        "preferred_sample_duration_seconds": sample_duration_seconds,
+        # The longest sample a service takes: the page says so before a passage is spoken.
+        "sample_seconds_limits": {"audio_cpp": AUDIO_CPP_MAX_REFERENCE_SECONDS},
         "preview_artifact_id": preferred_artifact or (metadata.get("google_voice_design") or {}).get("preview_artifact_id"),
         "created_at": voice.created_at.isoformat(),
         "updated_at": voice.updated_at.isoformat(),
@@ -628,14 +680,12 @@ def resolve_audio_cpp_voice_reference(
             raise ValueError(
                 "audio.cpp linked voice references require a normalized WAV sample."
             )
-        try:
-            size_bytes = path.stat().st_size
-        except OSError as error:
+        if audio_cpp_reference_too_long(path):
             raise ValueError(
-                "The audio.cpp linked voice sample could not be read."
-            ) from error
-        if size_bytes > 5 * 1024 * 1024:
-            raise ValueError("audio.cpp linked voice references must be at most 5 MiB.")
+                audio_cpp_reference_too_long_message(
+                    voice_sample_duration_seconds(path)
+                )
+            )
         content_hash = str(artifact.content_hash or "").strip()
         if not content_hash:
             if _metadata_only:

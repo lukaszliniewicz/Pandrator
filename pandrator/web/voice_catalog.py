@@ -16,6 +16,7 @@ from pandrator.logic.google_tts_catalogue_http import GOOGLE_VOICE_DESIGN_MODELS
 from pandrator.logic.preset_voice_metadata import qwen_speaker_profile
 from pandrator.logic.tts_service_identity import normalize_service_id
 
+from .speech_input_contracts import AUDIO_CPP_MAX_REFERENCE_SECONDS
 from .voice_catalog_schemas import (
     VoiceCompatibility,
     VoiceCompatibilityStatus,
@@ -396,9 +397,21 @@ def catalog_entries(
                     continue
                 if not modes["cloning"]:
                     continue
+                is_audio_cpp = normalize_service_id(
+                    service.get("adapter")
+                ) == "audio_cpp" or normalize_service_id(service.get("id")) == "audio_cpp"
+                sample_duration = voice.get("preferred_sample_duration_seconds")
+                too_long = (
+                    is_audio_cpp
+                    and isinstance(sample_duration, (int, float))
+                    and not isinstance(sample_duration, bool)
+                    and sample_duration > AUDIO_CPP_MAX_REFERENCE_SECONDS
+                )
                 status = (
                     "needs_reference"
                     if not voice.get("available_sample_count")
+                    else "too_long"
+                    if too_long
                     else "needs_transcript"
                     if _lacks_transcript(service, model, voice, registration)
                     else "needs_link"
@@ -430,7 +443,12 @@ def catalog_entries(
                         model_id=model["id"],
                         status=status,
                         ready=status == "ready",
-                        prepared=status not in {"needs_reference", "needs_link", "needs_transcript"},
+                        prepared=status not in {
+                            "needs_reference",
+                            "needs_link",
+                            "needs_transcript",
+                            "too_long",
+                        },
                         voice=registration.get("voice_id"),
                         modes=modes,
                         languages=supported_languages(service, model),

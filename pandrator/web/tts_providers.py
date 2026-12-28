@@ -129,6 +129,13 @@ class LegacyTtsAdapter:
         )
 
     def health(self, service: dict[str, Any]) -> TtsHealth:
+        if service.get("kind") == "commercial":
+            available = bool(service.get("credential_configured"))
+            return TtsHealth(
+                online=None,
+                available=available,
+                reason="" if available else "API key not configured",
+            )
         parsed = urlparse(str(service.get("api_base") or ""))
         online = False
         if parsed.hostname:
@@ -141,14 +148,6 @@ class LegacyTtsAdapter:
                     online = True
             except OSError:
                 pass
-
-        if service.get("kind") == "commercial":
-            available = bool(service.get("credential_configured"))
-            return TtsHealth(
-                online=online,
-                available=available,
-                reason="" if available else "API key not configured",
-            )
         return TtsHealth(
             online=online,
             available=online,

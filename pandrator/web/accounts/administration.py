@@ -26,7 +26,6 @@ class AdministratorRequired(ActorAuthorizationDenied):
 PRIVILEGED_JOB_SCOPES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "rvc.model.upload": frozenset({"app.admin", "app.write"}),
-        "training.xtts": frozenset({"app.admin", "app.run"}),
     }
 )
 

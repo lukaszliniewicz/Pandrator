@@ -31,6 +31,14 @@ async function connectSpeechService(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'Add a speech service' });
   await dialog.getByLabel('Address').fill(speech);
   await dialog.getByRole('button', { name: 'Try it' }).click();
+  await dialog.getByRole('button', { name: 'Hear a sample' }).click();
+  await expect
+    .poll(() =>
+      dialog
+        .getByLabel('Sample', { exact: true })
+        .evaluate((audio: HTMLAudioElement) => audio.duration)
+    )
+    .toBeGreaterThan(0.5);
   await dialog.getByRole('button', { name: /^(Add|Replace)/ }).click();
   await expect(dialog).toBeHidden();
   await expect(

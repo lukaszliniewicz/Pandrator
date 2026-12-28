@@ -154,7 +154,6 @@ from .workflow_voice import VoiceWorkflowContext
 from .workflow_voice import convert_with_rvc as _voice_convert_with_rvc
 from .workflow_voice import normalize_voice_recording as _voice_normalize_voice_recording
 from .workflow_voice import publish_voice as _voice_publish_voice
-from .workflow_voice import train_xtts as _voice_train_xtts
 from .workflow_voice import transcribe_voice as _voice_transcribe_voice
 from .workflow_voice import unpublish_voice as _voice_unpublish_voice
 from .workflow_voice import upload_rvc_model as _voice_upload_rvc_model
@@ -2565,9 +2564,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
     def convert_with_rvc(self, payload, progress, cancel_event):
         return _voice_convert_with_rvc(self._voice_workflow_context(), payload, progress, cancel_event)
-
-    def train_xtts(self, payload, progress, cancel_event):
-        return _voice_train_xtts(self._voice_workflow_context(), payload, progress, cancel_event)
 
     def clean_source(self, payload, progress, cancel_event):
         return _source_clean_source(self._source_workflow_context(), payload, progress, cancel_event)

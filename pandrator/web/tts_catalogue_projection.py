@@ -684,7 +684,12 @@ def _speaks(model_id: str) -> bool:
 
 
 def _use_installed_audio_cpp_models(
-    service: dict[str, Any], installed: Sequence[str], *, compact: bool
+    service: dict[str, Any],
+    installed: Sequence[str],
+    *,
+    compact: bool,
+    default_model: str = "",
+    default_voice: str = "",
 ) -> None:
     """List the speech models the Manager found on disk, in catalogue order."""
 
@@ -702,6 +707,9 @@ def _use_installed_audio_cpp_models(
     service["model_catalog"] = [rows.get(model_id, {"id": model_id}) for model_id in models]
     if not compact:
         service["model_catalog"] = _audio_cpp_static_model_catalog(service)
+    if default_model and default_model in models:
+        service["default_model"] = default_model
+        service["default_voice"] = default_voice
 
 
 def _supports_parallel_cloud_synthesis(service: Mapping[str, Any]) -> bool:

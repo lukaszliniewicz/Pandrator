@@ -269,7 +269,6 @@ _APPLICATION_CONFLICT_CODES = frozenset(
         "replacement_required",
         "source_in_use",
         "stage_unavailable",
-        "training_active",
         "upload_conflict",
         "video_preview_conflict",
         "voice_busy",
