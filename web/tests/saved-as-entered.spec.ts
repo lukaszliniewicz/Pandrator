@@ -275,3 +275,91 @@ test('a pronunciation is kept for one project and found again', async ({
   await expect(editor).toHaveCount(0);
   await expect(entry).toContainText('ee-mao-kah');
 });
+
+test('pronunciations belong to the workspace chosen in the sidebar', async ({
+  page
+}) => {
+  await signIn(page);
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.installation = { ...json.installation, collaboration_enabled: true };
+    await route.fulfill({ response, json });
+  });
+  const workspace = (id: string, kind: string, name: string) => ({
+    id,
+    kind,
+    name,
+    state: 'active',
+    revision: 1,
+    role: 'member',
+    allowed_actions: ['read', 'edit'],
+    created_at: '2026-12-28T08:00:00+00:00',
+    updated_at: '2026-12-28T08:00:00+00:00'
+  });
+  await page.route(/\/api\/v1\/workspaces(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          workspace('own', 'personal', 'Workspace of Ada'),
+          workspace('team', 'team', 'Radio team')
+        ]
+      }
+    })
+  );
+  const entry = {
+    id: 'entry',
+    scope: 'global',
+    session_id: null,
+    session_name: null,
+    source_form: 'Imaoka',
+    language: 'und',
+    phonetic: 'ee-mah-oh-kah',
+    backend: '*',
+    status: 'reviewed',
+    source: 'user',
+    notes: null,
+    metadata: {},
+    revision: 1,
+    updated_at: '2026-12-28T08:00:00+00:00'
+  };
+  const asked: string[] = [];
+  let canEdit = true;
+  await page.route(/\/api\/v1\/pronunciations(\/|\?|$)/, async (route) => {
+    const request = route.request();
+    const asks =
+      request.method() === 'GET' || request.method() === 'DELETE'
+        ? new URL(request.url()).searchParams.get('workspace_id')
+        : request.postDataJSON().workspace_id;
+    asked.push(`${request.method()} ${asks}`);
+    await route.fulfill({
+      json:
+        request.method() === 'GET'
+          ? { items: [entry], workspace_id: asks, can_edit: canEdit }
+          : entry
+    });
+  });
+  await page.goto('/sessions');
+  const sidebar = page.getByLabel('Workspace', { exact: true });
+  await sidebar.selectOption({ label: 'Radio team' });
+  await expect(sidebar).toHaveValue('team');
+  await page.goto('/pronunciations');
+  await expect(page.getByText('These entries belong to')).toContainText(
+    'Radio team'
+  );
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  await expect.poll(() => asked).toContain('PATCH team');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Delete Imaoka' }).click();
+  await expect.poll(() => asked).toContain('DELETE team');
+  expect(asked.every((item) => item.endsWith(' team'))).toBe(true);
+
+  canEdit = false;
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await expect(page.getByRole('button', { name: 'Delete Imaoka' })).toHaveCount(
+    0
+  );
+  await expect(
+    page.getByRole('button', { name: 'Add pronunciation' })
+  ).toHaveCount(0);
+});

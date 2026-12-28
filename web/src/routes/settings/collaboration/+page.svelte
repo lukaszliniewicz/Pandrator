@@ -70,6 +70,12 @@
           team members need an HTTPS address configured through your normal
           hosting setup.
         </p>
+        <p>
+          <strong class="text-[var(--ink)]"
+            >Collaboration cannot be switched off again.</strong
+          > From then on everybody signs in with a name and a password, on this computer
+          too.
+        </p>
       </div>
       {#if !appState.collaborationAvailable}
         <p class="mt-5 rounded-xl border border-[var(--line)] p-3 text-sm">
