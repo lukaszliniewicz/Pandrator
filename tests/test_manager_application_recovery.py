@@ -907,3 +907,44 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 "select version_num from alembic_version"
             ).fetchone()[0]
         self.assertEqual("new", revision)
+
+    def test_update_whose_start_fails_beside_an_unreadable_database_does_not_go_back(self):
+        self.fixture_application = True
+        installed = self._submit(OperationKind.INSTALL)
+        self._engine(self.application, self.supervisor)._execute(installed.id)
+        layout = self.application.context.layout
+        original_slot = active_component_path(layout, "pandrator")
+        layout.data.mkdir(parents=True, exist_ok=True)
+        (layout.data / "pandrator.sqlite3").write_bytes(b"not a database" * 100)
+
+        self._commit("two")
+        (self.base / "disk-full").touch()
+        update = self._submit(OperationKind.UPDATE)
+        self._engine(self.application, self.supervisor)._execute(update.id)
+
+        record = self.application.store.get_operation(update.id)
+        self.assertEqual(OperationState.SUCCEEDED, record.state)
+        self.assertIn("failed_start", record.recovery)
+        self.assertNotEqual(original_slot, active_component_path(layout, "pandrator"))
+
+    def test_start_leaves_a_program_alone_that_already_runs(self):
+        self.fixture_application = True
+        installed = self._submit(OperationKind.INSTALL)
+        engine = self._engine(self.application, self.supervisor)
+        engine._execute(installed.id)
+        running = self._capture(self.supervisor)
+
+        again = self._submit(OperationKind.INSTALL)
+        self.assertEqual(
+            ["pandrator:start"],
+            [
+                task.task.id
+                for task in self.application.store.operation_tasks(again.id)
+            ],
+        )
+        engine._execute(again.id)
+
+        self.assertTrue(self._start_record(self.application, again.id).result["started"])
+        self.assertTrue(running)
+        self.assertTrue(all(process.poll() is None for process in running))
+        self.assertEqual(running, self._capture(self.supervisor))

@@ -40,16 +40,22 @@ _HEADER_SECRET = re.compile(
     (?P<value>"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\r\n]*)
     """
 )
+# Every length is bounded and a key starts where a word starts, so that a line
+# of a hundred thousand letters takes no longer than any other. A KeyError
+# names the key that was missing, and a number of tokens is no token.
 _SECRET_ASSIGNMENT = re.compile(
     r"""(?ix)
+    (?<![A-Za-z0-9_.-])
     (?P<key>
       ["']?
-      [A-Za-z0-9_.-]*?
-      (?:token|secret|password|passwd|key|authorization|cookie|credential|csrf)
-      [A-Za-z0-9_.-]*?
+      (?!KeyError\b)
+      (?![A-Za-z0-9_.-]{0,60}tokens["']?\s{0,4}[:=]\s{0,4}\d{1,7}\b)
+      (?=[A-Za-z0-9_.-]{0,60}?
+        (?:token|secret|password|passwd|key|authorization|cookie|credential|csrf))
+      [A-Za-z0-9_.-]{1,120}
       ["']?
     )
-    (?P<separator>\s*[:=]\s*)
+    (?P<separator>\s{0,8}[:=]\s{0,8})
     (?P<value>"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s,"'}\])]+)
     """
 )
@@ -66,6 +72,9 @@ _SECRET_KEY_MARKERS = (
     "csrf",
     "key",
 )
+# Folders and files of the data folder that are named by Pandrator.
+_OWN_DATA_FOLDERS = frozenset({"backups", "cache", "logs", "models"})
+_OWN_DATA_FILES = (".sqlite3", ".sqlite3-shm", ".sqlite3-wal", ".log")
 _LOOPBACK_OR_WILDCARD = frozenset({"0.0.0.0", "::", "127.0.0.1", "::1"})
 
 
@@ -126,7 +135,10 @@ class DiagnosticRedactor:
         expression = (
             r"(?<![\w])(?P<prefix>"
             + alternatives
-            + r")(?P<rest>(?:[\\/][^\s\"'<>|,;:()\[\]{}]*)?)"
+            # A name may contain spaces: up to the first ending such as .mp4,
+            # and where there is none, up to the next space.
+            + r")(?P<rest>(?:[\\/][^\r\n\"'<>|:]{0,300}?\.[A-Za-z0-9]{1,8}(?![\w.-])"
+            + r"|[\\/][^\s\"'<>|,;:()\[\]{}]*)?)"
         )
         return re.compile(expression, re.IGNORECASE if os.name == "nt" else 0)
 
@@ -184,6 +196,11 @@ class DiagnosticRedactor:
         if not rest:
             return prefix
         pieces = re.split(r"([\\/])", rest)
+        names = pieces[2::2]
+        if names[0].casefold() in _OWN_DATA_FOLDERS or (
+            len(names) == 1 and names[0].casefold().endswith(_OWN_DATA_FILES)
+        ):
+            return prefix + rest
         for index in range(2, len(pieces), 2):
             pieces[index] = self._extension_only(pieces[index])
         return prefix + "".join(pieces)

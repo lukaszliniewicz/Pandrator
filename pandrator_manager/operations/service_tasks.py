@@ -45,11 +45,11 @@ class _ServiceValidationJournal:
 
 
 def _application_database_revision(layout) -> str | None:
-    """The Pandrator database revision its schema migrations reached, if any."""
+    """The revision of Pandrator's database; empty without one, None if unknown."""
 
     database = layout.data / "pandrator.sqlite3"
     if not database.is_file():
-        return None
+        return ""
     try:
         with closing(
             sqlite3.connect(
@@ -63,9 +63,7 @@ def _application_database_revision(layout) -> str | None:
             ).fetchone()
     except (OSError, sqlite3.Error, ValueError):
         return None
-    if row is None or row[0] is None:
-        return None
-    return str(row[0])
+    return str(row[0] or "") if row is not None else ""
 
 
 def _first_start(
@@ -434,6 +432,20 @@ class ServiceTasks(ComponentSourceTasks):
                         was_running=bool(snapshot is not None and snapshot.process is not None),
                         desired_running=bool(snapshot is not None and snapshot.desired_running),
                     )
+                if "pandrator:activate" not in execution.prior_results and all(
+                    previous[service_id].spec == specification
+                    and previous[service_id].was_running
+                    for service_id, specification in target.items()
+                ):
+                    # Nothing was replaced and all of it runs: a restart would
+                    # only break off the work.
+                    health = snapshots[PANDRATOR_WORKER_SERVICE].health
+                    return {
+                        "started": True,
+                        "service_id": PANDRATOR_WORKER_SERVICE,
+                        "health": health.model_dump(mode="json") if health is not None else None,
+                        "mcp_error": None,
+                    }
                 journal = save_application_start_journal(
                     execution, task, _ApplicationStartJournal(previous, target, previous_path)
                 )
@@ -488,8 +500,11 @@ class ServiceTasks(ComponentSourceTasks):
                         pass
                 if isinstance(error, CancellationRequested):
                     raise
+                # The old version runs again only on a database that is known to
+                # be as it was: what is unknown counts as changed.
                 if (
                     journal.previous_active_path is not None
+                    and database_revision is not None
                     and _application_database_revision(execution.context.layout)
                     == database_revision
                 ):

@@ -64,15 +64,12 @@ class ComponentActivationTasks(ComponentSourceTasks):
             )[:80]
             or execution.operation.id
         )
-        safe_operation = (
-            "".join(
-                character
-                for character in execution.operation.id
-                if character.isalnum() or character in "._-"
-            )[:40]
-            or "operation"
+        safe_operation = "".join(
+            character for character in execution.operation.id if character.isalnum()
         )
-        own_slot_name = f"{safe_revision[:60]}-{safe_operation}"
+        # No longer than the name of a commit: Windows limits a path to 260
+        # characters, and an environment has long ones.
+        own_slot_name = f"{safe_revision[:24]}-{safe_operation[:12] or 'operation'}"
         container = component_container(layout, definition.id)
         versions = container / "versions"
         base_destination = versions / safe_revision

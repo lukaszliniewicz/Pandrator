@@ -1,12 +1,14 @@
 import io
 import json
 import tempfile
+import time
 import unittest
 import uuid
 import zipfile
 
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
+from pandrator_manager.diagnostics import DiagnosticRedactor
 from pandrator_manager.models import (
     DesiredComponentState,
     OperationKind,
@@ -137,6 +139,39 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             summary["operations"][0]["tasks"][0]["error"]["message"],
             "access_token=<redacted>",
         )
+
+    def test_redactor_keeps_what_explains_an_error(self):
+        layout = self.application.context.layout
+        redact = DiagnosticRedactor(layout.workspace).text
+        for line in (
+            "KeyError: 'voice'",
+            "max_tokens=4096 temperature=0.7",
+            f"database is locked: {layout.workspace}/data/pandrator.sqlite3",
+            f"see {layout.workspace}/data/logs/worker.log",
+        ):
+            self.assertEqual(
+                line.replace(str(layout.workspace), "$WORKSPACE"), redact(line)
+            )
+
+    def test_redactor_takes_out_file_names_with_spaces(self):
+        layout = self.application.context.layout
+        redact = DiagnosticRedactor(layout.workspace).text
+        folder = f"{layout.workspace}/data/sessions/s1"
+        for line in (
+            f"open('{folder}/Divorce hearing 2024.mp4') failed",
+            f"No such file: {folder}/Divorce hearing 2024.mp4: gone",
+        ):
+            redacted = redact(line)
+            self.assertNotIn("Divorce", redacted)
+            self.assertNotIn("hearing", redacted)
+            self.assertIn("/sessions/s1/.mp4", redacted)
+
+    def test_redactor_is_not_held_up_by_a_long_line(self):
+        redact = DiagnosticRedactor(self.application.context.layout.workspace).text
+        started = time.monotonic()
+        for word in ("a", "key", "token", "0123456789abcdef-"):
+            redact(word * 40_000)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_bundle_redacts_credentials_work_text_file_names_and_hosts(self):
         layout = self.application.context.layout

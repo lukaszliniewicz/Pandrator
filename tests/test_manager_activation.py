@@ -631,6 +631,8 @@ class ComponentRepairSlotTests(unittest.TestCase):
             Interrupted().execute(execution, task)
         first_active = active_component_path(self.layout, "xtts")
         assert first_active is not None
+        # Windows limits the length of a path: no longer than a commit's name.
+        self.assertLessEqual(len(first_active.name), 40)
         self.assertNotEqual(old_slot, first_active)
         journal = stage.parent / "activation.json"
         payload = json.loads(journal.read_text(encoding="utf-8"))
