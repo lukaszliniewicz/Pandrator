@@ -2,13 +2,15 @@
   // An upload goes on after its page is left. Only the last one started is
   // the way back, whichever finishes last.
   let uploads = 0;
+  // Its transcription, for the page that is open when the upload has ended.
+  let arrived = $state<string | null>(null);
 </script>
 
 <script lang="ts">
   import { ApiError, createId } from '$lib/api';
   import LanguageSelect from '$lib/LanguageSelect.svelte';
   import { sttLanguageOptions } from '$lib/stt-language-policy';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
   import {
@@ -236,7 +238,10 @@
         }
       );
       if (destroyed) {
-        if (upload === uploads) store(result.id);
+        if (upload === uploads) {
+          store(result.id);
+          arrived = result.id;
+        }
         return;
       }
       job = result;
@@ -291,6 +296,45 @@
     }
   }
 
+  function restore(id: string, addressed = false) {
+    const before = job?.id;
+    // A file, a recording or a transcription begun meanwhile replaces the
+    // one being restored, even if its upload has already failed.
+    const superseded = () =>
+      destroyed ||
+      uploadStarted ||
+      recording ||
+      file !== null ||
+      job?.id !== before ||
+      (!addressed && stored() !== id);
+    void api
+      .get(id, format)
+      .then((result) => {
+        if (superseded()) return;
+        job = result;
+        remember(id);
+        void refresh(id);
+      })
+      .catch((caught) => {
+        if (superseded()) return;
+        // A result that has expired since is nothing to complain about when
+        // nobody asked for it.
+        if (addressed) error = errorMessage(caught);
+        else if (
+          caught instanceof ApiError &&
+          [404, 410].includes(caught.status)
+        )
+          store(null);
+      });
+  }
+
+  $effect(() => {
+    if (!arrived) return;
+    const id = arrived;
+    arrived = null;
+    untrack(() => restore(id));
+  });
+
   onMount(() => {
     void sessionApi
       .defaults('stt')
@@ -321,32 +365,7 @@
       .catch(() => {});
     const addressed = page.url.searchParams.get('id');
     const id = addressed || stored();
-    if (id) {
-      // A file, a recording or a transcription begun meanwhile replaces the
-      // one being restored, even if its upload has already failed.
-      const superseded = () =>
-        destroyed ||
-        uploadStarted ||
-        recording ||
-        file !== null ||
-        job !== null;
-      void api
-        .get(id, format)
-        .then((result) => {
-          if (superseded()) return;
-          job = result;
-          remember(id);
-          void refresh(id);
-        })
-        .catch((caught) => {
-          if (superseded()) return;
-          // A result that has expired since is nothing to complain about when
-          // nobody asked for it.
-          if (addressed) error = errorMessage(caught);
-          else if (caught instanceof ApiError && caught.status === 404)
-            store(null);
-        });
-    }
+    if (id) restore(id, Boolean(addressed));
   });
 
   onDestroy(() => {

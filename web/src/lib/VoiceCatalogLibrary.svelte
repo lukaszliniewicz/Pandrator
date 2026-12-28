@@ -721,9 +721,10 @@
       {#if editing}
         <form
           class="mt-6 space-y-5"
-          onsubmit={(event) => {
+          onsubmit={async (event) => {
             event.preventDefault();
-            void save();
+            // Somebody may have asked to leave while it was being saved.
+            if ((await save()) && !dirty) profileSettled();
           }}
         >
           <div class="grid gap-3 sm:grid-cols-2">

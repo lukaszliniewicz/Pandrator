@@ -150,6 +150,14 @@ test('an audiobook has a language from both entrances, a subtitle project none',
   await expect(dialog.getByRole('button', { name: 'Review' })).toBeDisabled();
   await dialog.getByLabel('Target language').selectOption('de');
   await expect(dialog.getByRole('button', { name: 'Review' })).toBeEnabled();
+
+  // English was chosen here, so another kind of project keeps it.
+  const kinds = dialog.getByRole('button', { name: /Create a voiceover/ });
+  while (!(await kinds.isVisible()))
+    await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await kinds.click();
+  await toPlan();
+  await expect(source).toHaveValue('en');
 });
 
 test('Translate asks for the language that nobody chose', async ({ page }) => {

@@ -75,14 +75,11 @@
   let name = $state('');
   // An audiobook has no recording to tell the language from, so its field
   // starts filled in, from whichever entrance the wizard was opened.
-  function startingLanguage(value: string, current: string) {
-    if (value === 'audiobook') return current === 'auto' ? 'en' : current;
-    return current === 'en' ? 'auto' : current;
-  }
+  let languageFilledIn = untrack(
+    () => startAtSource && initialKind === 'audiobook'
+  );
   let sourceLanguage = $state(
-    untrack(() =>
-      startAtSource ? startingLanguage(initialKind, 'auto') : 'auto'
-    )
+    untrack(() => (languageFilledIn ? 'en' : 'auto'))
   );
   let generateVoiceover = $state(false);
   let correct = $state(false);
@@ -229,8 +226,13 @@
   });
 
   function chooseKind(value: typeof kind, full = false) {
-    if (value !== kind || sourceLanguage === 'auto')
-      sourceLanguage = startingLanguage(value, sourceLanguage);
+    if (value === 'audiobook' && sourceLanguage === 'auto') {
+      sourceLanguage = 'en';
+      languageFilledIn = true;
+    } else if (value !== 'audiobook' && languageFilledIn) {
+      if (sourceLanguage === 'en') sourceLanguage = 'auto';
+      languageFilledIn = false;
+    }
     kind = value;
     if (value === 'audiobook' || full) translationMode = 'none';
     if (value === 'voiceover') multilingualVoiceover = true;

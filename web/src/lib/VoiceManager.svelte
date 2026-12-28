@@ -338,10 +338,10 @@
   /** Stop at once, without waiting for the browser to hand over the audio. */
   function dropRecorder() {
     ++recordingAttempt;
-    if (recorder && recorder.state !== 'inactive') {
+    if (recorder) {
       recorder.ondataavailable = null;
       recorder.onstop = null;
-      recorder.stop();
+      if (recorder.state !== 'inactive') recorder.stop();
     }
     recorder = null;
     if (timer) window.clearInterval(timer);

@@ -511,16 +511,19 @@
   // A project made without a translation has only the program's default
   // language, which nobody chose.
   let translateInto = $state<Stage | null>(null);
+  let translateSource = $state('');
   async function needsTargetLanguage() {
     const { effective, override } = await sessionApi.settings(
       session.id,
       'translation'
     );
-    if (!override?.target_language && !session.target_language) return true;
     const known = (value: unknown) =>
       value && value !== 'auto' ? String(value) : '';
+    translateSource =
+      known(effective?.source_language) || known(session.source_language);
+    if (!override?.target_language && !session.target_language) return true;
     return translatesNothing(
-      known(effective?.source_language) || known(session.source_language),
+      translateSource,
       String(effective?.target_language || session.target_language || '')
     );
   }
@@ -1382,7 +1385,7 @@
   />{/if}
 
 {#if translateInto}<TranslateIntoDialog
-    source={session.source_language ?? ''}
+    source={translateSource}
     oncancel={() => (translateInto = null)}
     onchoose={async (language) => {
       await persistSection('translation', { target_language: language });

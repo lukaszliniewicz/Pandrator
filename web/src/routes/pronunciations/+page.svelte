@@ -135,6 +135,8 @@
     if (!form.source_form.trim() || !form.phonetic.trim()) return;
     saving = true;
     saveError = '';
+    // Another entry may be open by the time the answer comes.
+    const submitted = form;
     const payload = {
       ...form,
       source_form: form.source_form.trim(),
@@ -154,10 +156,10 @@
       } else {
         await pronunciationApi.create<Pronunciation>(payload);
       }
-      editorOpen = false;
+      if (form === submitted) editorOpen = false;
       await load();
     } catch (caught) {
-      saveError = errorMessage(caught);
+      if (form === submitted) saveError = errorMessage(caught);
     } finally {
       saving = false;
     }

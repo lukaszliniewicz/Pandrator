@@ -461,6 +461,40 @@ test('a failed upload still supersedes restoring an earlier transcription', asyn
   ).toBeEnabled();
 });
 
+test('coming back before an upload has ended still shows its transcript', async ({
+  page
+}) => {
+  await mockTranscription(page);
+  await signIn(page);
+  let finishUpload = () => {};
+  const uploadHeld = new Promise<void>((resolve) => {
+    finishUpload = resolve;
+  });
+  await page.route('**/api/v1/transcriptions', async (route) => {
+    if (route.request().method() === 'POST') await uploadHeld;
+    await route.fallback();
+  });
+  await page.getByLabel('Audio or video file', { exact: true }).setInputFiles({
+    name: 'sample.wav',
+    mimeType: 'audio/wav',
+    buffer: Buffer.from('fixture audio')
+  });
+  await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Leave during the upload?' })
+    .getByRole('button', { name: 'Leave' })
+    .click();
+  await expect(page).not.toHaveURL(/transcribe/);
+  await page
+    .getByRole('link', { name: 'Quick Transcribe', exact: true })
+    .click();
+  const transcript = page.getByRole('textbox', { name: 'Transcript' });
+  await expect(transcript).toHaveCount(0);
+  finishUpload();
+  await expect(transcript).toHaveValue('Hello from a temporary transcription.');
+});
+
 test('upload, switch formats, reload result and delete without a project', async ({
   page
 }) => {
