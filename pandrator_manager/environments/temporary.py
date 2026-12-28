@@ -20,8 +20,11 @@ def temporary_root(layout: WorkspaceLayout) -> Path:
     return layout.state / "temp"
 
 
-def platform_temp_variable() -> str:
-    return "TEMP" if os.name == "nt" else "TMPDIR"
+def platform_temp_variables(system_name: str | None = None) -> tuple[str, ...]:
+    """The environment variables the packaged program's temp path reads."""
+
+    selected = os.name if system_name is None else system_name
+    return ("TMP", "TEMP") if selected == "nt" else ("TMPDIR",)
 
 
 def _identity_path(folder: Path) -> Path:
@@ -137,12 +140,11 @@ def packaged_process_environment(
     if not bool(getattr(sys, "frozen", False)):
         return environment, None
     folder = _new_process_folder(layout)
-    variable = platform_temp_variable()
-    original = environment.get(variable)
-    environment[variable] = str(folder)
-    environment[HOST_TEMP_MARKER] = json.dumps(
-        {"variable": variable, "value": original}
-    )
+    variables = platform_temp_variables()
+    original = {variable: environment.get(variable) for variable in variables}
+    for variable in variables:
+        environment[variable] = str(folder)
+    environment[HOST_TEMP_MARKER] = json.dumps(original)
     return environment, folder
 
 

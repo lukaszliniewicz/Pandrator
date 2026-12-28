@@ -7,13 +7,14 @@ import os
 import shutil
 import subprocess
 import sys
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
 from ._version import __version__
 from .context import WorkspaceLayout
 from .control_files import atomic_write
-from .launcher_runtime import installed_launcher
+from .launcher_runtime import installed_launcher, stable_launcher_path
 
 LINUX_ENTRY_FILENAME = "pandrator.desktop"
 LINUX_ICON_FILENAME = "pandrator.png"
@@ -196,7 +197,7 @@ def windows_uninstall_values(
     executable: Path,
     *,
     version: str | None = None,
-) -> dict[str, str]:
+) -> dict[str, str | int]:
     """The values under the per-user Installed apps registry key."""
 
     uninstall_command = subprocess.list2cmdline(
@@ -214,7 +215,24 @@ def windows_uninstall_values(
         "InstallLocation": str(layout.root),
         "DisplayIcon": f"{executable},0",
         "UninstallString": uninstall_command,
+        "NoModify": 1,
+        "NoRepair": 1,
     }
+
+
+def windows_public_directory(
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """An ASCII folder for the seed shortcut before the Unicode save."""
+
+    values = os.environ if environ is None else environ
+    configured = str(values.get("PUBLIC") or "").strip()
+    selected = configured or r"C:\Users\Public"
+    try:
+        selected.encode("ascii")
+    except UnicodeEncodeError:
+        selected = r"C:\Users\Public"
+    return Path(selected)
 
 
 def _powershell_literal(value: str) -> str:
@@ -227,15 +245,38 @@ def windows_shortcut_script(
     *,
     icon: Path | None = None,
     arguments: str = "",
+    temporary_directory: Path | None = None,
 ) -> str:
+    """The full PowerShell script that creates the shortcut through Unicode COM.
+
+    WScript.Shell writes through the ANSI code page, so it only creates a
+    plain seed shortcut under an ASCII path.  Shell.Application then sets the
+    real target and saves the shortcut to its real (possibly Unicode) place.
+    """
+
     selected_icon = icon or target
+    directory = temporary_directory or windows_public_directory()
+    seed_name = f"Pandrator-{uuid.uuid4().hex[:12]}.lnk"
+    seed_path = str(directory).rstrip("\\/") + "\\" + seed_name
     lines = (
-        "$shell = New-Object -ComObject WScript.Shell",
-        f"$shortcut = $shell.CreateShortcut({_powershell_literal(str(shortcut))})",
-        f"$shortcut.TargetPath = {_powershell_literal(str(target))}",
-        f"$shortcut.Arguments = {_powershell_literal(arguments)}",
-        f"$shortcut.IconLocation = {_powershell_literal(str(selected_icon) + ',0')}",
-        "$shortcut.Save()",
+        "$ErrorActionPreference = 'Stop'",
+        f"$seedPath = {_powershell_literal(seed_path)}",
+        "try {",
+        "  $seedShell = New-Object -ComObject WScript.Shell",
+        "  $seed = $seedShell.CreateShortcut($seedPath)",
+        '  $seed.TargetPath = "$env:SystemRoot\\System32\\cmd.exe"',
+        "  $seed.Save()",
+        "  $shell = New-Object -ComObject Shell.Application",
+        f"  $folder = $shell.NameSpace({_powershell_literal(str(directory))})",
+        f"  $item = $folder.ParseName({_powershell_literal(seed_name)})",
+        "  $link = $item.GetLink()",
+        f"  $link.Path = {_powershell_literal(str(target))}",
+        f"  $link.Arguments = {_powershell_literal(arguments)}",
+        f"  $link.IconLocation = {_powershell_literal(str(selected_icon) + ',0')}",
+        f"  $link.Save({_powershell_literal(str(shortcut))})",
+        "} finally {",
+        "  Remove-Item -LiteralPath $seedPath -Force -ErrorAction SilentlyContinue",
+        "}",
     )
     return "\r\n".join(lines) + "\r\n"
 
@@ -264,7 +305,27 @@ def _write_windows_uninstall(
         winreg.KEY_SET_VALUE,
     ) as key:
         for name, value in windows_uninstall_values(layout, executable).items():
-            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+            winreg.SetValueEx(
+                key,
+                name,
+                0,
+                winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ,
+                value,
+            )
+
+
+def _read_windows_install_location() -> str | None:
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            WINDOWS_UNINSTALL_KEY,
+        ) as key:
+            value, _kind = winreg.QueryValueEx(key, "InstallLocation")
+    except (FileNotFoundError, OSError):
+        return None
+    return value if isinstance(value, str) else None
 
 
 def _remove_windows_uninstall() -> None:
@@ -283,6 +344,8 @@ def _remove_windows_uninstall() -> None:
                 "InstallLocation",
                 "DisplayIcon",
                 "UninstallString",
+                "NoModify",
+                "NoRepair",
             ):
                 try:
                     winreg.DeleteValue(key, name)
@@ -355,6 +418,24 @@ def install_desktop_entry(
     return None
 
 
+def _linux_entry_belongs_to(entry: Path, layout: WorkspaceLayout) -> bool:
+    """Whether the menu entry's Exec names this installation's launcher."""
+
+    try:
+        content = entry.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    executable = stable_launcher_path(layout)
+    expected = {
+        desktop_exec_line((str(executable),)),
+        desktop_exec_line((str(executable.resolve(strict=False)),)),
+    }
+    for line in content.splitlines():
+        if line.startswith("Exec="):
+            return line[len("Exec="):] in expected
+    return False
+
+
 def remove_desktop_entry(
     layout: WorkspaceLayout,
     *,
@@ -364,19 +445,24 @@ def remove_desktop_entry(
 ) -> None:
     """Remove the menu entry this user's installation wrote."""
 
-    del layout
     selected_system = normalized_system(system)
     if selected_system == "linux":
-        for path in (
-            linux_desktop_entry_path(environ=environ, home=home),
-            linux_icon_path(environ=environ, home=home),
-        ):
+        entry = linux_desktop_entry_path(environ=environ, home=home)
+        if not _linux_entry_belongs_to(entry, layout):
+            return
+        for path in (entry, linux_icon_path(environ=environ, home=home)):
             try:
                 path.unlink()
             except FileNotFoundError:
                 pass
         return
     if selected_system == "windows":
+        location = _read_windows_install_location()
+        if location is None or (
+            Path(location).expanduser().resolve(strict=False)
+            != layout.root.resolve(strict=False)
+        ):
+            return
         try:
             windows_start_menu_shortcut_path(
                 environ=environ,

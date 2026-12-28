@@ -51,6 +51,7 @@ class _FakeWinReg(ModuleType):
     HKEY_CURRENT_USER = 1
     KEY_SET_VALUE = 2
     REG_SZ = 1
+    REG_DWORD = 4
 
     def __init__(self, values: dict[str, str] | None = None) -> None:
         super().__init__("winreg")

@@ -68,15 +68,25 @@ def host_process_environment(
     if marker is not None:
         try:
             decoded = json.loads(marker)
-            variable = str(decoded.get("variable") or "")
-            value = decoded.get("value")
-        except (AttributeError, TypeError, ValueError):
-            variable, value = "", None
-        if variable in {"TMPDIR", "TEMP", "TMP"}:
-            if isinstance(value, str):
-                selected[variable] = value
-            else:
-                selected.pop(variable, None)
+        except (TypeError, ValueError):
+            decoded = None
+        if isinstance(decoded, dict):
+            entries = decoded
+            if (
+                set(decoded) == {"variable", "value"}
+                and isinstance(decoded.get("variable"), str)
+            ):
+                entries = {decoded["variable"]: decoded.get("value")}
+            for variable, value in entries.items():
+                if (
+                    not isinstance(variable, str)
+                    or variable not in {"TMPDIR", "TEMP", "TMP"}
+                ):
+                    continue
+                if isinstance(value, str):
+                    selected[variable] = value
+                else:
+                    selected.pop(variable, None)
     return selected
 
 

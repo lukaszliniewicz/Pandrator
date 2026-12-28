@@ -187,9 +187,20 @@ class ManagerClient:
         try:
             client = cls.discover(workspace)
             client.status()
-            if not client.recovery_page_ready():
+            if not cls._page_ready(client):
                 # A running Manager whose unpacked files are gone cannot serve
-                # its pages; stop it so a fresh one can start.
+                # its pages, but it may still be installing something.  Keep it
+                # while an operation is running; otherwise replace it.
+                try:
+                    if cls._active_operation(client) is not None:
+                        return client
+                except (
+                    ManagerUnavailable,
+                    ManagerApiError,
+                    requests.RequestException,
+                    OSError,
+                ):
+                    return client
                 with contextlib.suppress(
                     ManagerUnavailable,
                     ManagerApiError,
@@ -214,7 +225,17 @@ class ManagerClient:
             try:
                 client = cls.discover(workspace)
                 client.status()
-                if not client.recovery_page_ready():
+                if not cls._page_ready(client):
+                    try:
+                        if cls._active_operation(client) is not None:
+                            return client
+                    except (
+                        ManagerUnavailable,
+                        ManagerApiError,
+                        requests.RequestException,
+                        OSError,
+                    ):
+                        return client
                     raise ManagerUnavailable("Manager page is unavailable.")
                 return client
             except (
@@ -227,6 +248,30 @@ class ManagerClient:
                 time.sleep(0.1)
         raise ManagerUnavailable(
             f"Manager did not become ready: {last_error or 'timeout'}"
+        )
+
+    @staticmethod
+    def _page_ready(client: "ManagerClient") -> bool:
+        """Whether the Manager page exists; a timeout is a busy computer."""
+
+        try:
+            return client.recovery_page_ready()
+        except requests.Timeout:
+            return True
+
+    @staticmethod
+    def _active_operation(client: "ManagerClient") -> dict | None:
+        """The first operation still running on a Manager, if one is."""
+
+        finished = {state.value for state in TERMINAL_OPERATION_STATES}
+        operations = client.request("GET", "/v1/operations").json()["items"]
+        return next(
+            (
+                operation
+                for operation in operations
+                if operation.get("state") not in finished
+            ),
+            None,
         )
 
     @classmethod
@@ -244,9 +289,7 @@ class ManagerClient:
         if not _is_newer(than, running):
             return None
         try:
-            finished = {state.value for state in TERMINAL_OPERATION_STATES}
-            operations = client.request("GET", "/v1/operations").json()["items"]
-            if any(operation.get("state") not in finished for operation in operations):
+            if cls._active_operation(client) is not None:
                 return (
                     f"Manager {running} is still working. "
                     f"Open Manager {than} again when it has finished."
@@ -485,13 +528,20 @@ class ManagerClient:
         return self.request("GET", "/v1/status").json()
 
     def recovery_page_ready(self) -> bool:
-        """Whether the Manager still serves its own page and files."""
+        """Whether the Manager still serves its own page and files.
 
-        response = self.session.get(
-            f"{self.descriptor.base_url.rstrip('/')}/recovery",
-            headers={"Accept": "text/html"},
-            timeout=10,
-        )
+        A timeout is a busy computer, not a missing page; any other answer
+        other than 200 with HTML counts as a missing page.
+        """
+
+        try:
+            response = self.session.get(
+                f"{self.descriptor.base_url.rstrip('/')}/recovery",
+                headers={"Accept": "text/html"},
+                timeout=10,
+            )
+        except requests.Timeout:
+            return True
         try:
             response_instance = str(
                 response.headers.get("X-Pandrator-Manager-Instance") or ""

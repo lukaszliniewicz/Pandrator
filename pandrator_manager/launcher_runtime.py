@@ -438,6 +438,17 @@ def version_is_newer(version: str | None, than: str | None) -> bool:
     return _newer_than(version, than)
 
 
+def version_is_same(first: str | None, second: str | None) -> bool:
+    """Whether two recorded release versions name the same release."""
+
+    if not first or not second:
+        return False
+    try:
+        return Version(first) == Version(second)
+    except InvalidVersion:
+        return False
+
+
 def _launcher_is_running(
     layout: WorkspaceLayout,
     *,

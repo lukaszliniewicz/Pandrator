@@ -46,6 +46,7 @@ from .launcher_runtime import (
     stable_launcher_path,
     stage_cleanup_launcher,
     version_is_newer,
+    version_is_same,
 )
 from .network import AccessMode, EndpointExposure
 from .workspace_selection import (
@@ -543,7 +544,12 @@ def _fail_launcher(
 
 
 def _default_launcher_command() -> str:
-    """``open`` once an installation exists, otherwise ``setup``."""
+    """Choose open, setup or the older-download handover by recorded version.
+
+    No installation, no launcher record or an older record runs setup.  The
+    same recorded version opens Pandrator.  A newer recorded version makes the
+    launcher step aside in ``_run_launcher_command``.
+    """
 
     try:
         resolution = resolve_launcher_workspace(
@@ -551,13 +557,23 @@ def _default_launcher_command() -> str:
             command="open",
             allow_selection=False,
         )
-        if resolution.workspace is not None:
-            layout = WorkspaceLayout.from_value(resolution.workspace)
-            if layout.database.is_file():
-                return "open"
+        if resolution.workspace is None:
+            return "setup"
+        layout = WorkspaceLayout.from_value(resolution.workspace)
+        if not layout.database.is_file():
+            return "setup"
+        recorded = recorded_launcher_version(layout)
+        if recorded is None:
+            return "setup"
+        if version_is_newer(recorded, __version__):
+            return "open"
+        if version_is_newer(__version__, recorded):
+            return "setup"
+        if version_is_same(__version__, recorded):
+            return "open"
+        return "setup"
     except Exception:
-        pass
-    return "setup"
+        return "setup"
 
 
 def _clear_completed_uninstalls(layout: WorkspaceLayout) -> None:
@@ -788,7 +804,7 @@ def _run_launcher_command(
     tray_started = False
     tray_restart_attempted = False
     try:
-        if args.command == "setup":
+        if args.command in {"setup", "open"}:
             recorded = recorded_launcher_version(layout)
             if recorded is not None and version_is_newer(recorded, __version__):
                 return _hand_over_to_installed_launcher(
@@ -798,6 +814,9 @@ def _run_launcher_command(
                     warnings=warnings,
                     result_file=result_file,
                 )
+        if args.command == "setup":
+            recorded = recorded_launcher_version(layout)
+            first_installation = not layout.database.is_file()
             # Pod/server deployments can provide the validated network profile via
             # environment variables for the first native launch.  Persist the
             # resulting non-secret policy so later autostart and manager handoffs
@@ -834,63 +853,59 @@ def _run_launcher_command(
                     ),
                 ),
             )
-            setup_writes = recorded is None or version_is_newer(
-                __version__, recorded
+            from .tray import desktop_session_available
+            from .tray_lifecycle import stop_tray_background
+
+            _clear_completed_uninstalls(layout)
+            if desktop_session_available():
+                tray_stopped, tray_reason = stop_tray_background(layout)
+                if tray_reason:
+                    warnings.append(
+                        f"The desktop tray could not be stopped: {tray_reason}"
+                    )
+            installed = install_stable_launcher(layout)
+            try:
+                from .desktop_entry import install_desktop_entry
+
+                install_desktop_entry(layout, installed.executable)
+            except (OSError, RuntimeError, ValueError) as error:
+                warnings.append(
+                    "The application menu entry could not be created: "
+                    f"{error}"
+                )
+            save_network_configuration(
+                layout,
+                configured_network,
             )
-            if setup_writes:
-                from .tray import desktop_session_available
-                from .tray_lifecycle import stop_tray_background
+            try:
+                settings_path = remember_workspace(layout.workspace)
+            except (OSError, RuntimeError, ValueError) as error:
+                warnings.append(
+                    "Pandrator will use the selected location now, but the "
+                    f"launcher could not remember it for future runs: {error}"
+                )
+            if args.autostart:
+                from .autostart import autostart_adapter
 
-                _clear_completed_uninstalls(layout)
-                if desktop_session_available():
-                    tray_stopped, tray_reason = stop_tray_background(layout)
-                    if tray_reason:
-                        warnings.append(
-                            f"The desktop tray could not be stopped: {tray_reason}"
-                        )
-                installed = install_stable_launcher(layout)
+                autostart_adapter(layout).install(activate=True)
+            if getattr(sys, "frozen", False):
                 try:
-                    from .desktop_entry import install_desktop_entry
+                    from .tray_autostart import apply_login_start_preference
 
-                    install_desktop_entry(layout, installed.executable)
+                    apply_login_start_preference(
+                        layout,
+                        first_installation=first_installation,
+                    )
                 except (OSError, RuntimeError, ValueError) as error:
                     warnings.append(
-                        "The application menu entry could not be created: "
+                        "The login start setting could not be applied: "
                         f"{error}"
                     )
-                save_network_configuration(
-                    layout,
-                    configured_network,
-                )
-                try:
-                    settings_path = remember_workspace(layout.workspace)
-                except (OSError, RuntimeError, ValueError) as error:
-                    warnings.append(
-                        "Pandrator will use the selected location now, but the "
-                        f"launcher could not remember it for future runs: {error}"
-                    )
-                if args.autostart:
-                    from .autostart import autostart_adapter
-
-                    autostart_adapter(layout).install(activate=True)
-                if getattr(sys, "frozen", False):
-                    try:
-                        from .tray_autostart import apply_login_start_preference
-
-                        apply_login_start_preference(
-                            layout,
-                            first_installation=recorded is None,
-                        )
-                    except (OSError, RuntimeError, ValueError) as error:
-                        warnings.append(
-                            "The login start setting could not be applied: "
-                            f"{error}"
-                        )
-                left_running = ManagerClient.stop_older(
-                    layout.workspace, than=__version__
-                )
-                if left_running:
-                    warnings.append(left_running)
+            left_running = ManagerClient.stop_older(
+                layout.workspace, than=__version__
+            )
+            if left_running:
+                warnings.append(left_running)
         if args.command == "open" and not layout.database.is_file():
             raise ManagerError(
                 "no_installation",

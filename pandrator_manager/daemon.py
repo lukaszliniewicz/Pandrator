@@ -389,6 +389,29 @@ def _restart_tray(layout: WorkspaceLayout, clock: _RenewalClock) -> None:
     )
 
 
+def _refresh_launcher_and_entry(layout: WorkspaceLayout) -> bool:
+    """Refresh the stable launcher and write the menu entry with it.
+
+    The entry is written only when a packaged newer Manager really replaced
+    the launcher, so an entry deleted by somebody does not come back at every
+    start.  Writing the entry is best effort and never stops the Manager.
+    """
+
+    refreshed = refresh_stable_launcher(layout)
+    if refreshed is None:
+        return False
+    try:
+        from .desktop_entry import install_desktop_entry
+
+        install_desktop_entry(layout, refreshed.executable)
+    except Exception as error:
+        logging.warning(
+            "Could not write the application menu entry: %s",
+            error,
+        )
+    return True
+
+
 def _renew_launcher_and_tray(
     layout: WorkspaceLayout,
     store: Any,
@@ -453,10 +476,10 @@ def _renew_launcher_and_tray(
             )
         if stopped_tray:
             try:
-                return refresh_stable_launcher(layout) is not None
+                return _refresh_launcher_and_entry(layout)
             finally:
                 _restart_tray(layout, clock)
-        return refresh_stable_launcher(layout) is not None
+        return _refresh_launcher_and_entry(layout)
     except Exception as error:
         logging.warning("The stable launcher renewal stopped: %s", error)
         return False
@@ -534,7 +557,7 @@ def run_daemon(
         ],
     )
     if handoff_child is None:
-        refresh_stable_launcher(layout)
+        _refresh_launcher_and_entry(layout)
         if not pending_handoffs(layout):
             cleanup_manager_helpers(layout)
         try:

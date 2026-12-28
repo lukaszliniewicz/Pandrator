@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -233,11 +234,19 @@ def test_recovery_page_ready_checks_the_page_and_its_identity(transport):
         with pytest.raises(ManagerUnavailable, match="identity"):
             client.recovery_page_ready()
 
+    with mock.patch.object(
+        session,
+        "get",
+        side_effect=requests.Timeout("busy computer"),
+    ):
+        assert client.recovery_page_ready() is True
+
 
 def test_ensure_running_does_not_reuse_a_manager_without_its_page(tmp_path):
     broken = mock.Mock()
     broken.status.return_value = {"ready": True}
     broken.recovery_page_ready.return_value = False
+    broken.request.return_value.json.return_value = {"items": []}
     fresh = mock.Mock()
     fresh.status.return_value = {"ready": True}
     fresh.recovery_page_ready.return_value = True
@@ -254,6 +263,129 @@ def test_ensure_running_does_not_reuse_a_manager_without_its_page(tmp_path):
     assert selected is fresh
     broken.stop_manager.assert_called_once_with()
     start.assert_called_once_with(tmp_path)
+
+
+def test_ensure_running_keeps_a_manager_that_is_working_without_its_page(tmp_path):
+    broken = mock.Mock()
+    broken.status.return_value = {"ready": True}
+    broken.recovery_page_ready.return_value = False
+    broken.request.return_value.json.return_value = {
+        "items": [{"state": "running"}]
+    }
+    with (
+        mock.patch.object(ManagerClient, "discover", return_value=broken),
+        mock.patch.object(ManagerClient, "start_daemon") as start,
+    ):
+        selected = ManagerClient.ensure_running(tmp_path, timeout_seconds=1)
+    assert selected is broken
+    broken.stop_manager.assert_not_called()
+    start.assert_not_called()
+
+
+def test_ensure_running_keeps_a_manager_whose_page_did_not_answer(tmp_path):
+    busy = mock.Mock()
+    busy.status.return_value = {"ready": True}
+    busy.recovery_page_ready.side_effect = requests.Timeout("busy computer")
+    with (
+        mock.patch.object(ManagerClient, "discover", return_value=busy),
+        mock.patch.object(ManagerClient, "start_daemon") as start,
+    ):
+        selected = ManagerClient.ensure_running(tmp_path, timeout_seconds=1)
+    assert selected is busy
+    busy.stop_manager.assert_not_called()
+    start.assert_not_called()
+
+
+def test_windows_temp_variables_are_set_and_restored_together(tmp_path):
+    from pandrator_manager.environments import temporary
+
+    layout = WorkspaceLayout.from_value(tmp_path / "workspace")
+    layout.state.mkdir(parents=True)
+    assert temporary.platform_temp_variables("nt") == ("TMP", "TEMP")
+    assert temporary.platform_temp_variables("posix") == ("TMPDIR",)
+    with (
+        mock.patch.object(sys, "frozen", True, create=True),
+        mock.patch.object(
+            temporary, "platform_temp_variables", return_value=("TMP", "TEMP")
+        ),
+    ):
+        environment, folder = temporary.packaged_process_environment(
+            layout,
+            {
+                "PATH": "/bin",
+                "TMP": "C:\\old\\tmp",
+                "TEMP": "C:\\old\\temp",
+            },
+        )
+    assert folder is not None
+    assert environment["TMP"] == str(folder)
+    assert environment["TEMP"] == str(folder)
+    assert json.loads(environment[HOST_TEMP_MARKER]) == {
+        "TMP": "C:\\old\\tmp",
+        "TEMP": "C:\\old\\temp",
+    }
+    restored = host_process_environment(environment)
+    assert restored["TMP"] == "C:\\old\\tmp"
+    assert restored["TEMP"] == "C:\\old\\temp"
+    assert HOST_TEMP_MARKER not in restored
+
+    with (
+        mock.patch.object(sys, "frozen", True, create=True),
+        mock.patch.object(
+            temporary, "platform_temp_variables", return_value=("TMP", "TEMP")
+        ),
+    ):
+        environment, folder = temporary.packaged_process_environment(
+            layout,
+            {"PATH": "/bin"},
+        )
+    assert folder is not None
+    assert environment["TMP"] == str(folder)
+    assert environment["TEMP"] == str(folder)
+    assert json.loads(environment[HOST_TEMP_MARKER]) == {
+        "TMP": None,
+        "TEMP": None,
+    }
+    restored = host_process_environment(environment)
+    assert "TMP" not in restored
+    assert "TEMP" not in restored
+    assert HOST_TEMP_MARKER not in restored
+
+    with (
+        mock.patch.object(sys, "frozen", True, create=True),
+        mock.patch.object(
+            temporary, "platform_temp_variables", return_value=("TMP", "TEMP")
+        ),
+    ):
+        environment, folder = temporary.packaged_process_environment(
+            layout,
+            {"PATH": "/bin", "TMP": "C:\\old\\tmp"},
+        )
+    assert folder is not None
+    assert json.loads(environment[HOST_TEMP_MARKER]) == {
+        "TMP": "C:\\old\\tmp",
+        "TEMP": None,
+    }
+    restored = host_process_environment(environment)
+    assert restored["TMP"] == "C:\\old\\tmp"
+    assert "TEMP" not in restored
+
+
+def test_unset_tmpdir_is_removed_again_for_host_tools(tmp_path):
+    from pandrator_manager.environments import temporary
+
+    layout = WorkspaceLayout.from_value(tmp_path / "workspace")
+    layout.state.mkdir(parents=True)
+    with mock.patch.object(sys, "frozen", True, create=True):
+        environment, folder = temporary.packaged_process_environment(
+            layout,
+            {"PATH": "/bin"},
+        )
+    assert folder is not None
+    assert environment["TMPDIR"] == str(folder)
+    assert json.loads(environment[HOST_TEMP_MARKER]) == {"TMPDIR": None}
+    restored = host_process_environment(environment)
+    assert "TMPDIR" not in restored
 
 
 def test_packaged_start_gets_a_state_temp_folder_and_installation_cwd(tmp_path):
