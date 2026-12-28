@@ -37,8 +37,9 @@ def test_removing_a_link_leaves_what_it_points_to(tmp_path):
     (kept / "book.txt").write_text("text")
     link = tmp_path / "link"
     link.symlink_to(kept, target_is_directory=True)
-    with pytest.raises(OSError, match="symbolic link"):
+    with pytest.raises(OSError):
         control_files.remove_tree(link, attempts=1)
+    assert link.is_symlink()
     assert (kept / "book.txt").is_file()
 
 
