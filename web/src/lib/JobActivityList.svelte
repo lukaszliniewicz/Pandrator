@@ -304,7 +304,8 @@
                 {currentDetail(job)}
               </p>{/if}
             {#if job.error_message}<p
-                class="mt-1 break-words text-xs [overflow-wrap:anywhere]"
+                class="mt-1 whitespace-pre-line text-xs [overflow-wrap:anywhere]"
+                class:line-clamp-4={!expanded[job.id]}
                 class:text-[var(--danger)]={!storageWait}
                 class:muted={storageWait}
                 role={storageWait ? 'status' : undefined}

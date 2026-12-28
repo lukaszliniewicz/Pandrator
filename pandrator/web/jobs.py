@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
+from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.tts_service_identity import normalize_service_id
 from pandrator.runtime.service_logging import configure_service_logging
 from pandrator.runtime.windows_paths import explain_long_path_error
@@ -2956,6 +2957,15 @@ class Worker:
                         if long_path_message
                         else safe_message
                     )
+                    # A code of its own says that the message was written for people.
+                    known = (
+                        explain_job_failure(error)
+                        if failure_code == type(error).__name__ and not long_path_message
+                        else None
+                    )
+                    if known is not None:
+                        failure_code = known.code
+                        failure_message = self.queue.secret_redactor.redact(known.message)
                 failure_details = getattr(error, "details", None)
                 self._record_failure(
                     job,
