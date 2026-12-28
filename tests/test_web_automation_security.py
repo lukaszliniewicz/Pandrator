@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -346,6 +346,39 @@ class AutomationSecurityTests(unittest.TestCase):
         self.assertEqual(200, admin.status_code)
         self.assertIn(b"Administrator access requested", admin.data)
         self.assertIn(b"app.admin", admin.data)
+
+    def test_automation_client_times_carry_a_time_zone(self):
+        authorization = self._authorization(scopes=("app.read",))
+        exchanged = self._exchange(authorization)
+        self.assertEqual(200, exchanged.status_code)
+        bearer = {"Authorization": f"Bearer {exchanged.get_json()['access_token']}"}
+        self.assertEqual(200, self.client.get("/api/v1/sessions", headers=bearer).status_code)
+        listed = self.client.get("/api/v1/auth/automation-clients")
+        self.assertEqual(200, listed.status_code)
+        item = next(
+            row
+            for row in listed.get_json()["items"]
+            if row["id"] == authorization["client_id"]
+        )
+        for field in ("created_at", "last_used_at"):
+            self.assertIsNotNone(item[field])
+            self.assertIsNotNone(datetime.fromisoformat(item[field]).tzinfo)
+
+        owner = self.client.post(
+            "/api/v1/auth/bootstrap", json={"token": self.owner_grant}
+        )
+        self.assertEqual(200, owner.status_code)
+        csrf = owner.get_json()["csrf_token"]
+        revoked = self.client.delete(
+            f"/api/v1/auth/automation-clients/{authorization['client_id']}",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(204, revoked.status_code)
+        after = self.client.get("/api/v1/auth/automation-clients").get_json()["items"]
+        item = next(
+            row for row in after if row["id"] == authorization["client_id"]
+        )
+        self.assertIsNotNone(datetime.fromisoformat(item["revoked_at"]).tzinfo)
 
     def test_owner_cli_lists_and_revokes_automation_clients(self):
         authorization = self._authorization(scopes=("app.read",))

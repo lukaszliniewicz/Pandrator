@@ -18,7 +18,7 @@ from ..access.workspace_policy import (
     require_workspace_actor,
     workspace_payload,
 )
-from ..model_base import utcnow
+from ..model_base import as_utc, utcnow
 from .auth_models import UserCredential
 from .models import User, Workspace, WorkspaceMembership
 from .workspace_models import WorkspaceInvitation
@@ -67,9 +67,13 @@ def invitation_payload(row: Any, *, now: datetime | None = None) -> dict[str, An
         "role": public_workspace_role(row.role),
         "state": state,
         "revision": row.revision,
-        "created_at": row.created_at.isoformat(),
-        "expires_at": row.expires_at.isoformat(),
-        "responded_at": row.responded_at.isoformat() if row.responded_at is not None else None,
+        "created_at": as_utc(row.created_at).isoformat(),
+        "expires_at": as_utc(row.expires_at).isoformat(),
+        "responded_at": (
+            as_utc(row.responded_at).isoformat()
+            if row.responded_at is not None
+            else None
+        ),
     }
 
 
