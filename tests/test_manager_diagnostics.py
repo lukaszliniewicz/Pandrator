@@ -13,6 +13,12 @@ from pandrator_manager.models import (
     OperationState,
     TaskState,
 )
+from pandrator_manager.network import (
+    AccessMode,
+    EndpointExposure,
+    NetworkConfiguration,
+    save_network_configuration,
+)
 from pandrator_manager.supervisor import ProcessSupervisor
 
 
@@ -131,6 +137,103 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             summary["operations"][0]["tasks"][0]["error"]["message"],
             "access_token=<redacted>",
         )
+
+    def test_bundle_redacts_credentials_work_text_file_names_and_hosts(self):
+        layout = self.application.context.layout
+        workspace = layout.workspace
+        save_network_configuration(
+            layout,
+            NetworkConfiguration(
+                application=EndpointExposure(
+                    mode=AccessMode.PRIVATE_NETWORK,
+                    bind_host="0.0.0.0",
+                    port=8097,
+                    public_url="http://laptop.tail1234.ts.net:8097",
+                    trusted_hosts=("laptop.tail1234.ts.net", "192.168.1.20"),
+                    allow_insecure_remote=True,
+                )
+            ),
+        )
+        log = layout.logs / "manager.log"
+        log.write_text(
+            "\n".join(
+                (
+                    "Authorization: Basic dXNlcjpzM2NyZXQ=",
+                    "HF_TOKEN=hf_AbCdEf123456",
+                    "password: 'two words'",
+                    "token=abcdef123456",
+                    "PANDRATOR_BOOTSTRAP_TOKEN=abcdef123456",
+                    "Cookie: session=private-cookie-value; theme=dark",
+                    "provider admitted sk-1234567890abcdef1234",
+                    "provider admitted hf_AbCdEf123456 directly",
+                    "[parameters: ('Chapter one. My private diary entry.',)]",
+                    (
+                        "Running FFmpeg command: ffmpeg -i "
+                        f"{workspace}/data/sessions/s1/Divorce_hearing.mp4 "
+                        "-y out.wav"
+                    ),
+                    (
+                        "Running FFmpeg command: ffmpeg -i "
+                        f"{layout.data}/sessions/s2/Divorce_hearing.mp4 "
+                        "-y out.wav"
+                    ),
+                    "Traceback (most recent call last):",
+                    (
+                        f'  File "{workspace}/app/versions/abc/pandrator/'
+                        'web/cli.py", line 123, in run'
+                    ),
+                    "ValueError: [Errno 28] No space left on device (exit code 3)",
+                )
+            ),
+            encoding="utf-8",
+        )
+
+        response = self.client.get(
+            "/v1/diagnostics/bundle",
+            headers=self.auth,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            combined = b"\n".join(
+                archive.read(name)
+                for name in sorted(archive.namelist())
+            ).decode("utf-8")
+
+        for secret in (
+            "dXNlcjpzM2NyZXQ=",
+            "hf_AbCdEf123456",
+            "two words",
+            "abcdef123456",
+            "private-cookie-value",
+            "sk-1234567890abcdef1234",
+            "Chapter one",
+            "My private diary entry",
+            "Divorce_hearing",
+            "laptop.tail1234.ts.net",
+            "192.168.1.20",
+        ):
+            self.assertNotIn(secret, combined)
+        self.assertIn("Authorization: <redacted>", combined)
+        self.assertIn("HF_TOKEN=<redacted>", combined)
+        self.assertIn("password: '<redacted>'", combined)
+        self.assertIn("token=<redacted>", combined)
+        self.assertIn("PANDRATOR_BOOTSTRAP_TOKEN=<redacted>", combined)
+        self.assertIn("Cookie: <redacted>", combined)
+        self.assertNotIn("[parameters:", combined)
+        self.assertIn(".mp4", combined)
+        self.assertIn("host-1", combined)
+        self.assertIn("host-2", combined)
+        self.assertIn(
+            'File "$WORKSPACE/app/versions/abc/pandrator/web/cli.py", '
+            "line 123, in run",
+            combined,
+        )
+        self.assertIn(
+            "ValueError: [Errno 28] No space left on device (exit code 3)",
+            combined,
+        )
+        self.assertIn("Traceback (most recent call last):", combined)
 
     def test_bundle_requires_authentication(self):
         response = self.client.get("/v1/diagnostics/bundle")
