@@ -568,7 +568,7 @@ def test_mode_does_not_change_segmentation_identity():
     changes newly prepared topologies.
     """
 
-    from pandrator.web.workflow_handlers import _generation_segmentation_settings
+    from pandrator.web.workflow_stages import _generation_segmentation_settings
 
     assert _generation_segmentation_settings(
         {"speech_block_generation_mode": "passage"}

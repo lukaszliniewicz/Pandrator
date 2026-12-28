@@ -66,16 +66,14 @@ from .models import (
 from .outcome_plans import resolve_workflow_inputs
 from .provider_identity import provider_namespace
 from .work import WorkService
+from .workflow_generation_preflight import GenerationPreflightError
 from .workflow_inputs import workflow_transformations
 from .workflow_prerequisites import WorkflowPrerequisiteService
 from .workflow_resolution import STAGE_SETTING_SECTIONS
+from .workflow_resolution_types import ResolvedWorkflowStage
 from .workflow_stage_types import stage_key_from_input, stage_settings_from_input
-from .workflows import (
-    GenerationPreflightError,
-    ResolvedWorkflowStage,
-    WorkflowService,
-    _workflow_primary_source,
-)
+from .workflow_stages import _workflow_primary_source
+from .workflows import WorkflowService
 
 logger = logging.getLogger(__name__)
 

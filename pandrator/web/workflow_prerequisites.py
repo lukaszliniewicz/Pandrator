@@ -29,7 +29,6 @@ from .models import (
     WorkspaceSetting,
 )
 from .settings_identity import settings_workspace_id
-from .settings_policy import adapt_runtime_settings
 from .source_resolution import resolve_primary_source
 from .workflow_fingerprints import (
     _stage_settings_fingerprint,
@@ -37,20 +36,10 @@ from .workflow_fingerprints import (
     dispatch_settings_fingerprint,
 )
 from .workflow_inputs import workflow_transformations
+from .workflow_stages import _STAGE_SECTIONS, _stage_settings
 
 # Saved reviews of one stage form a chain; a longer one is not plausible.
 _REVISION_CHAIN_LIMIT = 50
-
-_STAGE_SECTIONS: dict[str, tuple[str, ...]] = {
-    "clean_source": ("source_cleaning", "text"),
-    "transcribe": ("stt", "subtitles"),
-    "correct": ("correction", "subtitles"),
-    "translate": ("translation", "subtitles"),
-    "optimize_tts": ("text",),
-    "prepare_text": ("text", "audio"),
-    "generate_audio": ("text", "tts", "audio", "rvc", "output"),
-    "export": ("output", "audio", "subtitles"),
-}
 
 
 def _settings_hash(settings: dict[str, Any]) -> str:
@@ -64,14 +53,6 @@ def _settings_hash(settings: dict[str, Any]) -> str:
             default=str,
         ).encode("utf-8")
     ).hexdigest()
-
-
-def _stage_settings(stage_key: str, resolved: dict[str, Any]) -> dict[str, Any]:
-    """A stage's settings, flat, from the resolved sections."""
-    settings: dict[str, Any] = {}
-    for section in _STAGE_SECTIONS.get(stage_key, ()):
-        settings.update(adapt_runtime_settings(section, resolved.get(section, {})))
-    return settings
 
 
 def _derives_from(session: Session, source_id: str, artifact_id: str, role: str) -> bool:
@@ -735,7 +716,7 @@ class WorkflowPrerequisiteService:
         (nobody saved them since), ``current_settings_unavailable``, or ``None``
         when nothing matched.
         """
-        from .workflows import AUDIOBOOK_STAGES, DUBBING_STAGES, MEDIA_EDIT_STAGES
+        from .workflow_stages import AUDIOBOOK_STAGES, DUBBING_STAGES, MEDIA_EDIT_STAGES
         from .workspace_settings import WorkspaceSettingsService
 
         record = self._session_record(session_id)

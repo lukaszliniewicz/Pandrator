@@ -9,6 +9,7 @@ from .subtitle_sources import (
     adopt_subtitle_source_in_session,
     subtitle_source_status_in_session,
 )
+from .workflow_stages import resource_keys
 
 
 def register_subtitle_source_routes(app, services, require_auth, require_scope, error_response):
@@ -46,7 +47,7 @@ def register_subtitle_source_routes(app, services, require_auth, require_scope, 
                     "source_content_hash": media.content_hash,
                     "caption_content_hash": caption.content_hash,
                     "settings": settings,
-                }, session_id=session_id, resource_keys=services.workflows._resource_keys(session_id, "transcribe", settings))
+                }, session_id=session_id, resource_keys=resource_keys(session_id, "transcribe", settings))
                 # A retry with the old revision must not enqueue a duplicate job.
                 record.revision += 1
                 session.flush()
