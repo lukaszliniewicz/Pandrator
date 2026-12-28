@@ -118,13 +118,14 @@ def test_legacy_catch_all_api_client_cannot_return():
 
 def uses_window_custom_events(text):
     # Native layout and lifecycle events implement popovers, identity refresh,
-    # reset-link consumption and unsaved-draft protection. Custom application
+    # reset-link consumption and unsaved-draft protection; the bar for failed
+    # actions listens for what nothing else caught. Custom application
     # invalidation events and dynamic event names remain forbidden.
     if re.search(r"\bnew\s+CustomEvent\s*\(|\bwindow\s*\.\s*dispatchEvent\s*\(", text):
         return True
     remaining = re.sub(
         r"window\s*\.\s*addEventListener\s*\(\s*(['\"])"
-        r"(?:scroll|resize|focus|hashchange|beforeunload)\1",
+        r"(?:scroll|resize|focus|hashchange|beforeunload|unhandledrejection|vite:preloadError)\1",
         "",
         text,
     )

@@ -25,6 +25,7 @@ from .credentials import (
 )
 from .database import Database
 from .host_field_trust import host_workspace_trusted
+from .maintenance import check_preferences
 from .models import (
     AppSetting,
     AppSettingHistory,
@@ -187,6 +188,8 @@ class GlobalSettingsService:
         """Preserve create tokens and optimistic replacement under the writer."""
         if not setting_key or len(setting_key) > 120:
             raise ValueError("Invalid setting key.")
+        if setting_key == "web.preferences":
+            check_preferences(value)
         with self.database.immediate_session() as session:
             authority = (
                 require_settings_access(

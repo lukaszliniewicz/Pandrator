@@ -1,21 +1,4 @@
-import { projectLinkUrl } from './project-link-context';
-
-export type ServerState = 'ready' | 'starting' | 'away';
-
-/** Whether Pandrator answers, asked without anything that could start work. */
-export async function askServer(): Promise<ServerState> {
-  try {
-    const response = await fetch(projectLinkUrl('/api/v1/health'), {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5_000)
-    });
-    if (!response.ok) return 'away';
-    const health = (await response.json()) as { ready?: boolean };
-    return health.ready === false ? 'starting' : 'ready';
-  } catch {
-    return 'away';
-  }
-}
+import type { ServerState } from './api';
 
 type Options = {
   ask: () => Promise<ServerState>;

@@ -33,6 +33,7 @@
   import { appState } from '$lib/app-state.svelte';
   import { clearProjectLink } from '$lib/project-link-context';
   import ConnectionBar from '$lib/ConnectionBar.svelte';
+  import FailedActionBar from '$lib/FailedActionBar.svelte';
   import ManagerOperationBanner from '$lib/ManagerOperationBanner.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { stylesheetsSettled } from '$lib/stylesheets';
@@ -231,6 +232,8 @@
   ><title>Pandrator — voice, subtitle, and audiobook workspace</title
   ></svelte:head
 >
+
+<FailedActionBar />
 
 {#if page.url.pathname === '/password-reset' || page.url.pathname.startsWith('/share/')}
   {@render children()}

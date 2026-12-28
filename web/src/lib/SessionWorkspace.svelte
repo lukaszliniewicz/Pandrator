@@ -276,6 +276,13 @@
   let outcome = $derived(initialOutcome);
 
   let error = $state('');
+  let errorBox = $state<HTMLElement>();
+  // The button that was pressed may be far down the page.
+  $effect(() => {
+    if (error) errorBox?.scrollIntoView({ block: 'nearest' });
+  });
+  // The stage whose start is being checked and sent.
+  let startingStage = $state('');
   // The refusal that a link to the voice settings answers.
   let voiceChoiceError = $state('');
 
@@ -423,7 +430,18 @@
     };
   }
 
-  async function run(
+  async function run(...choices: Parameters<typeof startStage>) {
+    if (startingStage === choices[0].key) return;
+    error = '';
+    startingStage = choices[0].key;
+    try {
+      await startStage(...choices);
+    } finally {
+      startingStage = '';
+    }
+  }
+
+  async function startStage(
     stage: Stage,
     confirmed = false,
     reuseStages: string[] | null = null,
@@ -489,7 +507,6 @@
         /* the settings check is advisory; continue with the run */
       }
     }
-    error = '';
     try {
       const body =
         stage.key === 'generate_audio'
@@ -1161,7 +1178,9 @@
   {/if}
 
   {#if error || workflowStore.error}<div
-      class="mb-5 flex items-start gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+      bind:this={errorBox}
+      role="alert"
+      class="mb-5 flex scroll-my-24 items-start gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
     >
       <CircleAlert class="mt-0.5 shrink-0" size={17} /><span
         >{error || workflowStore.error}{#if error && error === voiceChoiceError}
@@ -1296,6 +1315,7 @@
           outputsOnly={outputHasInputPicker(stage.key)}
           onpreviewversion={previewVersion}
           {workspaceMode}
+          starting={startingStage === stage.key}
           runDisabled={(stage.key === 'generate_audio' &&
             workspaceMode === 'review' &&
             (planBusy || (!simpleMode && !speechPlan?.can_generate))) ||
