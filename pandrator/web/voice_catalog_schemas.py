@@ -12,6 +12,7 @@ VoiceCompatibilityStatus = Literal[
     "needs_reference",
     "needs_link",
     "needs_transcript",
+    "too_long",
     "scope_mismatch",
     "unavailable",
     "ready",
@@ -237,6 +238,7 @@ class VoiceCompatibility(_StrictModel):
             "needs_reference",
             "needs_link",
             "needs_transcript",
+            "too_long",
             "scope_mismatch",
         }
         if self.prepared != expected_prepared:

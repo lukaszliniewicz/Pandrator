@@ -46,10 +46,13 @@ from .training_publication import (
     transition_training,
 )
 from .voice_library import (
+    audio_cpp_reference_too_long,
+    audio_cpp_reference_too_long_message,
     mark_provider_registrations_stale,
     remove_managed_files,
     retire_sample_artifact,
     sample_file_status,
+    voice_sample_duration_seconds,
 )
 from .voice_provider_effects import (
     VoiceProviderEffect,
@@ -829,6 +832,12 @@ def publish_voice(
             raise ValueError(
                 "audio.cpp linked voices require the newest ready local reference. "
                 "Refresh voice samples and publish the current reference."
+            )
+        if audio_cpp_reference_too_long(sample_path):
+            raise ValueError(
+                audio_cpp_reference_too_long_message(
+                    voice_sample_duration_seconds(sample_path)
+                )
             )
         registration_service_id = str(
             service_config.get("id") or service_id

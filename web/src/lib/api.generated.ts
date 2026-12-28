@@ -12480,7 +12480,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "needs_reference" | "needs_link" | "needs_transcript" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
+            status: "needs_reference" | "needs_link" | "needs_transcript" | "too_long" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
             /** Supported Languages */
             supported_languages: string[];
             /**

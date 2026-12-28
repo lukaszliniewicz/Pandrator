@@ -322,7 +322,9 @@ def test_retained_terminal_retry_precedes_missing_voice_and_never_repeats(google
             with pytest.raises(RuntimeError):
                 call(f, data)
         with f.case.database.immediate_session() as session:
-            session.delete(session.get_one(m.Voice, f.voice["id"]))
+            current = session.get(m.Voice, f.voice["id"])
+            if current is not None:
+                session.delete(current)
         if outcome == "completed":
             assert first is not None
             assert call(f, data) == first

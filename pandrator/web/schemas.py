@@ -544,6 +544,11 @@ class VoiceTranscriptReview(StrictModel):
     language: str | None = Field(default=None, max_length=40)
     expected_voice_revision: int | None = Field(default=None, ge=1)
 
+    @field_validator("transcript", mode="before")
+    @classmethod
+    def strip_transcript(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
 
 class VoiceDesignedSampleCreate(StrictModel):
     artifact_id: str = Field(min_length=1, max_length=160)
