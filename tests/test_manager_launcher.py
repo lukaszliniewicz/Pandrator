@@ -2504,10 +2504,8 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("Books", completed.stdout)
         self.assertIn("100%%", completed.stdout)
 
-    def test_windows_uninstall_values_and_shortcut_decisions(self):
+    def test_windows_uninstall_values_and_shortcut_place(self):
         from pandrator_manager.desktop_entry import (
-            windows_shortcut_command,
-            windows_shortcut_script,
             windows_start_menu_shortcut_path,
             windows_uninstall_values,
         )
@@ -2530,29 +2528,49 @@ class DesktopEntryTests(unittest.TestCase):
         )
         self.assertEqual("Pandrator.lnk", shortcut.name)
         self.assertIn("Start Menu", str(shortcut))
-        script = windows_shortcut_script(
-            Path(r"C:\Users\O'Brien\Start Menu\Pandrator.lnk"),
-            Path(r"C:\Users\Łukasz\Pandrator\bin\launcher.exe"),
-            temporary_directory=Path(r"C:\Users\Public"),
-        )
-        self.assertIn("Łukasz", script)
-        self.assertIn("O''Brien", script)
-        self.assertIn("WScript.Shell", script)
-        self.assertIn("Shell.Application", script)
-        self.assertIn("GetLink()", script)
-        self.assertIn(".Path = 'C:\\Users\\Łukasz", script)
-        self.assertIn(".Save('C:\\Users\\O''Brien", script)
-        seed_line = next(
-            line for line in script.splitlines() if line.startswith("$seedPath = ")
-        )
-        self.assertTrue(seed_line.isascii())
-        self.assertIn("Pandrator-", seed_line)
-        command = windows_shortcut_command(script)
-        self.assertEqual("-EncodedCommand", command[-2])
-        import base64
 
-        decoded = base64.b64decode(command[-1]).decode("utf-16-le")
-        self.assertEqual(script, decoded)
+    @unittest.skipUnless(sys.platform == "win32", "needs Windows")
+    def test_a_shortcut_keeps_accents_and_opens_its_program(self):
+        from pandrator_manager.windows_shortcut import write_windows_shortcut
+
+        folder = self.root / "Łukasz O'Brien"
+        folder.mkdir()
+        target = folder / "książka ó.cmd"
+        target.write_text(
+            '@echo off\r\n>"%~dp0opened.txt" echo %1\r\n', encoding="ascii"
+        )
+        shortcut = folder / "Żółw.lnk"
+        write_windows_shortcut(shortcut, target, arguments="first")
+        write_windows_shortcut(shortcut, target, arguments="second")
+        getattr(os, "startfile")(shortcut)  # noqa: B009
+        opened = folder / "opened.txt"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if opened.exists() and opened.read_text(encoding="ascii").strip():
+                break
+            time.sleep(0.1)
+        self.assertEqual("second", opened.read_text(encoding="ascii").strip())
+
+    def test_a_windows_without_a_shortcut_still_lists_pandrator(self):
+        from pandrator_manager.desktop_entry import install_desktop_entry
+
+        layout = WorkspaceLayout.from_value(self.root / "no-shortcut")
+        registry = _FakeWinReg()
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch(
+                "pandrator_manager.desktop_entry.write_windows_shortcut",
+                side_effect=OSError("Access is denied."),
+            ),
+            self.assertRaisesRegex(OSError, "Access is denied."),
+        ):
+            install_desktop_entry(
+                layout,
+                layout.bin / "pandrator-manager-launcher.exe",
+                system="windows",
+                environ={"APPDATA": str(self.root / "appdata")},
+            )
+        self.assertEqual("Pandrator", registry.values["DisplayName"])
 
     def test_windows_entry_is_written_and_removed_in_the_user_hive(self):
         from pandrator_manager.desktop_entry import (
@@ -2570,9 +2588,8 @@ class DesktopEntryTests(unittest.TestCase):
         with (
             mock.patch.dict(sys.modules, {"winreg": registry}),
             mock.patch(
-                "pandrator_manager.desktop_entry.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0),
-            ) as run,
+                "pandrator_manager.desktop_entry.write_windows_shortcut"
+            ) as write,
         ):
             install_desktop_entry(
                 layout,
@@ -2583,10 +2600,9 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertEqual("Pandrator", registry.values["DisplayName"])
         self.assertEqual(4, registry.types["NoModify"])
         self.assertEqual(4, registry.types["NoRepair"])
-        run.assert_called_once()
-        self.assertIn("-EncodedCommand", run.call_args.args[0])
-        shortcut = windows_start_menu_shortcut_path(environ=environ)
-        self.assertIn("Start Menu", str(shortcut))
+        write.assert_called_once_with(
+            windows_start_menu_shortcut_path(environ=environ), executable
+        )
         with mock.patch.dict(sys.modules, {"winreg": registry}):
             remove_desktop_entry(layout, system="windows", environ=environ)
         self.assertEqual([], list(registry.values))
@@ -2632,8 +2648,7 @@ class DesktopEntryTests(unittest.TestCase):
         with (
             mock.patch.dict(sys.modules, {"winreg": registry}),
             mock.patch(
-                "pandrator_manager.desktop_entry.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 0),
+                "pandrator_manager.desktop_entry.write_windows_shortcut"
             ),
         ):
             install_desktop_entry(
