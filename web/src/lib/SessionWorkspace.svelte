@@ -6,6 +6,7 @@
     Play,
     Sparkles
   } from '@lucide/svelte';
+  import { remember, remembered } from './browser-storage';
   import StageInputPicker from './StageInputPicker.svelte';
   import SessionSourceCard from './SessionSourceCard.svelte';
   import ProjectLanguageBoundary from './ProjectLanguageBoundary.svelte';
@@ -989,8 +990,7 @@
   onMount(async () => {
     if (manageMode)
       workspaceMode =
-        localStorage.getItem(`pandrator:workspace-mode:${session.id}`) ===
-        'automatic'
+        remembered(`pandrator:workspace-mode:${session.id}`) === 'automatic'
           ? 'automatic'
           : 'review';
     if (scope !== 'language') await load({ initial: true });
@@ -1020,11 +1020,8 @@
   });
 
   $effect(() => {
-    if (manageMode && typeof localStorage !== 'undefined')
-      localStorage.setItem(
-        `pandrator:workspace-mode:${session.id}`,
-        workspaceMode
-      );
+    if (manageMode)
+      remember(`pandrator:workspace-mode:${session.id}`, workspaceMode);
   });
 
   $effect(() => {

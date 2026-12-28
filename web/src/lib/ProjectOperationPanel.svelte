@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
+  import { remember as storeLocally, remembered } from './browser-storage';
   import { onMount } from 'svelte';
   import type {
     ProjectOperation,
@@ -63,7 +64,7 @@
       clearTimeout(bundleTimer);
     }
     operation = value;
-    sessionStorage.setItem(storageKey, value.id);
+    storeLocally(storageKey, value.id, 'sessionStorage');
     schedulePoll();
   }
   async function collect() {
@@ -282,9 +283,10 @@
   }
   onMount(() => {
     alive = true;
-    const id = sessionStorage.getItem(storageKey);
+    const id = remembered(storageKey, 'sessionStorage');
     // A preview made while this loads replaces the stored operation.
-    const wanted = () => alive && sessionStorage.getItem(storageKey) === id;
+    const wanted = () =>
+      alive && remembered(storageKey, 'sessionStorage') === id;
     if (id)
       void translationProjectApi
         .operation(id)
@@ -295,7 +297,7 @@
           if (!wanted()) return;
           // A server that is restarting or updating still has the operation.
           if (caught instanceof ApiError && caught.status === 404)
-            sessionStorage.removeItem(storageKey);
+            storeLocally(storageKey, null, 'sessionStorage');
           else error = errorMessage(caught);
         });
     return () => {

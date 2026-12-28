@@ -44,6 +44,38 @@ test('an error that nothing catches is shown, a cancelled request is not', async
   await expect(bar(page)).toHaveCount(0);
 });
 
+test('a browser that blocks storage still opens every page', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    for (const area of ['localStorage', 'sessionStorage'])
+      Object.defineProperty(window, area, {
+        get() {
+          throw new DOMException('Access is denied.', 'SecurityError');
+        }
+      });
+  });
+  await signIn(page);
+  const { id } = await write(page, '/api/v1/sessions', {
+    name: 'Without storage',
+    workflow_kind: 'audiobook'
+  });
+  for (const [path, title] of [
+    ['/', 'Create a project'],
+    ['/transcribe', 'Quick Transcribe'],
+    ['/settings', 'Application settings'],
+    [`/sessions/${id}`, 'Without storage']
+  ]) {
+    await page.goto(path);
+    await expect(
+      page.getByRole('heading', { name: title }).first()
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await page.waitForTimeout(300);
+    await expect(bar(page)).toHaveCount(0);
+  }
+});
+
 test('a page opened before an update asks to be loaded again', async ({
   page
 }) => {

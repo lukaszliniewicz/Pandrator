@@ -1,5 +1,6 @@
 import { isJobStatus } from './job-status';
 import { errorMessage } from './errors';
+import { remember, remembered } from './browser-storage';
 import {
   ApiError,
   askServer,
@@ -179,20 +180,14 @@ class AppState {
       if (revision !== this.authenticationRevision || !this.authenticated)
         return;
       this.workspaces = result.items;
-      const remembered = (() => {
-        try {
-          return (
-            localStorage.getItem(browserStorageKey('active-workspace')) ?? ''
-          );
-        } catch {
-          return '';
-        }
-      })();
       const requested =
         location.pathname === '/sessions'
           ? new URLSearchParams(location.search).get('workspace')
           : null;
-      const selected = requested || this.activeWorkspaceId || remembered;
+      const selected =
+        requested ||
+        this.activeWorkspaceId ||
+        remembered(browserStorageKey('active-workspace'));
       this.activeWorkspaceId =
         result.items.find((item) => item.id === selected)?.id ??
         result.items.find((item) => item.kind === 'personal')?.id ??
@@ -212,11 +207,7 @@ class AppState {
     )
       return;
     this.activeWorkspaceId = id;
-    try {
-      localStorage.setItem(browserStorageKey('active-workspace'), id);
-    } catch {
-      /* Optional preference. */
-    }
+    remember(browserStorageKey('active-workspace'), id);
     this.mobileSessionNavigation = null;
   }
 

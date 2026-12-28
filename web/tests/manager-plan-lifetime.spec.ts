@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-
-const managerStatic = resolve(
-  process.cwd(),
-  '..',
-  'pandrator_manager/recovery_ui/static'
-);
+import { managerStatic } from './helpers/manager-page';
 
 async function fixture(page: Page) {
   const errors: string[] = [];
