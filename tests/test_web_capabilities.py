@@ -125,22 +125,16 @@ GPU1:
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         )
 
-    def test_windows_probe_ignores_virtual_display_adapters(self):
-        payload = (
-            '[{"Name":"Parsec Virtual Display Adapter","PNPDeviceID":"ROOT\\\\PARSEC","AdapterRAM":0},'
-            '{"Name":"AMD Radeon RX 480","PNPDeviceID":"PCI\\\\VEN_1002&DEV_67DF","AdapterRAM":4293918720}]'
-        )
-        completed = mock.Mock(stdout=payload)
+    def test_windows_probe_does_not_fall_back_to_cim_queries(self):
         with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
             graphics_card, "_probe_windows_display_devices", return_value=[]
         ), mock.patch.object(
             graphics_card.shutil, "which", return_value="powershell"
-        ), mock.patch.object(graphics_card.subprocess, "run", return_value=completed):
+        ), mock.patch.object(graphics_card.subprocess, "run") as run:
             devices = graphics_card._probe_windows_video_controllers()
 
-        self.assertEqual(1, len(devices))
-        self.assertEqual("AMD Radeon RX 480", devices[0]["name"])
-        self.assertEqual("AMD", devices[0]["vendor"])
+        self.assertEqual([], devices)
+        run.assert_not_called()
 
 
 class CapabilityCacheTests(unittest.TestCase):

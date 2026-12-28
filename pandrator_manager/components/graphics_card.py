@@ -49,6 +49,27 @@ def _vendor_name(vendor_id: object = "", *labels: object) -> str:
     return "Unknown"
 
 
+def _normalized_pci_bus_id(value: object) -> str:
+    raw = str(value or "").strip().lower()
+    match = re.fullmatch(r"([0-9a-f]+):([0-9a-f]{2}):([0-9a-f]{2})\.([0-7])", raw)
+    if not match:
+        return ""
+    domain, bus, slot, function = match.groups()
+    return f"{int(domain, 16):04x}:{bus}:{slot}.{function}"
+
+
+def _pci_device_id(value: object) -> str:
+    raw = str(value or "").strip()
+    try:
+        number = int(raw, 0)
+    except ValueError:
+        return _normalized_hex(raw)
+    # nvidia-smi writes the vendor in the low 16 bits of pci.device_id.
+    if number > 0xFFFF:
+        number >>= 16
+    return f"0x{number & 0xffff:04x}"
+
+
 def _device(
     name: object,
     *,
@@ -57,6 +78,7 @@ def _device(
     vram_mb: int | float | str | None = 0,
     source: str,
     apis: list[str] | None = None,
+    bus_id: object = "",
 ) -> dict[str, Any]:
     normalized_vendor_id = _normalized_hex(vendor_id)
     normalized_device_id = _normalized_hex(device_id)
@@ -65,7 +87,7 @@ def _device(
     except (TypeError, ValueError):
         normalized_vram = 0
     normalized_name = str(name or "GPU").strip() or "GPU"
-    return {
+    device = {
         "name": normalized_name,
         "vendor": _vendor_name(normalized_vendor_id, normalized_name),
         "vendor_id": normalized_vendor_id,
@@ -74,24 +96,33 @@ def _device(
         "sources": [source],
         "apis": sorted(set(apis or [])),
     }
+    normalized_bus_id = _normalized_pci_bus_id(bus_id)
+    if normalized_bus_id:
+        device["_bus_id"] = normalized_bus_id
+    return device
+
+
+def _same_card(item: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    # One probe's rows are one card each, so two rows of it never merge.
+    if set(item.get("sources", [])) & set(candidate.get("sources", [])):
+        return False
+    item_bus_id = str(item.get("_bus_id") or "")
+    candidate_bus_id = str(candidate.get("_bus_id") or "")
+    if item_bus_id and candidate_bus_id:
+        return item_bus_id == candidate_bus_id
+    if (
+        candidate.get("vendor_id")
+        and candidate.get("device_id")
+        and item.get("vendor_id") == candidate.get("vendor_id")
+        and item.get("device_id") == candidate.get("device_id")
+    ):
+        return True
+    return str(item.get("name") or "").casefold() == str(candidate.get("name") or "").casefold()
 
 
 def _merge_gpu_devices(devices: list[dict[str, Any]], candidates: list[dict[str, Any]]) -> None:
     for candidate in candidates:
-        matching = next(
-            (
-                item
-                for item in devices
-                if (
-                    candidate.get("vendor_id")
-                    and candidate.get("device_id")
-                    and item.get("vendor_id") == candidate.get("vendor_id")
-                    and item.get("device_id") == candidate.get("device_id")
-                )
-                or str(item.get("name") or "").casefold() == str(candidate.get("name") or "").casefold()
-            ),
-            None,
-        )
+        matching = next((item for item in devices if _same_card(item, candidate)), None)
         if matching is None:
             devices.append(candidate)
             continue
@@ -103,6 +134,8 @@ def _merge_gpu_devices(devices: list[dict[str, Any]], candidates: list[dict[str,
         matching["vram_mb"] = max(int(matching.get("vram_mb") or 0), int(candidate.get("vram_mb") or 0))
         matching["sources"] = sorted(set(matching.get("sources", [])) | set(candidate.get("sources", [])))
         matching["apis"] = sorted(set(matching.get("apis", [])) | set(candidate.get("apis", [])))
+        if candidate.get("_bus_id") and not matching.get("_bus_id"):
+            matching["_bus_id"] = candidate["_bus_id"]
 
 
 def _probe_nvidia_smi() -> list[dict[str, Any]]:
@@ -111,7 +144,11 @@ def _probe_nvidia_smi() -> list[dict[str, Any]]:
         return []
     try:
         result = subprocess.run(
-            [executable, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            [
+                executable,
+                "--query-gpu=name,memory.total,pci.bus_id,pci.device_id",
+                "--format=csv,noheader,nounits",
+            ],
             capture_output=True,
             text=True,
             timeout=5,
@@ -119,9 +156,21 @@ def _probe_nvidia_smi() -> list[dict[str, Any]]:
         )
         devices = []
         for line in result.stdout.splitlines():
-            name, separator, memory = line.rpartition(",")
-            if separator:
-                devices.append(_device(name, vendor_id="0x10de", vram_mb=memory.strip(), source="nvidia-smi", apis=["cuda"]))
+            fields = [field.strip() for field in line.rsplit(",", 3)]
+            if len(fields) != 4:
+                continue
+            name, memory, bus_id, device_id = fields
+            devices.append(
+                _device(
+                    name,
+                    vendor_id="0x10de",
+                    device_id=_pci_device_id(device_id),
+                    vram_mb=memory,
+                    source="nvidia-smi",
+                    apis=["cuda"],
+                    bus_id=bus_id,
+                )
+            )
         return devices
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
@@ -168,9 +217,30 @@ def _probe_linux_drm(root: Path | None = None) -> list[dict[str, Any]]:
                 device_id=device_id,
                 vram_mb=vram_bytes // (1024 * 1024),
                 source="linux-drm",
+                bus_id=(card / "device").resolve().name,
             )
         )
     return devices
+
+
+def _windows_registry_vram_mb(device_key: object) -> int:
+    key_path = str(device_key or "").strip()
+    if not key_path:
+        return 0
+    try:
+        import winreg
+    except ImportError:
+        return 0
+    subkey = re.sub(r"^\\Registry\\Machine\\", "", key_path, flags=re.IGNORECASE)
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey) as key:
+            value, _kind = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")
+    except (OSError, TypeError, ValueError):
+        return 0
+    try:
+        return max(0, int(value)) // (1024 * 1024)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _probe_windows_display_devices() -> list[dict[str, Any]]:
@@ -214,6 +284,7 @@ def _probe_windows_display_devices() -> list[dict[str, Any]]:
                 name,
                 vendor_id=f"0x{vendor_match.group(1)}" if vendor_match else "",
                 device_id=f"0x{device_match.group(1)}" if device_match else "",
+                vram_mb=_windows_registry_vram_mb(display.DeviceKey),
                 source="windows-display-api",
             )
         )
@@ -223,52 +294,7 @@ def _probe_windows_display_devices() -> list[dict[str, Any]]:
 def _probe_windows_video_controllers() -> list[dict[str, Any]]:
     if os.name != "nt":
         return []
-    native_devices = _probe_windows_display_devices()
-    if native_devices:
-        return native_devices
-    executable = shutil.which("powershell") or shutil.which("pwsh")
-    if not executable:
-        return []
-    try:
-        result = subprocess.run(
-            [
-                executable,
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,PNPDeviceID,AdapterRAM,Status | ConvertTo-Json -Compress",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=True,
-        )
-        payload = json.loads(result.stdout or "[]")
-    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError):
-        return []
-    rows = payload if isinstance(payload, list) else [payload]
-    devices: list[dict[str, Any]] = []
-    for row in rows:
-        name = str(row.get("Name") or "").strip() if isinstance(row, dict) else ""
-        if not name or any(marker in name.casefold() for marker in ("virtual", "remote display", "basic display", "indirect display")):
-            continue
-        pnp_id = str(row.get("PNPDeviceID") or "")
-        vendor_match = re.search(r"VEN_([0-9A-F]{4})", pnp_id, re.IGNORECASE)
-        device_match = re.search(r"DEV_([0-9A-F]{4})", pnp_id, re.IGNORECASE)
-        try:
-            vram_bytes = int(row.get("AdapterRAM") or 0)
-        except (TypeError, ValueError):
-            vram_bytes = 0
-        devices.append(
-            _device(
-                name,
-                vendor_id=f"0x{vendor_match.group(1)}" if vendor_match else "",
-                device_id=f"0x{device_match.group(1)}" if device_match else "",
-                vram_mb=max(0, vram_bytes) // (1024 * 1024),
-                source="windows-cim",
-            )
-        )
-    return devices
+    return _probe_windows_display_devices()
 
 
 def _memory_label_mb(value: object) -> int:
@@ -354,6 +380,7 @@ def probe_gpu() -> dict[str, Any]:
         _merge_gpu_devices(devices, _probe_vulkan())
 
     for device in devices:
+        device.pop("_bus_id", None)
         device["integrated"] = is_integrated(device)
     maximum = max((int(item.get("vram_mb") or 0) for item in devices), default=0)
     if not devices:
