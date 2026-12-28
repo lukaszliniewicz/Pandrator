@@ -5554,6 +5554,10 @@
       },
       "InstallationModeResponse": {
         "properties": {
+          "collaboration_available": {
+            "title": "Collaboration Available",
+            "type": "boolean"
+          },
           "collaboration_enabled": {
             "title": "Collaboration Enabled",
             "type": "boolean"
@@ -5574,6 +5578,7 @@
         "required": [
           "mode",
           "revision",
+          "collaboration_available",
           "collaboration_enabled"
         ],
         "title": "InstallationModeResponse",

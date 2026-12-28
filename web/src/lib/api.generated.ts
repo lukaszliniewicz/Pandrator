@@ -7949,6 +7949,8 @@ export interface components {
         };
         /** InstallationModeResponse */
         InstallationModeResponse: {
+            /** Collaboration Available */
+            collaboration_available: boolean;
             /** Collaboration Enabled */
             collaboration_enabled: boolean;
             /**
