@@ -64,7 +64,9 @@ password of their own. The Manager starts them for this computer only, on
 that address: do not open their ports in a firewall or a router, and let other
 devices reach them through Pandrator. A server that is not needed can be stopped
 in the Manager under Activity; keep the browser and the speech programs up to
-date.
+date. XTTS v2 is the exception until you update it: one that an earlier version
+of Pandrator installed listens on every network the computer is in. Update it in
+the Manager, or block port 8020 in the firewall.
 
 Plain HTTP is only for an explicitly accepted private-network topology and an
 exact restricted CIDR. It is not appropriate for public Internet access.

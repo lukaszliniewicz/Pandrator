@@ -1101,6 +1101,15 @@ class ApplicationClient(
                 "target_identity_mismatch",
                 "The Pandrator canonical origin differs from the configured target.",
             )
+        # Also before an identity is pinned: this one comes from the computer.
+        if (
+            target.discovered_manager_instance_id
+            and payload.get("manager_instance_id") != target.discovered_manager_instance_id
+        ):
+            raise PandratorMcpError(
+                "target_identity_mismatch",
+                "Pandrator is linked to a different local Manager process.",
+            )
         if not validate_expected:
             return payload
         if (
@@ -1124,14 +1133,6 @@ class ApplicationClient(
             raise PandratorMcpError(
                 "target_identity_mismatch",
                 "The linked Pandrator Manager instance has changed.",
-            )
-        if (
-            target.discovered_manager_instance_id
-            and payload.get("manager_instance_id") != target.discovered_manager_instance_id
-        ):
-            raise PandratorMcpError(
-                "target_identity_mismatch",
-                "Pandrator is linked to a different local Manager process.",
             )
         return payload
 

@@ -354,6 +354,7 @@ class DispatchWebTests(unittest.TestCase):
 
         session_id, source_id = self._source()
         created = self._create(session_id, source_artifact_id=source_id)
+        claimed = self._claim(created["id"])
         with self.extension["database"].immediate_session() as session:
             run = session.get(DispatchRun, created["id"])
             assert run is not None
@@ -372,6 +373,9 @@ class DispatchWebTests(unittest.TestCase):
             self.assertEqual("cancelled", run.status)
             self.assertEqual("run_incompatible", run.error_code)
             self.assertIn("Start it again", run.error_message)
+            batch = session.get(DispatchBatch, claimed["batch_id"])
+            assert batch is not None
+            self.assertEqual(("cancelled", None), (batch.status, batch.lease_token))
 
     def _reviewed_media_edit(self, session_id: str, *, reviewed: bool = True) -> None:
         with self.extension["database"].session() as session:

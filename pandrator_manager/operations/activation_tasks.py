@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from ..components.kept_downloads import keep_packages
+from ..components.runtime_bootstrap import generated_runtime_files
 from ..components.slots import component_container, component_pointer
 from ..control_files import atomic_json as _atomic_json
 from ..models import OperationKind, TaskSpec
@@ -187,6 +188,9 @@ class ComponentActivationTasks(ComponentSourceTasks):
                     f"Existing {definition.label} slot {destination.name} is incomplete."
                 )
             if staged.exists():
+                # The program is the same; what starts it can be newer.
+                for relative in generated_runtime_files(definition.id):
+                    os.replace(staged / relative, destination / relative)
                 shutil.rmtree(staged)
         else:
             os.replace(staged, destination)

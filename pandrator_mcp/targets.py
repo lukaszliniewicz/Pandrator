@@ -76,8 +76,9 @@ def merge_identity_pin(
     if observed.application_instance_id != stored.application_instance_id:
         raise PandratorMcpError(
             "target_identity_mismatch",
-            "The Pandrator application instance has changed. "
-            "Use --replace-identity only after verifying the instance change.",
+            "Another Pandrator answers at this address than the one this target "
+            "was made for. If that is right, run 'pandrator-mcp target logout "
+            "<name> --yes', then 'target add <name> --replace' and sign in again.",
         )
     if (
         stored.canonical_application_origin

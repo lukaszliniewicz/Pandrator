@@ -1034,8 +1034,15 @@
     )
       return;
     if (appState.eventsHealthy) return;
-    // Again and again: one failed request must not end it.
-    const timer = window.setInterval(() => void load({ initial: false }), 5000);
+    // Again and again, as one failed request must not end it, but only after
+    // the last answer: a new request discards the one before it.
+    let asking = false;
+    const timer = window.setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      await load({ initial: false });
+      asking = false;
+    }, 5000);
     return () => window.clearInterval(timer);
   });
 

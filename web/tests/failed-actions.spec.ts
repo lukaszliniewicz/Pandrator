@@ -126,14 +126,16 @@ test('a refused deletion of a voice says so in its dialog', async ({
     name: `Kept ${crypto.randomUUID()}`,
     language: 'en'
   });
-  await page.route(`**/api/v1/voices/${voice.id}*`, (route) =>
-    route.request().method() === 'DELETE'
-      ? route.fulfill({
-          status: 409,
-          json: { error: { code: 'busy', message: 'A narration uses it.' } }
-        })
-      : route.fallback()
-  );
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**/api/v1/voices/${voice.id}*`, async (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    await answered;
+    await route.fulfill({
+      status: 409,
+      json: { error: { code: 'busy', message: 'A narration uses it.' } }
+    });
+  });
   await page.goto('/voices');
   await page.getByLabel('Search voices', { exact: true }).fill(voice.name);
   await page.getByRole('button', { name: voice.name, exact: true }).click();
@@ -143,6 +145,9 @@ test('a refused deletion of a voice says so in its dialog', async ({
   await page.getByRole('button', { name: 'Delete voice', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: /^Delete/ });
   await dialog.getByRole('button', { name: 'Delete local voice' }).click();
+  await expect(dialog.getByRole('button', { name: 'Deleting…' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  answer();
   await expect(dialog.getByRole('alert')).toHaveText(
     'The voice was not deleted. A narration uses it.'
   );

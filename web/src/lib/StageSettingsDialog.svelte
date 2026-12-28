@@ -1612,12 +1612,19 @@
     return shown;
   }
 
+  /** The passages can be read a second time, long after the rest. */
+  function basesForSaving() {
+    if (sourcePassages.settingsPayload)
+      settingsBases.source_passages ??= sourcePassages.settingsPayload;
+    return settingsBases;
+  }
+
   async function revertStageToDefaults() {
     confirmRevert = false;
     if (!settingsStage || settingsLoading || settingsSaving) return;
     const stage = settingsStage;
     const updates = shownSectionKeys(stage);
-    const bases = settingsBases;
+    const bases = basesForSaving();
     const opening = settingsOpening;
     const mutation = ++settingsMutation;
     const isCurrent = () =>
@@ -2002,7 +2009,7 @@
       ...update,
       value: structuredClone($state.snapshot(update.value))
     }));
-    const bases = structuredClone($state.snapshot(settingsBases));
+    const bases = structuredClone($state.snapshot(basesForSaving()));
     const submittedOutcome = structuredClone($state.snapshot(outcome));
     const transformations: Record<string, boolean> | null =
       mode !== 'session'
