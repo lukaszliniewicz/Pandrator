@@ -1921,6 +1921,7 @@ class DispatchRunService:
         source_groups = [[index] for index in expected_numbers]
         returned_speakers: Sequence[str | None]
         try:
+            no_remove_subtitles = bool(settings.get("no_remove_subtitles"))
             if logical_mode and result is not None:
                 translations, glossary, returned_speakers, source_groups = (
                     parse_translation_passage_items_details(
@@ -1928,6 +1929,7 @@ class DispatchRunService:
                         block=block,
                         known_speakers=known,
                         glossary=dict(result.get("glossary_updates") or {}),
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
             elif logical_mode:
@@ -1936,6 +1938,7 @@ class DispatchRunService:
                         str(response_text or ""),
                         block=block,
                         known_speakers=known,
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
             elif result is not None:
@@ -1945,6 +1948,7 @@ class DispatchRunService:
                         expected_numbers=expected_numbers,
                         known_speakers=known,
                         glossary=dict(result.get("glossary_updates") or {}),
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
             else:
@@ -1953,6 +1957,7 @@ class DispatchRunService:
                         str(response_text or ""),
                         expected_numbers=expected_numbers,
                         known_speakers=known,
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
         except (TypeError, ValueError) as error:

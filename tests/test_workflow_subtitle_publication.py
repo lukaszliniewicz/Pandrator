@@ -393,6 +393,9 @@ def _run_state(case, expected):
         steps = list(session.scalars(select(AgentStep).where(AgentStep.agent_run_id == run.id)))
         actual = {step.unit_key: deepcopy(step.output_json) for step in steps}
         assert all(step.status == "completed" for step in steps)
+        prior_ledger = actual.pop("research:prior_ledger", None)
+        if prior_ledger is not None:
+            assert prior_ledger["kind"] == "web_research_prior_ledger"
         assert actual == case.expected_units
         usage = list(session.scalars(select(UsageEvent).where(UsageEvent.agent_run_id == run.id)))
         assert len(usage) == len(case.expected_units)
@@ -798,6 +801,299 @@ def test_research_facade_recaptures_ports_and_preserves_keyword_identity():
             handlers._run_stage_web_research(**arguments)
     assert caught.value is failure
     assert len({id(context) for context in contexts}) == 3
+
+
+@pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome):
+    from pandrator.logic import llm_handler
+
+    calls = []
+    research_calls = []
+    current_event = {"value": threading.Event()}
+
+    def completion(**_kwargs):
+        research_calls.append(True)
+        return llm_handler.ChatCompletionResult(
+            content=json.dumps(
+                {
+                    "action": "finish",
+                    "summary": "Names checked.",
+                    "evidence": [],
+                    "glossary": [{"source": "Harbour", "target": "Hafen"}],
+                }
+            ),
+            cost=0.01,
+            cost_source="fixture",
+            usage={"prompt_tokens": 4, "completion_tokens": 2},
+        )
+
+    def fake_translate(session_dir, srt_file, settings, **kwargs):
+        calls.append({"glossary": kwargs.get("glossary")})
+        index = len(calls)
+        if index == 1 and outcome == "failed":
+            raise RuntimeError("translation provider failed after research")
+        path = Path(session_dir) / f"fixture-translated-{index}.srt"
+        content = "1\n00:00:01,100 --> 00:00:01,900\nHallo.\n"
+        path.write_text(content, encoding="utf-8")
+        if index == 1 and outcome == "cancelled":
+            current_event["value"].set()
+        return TranslationResult(
+            srt_content=content,
+            block_responses=[],
+            glossary={},
+            cost=0.02,
+            response_count=1,
+            output_path=str(path),
+            cost_sources=("fixture",),
+            usage={"prompt_tokens": 8, "completion_tokens": 5},
+            speaker_by_subtitle={1: "Alice"},
+        )
+
+    fixture_settings = {
+        "llm_default_model": "fixture/model",
+        "translation_model": "fixture/model",
+        "request_timeout_seconds": 30,
+        "max_segments_per_batch": 40,
+    }
+    credential = SimpleNamespace(resolved_value=lambda: "fixture-credential")
+    settings = {
+        **case.settings,
+        "web_research_enabled": True,
+        "glossary": "Guild = Cech",
+    }
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(
+                case.handlers,
+                "_with_database_llm_settings",
+                side_effect=lambda raw, _stage, *, session_id=None: {
+                    **fixture_settings,
+                    **raw,
+                },
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                return_value=credential,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.logic.dubbing.llm_translation.translate_srt_file_with_result",
+                side_effect=fake_translate,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.provider_settings.build_llm_settings",
+                return_value=(SimpleNamespace(), "fixture/model"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.web_research.JinaResearchProvider",
+                return_value=SimpleNamespace(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=completion,
+            )
+        )
+        with pytest.raises(RuntimeError):
+            case.handlers.translate(
+                {
+                    "session_id": case.session.id,
+                    "source_artifact_id": case.source.id,
+                    "settings": settings,
+                },
+                lambda *_: None,
+                current_event["value"],
+            )
+        current_event["value"] = threading.Event()
+        result = case.handlers.translate(
+            {
+                "session_id": case.session.id,
+                "source_artifact_id": case.source.id,
+                "settings": settings,
+            },
+            lambda *_: None,
+            current_event["value"],
+        )
+    assert len(research_calls) == 1
+    assert len(calls) == 2
+    assert any(
+        item.get("source") == "Guild" and item.get("target") == "Cech"
+        for item in calls[1]["glossary"] or []
+    )
+    artifact = case.artifacts.resolve(result["artifact_id"])[0]
+    assert artifact.role == "translation"
+
+
+@pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
+def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
+    from pandrator.logic import llm_handler
+
+    calls = []
+    research_calls = []
+    current_event = {"value": threading.Event()}
+
+    def completion(**_kwargs):
+        research_calls.append(True)
+        return llm_handler.ChatCompletionResult(
+            content=json.dumps(
+                {
+                    "action": "finish",
+                    "summary": "Names checked.",
+                    "evidence": [],
+                    "glossary": [{"source": "Harbour", "target": "Hafen"}],
+                }
+            ),
+            cost=0.01,
+            cost_source="fixture",
+            usage={"prompt_tokens": 4, "completion_tokens": 2},
+        )
+
+    def fake_translate(session_dir, srt_file, settings, **kwargs):
+        calls.append({"glossary": kwargs.get("glossary")})
+        index = len(calls)
+        if index == 1:
+            raise RuntimeError("translation provider failed after research")
+        path = Path(session_dir) / f"fixture-translated-{index}.srt"
+        content = "1\n00:00:01,100 --> 00:00:01,900\nHallo.\n"
+        path.write_text(content, encoding="utf-8")
+        return TranslationResult(
+            srt_content=content,
+            block_responses=[],
+            glossary={},
+            cost=0.02,
+            response_count=1,
+            output_path=str(path),
+            cost_sources=("fixture",),
+            usage={"prompt_tokens": 8, "completion_tokens": 5},
+            speaker_by_subtitle={1: "Alice"},
+        )
+
+    fixture_settings = {
+        "llm_default_model": "fixture/model",
+        "translation_model": "fixture/model",
+        "request_timeout_seconds": 30,
+        "max_segments_per_batch": 40,
+    }
+    credential = SimpleNamespace(resolved_value=lambda: "fixture-credential")
+    settings = {
+        **case.settings,
+        "web_research_enabled": True,
+        "glossary": "Guild = Cech",
+    }
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(
+                case.handlers,
+                "_with_database_llm_settings",
+                side_effect=lambda raw, _stage, *, session_id=None: {
+                    **fixture_settings,
+                    **raw,
+                },
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                return_value=credential,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.logic.dubbing.llm_translation.translate_srt_file_with_result",
+                side_effect=fake_translate,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.provider_settings.build_llm_settings",
+                return_value=(SimpleNamespace(), "fixture/model"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.web_research.JinaResearchProvider",
+                return_value=SimpleNamespace(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=completion,
+            )
+        )
+        with pytest.raises(RuntimeError):
+            case.handlers.translate(
+                {
+                    "session_id": case.session.id,
+                    "source_artifact_id": case.source.id,
+                    "settings": settings,
+                },
+                lambda *_: None,
+                current_event["value"],
+            )
+        with case.database.immediate_session() as session:
+            session.execute(
+                AgentStep.__table__.delete().where(
+                    AgentStep.unit_key == "research:prior_ledger"
+                )
+            )
+        current_event["value"] = threading.Event()
+        result = case.handlers.translate(
+            {
+                "session_id": case.session.id,
+                "source_artifact_id": case.source.id,
+                "settings": settings,
+            },
+            lambda *_: None,
+            current_event["value"],
+        )
+    assert len(research_calls) == 2
+    assert len(calls) == 2
+    assert result["artifact_id"]
+
+
+@pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
+def test_zero_search_and_extraction_limits_reach_the_research_config(case):
+    case.settings = {
+        **case.settings,
+        "translation_backend": "llm",
+        "original_language": "en",
+        "target_language": "de",
+        "web_research_max_searches": 0,
+        "web_research_max_extractions": 0,
+    }
+    seen = []
+    base = _research_runner(case)
+
+    def runner(source_text, **kwargs):
+        seen.append(
+            (kwargs["config"].max_searches, kwargs["config"].max_extractions)
+        )
+        return base(source_text, **kwargs)
+
+    _run(case, research=True, research_runner=runner)
+    assert seen == [(0, 0)]
 
 
 def test_research_metadata_facade_keeps_static_interface_and_object_identity():
