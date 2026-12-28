@@ -25,7 +25,7 @@ const bundle = await build({
             loader: 'js',
             contents:
               args.path === './api'
-                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const keepPageWhileStarting = () => {}; export const askServer = async () => "ready"; export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
+                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const keepPageWhileStarting = () => {}; export const askServer = async () => ({ state: "ready", version: "" }); export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
                 : args.path === './workspace-api'
                   ? 'export const workspaceApi = { list: (...args) => globalThis.stateFixture.workspaces(...args) };'
                   : 'export const appApi = new Proxy({}, {get: (_, key) => (...args) => globalThis.stateFixture[key](...args)});'

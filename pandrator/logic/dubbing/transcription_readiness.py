@@ -408,7 +408,7 @@ def _lid_asset(settings: dict[str, Any]) -> dict[str, str] | None:
 
 
 def diagnose_transcription_readiness(
-    settings: Mapping[str, Any],
+    settings: Mapping[str, Any], *, word_times: bool = True
 ) -> dict[str, Any]:
     """Assess the selected transcription files without acquiring or hashing them.
 
@@ -457,7 +457,11 @@ def diagnose_transcription_readiness(
                         assets.append(
                             _not_required("vad", "disabled", "fixed_chunk_mode")
                         )
-                    assets.append(_qwen_asr_aligner_asset(options))
+                    assets.append(
+                        _qwen_asr_aligner_asset(options)
+                        if word_times
+                        else _not_required("aligner", "disabled", "no_word_times")
+                    )
                 except (TypeError, ValueError, qwen_asr.QwenASRError):
                     assets = [
                         {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -156,6 +157,49 @@ def test_a_missing_model_is_downloaded_for_an_administrator_only(tmp_path):
     assert (allowed["state"], allowed["download"]) == ("ready", True)
     refused = assess_transcription(settings, engines("parakeet"), [], may_download=False)
     assert refused["code"] == "model_needs_administrator"
+
+
+def test_only_what_can_start_is_offered_instead(tmp_path):
+    settings = {"stt_engine": "parakeet", "crispasr_cache_dir": str(tmp_path)}
+    both = engines("parakeet", "whisper")
+
+    def offered(**who):
+        answer = assess_transcription({**settings, "stt_language": "ja"}, both, [], **who)
+        assert answer["code"] == "language_unsupported"
+        return [item["id"] for item in answer["alternatives"]]
+
+    assert offered(may_download=True) == ["whisper"]
+    # Whisper's model is not here either, and this person may not fetch it.
+    assert offered(may_download=False) == []
+
+
+def test_every_file_a_run_would_fetch_counts(tmp_path, monkeypatch):
+    from pandrator.logic.dubbing.transcription_readiness import diagnose_transcription_readiness
+
+    settings = {
+        "stt_engine": "whisper",
+        "stt_model_quantization": "f16",
+        "stt_language": "en",
+        "crispasr_vad_enabled": True,
+        "crispasr_vad_model": "silero",
+        "crispasr_cache_dir": str(tmp_path),
+    }
+    # Not the files this computer happens to have.
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    (tmp_path / "ggml-large-v3.bin").write_bytes(b"model")
+    allowed = assess_transcription(settings, engines("whisper"), [])
+    assert (allowed["state"], allowed["download"]) == ("ready", True)
+    refused = assess_transcription(settings, engines("whisper"), [], may_download=False)
+    assert refused["code"] == "model_needs_administrator"
+
+    # Plain text needs no times of words, and so no aligner.
+    qwen = {**settings, "stt_engine": "qwen3", "stt_language": "en"}
+
+    def aligner(word_times):
+        found = diagnose_transcription_readiness(qwen, word_times=word_times)
+        return next(item for item in found["assets"] if item["kind"] == "aligner")["status"]
+
+    assert (aligner(True), aligner(False)) == ("missing", "not_required")
 
 
 def test_an_own_language_model_server_needs_no_key():

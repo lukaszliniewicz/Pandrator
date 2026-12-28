@@ -94,7 +94,7 @@ class AppState {
   private updated = false;
   private catchUp = false;
   private readonly watch = new ConnectionWatch({
-    ask: askServer,
+    ask: () => this.lookAtServer(),
     report: (state) => {
       this.connection =
         state !== 'ready' ? state : this.updated ? 'updated' : 'open';
@@ -542,9 +542,19 @@ class AppState {
     invalidationBus.publish(batch);
   }
 
+  /** Asks whether Pandrator answers, and notices when it is another version. */
+  private async lookAtServer() {
+    const { state, version } = await askServer();
+    if (version && this.loadedVersion && version !== this.loadedVersion)
+      this.pageIsOutdated();
+    return state;
+  }
+
   private markEventsHealthy() {
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
     this.unhealthyTimer = undefined;
+    // The browser opened the stream again by itself: an update may lie between.
+    if (this.watch.watching && !this.catchUp) void this.lookAtServer();
     this.watch.stop();
     this.connection = this.updated ? 'updated' : 'open';
     this.eventsHealthy = true;

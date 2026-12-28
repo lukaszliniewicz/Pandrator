@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { onBrowserIdentityReset } from './browser-identity';
   import {
     MANAGER_TERMINAL_STATES,
     type ManagerOperation
@@ -20,6 +21,14 @@
     choice?.saved === saved ? choice.value : saved;
   /** The operation that applies the choices for these engines. */
   let applying: { operationId: string; componentIds: string[] } | null = null;
+
+  // Nobody else signs in to them.
+  onBrowserIdentityReset(() => {
+    choices.compute = {};
+    choices.options = {};
+    choices.models = {};
+    applying = null;
+  });
 
   function forgetAppliedChoices(operation: ManagerOperation | null) {
     if (!applying || applying.operationId !== operation?.id) return;
@@ -187,6 +196,8 @@
   const computer = $derived(computerFrom(appState.capabilities));
   let pendingPlan = $state<ManagerPlan | null>(null);
   let planAction = $state('');
+  /** An update of several engines leaves what was ticked, and not applied, alone. */
+  let planTakesChoices = true;
   const operation = $derived(managerOperationStore.operation);
   let error = $state('');
   let notice = $state('');
@@ -688,6 +699,7 @@
         },
         expected_revision: status?.status?.configuration_revision
       });
+      planTakesChoices = true;
       planAction = `${
         {
           install: 'Install',
@@ -707,11 +719,12 @@
     if (!appState.isAdministrator) return;
     if (!updateCandidates.length || operationBusy || planning) return;
     planning = 'batch';
+    const candidates = [...updateCandidates];
     error = '';
     notice = '';
     try {
       const desired = Object.fromEntries(
-        updateCandidates.map((component) => [
+        candidates.map((component) => [
           component.definition.id,
           {
             present: true,
@@ -733,10 +746,11 @@
         desired,
         expected_revision: status?.status?.configuration_revision
       });
+      planTakesChoices = false;
       planAction =
-        updateCandidates.length === 1
-          ? `Update ${updateCandidates[0].definition.label}`
-          : `Update ${updateCandidates.length} engines`;
+        candidates.length === 1
+          ? `Update ${candidates[0].definition.label}`
+          : `Update ${candidates.length} engines`;
     } catch (caught) {
       report(caught);
     } finally {
@@ -748,6 +762,7 @@
     if (!appState.isAdministrator) return;
     if (!pendingPlan) return;
     const plan = pendingPlan;
+    const takesChoices = planTakesChoices;
     pendingPlan = null;
     try {
       const submitted = await managerApi.submit<ManagerOperation>({
@@ -759,7 +774,7 @@
       });
       applying = {
         operationId: submitted.id,
-        componentIds: Object.keys(plan.desired ?? {})
+        componentIds: takesChoices ? Object.keys(plan.desired ?? {}) : []
       };
       notice = 'The manager accepted the operation. You can leave this page.';
       managerOperationStore.setOperation(submitted);

@@ -17,10 +17,10 @@ from pandrator.logic.dubbing.transcription_readiness import (
     is_named_vad_selection,
 )
 
-from .access.contracts import ProjectAction, WorkspaceNotFound
+from .access.contracts import AccessDenied, ProjectAction, WorkspaceNotFound
 from .domain_blueprints import DomainBlueprints
 from .http_session_access import require_session_action
-from .readiness import assess_transcription
+from .readiness import THIS_COMPUTER, assess_transcription
 from .route_context import RouteContext
 from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
 from .settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
@@ -342,7 +342,19 @@ def register_transcription_readiness_routes(
             report = withhold_downloads(report)
         with database.snapshot_session() as db_session:
             workspace_id = settings_workspace_id(db_session, session_id=session_id)
-        report["answer"] = assessment(
+            try:
+                require_speech_access(db_session, context.guards.access_context(), workspace_id)
+                sees_connections = True
+            except (AccessDenied, WorkspaceNotFound):
+                # A guest of this one project does not learn which services the
+                # workspace has connected.
+                sees_connections = False
+        answer = assessment(
             selected, workspace_id, word_times=word_times, may_download=may_download
         )
+        if not sees_connections:
+            answer["alternatives"] = [
+                item for item in answer["alternatives"] if item["place"] == THIS_COMPUTER
+            ]
+        report["answer"] = answer
         return jsonify(report)

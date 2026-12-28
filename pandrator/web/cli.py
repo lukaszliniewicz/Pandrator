@@ -580,7 +580,7 @@ def command_serve(args) -> int:
             raise
         print(
             f"Port {args.port} is in use. Pandrator may already be running: open "
-            f"http://127.0.0.1:{args.port}. To run another one beside it, choose a "
+            f"{network.browser_url}. To run another one beside it, choose a "
             "free port with --port.",
             file=sys.stderr,
         )

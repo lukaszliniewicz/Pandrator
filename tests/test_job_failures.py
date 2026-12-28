@@ -33,10 +33,13 @@ def no_answer(host="127.0.0.1", port=None):
         with socket.socket() as taken:
             taken.bind(("127.0.0.1", 0))
             port = taken.getsockname()[1]
-    try:
-        requests.post(f"http://{host}:{port}/v1/audio/speech", timeout=2)
-    except requests.RequestException as error:
-        return error, port
+    # A proxy of this computer would answer in the service's place.
+    with requests.Session() as direct:
+        direct.trust_env = False
+        try:
+            direct.post(f"http://{host}:{port}/v1/audio/speech", timeout=2)
+        except requests.RequestException as error:
+            return error, port
     raise AssertionError("Something answered.")
 
 
@@ -98,6 +101,11 @@ def test_known_causes(error, code, words):
         caused("The cut could not be made.", subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x")),
         # The service answered: what it said is the reason.
         RuntimeError("Speech generation failed (Azure, HTTP 401) after 1 attempt(s): Key refused."),
+        # Its answer may quote a connection of its own that failed.
+        RuntimeError(
+            "Speech generation failed (Gateway, HTTP 502) after 1 attempt(s): "
+            "HTTPConnectionPool(host='localhost', port=8020): Connection refused"
+        ),
         RuntimeError(
             "HTTPSConnectionPool(host='api.example.org', port=443): Read timed out. (read timeout=60)"
         ),

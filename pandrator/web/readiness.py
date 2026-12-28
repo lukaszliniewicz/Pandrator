@@ -136,6 +136,22 @@ def _handles(engine: str, language: str, *, word_times: bool) -> bool:
     return True
 
 
+def _must_fetch(settings: Mapping[str, Any], engine: str, *, word_times: bool) -> bool:
+    """Whether a run with this engine would download a file first."""
+    from pandrator.logic.dubbing.transcription_readiness import (
+        diagnose_transcription_readiness,
+        has_pending_download,
+    )
+
+    files = diagnose_transcription_readiness(
+        {**settings, "stt_engine": engine}, word_times=word_times
+    )
+    return has_pending_download(files) or any(
+        asset.get("status") == "missing" and asset.get("kind") in {"asr", "aligner", "lid"}
+        for asset in files.get("assets") or []
+    )
+
+
 def assess_transcription(
     settings: Mapping[str, Any],
     capabilities: Mapping[str, Any],
@@ -166,9 +182,10 @@ def assess_transcription(
     def answer(code: str = "", message: str = "", *, download: bool = False) -> dict[str, Any]:
         others = [
             {"id": engine, "name": label(engine), "place": THIS_COMPUTER}
-            for engine in engines
+            for engine in (engines if code else [])
             if engine != chosen
             and (not named or _handles(engine, language, word_times=word_times))
+            and (may_download or not _must_fetch(settings, engine, word_times=word_times))
         ]
         return {
             "state": MISSING if code else READY,
@@ -179,10 +196,8 @@ def assess_transcription(
             "download": download,
             "alternatives": [
                 *others,
-                *(service for service in services if service["id"] != chosen),
-            ]
-            if code
-            else [],
+                *(service for service in services if code and service["id"] != chosen),
+            ],
         }
 
     if chosen in CLOUD_STT_ENGINE_IDS:
@@ -226,13 +241,7 @@ def assess_transcription(
         # The language is recognised first; which model follows is known then.
         return answer()
 
-    from pandrator.logic.dubbing.transcription_readiness import diagnose_transcription_readiness
-
-    files = diagnose_transcription_readiness({**settings, "stt_engine": engine})
-    absent = any(
-        asset.get("status") == "missing" and asset.get("kind") in {"asr", "aligner", "lid"}
-        for asset in files.get("assets") or []
-    )
+    absent = _must_fetch(settings, engine, word_times=word_times)
     if absent and not may_download:
         return answer(
             "model_needs_administrator",

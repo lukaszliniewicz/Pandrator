@@ -192,3 +192,41 @@ def test_named_consent_selects_project_only_and_revocation_clears_old_approval(c
     assert regranted.status_code == 200, regranted.get_json()
     assert reader.get(f"/api/v1/sessions/{source.id}").status_code == 200
     assert api.get(f"/api/v1/sessions/{source.id}", headers=bearer).status_code == 404
+
+
+def test_a_guest_of_one_project_does_not_learn_the_connected_services(case, monkeypatch):
+    alice = new_account(case)
+    enable(case, monkeypatch)
+    owner, owner_headers = login(case, "owner")
+    reader, reader_headers = login(case, "alice")
+    root_id, source, _artifact = project(case)
+    path = f"/api/v1/projects/{root_id}/viewers"
+    revision = owner.get(path).get_json()["revision"]
+    granted = owner.put(
+        f"{path}/{alice.user_id}", json={"expected_revision": revision}, headers=owner_headers
+    )
+    assert granted.status_code == 200, granted.get_json()
+    monkeypatch.setattr(
+        "pandrator.web.transcription_readiness_routes.stt_catalogue_snapshot",
+        lambda *_args, **_kwargs: (
+            {"services": [{"id": "azure_mai_transcribe_2_5", "label": "Private name", "credential_configured": True}]},
+            1,
+        ),
+    )
+    monkeypatch.setattr(
+        case.app.extensions["pandrator"]["services"].capabilities,
+        "get",
+        lambda **_options: {"stt": {"models": {}}},
+    )
+
+    def offered(client, headers):
+        response = client.post(
+            f"/api/v1/sessions/{source.id}/transcription-readiness", json={"settings": {}}, headers=headers
+        )
+        assert response.status_code == 200, response.get_json()
+        answer = response.get_json()["answer"]
+        assert answer["code"] == "engine_missing"
+        return [item["name"] for item in answer["alternatives"]]
+
+    assert offered(owner, owner_headers) == ["Private name"]
+    assert offered(reader, reader_headers) == []

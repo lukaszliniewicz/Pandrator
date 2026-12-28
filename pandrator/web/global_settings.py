@@ -157,8 +157,13 @@ class GlobalSettingsService:
                 record = workspace_setting_in_workspace(session, actual_workspace_id, setting_key)
             if record is None:
                 raise KeyError(setting_key)
+            payload = self._payload(record)
+            if setting_key == "defaults.output" and isinstance(payload["value"], dict):
+                # Saved before these were refused as defaults: whoever sends back
+                # what was read must not be refused for them.
+                payload["value"] = without_single_work_details(payload["value"])
             return {
-                **self._payload(record),
+                **payload,
                 **(authority.metadata() if authority is not None else {}),
             }
 
