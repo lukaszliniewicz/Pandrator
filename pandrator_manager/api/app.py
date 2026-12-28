@@ -998,7 +998,7 @@ def create_api(
 
     @api.get("/v1/openapi.json")
     def openapi():
-        return jsonify(build_openapi())
+        return jsonify(build_openapi(session_cookie=session_cookie_name))
 
     @api.get("/v1/components")
     def components():
