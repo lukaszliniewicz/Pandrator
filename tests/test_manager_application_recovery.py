@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -876,7 +877,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         layout = self.application.context.layout
         database = layout.data / "pandrator.sqlite3"
         database.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute(
                 "create table alembic_version (version_num varchar(32) not null)"
             )
@@ -902,7 +903,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         assert new_slot is not None
         self.assertNotEqual(original_slot, new_slot)
         self.assertTrue(original_slot.is_dir())
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection:
             revision = connection.execute(
                 "select version_num from alembic_version"
             ).fetchone()[0]

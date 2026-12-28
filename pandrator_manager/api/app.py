@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Collection, Iterable, Mapping
+from contextlib import closing
 from datetime import datetime, timezone
 from functools import partial, wraps
 from io import BytesIO
@@ -1615,10 +1616,12 @@ def create_api(
         if not database.is_file():
             return False
         try:
-            with sqlite3.connect(
-                f"{database.resolve(strict=True).as_uri()}?mode=ro",
-                uri=True,
-                timeout=2,
+            with closing(
+                sqlite3.connect(
+                    f"{database.resolve(strict=True).as_uri()}?mode=ro",
+                    uri=True,
+                    timeout=2,
+                )
             ) as connection:
                 table = connection.execute(
                     "SELECT 1 FROM sqlite_master "

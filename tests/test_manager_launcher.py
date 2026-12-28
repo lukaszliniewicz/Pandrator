@@ -464,7 +464,7 @@ class StableLauncherTests(unittest.TestCase):
         self.assertEqual(runtime.executable, running.resolve(strict=True))
         self.assertEqual(runtime.sha256, launcher_runtime._sha256(running))
         self.assertEqual(runtime.version, "0.9.38")
-        external = Path(self.temporary.name) / "cleanup-copy"
+        external = Path(self.temporary.name).resolve() / "cleanup-copy"
         staged = stage_cleanup_launcher(runtime, external)
         self.assertEqual(external.read_bytes(), running.read_bytes())
         self.assertEqual(staged.executable, external.resolve())
