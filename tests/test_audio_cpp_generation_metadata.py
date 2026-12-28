@@ -5,7 +5,7 @@ from pandrator.logic.audio_cpp_catalogue import (
     package_metadata,
     speech_model_catalog,
 )
-from pandrator.logic.audio_cpp_generation_models import all_models, unavailable_models
+from pandrator.logic.audio_cpp_generation_models import all_models
 
 
 def test_generation_metadata_matches_implemented_kind_without_narrator_voices():
@@ -21,14 +21,6 @@ def test_generation_metadata_matches_implemented_kind_without_narrator_voices():
             supported = kind in model.kinds
             assert features[capability] == ("request_supported" if supported else "none")
             assert (capability in metadata["capabilities"]) is supported
-
-
-def test_unavailable_packages_do_not_advertise_generation_support():
-    for model in unavailable_models():
-        metadata = package_metadata(str(model["id"]))
-        assert metadata["package_availability"]["status"] != "installable"
-        assert "sound_generation" not in metadata["capabilities"]
-        assert "music_generation" not in metadata["capabilities"]
 
 
 def test_generation_capability_filters_match_registry():

@@ -723,7 +723,6 @@ def test_real_generation_runner_applies_frozen_performance_to_each_short_request
     capabilities = TtsCapabilities(
         batch_synthesis=batch_size > 1,
         streaming_batch=batch_size > 1,
-        default_batch_size=batch_size,
         max_batch_size=batch_size,
     )
     with (

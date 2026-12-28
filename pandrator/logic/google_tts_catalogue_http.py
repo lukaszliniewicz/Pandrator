@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from enum import Enum
 from typing import Any
 
 import requests
@@ -13,9 +14,17 @@ _MAX_VOICE_ENTRIES = 10_000
 _REQUEST_ERROR = "Could not fetch the Google voice catalogue."
 _RESPONSE_ERROR = "The Google voice catalogue response is invalid."
 _PAGINATION_ERROR = "The Google voice catalogue pagination is invalid or incomplete."
-_VOICE_DESIGN_MODELS = frozenset(
-    {"gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"}
+GOOGLE_VOICE_DESIGN_MODEL = "gemini-3.8-flash-tts"
+GOOGLE_VOICE_DESIGN_LITE_MODEL = "gemini-3.8-flash-lite-tts"
+GOOGLE_VOICE_DESIGN_MODELS = (
+    GOOGLE_VOICE_DESIGN_MODEL,
+    GOOGLE_VOICE_DESIGN_LITE_MODEL,
 )
+
+
+class GoogleVoiceDesignModel(str, Enum):
+    FLASH = GOOGLE_VOICE_DESIGN_MODEL
+    FLASH_LITE = GOOGLE_VOICE_DESIGN_LITE_MODEL
 
 
 class GoogleVoiceCreationStatusError(RuntimeError):
@@ -266,7 +275,7 @@ def create_google_voice(
     before_io: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Create one stored prompted Google voice and return safe response fields."""
-    if model not in _VOICE_DESIGN_MODELS:
+    if model not in GOOGLE_VOICE_DESIGN_MODELS:
         raise RuntimeError("Unsupported Google voice design model.")
 
     if vertex:

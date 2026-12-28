@@ -3,6 +3,7 @@ import json
 import math
 import subprocess
 import wave
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -55,29 +56,31 @@ def _install_generator_fakes(monkeypatch, tmp_path: Path, runner):
     ensure_calls = []
 
     monkeypatch.setattr(assets, "resolve_executable", lambda settings: executable)
-    monkeypatch.setattr(sfx, "runtime_identity", lambda settings: {"runtime": "pinned"})
+    monkeypatch.setattr(sfx, "runtime_identity", lambda settings, **_kwargs: {"runtime": "pinned"})
     monkeypatch.setattr(sfx, "require_backend", lambda settings, backend: None)
 
     def ensure_model(model_id, settings, *, cancel_event, progress):
         ensure_calls.append((model_id, dict(settings), cancel_event, progress))
         return model_path
 
-    monkeypatch.setattr(assets, "ensure_model", ensure_model)
+    monkeypatch.setattr(sfx.generation_assets, "ensure_model", ensure_model)
     return executable, model_path, ensure_calls
 
 
-def test_model_asset_is_pinned_and_baseline_runtime_version_is_unchanged():
-    spec = assets.MODELS[sfx.MODEL_ID]
-    assert assets.AUDIO_CPP_VERSION == "0.9.0"
-    assert spec["id"] == "stable_audio_3_small_sfx_q8_0"
-    assert spec["family"] == spec["cli_family"] == "stable_audio"
-    assert spec["cli_task"] == "gen"
-    assert spec["revision"] == "e36610ac69b5262e914a52635324050bee8f1ad2"
-    assert spec["directory"] == "Stable-Audio-3-Small-SFX-GGUF"
-    assert spec["filename"] == "stable-audio-3-small-sfx-q8_0.gguf"
-    assert spec["size_bytes"] == 1683570688
-    assert spec["sha256"] == ("5bb1ec653134e63dac46264e336ae198a2590195fc996fcd0605021215e9b26f")
-    assert spec["minimum_runtime_version"] == "0.9.1"
+def test_shared_asset_pins_agree_with_the_generation_registry():
+    registry = sfx.generation_models
+    for model_id, spec in assets.MODELS.items():
+        if model_id not in registry.model_ids():
+            continue
+        model = registry.get_model(model_id)
+        assert spec["revision"] == model.revision
+        assert spec["size_bytes"] == model.files[0].size_bytes
+        assert spec["sha256"] == model.files[0].sha256
+    assert sfx.MODEL_ID not in assets.MODELS
+    sfx_model = registry.get_model(sfx.MODEL_ID)
+    assert sfx_model.revision == "b0cc520b36ebcf0434a97184224a670677379895"
+    assert sfx_model.files[0].size_bytes == 1683576512
+    assert sfx_model.files[0].sha256.startswith("bfe435d2")
 
 
 def test_validate_request_canonical_defaults_and_resolved_seed(monkeypatch):
@@ -157,11 +160,6 @@ def test_validate_request_rejects_invalid_fields(field, value, monkeypatch):
 def test_sound_catalogue_probes_runtime_read_only_and_hides_paths(tmp_path, monkeypatch):
     executable = _runtime_file(tmp_path, monkeypatch)
     calls = []
-    monkeypatch.setattr(
-        assets,
-        "cache_path",
-        lambda _model_id, _settings: tmp_path / "missing-model.gguf",
-    )
 
     def run(command, **kwargs):
         calls.append((command, kwargs))
@@ -169,7 +167,7 @@ def test_sound_catalogue_probes_runtime_read_only_and_hides_paths(tmp_path, monk
 
     monkeypatch.setattr(sfx.subprocess, "run", run)
     monkeypatch.setattr(
-        assets,
+        sfx.generation_assets,
         "ensure_model",
         lambda *args, **kwargs: pytest.fail("catalogue must not fetch models"),
     )
@@ -179,12 +177,14 @@ def test_sound_catalogue_probes_runtime_read_only_and_hides_paths(tmp_path, monk
         lambda *args, **kwargs: pytest.fail("catalogue must not hash binaries"),
     )
 
-    catalogue = sfx.sound_catalogue({"audio_cpp_executable": str(executable)})
+    catalogue = sfx.sound_catalogue(
+        {"audio_cpp_executable": str(executable), "audio_cpp_cache_dir": str(tmp_path / "cache")}
+    )
     serialized = json.dumps(catalogue)
     assert catalogue["provider"] == "audio_cpp"
     assert catalogue["operation"] == "gen"
     assert catalogue["models"][0]["id"] == sfx.MODEL_ID
-    assert catalogue["models"][0]["label"] == assets.model_info(sfx.MODEL_ID)["label"]
+    assert catalogue["models"][0]["label"] == sfx.generation_models.get_model(sfx.MODEL_ID).label
     assert catalogue["models"][0]["cached"] is False
     assert catalogue["runtime"] == {
         "available": True,
@@ -213,16 +213,16 @@ def test_sound_catalogue_cache_flag_uses_size_without_hashing(tmp_path, monkeypa
         "run",
         lambda *args, **kwargs: _version_result("audio.cpp 0.9.1\n"),
     )
-    model_spec = assets.model_info(sfx.MODEL_ID)
-    monkeypatch.setitem(
-        assets.MODELS,
-        sfx.MODEL_ID,
-        {**model_spec, "size_bytes": 8},
-    )
-    cache_file = tmp_path / "model.gguf"
-    monkeypatch.setattr(assets, "cache_path", lambda _model_id, _settings: cache_file)
+    model_id = sfx.MODEL_ID
+    original = sfx.generation_models.get_model(model_id)
+    model_spec = replace(original, files=(replace(original.files[0], size_bytes=8),))
     monkeypatch.setattr(
-        assets,
+        sfx.generation_assets,
+        "get_model",
+        lambda requested: model_spec if requested == model_id else sfx.generation_models.get_model(requested),
+    )
+    monkeypatch.setattr(
+        sfx.generation_assets,
         "ensure_model",
         lambda *args, **kwargs: pytest.fail("catalogue must not fetch models"),
     )
@@ -232,10 +232,12 @@ def test_sound_catalogue_cache_flag_uses_size_without_hashing(tmp_path, monkeypa
         lambda *args, **kwargs: pytest.fail("catalogue must not hash binaries"),
     )
 
-    settings = {"audio_cpp_executable": str(executable)}
+    settings = {"audio_cpp_executable": str(executable), "audio_cpp_cache_dir": str(tmp_path / "cache")}
+    cache_file = sfx.generation_assets.model_path(model_id, settings)
+    cache_file.parent.mkdir(parents=True)
     catalogue = sfx.sound_catalogue(settings)
     assert catalogue["models"][0]["cached"] is False
-    assert catalogue["models"][0]["label"] == model_spec["label"]
+    assert catalogue["models"][0]["label"] == model_spec.label
 
     cache_file.write_bytes(b"not-hash")
     assert sfx.sound_catalogue(settings)["models"][0]["cached"] is True
@@ -285,10 +287,11 @@ def test_runtime_identity_hashes_and_caches_exact_runtime(tmp_path, monkeypatch)
     monkeypatch.setattr(sfx, "_hash_executable", hash_binary)
 
     identity = sfx.runtime_identity({})
+    model = sfx.generation_models.get_model(sfx.MODEL_ID)
     assert identity["runtime_version"] == "0.9.1"
     assert identity["runtime_sha256"] == hashlib.sha256(executable.read_bytes()).hexdigest()
-    assert identity["model_sha256"] == sfx.MODEL_SHA256
-    assert identity["model_revision"] == sfx.MODEL_REVISION
+    assert identity["model_sha256"] == model.files[0].sha256
+    assert identity["model_revision"] == model.revision
     assert str(executable) not in json.dumps(identity)
     assert sfx.runtime_identity({}) == identity
     assert len(version_calls) == len(hash_calls) == 1
@@ -501,7 +504,8 @@ def test_a_take_made_while_the_steps_were_ignored_is_not_offered_for_other_steps
 
 def test_generation_fingerprint_changes_with_request_or_runtime_identity():
     request = sfx.validate_request({"prompt": "Rain", "seed": 19})
-    identity = {"runtime_sha256": "a" * 64, "model_sha256": sfx.MODEL_SHA256}
+    model_sha256 = sfx.generation_models.get_model(sfx.MODEL_ID).files[0].sha256
+    identity = {"runtime_sha256": "a" * 64, "model_sha256": model_sha256}
     fingerprint = sfx.generation_fingerprint(request, identity)
 
     assert fingerprint == sfx.generation_fingerprint(dict(request), dict(identity))

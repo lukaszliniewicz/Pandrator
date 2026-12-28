@@ -202,8 +202,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         capabilities = TtsCapabilities(
             batch_synthesis=batch_size > 1,
             streaming_batch=batch_size > 1,
-            default_batch_size=batch_size,
-            max_batch_size=max(1, batch_size),
+                max_batch_size=max(1, batch_size),
         )
         with (
             patch.object(

@@ -26,16 +26,11 @@ class TtsHealth:
 
 @dataclass(frozen=True, slots=True)
 class TtsCapabilities:
-    synthesis: bool = True
-    health: bool = True
     dynamic_catalog: bool = False
     model_upload: bool = False
-    voice_upload: bool = False
-    voice_delete: bool = False
     batch_synthesis: bool = False
     streaming_batch: bool = False
     parallel_synthesis: bool = False
-    default_batch_size: int = 1
     max_batch_size: int = 1
 
 
@@ -55,19 +50,8 @@ class TtsSynthesisResult:
 def synthesize_with_optional_timing(
     provider: Any, text: str, settings: dict[str, Any], **options: Any,
 ) -> TtsSynthesisResult:
-    """Use declared timed hooks while supporting legacy providers/test doubles.
-
-    Looking up a declared hook avoids auto-created Mock attributes masquerading
-    as provider capabilities. Only our concrete result type carries metadata.
-    """
-    hook = getattr(type(provider), "synthesize_with_timing", None)
-    if not callable(hook):
-        hook = getattr(provider, "__dict__", {}).get("synthesize_with_timing")
-    result = (
-        provider.synthesize_with_timing(text, settings, **options)
-        if callable(hook) else provider.synthesize(text, settings, **options)
-    )
-    return result if isinstance(result, TtsSynthesisResult) else TtsSynthesisResult(result)
+    """Return audio with whatever native alignment the provider reports."""
+    return provider.synthesize_with_timing(text, settings, **options)
 
 
 @dataclass(frozen=True, slots=True)

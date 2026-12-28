@@ -805,11 +805,6 @@ def test_rotated_generation_key_cannot_escape_provider_failure(
         return response
 
     monkeypatch.setattr("pandrator.logic.native_speech_http.requests.post", post)
-    monkeypatch.setattr(
-        tts_handler,
-        "_get_litellm_speech_client",
-        lambda: pytest.fail("Scoped generation reached an opaque SDK"),
-    )
     assert g.worker.run_once()
     assert calls
     job = g.f.services.jobs.get(g.marker["job_id"])

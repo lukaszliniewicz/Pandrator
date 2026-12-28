@@ -83,7 +83,6 @@ pandrator_manager = "."
 [tool.setuptools.package-data]
 "pandrator_manager" = [
   "audio_cpp_inventory.json",
-  "audio_cpp_curation.json",
   "audio_cpp_model_metadata.json",
   "model_measurements.json",
   "provider_policy.json",

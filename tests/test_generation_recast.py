@@ -928,7 +928,7 @@ def test_a_recast_after_a_run_of_some_blocks_judges_each_block_by_its_own_run(
         patch.object(
             handlers.tts_providers,
             "synthesis_capabilities",
-            return_value=TtsCapabilities(default_batch_size=1, max_batch_size=1),
+            return_value=TtsCapabilities(max_batch_size=1),
         ),
     ):
         finished = handlers.run_generation(payload, lambda *_args: None, threading.Event())
@@ -989,7 +989,7 @@ def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_gener
         patch.object(
             handlers.tts_providers,
             "synthesis_capabilities",
-            return_value=TtsCapabilities(default_batch_size=1, max_batch_size=1),
+            return_value=TtsCapabilities(max_batch_size=1),
         ),
     ):
         paused = handlers.run_generation(payload, lambda *_args: None, threading.Event())

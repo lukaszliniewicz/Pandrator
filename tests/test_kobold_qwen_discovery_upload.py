@@ -14,7 +14,6 @@ ORIGIN = "http://qwen.invalid:8042"
 RESOLVED_KEY = "discovery-fixture-key"
 VOICE_PATHS = ["v1/audio/voices", "audio/voices", "v1/voices", "voices"]
 FILE_PATHS = ["v1/files", "files"]
-PROBE_PATHS = ["health", "v1/models", "models", *VOICE_PATHS, *FILE_PATHS]
 
 
 def _response(status=200, payload=None, *, content=None, response_type=requests.Response):
@@ -62,95 +61,6 @@ def _expected_gets(paths, timeout, key=RESOLVED_KEY):
         (f"{ORIGIN}/{path}", {"headers": {"Authorization": f"Bearer {key}"}, "timeout": timeout})
         for path in paths
     ]
-
-
-@pytest.mark.parametrize("eventually_online", [False, True])
-def test_connection_advances_through_exact_candidates_and_native_errors(
-    controlled_get, key_resolver, eventually_online
-):
-    outcomes = [
-        requests.ConnectionError("controlled health failure"),
-        _response(503),
-        _response(404),
-        _response(405),
-        _response(501),
-        _response(500),
-        _response(404),
-        _response(405),
-        _response(200 if eventually_online else 503),
-    ]
-    calls = controlled_get(*outcomes)
-
-    assert tts_handler.check_kobold_qwen_connection(BASE_URL) is eventually_online
-
-    assert calls == _expected_gets(PROBE_PATHS, 4)
-    assert key_resolver == [((), {})]
-
-
-@pytest.mark.parametrize("success_index", [0, 1, 8])
-def test_connection_short_circuits_on_any_status_below_400(
-    controlled_get, key_resolver, success_index
-):
-    calls = controlled_get(*[_response(404) for _ in range(success_index)], _response(302))
-
-    assert tts_handler.check_kobold_qwen_connection(BASE_URL) is True
-
-    assert calls == _expected_gets(PROBE_PATHS[: success_index + 1], 4)
-    assert key_resolver == [((), {})]
-
-
-@pytest.mark.parametrize(
-    "first",
-    [
-        pytest.param(_response(404), id="404"),
-        pytest.param(_response(405), id="405"),
-        pytest.param(_response(501), id="501"),
-        pytest.param(_response(500), id="native-http-error"),
-        pytest.param(requests.ConnectionError("controlled models failure"), id="request-error"),
-        pytest.param(_response(content=b"invalid JSON"), id="invalid-json"),
-        pytest.param(_response(payload={"data": []}), id="empty-list"),
-        pytest.param(_response(payload={"data": "not a list"}), id="non-list-data"),
-        pytest.param(_response(payload=[]), id="non-object-payload"),
-    ],
-)
-def test_model_discovery_falls_back_with_preferred_prefix_and_sorted_unique_ids(
-    controlled_get, key_resolver, first
-):
-    payload = {
-        "data": [
-            {"id": " z "},
-            {"id": "Voice Cloning"},
-            {"id": " a "},
-            {"id": "a"},
-            {"name": "ignored"},
-            "ignored",
-            {"id": ""},
-        ]
-    }
-    calls = controlled_get(first, _response(payload=payload))
-
-    assert tts_handler.get_kobold_qwen_models(BASE_URL) == [
-        "Prebuilt Voices",
-        "Voice Cloning",
-        "a",
-        "z",
-    ]
-
-    assert calls == _expected_gets(["v1/models", "models"], 8)
-    assert key_resolver == [((), {})]
-
-
-def test_model_discovery_stops_at_first_nonempty_native_payload(controlled_get, key_resolver):
-    calls = controlled_get(_response(payload={"data": [{"id": " remote-model "}]}))
-
-    assert tts_handler.get_kobold_qwen_models(BASE_URL) == [
-        "Prebuilt Voices",
-        "Voice Cloning",
-        "remote-model",
-    ]
-
-    assert calls == _expected_gets(["v1/models"], 8)
-    assert key_resolver == [((), {})]
 
 
 def _catalogue_items():
@@ -267,19 +177,6 @@ def test_catalogue_all_failure_returns_exact_nine_presets_and_kobo(controlled_ge
     assert key_resolver == [((), {})]
 
 
-def test_voice_id_projection_resolves_facade_catalogue_when_called(monkeypatch):
-    project = tts_handler.get_kobold_qwen_voices
-    calls = []
-    entries = [{"id": "opaque:id"}, {"id": " untouched/id "}, {"id": "Aiden"}]
-
-    def catalogue(*args, **kwargs):
-        calls.append((args, kwargs))
-        return entries
-
-    monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", catalogue)
-
-    assert project(BASE_URL) == ["opaque:id", " untouched/id ", "Aiden"]
-    assert calls == [((BASE_URL,), {})]
 
 
 @pytest.mark.parametrize("explicit_key", ["", " wrapper-fixture-key "])
@@ -563,53 +460,8 @@ def test_invalid_upload_paths_raise_before_http(tmp_path, key_resolver, upload_t
     assert key_resolver == [((), {})]
 
 
-def test_connection_looks_up_voice_candidates_after_resolving_credentials(monkeypatch):
-    calls = []
-
-    def catalogue_urls(base):
-        calls.append(("catalogue", base))
-        return [f"{base}/late-voices"]
-
-    def resolve():
-        monkeypatch.setattr(tts_handler, "_openai_voice_catalog_urls", catalogue_urls)
-        return RESOLVED_KEY
-
-    def get(url, **options):
-        calls.append(("get", url, options))
-        return _response(200 if url.endswith("late-voices") else 404)
-
-    monkeypatch.setattr(tts_handler, "_resolve_kobold_qwen_api_key", resolve)
-    monkeypatch.setattr(tts_handler.requests, "get", get)
-    assert tts_handler.check_kobold_qwen_connection(BASE_URL)
-    assert calls[0] == ("catalogue", ORIGIN)
-    assert [call[1] for call in calls[1:]] == [
-        f"{ORIGIN}/{path}" for path in ["health", "v1/models", "models", "late-voices"]
-    ]
 
 
-def test_models_look_up_parser_merge_and_preferred_list_when_used(monkeypatch, key_resolver):
-    calls = []
-    payload = {"data": [{"id": "provider:late"}]}
-
-    def merge(preferred, discovered):
-        calls.append(("merge", preferred, discovered))
-        return preferred + discovered
-
-    def parse(received):
-        assert received == payload
-        calls.append(("parse", received))
-        monkeypatch.setattr(tts_handler, "_merge_catalog_with_discovered", merge)
-        monkeypatch.setattr(tts_handler, "KOBOLD_QWEN_TTS_MODELS", ["configured:late"])
-        return ["parsed:late"]
-
-    def get(*_args, **_options):
-        monkeypatch.setattr(tts_handler, "_extract_models_from_openai_payload", parse)
-        return _response(payload=payload)
-
-    monkeypatch.setattr(tts_handler.requests, "get", get)
-    assert tts_handler.get_kobold_qwen_models(BASE_URL) == ["configured:late", "parsed:late"]
-    assert calls == [("parse", payload), ("merge", ["configured:late"], ["parsed:late"])]
-    assert key_resolver == [((), {})]
 
 
 def test_catalogue_keeps_provider_seeds_live_after_http(monkeypatch, key_resolver):

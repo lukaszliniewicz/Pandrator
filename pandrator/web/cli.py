@@ -1051,9 +1051,9 @@ def command_voice_list(args) -> int:
 def command_rvc_list(args) -> int:
     from pandrator.logic import rvc_handler
 
-    paths = _paths(args)
+    _paths(args)
     available = rvc_handler.is_rvc_available()
-    _emit({"available": available, "items": rvc_handler.get_rvc_models(str(paths.models / "rvc")) if available else []}, args.json)
+    _emit({"available": available, "items": rvc_handler.get_rvc_models() if available else []}, args.json)
     return 0
 
 

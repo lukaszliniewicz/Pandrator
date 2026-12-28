@@ -14,8 +14,8 @@ from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.domain_blueprints import DOMAIN_ORDER, route_domain
 from pandrator.web.job_registry import JobHandlerRegistry, JobPayloadContract
+from pandrator.web.tts_catalogue_projection import _audio_cpp_static_model_catalog
 from pandrator.web.tts_providers import (
-    TtsBatchItem,
     TtsCapabilities,
     TtsHealth,
     TtsProviderAdapter,
@@ -23,7 +23,6 @@ from pandrator.web.tts_providers import (
     TtsProviderError,
     TtsProviderRegistry,
     TtsRetryPolicy,
-    _audio_cpp_static_model_catalog,
 )
 
 
@@ -770,7 +769,7 @@ class BackendArchitectureTests(unittest.TestCase):
             registry.synthesize("Hello", {"service": "XTTS"})
         self.assertFalse(raised.exception.retryable)
 
-    def test_audio_cpp_adapter_is_selected_and_reuses_one_batch_session(self):
+    def test_audio_cpp_adapter_is_selected_and_reuses_one_session(self):
         registry = TtsProviderRegistry()
         base_settings = {
             "service": "Custom",
@@ -802,17 +801,9 @@ class BackendArchitectureTests(unittest.TestCase):
             "pandrator.logic.tts_handler.text_to_audio",
             side_effect=["one", "two"],
         ) as synthesize:
-            results = list(
-                registry.synthesize_batch(
-                    [
-                        TtsBatchItem("1", "First", dict(base_settings)),
-                        TtsBatchItem("2", "Second", dict(base_settings)),
-                    ],
-                    batch_size=10,
-                )
-            )
+            registry.synthesize("First", dict(base_settings))
+            registry.synthesize("Second", dict(base_settings))
 
-        self.assertEqual(["one", "two"], [item.audio for item in results])
         first_session = synthesize.call_args_list[0].kwargs["request_session"]
         second_session = synthesize.call_args_list[1].kwargs["request_session"]
         self.assertIs(first_session, second_session)
@@ -836,17 +827,10 @@ class BackendArchitectureTests(unittest.TestCase):
             "pandrator.logic.tts_handler.text_to_audio",
             return_value=None,
         ):
-            failed = list(
-                registry.synthesize_batch(
-                    [TtsBatchItem("failed", "No audio", dict(base_settings))],
-                    batch_size=1,
-                )
-            )
-        self.assertIsNone(failed[0].audio)
-        self.assertIsNotNone(failed[0].error)
-        self.assertTrue(failed[0].error.retryable)
+            failed = registry.synthesize("No audio", dict(base_settings))
+        self.assertIsNone(failed)
 
-    def test_audio_cpp_preserves_failure_details_and_retryability_in_single_and_batch(self):
+    def test_audio_cpp_preserves_failure_details_and_retryability(self):
         registry = TtsProviderRegistry()
         settings = {"service": "audio.cpp", "model": "voxcpm2_q8_0"}
         for retryable in (False, True):
@@ -858,13 +842,8 @@ class BackendArchitectureTests(unittest.TestCase):
                 with patch("pandrator.logic.tts_handler.text_to_audio", side_effect=failure):
                     with self.assertRaises(TtsProviderError) as caught:
                         registry.synthesize("Test.", settings)
-                    results = list(registry.synthesize_batch(
-                        [TtsBatchItem("one", "Test.", settings)], batch_size=1
-                    ))
                 self.assertEqual(str(failure), str(caught.exception))
                 self.assertEqual(retryable, caught.exception.retryable)
-                self.assertEqual(str(failure), str(results[0].error))
-                self.assertEqual(retryable, results[0].error.retryable)
 
     def test_audio_cpp_catalogue_uses_configured_models_and_model_voices(self):
         registry = TtsProviderRegistry()

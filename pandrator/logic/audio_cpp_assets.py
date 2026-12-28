@@ -40,18 +40,10 @@ from .model_acquisition import require_model_acquisition
 
 logger = logging.getLogger(__name__)
 
-AUDIO_CPP_VERSION = "0.9.0"
 HF_REPO = "audio-cpp/audio.cpp-gguf"
 HF_REVISION = "406756ee8e3b16e902ce40112986c1010775f888"
 HTDEMUCS_REVISION = "351dbab8d8534675ee29440bb402e348b09e55e2"
 DFN2_GIT_BLOB = "d2a4fe4e5dbb1a51f9ec41162460ce82ca4667a6"
-STABLE_AUDIO_SFX_MODEL_ID = "stable_audio_3_small_sfx_q8_0"
-STABLE_AUDIO_SFX_REVISION = "e36610ac69b5262e914a52635324050bee8f1ad2"
-STABLE_AUDIO_SFX_SHA256 = "5bb1ec653134e63dac46264e336ae198a2590195fc996fcd0605021215e9b26f"
-STABLE_AUDIO_SFX_MINIMUM_RUNTIME_VERSION = "0.9.1"
-STABLE_AUDIO_SFX_DIRECTORY = "Stable-Audio-3-Small-SFX-GGUF"
-STABLE_AUDIO_SFX_FILENAME = "stable-audio-3-small-sfx-q8_0.gguf"
-STABLE_AUDIO_SFX_SIZE_BYTES = 1683570688
 _RESERVED_DISK_BYTES = 64 * 1024 * 1024
 _USER_AGENT = "Pandrator-AudioCpp-Assets"
 
@@ -71,40 +63,6 @@ def _hf_url(
 
 
 MODELS: dict[str, dict] = {
-    "qwen3_asr_0_6b": {
-        "id": "qwen3_asr_0_6b",
-        "label": "Qwen3-ASR 0.6B Q8_0 GGUF",
-        "family": "qwen3_asr",
-        "cli_task": "asr",
-        "cli_family": "qwen3_asr",
-        "directory": "Qwen3-ASR-0.6B-GGUF",
-        "filename": "qwen3-asr-0.6b-q8_0.gguf",
-        "kind": "gguf",
-        "repo": HF_REPO,
-        "revision": HF_REVISION,
-        "url": _hf_url("Qwen3-ASR-0.6B-GGUF", "qwen3-asr-0.6b-q8_0.gguf"),
-        "size_bytes": 1151272416,
-        "sha256": "6c44ec2fb4cee513892d7863c1fcc3ea6b699ffa4d899b0ef4ab19956d9544f7",
-        "utility": None,
-        "notes": "Transcription model for the ASR agent (16 kHz input).",
-    },
-    "qwen3_asr_1_7b": {
-        "id": "qwen3_asr_1_7b",
-        "label": "Qwen3-ASR 1.7B Q8_0 GGUF",
-        "family": "qwen3_asr",
-        "cli_task": "asr",
-        "cli_family": "qwen3_asr",
-        "directory": "Qwen3-ASR-1.7B-GGUF",
-        "filename": "qwen3-asr-1.7b-q8_0.gguf",
-        "kind": "gguf",
-        "repo": HF_REPO,
-        "revision": HF_REVISION,
-        "url": _hf_url("Qwen3-ASR-1.7B-GGUF", "qwen3-asr-1.7b-q8_0.gguf"),
-        "size_bytes": 2473010048,
-        "sha256": "da4fc2ac7f24dee784d1684eb1f35836cdbf559519452ae11777670734c0a4f8",
-        "utility": None,
-        "notes": "Larger transcription model for the ASR agent (16 kHz input).",
-    },
     "bs_roformer": {
         "id": "bs_roformer",
         "label": "BS-RoFormer ep368 Q8_0 GGUF",
@@ -187,28 +145,7 @@ MODELS: dict[str, dict] = {
         "utility": "deepfilternet2",
         "notes": "48 kHz denoise/enhance via --load-option utility=deepfilternet2.",
     },
-    STABLE_AUDIO_SFX_MODEL_ID: {
-        "id": STABLE_AUDIO_SFX_MODEL_ID,
-        "label": "Stable Audio 3 Small SFX Q8_0 GGUF",
-        "family": "stable_audio",
-        "cli_task": "gen",
-        "cli_family": "stable_audio",
-        "directory": STABLE_AUDIO_SFX_DIRECTORY,
-        "filename": STABLE_AUDIO_SFX_FILENAME,
-        "kind": "gguf",
-        "repo": HF_REPO,
-        "revision": STABLE_AUDIO_SFX_REVISION,
-        "url": _hf_url(
-            STABLE_AUDIO_SFX_DIRECTORY,
-            STABLE_AUDIO_SFX_FILENAME,
-            revision=STABLE_AUDIO_SFX_REVISION,
-        ),
-        "size_bytes": STABLE_AUDIO_SFX_SIZE_BYTES,
-        "sha256": STABLE_AUDIO_SFX_SHA256,
-        "utility": None,
-        "minimum_runtime_version": STABLE_AUDIO_SFX_MINIMUM_RUNTIME_VERSION,
-        "notes": "CPU-only Stable Audio 3 Small sound-effects generation.",
-    },
+
 }
 
 _THREAD_LOCKS: dict[str, threading.Lock] = {}
@@ -500,36 +437,6 @@ def _copy_verified_source(
             temporary.unlink(missing_ok=True)
 
 
-def ensure_trusted_file(
-    spec: dict,
-    destination: Path,
-    cancel_event: threading.Event | None = None,
-    progress: ProgressCallback | None = None,
-    *,
-    opener: Callable = urlopen,
-    manager_source: Path | None = None,
-    lock_path: Path | None = None,
-    lock_id: str | None = None,
-) -> Path:
-    """Download one validated pinned file using the shared asset cache rules.
-
-    A package caller may pass a package-wide ``lock_path``/``lock_id`` and call
-    once per manifest entry; all files are then serialized by the same lock.
-    ``spec`` must come from an immutable, trusted allowlist, not request data.
-    """
-    _validate_trusted_file_spec(spec)
-    destination = Path(destination)
-    lock_target = Path(lock_path) if lock_path is not None else destination
-    lock_key = lock_id or str(spec.get("id") or destination.name)
-    with _model_lock(lock_target, lock_key, cancel_event):
-        return _ensure_trusted_file_locked(
-            spec,
-            destination,
-            cancel_event,
-            progress,
-            opener=opener,
-            manager_source=manager_source,
-        )
 
 
 def _ensure_trusted_file_locked(
@@ -667,39 +574,10 @@ def availability(settings: dict | None = None) -> dict:
         runtime_available, reason = True, ""
     except AudioAssetsError as problem:
         executable, runtime_available, reason = None, False, str(problem)
-    root = cache_root(values)
-    models: dict[str, dict] = {}
-    for model_id, spec in MODELS.items():
-        cached = False
-        try:
-            cached = (root / model_id / spec["filename"]).stat().st_size == spec[
-                "size_bytes"
-            ]
-        except OSError:
-            cached = False
-        models[model_id] = {
-            "label": spec["label"],
-            "family": spec["family"],
-            "download_bytes": spec["size_bytes"],
-            "cached": cached,
-            "manager_asset_detected": find_manager_asset(model_id) is not None,
-            # Size match only; full digest proof happens inside ensure_model.
-            "sha256_verified": False,
-            "sha256_available": spec["sha256"] is not None,
-            "download_on_demand": runtime_available and not cached,
-            "source_url": spec["url"],
-        }
     return {
         "runtime": {
-            # Minimum runtime this code was verified against. Mere presence of
-            # an executable does not prove its version; the observed version
-            # stays unknown until a CLI invocation reports it.
-            "minimum_version": AUDIO_CPP_VERSION,
-            "observed_version": None,
-            "version_verified": False,
             "executable": str(executable) if executable else None,
             "available": runtime_available,
             "reason": reason,
         },
-        "models": models,
     }

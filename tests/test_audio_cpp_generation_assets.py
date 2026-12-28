@@ -209,6 +209,53 @@ def test_cancelled_package_operation_does_not_open_download(tmp_path, monkeypatc
     assert not generation_assets.package_path(model_id, settings).exists()
 
 
+def test_old_cache_location_of_the_sound_model_is_found_without_downloading(
+    tmp_path, monkeypatch, host_model_acquisition
+):
+    model_id = "stable_audio_3_small_sfx_q8_0"
+    path = registry.get_model(model_id).model_path_asset.path
+    payload = b"already downloaded stable audio weights"
+    spec, _payloads = _small_spec(model_id, {path: payload})
+    _patch_spec(monkeypatch, spec)
+    settings = {"audio_cpp_cache_dir": str(tmp_path / "cache")}
+    old_path = shared_assets.cache_root(settings) / model_id / "stable-audio-3-small-sfx-q8_0.gguf"
+    old_path.parent.mkdir(parents=True)
+    old_path.write_bytes(payload)
+
+    installed = generation_assets.ensure_model(
+        model_id,
+        settings,
+        opener=lambda *_args, **_kwargs: pytest.fail("cached old location should be reused"),
+    )
+    assert installed == old_path.resolve()
+    assert installed.read_bytes() == payload
+    assert generation_assets.is_cached(model_id, settings)
+
+
+def test_manager_installed_sound_model_is_reused_without_downloading(
+    tmp_path, monkeypatch, host_model_acquisition
+):
+    model_id = "stable_audio_3_small_sfx_q8_0"
+    path = registry.get_model(model_id).model_path_asset.path
+    payload = b"manager-installed stable audio weights"
+    spec, _payloads = _small_spec(model_id, {path: payload})
+    _patch_spec(monkeypatch, spec)
+    manager_root = tmp_path / "manager-models"
+    source = manager_root / spec.target_directory / path
+    source.parent.mkdir(parents=True)
+    source.write_bytes(payload)
+    monkeypatch.setattr(shared_assets, "_manager_models_dirs", lambda: [manager_root])
+    settings = {"audio_cpp_cache_dir": str(tmp_path / "cache")}
+
+    installed = generation_assets.ensure_model(
+        model_id,
+        settings,
+        opener=lambda *_args, **_kwargs: pytest.fail("verified Manager copy should be reused"),
+    )
+    assert installed.read_bytes() == payload
+    assert generation_assets.is_cached(model_id, settings)
+
+
 def test_verified_manager_files_are_reused_without_downloading(tmp_path, monkeypatch):
     model_id = "ace_step_turbo_q8_0"
     path = registry.get_model(model_id).model_path_asset.path

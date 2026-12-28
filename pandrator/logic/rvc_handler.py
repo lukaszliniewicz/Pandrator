@@ -36,9 +36,8 @@ def is_rvc_available() -> bool:
         return False
 
 
-def get_rvc_models(rvc_models_dir: str) -> list[str]:
+def get_rvc_models() -> list[str]:
     """Return model names reported by the RVC service."""
-    del rvc_models_dir
     try:
         response = requests.get(
             f"{RVC_API_URL}/v1/models",

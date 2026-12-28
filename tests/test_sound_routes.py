@@ -256,7 +256,7 @@ def test_http_batch_enqueue_failure_rolls_back_and_releases_idempotency(case, mo
         "model_revision": "test",
         "minimum_runtime_version": "0.9.0",
     }
-    monkeypatch.setattr(audio_cpp_sfx, "runtime_identity", lambda _settings: identity)
+    monkeypatch.setattr(audio_cpp_sfx, "runtime_identity", lambda _settings, **_kwargs: identity)
     monkeypatch.setattr(audio_cpp_sfx, "require_backend", lambda _settings, _backend: None)
     original_enqueue = JobQueue.enqueue_in_session
     calls = 0
@@ -508,7 +508,7 @@ def test_generation_replay_avoids_runtime_and_pinned_seed_reuses_candidate(case,
     }
     state = {"calls": 0, "available": True}
 
-    def runtime_identity(_settings):
+    def runtime_identity(_settings, **_kwargs):
         state["calls"] += 1
         if not state["available"]:
             raise audio_cpp_sfx.AudioCppSfxError("test runtime unavailable")

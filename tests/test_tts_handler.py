@@ -133,55 +133,6 @@ class TTSHandlerTests(unittest.TestCase):
                 release.set()
                 owner.result(timeout=2)
 
-    def test_litellm_speech_lazy_import_is_atomic_across_worker_threads(self):
-        sentinel = object()
-        started = threading.Event()
-        release = threading.Event()
-        import_calls = 0
-
-        def slow_import():
-            nonlocal import_calls
-            import_calls += 1
-            started.set()
-            self.assertTrue(release.wait(timeout=1))
-            return sentinel
-
-        original_state = (
-            tts_handler._litellm_speech,
-            tts_handler._litellm_speech_import_attempted,
-            tts_handler._litellm_speech_import_error,
-        )
-        try:
-            tts_handler._litellm_speech = None
-            tts_handler._litellm_speech_import_attempted = False
-            tts_handler._litellm_speech_import_error = None
-            with (
-                patch(
-                    "pandrator.logic.tts_handler._import_litellm_speech_client",
-                    side_effect=slow_import,
-                ),
-                ThreadPoolExecutor(max_workers=8) as executor,
-            ):
-                first = executor.submit(tts_handler._get_litellm_speech_client)
-                self.assertTrue(started.wait(timeout=1))
-                remaining = [
-                    executor.submit(tts_handler._get_litellm_speech_client)
-                    for _index in range(7)
-                ]
-                release.set()
-                results = [
-                    first.result(),
-                    *(future.result() for future in remaining),
-                ]
-        finally:
-            (
-                tts_handler._litellm_speech,
-                tts_handler._litellm_speech_import_attempted,
-                tts_handler._litellm_speech_import_error,
-            ) = original_state
-
-        self.assertEqual(1, import_calls)
-        self.assertTrue(all(result is sentinel for result in results))
 
     def test_commercial_tts_cost_estimate_uses_model_units_and_actual_duration(self):
         usage = tts_handler.estimate_tts_usage(
@@ -246,21 +197,16 @@ class TTSHandlerTests(unittest.TestCase):
                     "adapter": "openai_compatible",
                     "speech_path": "/openai/v1/audio/speech?api-version=preview",
                     "auth_mode": "api-key",
-                    "direct_http": True,
                     "api_key": "azure-secret",
                     "models": ["my-tts-deployment"],
                     "default_model": "my-tts-deployment",
                 }
             ],
         }
-        with (
-            patch("pandrator.logic.tts_handler._request_litellm_audio") as litellm,
-            patch("pandrator.logic.tts_handler.requests.post") as post,
-        ):
+        with patch("pandrator.logic.tts_handler.requests.post") as post:
             post.return_value.status_code = 200
             tts_handler._request_openai_compatible_audio("Hello", settings)
 
-        litellm.assert_not_called()
         self.assertEqual(
             "https://example-resource.openai.azure.com/openai/v1/audio/speech?api-version=preview",
             post.call_args.args[0],
@@ -290,7 +236,6 @@ class TTSHandlerTests(unittest.TestCase):
                     "profile_id": "azure-speech-mai-voice-2",
                     "speech_path": "/cognitiveservices/v1",
                     "auth_mode": "subscription-key",
-                    "direct_http": True,
                     "credential_required": True,
                     "api_key": "azure-secret",
                     "api_key_env": "AZURE_SPEECH_KEY",
@@ -624,53 +569,17 @@ class TTSHandlerTests(unittest.TestCase):
         )
         self.assertNotEqual("The transcript must remain unchanged.", payload["input"])
 
-    def test_gemini_api_uses_gemini_model_ids_for_litellm_and_direct_requests(self):
+    def test_gemini_api_uses_gemini_model_ids_for_direct_requests(self):
         cases = (
             ("gemini-2.5-flash-tts", "gemini-2.5-flash-preview-tts"),
             ("gemini-2.5-flash-preview-tts", "gemini-2.5-flash-preview-tts"),
         )
         for selected_model, expected_model in cases:
             with self.subTest(selected_model=selected_model):
-                payload = tts_handler._build_openai_compatible_audio_payload(
-                    "Hello",
-                    {"xtts_model": selected_model, "speaker": "Kore"},
-                    {
-                        "name": tts_handler.GEMINI_SERVICE,
-                        "provider": tts_handler.GEMINI_PROVIDER,
-                    },
-                )
-                speech = Mock()
-                raw_response = Mock()
-                raw_response.status_code = 200
-                raw_response.headers = {}
-                raw_response.url = "https://example.test"
-                litellm_response = Mock()
-                litellm_response.content = b"audio"
-                litellm_response.response = raw_response
-                speech.return_value = litellm_response
-                with patch(
-                    "pandrator.logic.tts_handler._get_litellm_speech_client",
-                    return_value=speech,
-                ):
-                    tts_handler._request_litellm_audio(
-                        payload,
-                        {
-                            "name": tts_handler.GEMINI_SERVICE,
-                            "provider": tts_handler.GEMINI_PROVIDER,
-                            "base_url": tts_handler.GEMINI_AUDIO_BASE_URL,
-                            "api_key": "test-key",
-                        },
-                    )
-                self.assertEqual(
-                    f"gemini/{expected_model}",
-                    speech.call_args.kwargs["model"],
-                )
-
                 settings = {
                     "service": tts_handler.GEMINI_SERVICE,
                     "xtts_model": selected_model,
                     "speaker": "Kore",
-                    "provider_configs": [{"id": "gemini", "direct_http": True}],
                 }
                 response = Mock(ok=True)
                 response.json.return_value = {
@@ -690,75 +599,53 @@ class TTSHandlerTests(unittest.TestCase):
                 )
                 self.assertEqual(selected_model, settings["xtts_model"])
 
-    def test_gemini_direct_and_litellm_fallback_use_native_audio_contract(self):
+    def test_gemini_direct_request_uses_native_audio_contract(self):
         pcm = b"\x00\x00\x01\x00"
-        for direct_http in (True, False):
-            with self.subTest(direct_http=direct_http):
-                settings = {
-                    "service": tts_handler.GEMINI_SERVICE,
-                    "xtts_model": "gemini-3.1-flash-tts-preview",
-                    "speaker": "Kore",
-                    "generation_prompt": "Speak calmly.",
-                    "provider_configs": [{"id": "gemini", "api_key": "test-key",
-                                          "direct_http": direct_http}],
-                }
-                response = Mock(ok=True)
-                response.json.return_value = {
-                    "candidates": [{"content": {"parts": [
-                        {"text": "metadata"},
-                        {"inline_data": {"mime_type": "audio/L16; rate=16000; channels=1",
-                                         "data": base64.b64encode(pcm).decode()}},
-                    ]}}]
-                }
-                with (
-                    patch.dict("os.environ", {"GEMINI_API_KEY": ""}),
-                    patch("pandrator.logic.tts_handler._request_litellm_audio",
-                          side_effect=RuntimeError("LiteLLM failed")) as litellm,
-                    patch("pandrator.logic.tts_handler.requests.post",
-                          return_value=response) as post,
-                ):
-                    audio = tts_handler._request_openai_compatible_audio("Hello.", settings)
-                if direct_http:
-                    litellm.assert_not_called()
-                else:
-                    litellm.assert_called_once()
-                self.assertEqual(
-                    "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-3.1-flash-tts-preview:generateContent",
-                    post.call_args.args[0],
-                )
-                self.assertEqual("test-key", post.call_args.kwargs["headers"]["x-goog-api-key"])
-                self.assertNotIn("Authorization", post.call_args.kwargs["headers"])
-                self.assertEqual(tts_handler.TTS_GENERATION_TIMEOUT_SECONDS,
-                                 post.call_args.kwargs["timeout"])
-                body = post.call_args.kwargs["json"]
-                self.assertEqual(["AUDIO"], body["generationConfig"]["responseModalities"])
-                self.assertEqual("Kore", body["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"])
-                prompt = body["contents"][0]["parts"][0]["text"]
-                self.assertIn("Speaking directions:\nSpeak calmly.", prompt)
-                self.assertIn("Transcript:\nHello.", prompt)
-                with wave.open(io.BytesIO(audio.content), "rb") as wav_file:
-                    self.assertEqual(16000, wav_file.getframerate())
-                    self.assertEqual(pcm, wav_file.readframes(2))
-
-    def test_gemini_litellm_success_does_not_use_direct_http(self):
-        settings = {"service": tts_handler.GEMINI_SERVICE,
-                    "xtts_model": "gemini-3.1-flash-tts-preview"}
-        audio = Mock()
+        settings = {
+            "service": tts_handler.GEMINI_SERVICE,
+            "xtts_model": "gemini-3.1-flash-tts-preview",
+            "speaker": "Kore",
+            "generation_prompt": "Speak calmly.",
+            "provider_configs": [{"id": "gemini", "api_key": "test-key"}],
+        }
+        response = Mock(ok=True)
+        response.json.return_value = {
+            "candidates": [{"content": {"parts": [
+                {"text": "metadata"},
+                {"inline_data": {"mime_type": "audio/L16; rate=16000; channels=1",
+                                 "data": base64.b64encode(pcm).decode()}},
+            ]}}]
+        }
         with (
-            patch("pandrator.logic.tts_handler._request_litellm_audio",
-                  return_value=audio) as litellm,
-            patch("pandrator.logic.tts_handler.requests.post") as post,
+            patch.dict("os.environ", {"GEMINI_API_KEY": ""}),
+            patch("pandrator.logic.tts_handler.requests.post",
+                  return_value=response) as post,
         ):
-            self.assertIs(audio, tts_handler._request_openai_compatible_audio("Hello.", settings))
-        litellm.assert_called_once()
-        post.assert_not_called()
+            audio = tts_handler._request_openai_compatible_audio("Hello.", settings)
+        self.assertEqual(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-3.1-flash-tts-preview:generateContent",
+            post.call_args.args[0],
+        )
+        self.assertEqual("test-key", post.call_args.kwargs["headers"]["x-goog-api-key"])
+        self.assertNotIn("Authorization", post.call_args.kwargs["headers"])
+        self.assertEqual(tts_handler.TTS_GENERATION_TIMEOUT_SECONDS,
+                         post.call_args.kwargs["timeout"])
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(["AUDIO"], body["generationConfig"]["responseModalities"])
+        self.assertEqual("Kore", body["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"])
+        prompt = body["contents"][0]["parts"][0]["text"]
+        self.assertIn("Speaking directions:\nSpeak calmly.", prompt)
+        self.assertIn("Transcript:\nHello.", prompt)
+        with wave.open(io.BytesIO(audio.content), "rb") as wav_file:
+            self.assertEqual(16000, wav_file.getframerate())
+            self.assertEqual(pcm, wav_file.readframes(2))
+
 
     def test_gemini_native_preserves_non_success_and_rejects_invalid_audio(self):
         settings = {
             "service": tts_handler.GEMINI_SERVICE,
             "xtts_model": "gemini-3.1-flash-tts-preview",
-            "provider_configs": [{"id": "gemini", "direct_http": True}],
         }
         failure = Mock(ok=False, status_code=429)
         with patch("pandrator.logic.tts_handler.requests.post", return_value=failure):
@@ -783,7 +670,7 @@ class TTSHandlerTests(unittest.TestCase):
             "provider_configs": [{
                 "id": "gemini-proxy", "provider": "gemini",
                 "api_base": "https://proxy.example.test",
-                "speech_path": "/openai/audio/speech", "direct_http": True,
+                "speech_path": "/openai/audio/speech",
                 "api_key": "proxy-key",
             }],
         }
@@ -987,44 +874,7 @@ class TTSHandlerTests(unittest.TestCase):
         self.assertIsNone(endpoint)
         self.assertIn("No custom", error)
 
-    def test_custom_provider_cannot_use_first_class_service_name(self):
-        success, providers, provider_id, message = tts_handler.save_provider(
-            {},
-            provider_name="Magpie",
-            provider_type="openai",
-            api_base="http://127.0.0.1:9999",
-        )
 
-        self.assertFalse(success)
-        self.assertEqual(providers, [])
-        self.assertEqual(provider_id, "")
-        self.assertIn("first-class", message)
-
-    def test_generic_provider_adapter_round_trip_has_no_openai_catalog_defaults(self):
-        success, providers, provider_id, message = tts_handler.save_provider(
-            {"provider_configs": []},
-            provider_name="StyleTTS Local",
-            provider_type="openai",
-            api_base="http://127.0.0.1:8000",
-            adapter_config={
-                "adapter": "generic_json",
-                "speech_path": "/generate",
-                "request_fields": {
-                    "text": "text",
-                    "model": "",
-                    "voice": "speaker",
-                    "speed": "",
-                    "format": "",
-                },
-            },
-        )
-
-        self.assertTrue(success, message)
-        self.assertEqual(provider_id, "styletts-local")
-        self.assertEqual(providers[0]["adapter"], "generic_json")
-        self.assertEqual(providers[0]["speech_path"], "/generate")
-        self.assertEqual(providers[0]["models"], [])
-        self.assertEqual(providers[0]["voices"], [])
 
     def test_generic_provider_generation_uses_discovered_mapping(self):
         settings = {
@@ -1065,28 +915,6 @@ class TTSHandlerTests(unittest.TestCase):
             {"language": "en", "text": "Hello", "speaker": "alice", "rate": 1.2},
         )
 
-    def test_audio_cpp_provider_round_trip_preserves_adapter(self):
-        profile = tts_provider_profiles.get_tts_provider_profile("audio-cpp-experimental")
-        assert profile is not None
-        success, providers, provider_id, message = tts_handler.save_provider(
-            {"provider_configs": []},
-            provider_name=profile["name"],
-            provider_type=profile["provider"],
-            api_base=profile["api_base"],
-            models=profile["models"],
-            voices=profile["voices"],
-            supports_prebuilt_voices=profile["supports_prebuilt_voices"],
-            provider_id=profile["id"],
-            adapter_config=profile,
-        )
-
-        self.assertTrue(success, message)
-        self.assertEqual("audio-cpp-experimental", provider_id)
-        self.assertEqual("audio_cpp", providers[0]["adapter"])
-        models = providers[0]["models"]
-        assert isinstance(models, list)
-        self.assertIn("qwen3_tts_1_7b_base_q8_0", models)
-        self.assertIn("fireredtts3_base_q8_0", models)
 
     def test_audio_cpp_generation_sends_language_and_omits_empty_voice(self):
         settings = {
@@ -1459,13 +1287,7 @@ class TTSHandlerTests(unittest.TestCase):
             ],
         }
 
-        with (
-            patch(
-                "pandrator.logic.tts_handler._request_litellm_audio",
-                side_effect=RuntimeError("use direct HTTP"),
-            ),
-            patch("pandrator.logic.tts_handler.requests.post") as mock_post,
-        ):
+        with patch("pandrator.logic.tts_handler.requests.post") as mock_post:
             mock_post.return_value.status_code = 200
             tts_handler._request_openai_compatible_audio("Hello", settings)
 
@@ -1473,31 +1295,6 @@ class TTSHandlerTests(unittest.TestCase):
             mock_post.call_args.args[0], "http://127.0.0.1:9000/custom/speech"
         )
 
-    def test_service_base_url_uses_saved_default_and_active_session_override(self):
-        settings = {
-            "service": "Kokoro",
-            "use_external_server": False,
-            "external_server_url": "http://session.example:9999",
-            "service_configs": [
-                {
-                    "id": "kokoro",
-                    "name": "Kokoro",
-                    "kind": "local",
-                    "api_base": "http://saved.example:8880",
-                },
-            ],
-            "provider_configs": [],
-        }
-
-        self.assertEqual(
-            tts_handler.resolve_service_base_url(settings, "Kokoro"),
-            "http://saved.example:8880",
-        )
-        settings["use_external_server"] = True
-        self.assertEqual(
-            tts_handler.resolve_service_base_url(settings, "Kokoro"),
-            "http://session.example:9999",
-        )
 
     def test_local_service_preserves_discovered_catalogue_and_request_schema(self):
         settings = {
@@ -1528,22 +1325,6 @@ class TTSHandlerTests(unittest.TestCase):
         self.assertEqual("/generate", service["speech_path"])
         self.assertEqual({"format": "wav"}, service["request_defaults"])
 
-    def test_kokoro_voice_language_inference(self):
-        self.assertEqual(tts_handler.infer_kokoro_voice_language_code("af_heart"), "en")
-        self.assertEqual(
-            tts_handler.infer_kokoro_voice_language_code("bf_alice"), "en-gb"
-        )
-        self.assertEqual(tts_handler.infer_kokoro_voice_language_code("jf_alpha"), "ja")
-        self.assertEqual(tts_handler.infer_kokoro_voice_language_code("martin"), "de")
-        self.assertEqual(tts_handler.infer_kokoro_voice_language_code("alloy"), "en")
-        self.assertEqual(
-            tts_handler.infer_kokoro_voice_language_code("af_heart(0.7)+am_echo(0.3)"),
-            "en",
-        )
-        self.assertEqual(
-            tts_handler.infer_kokoro_voice_language_code("af_heart+jf_alpha"),
-            "",
-        )
 
     def test_fishs2_payload_uses_nested_request_options_and_ignores_legacy_keys(self):
         payload = tts_handler._build_fishs2_payload(
@@ -2049,39 +1830,6 @@ class TTSHandlerTests(unittest.TestCase):
         self.assertEqual(kobo["type"], "cloned")
         self.assertEqual(kobo["model"], "Voice Cloning")
 
-    def test_silero_catalog_filters_installed_models_and_voices(self):
-        models_response = Mock()
-        models_response.json.return_value = {
-            "data": [
-                {"id": "v5_cis_base_nostress", "status": {"installed": True}},
-                {"id": "v5_cis_ext", "status": {"installed": False}},
-            ]
-        }
-        models_response.raise_for_status.return_value = None
-        voices_response = Mock()
-        voices_response.json.return_value = {
-            "data": [{"id": "ukr_igor", "language": "ukr", "available": True}]
-        }
-        voices_response.raise_for_status.return_value = None
-
-        with patch(
-            "pandrator.logic.tts_handler.requests.get",
-            side_effect=[models_response, voices_response],
-        ) as get:
-            self.assertEqual(
-                tts_handler.get_silero_models("http://silero", installed_only=True),
-                ["v5_cis_base_nostress"],
-            )
-            self.assertEqual(
-                tts_handler.get_silero_speakers(
-                    "http://silero",
-                    model="v5_cis_base_nostress",
-                    language="uk",
-                ),
-                ["ukr_igor"],
-            )
-
-        self.assertEqual(get.call_args_list[1].kwargs["params"]["language"], "ukr")
 
     def test_silero_generation_uses_stateless_speech_contract(self):
         response = Mock()
