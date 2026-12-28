@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
@@ -452,17 +452,16 @@ def download_source_url(
             ingress_error = error
             raise
 
+    options: dict[str, Any] = {
+        "outtmpl": str(destination_dir / "%(title).160B-%(id)s.%(ext)s"),
+        "restrictfilenames": True,
+        "noplaylist": True,
+        "quiet": True,
+        "logger": _DownloadLog(),
+        "progress_hooks": [download_progress],
+    }
     try:
-        with yt_dlp.YoutubeDL(
-            {
-                "outtmpl": str(destination_dir / "%(title).160B-%(id)s.%(ext)s"),
-                "restrictfilenames": True,
-                "noplaylist": True,
-                "quiet": True,
-                "logger": _DownloadLog(),
-                "progress_hooks": [download_progress],
-            }
-        ) as downloader:
+        with yt_dlp.YoutubeDL(cast(Any, options)) as downloader:
             _check_source_ingress(context, session_id, "source.download_url")
             information = downloader.extract_info(url, download=True)
             output_candidate = Path(downloader.prepare_filename(information))
