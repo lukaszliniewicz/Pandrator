@@ -113,3 +113,61 @@ def test_scoped_values_redact_scalar_and_recursive_values(
             "items": ["[REDACTED]", {"details": "[REDACTED]"}],
             "count": 2,
         }
+
+def test_short_placeholder_keys_leave_words_alone_but_hide_whole_fields(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from pandrator.web.credentials import SecretRedactor, redact_secret_text
+
+    assert (
+        redact_secret_text("The latest contest and sessions/ab/test.wav", ["test"])
+        == "The latest contest and sessions/ab/test.wav"
+    )
+    assert redact_secret_text("test", ["test"]) == "[REDACTED]"
+    assert redact_secret_text("api_key=test", ["test"]) == "api_key=[REDACTED]"
+    for placeholder in ("sk-placeholder", "lm-studio", "ollama", "none", "test"):
+        assert (
+            redact_secret_text(f"using {placeholder} here", [placeholder])
+            == f"using {placeholder} here"
+        )
+    assert (
+        redact_secret_text("Bearer sk-placeholder", ["sk-placeholder"])
+        == "Bearer sk-placeholder"
+    )
+
+    redactor = object.__new__(SecretRedactor)
+    monkeypatch.setattr(redactor, "values", lambda: ("test",))
+    assert redactor.redact_value(
+        {
+            "title": "The latest contest",
+            "path": "sessions/ab/test.wav",
+            "api_key": "test",
+            "note": "test",
+        }
+    ) == {
+        "title": "The latest contest",
+        "path": "sessions/ab/test.wav",
+        "note": "[REDACTED]",
+    }
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+        "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+        "gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "sk-or-v1-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+        "hf_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "xai-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "0123456789abcdef0123456789abcdef",
+    ],
+)
+def test_real_key_forms_are_still_redacted(secret: str):
+    from pandrator.web.credentials import redact_secret_text
+
+    assert secret not in redact_secret_text(f"provider failed with {secret} inside", [secret])
+    if secret.startswith(("sk-", "AIza", "gsk_", "xai-", "hf_")):
+        assert secret not in redact_secret_text(f"provider failed with {secret} inside", [])
+
