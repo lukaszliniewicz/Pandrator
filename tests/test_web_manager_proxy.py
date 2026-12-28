@@ -1,18 +1,34 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import psutil
+import requests
 
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.manager_proxy import (
     LocalManagerProxy,
+    ManagerConnection,
     ManagerProxyError,
 )
+
+
+class FakeManagerResponse:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.headers = {"X-Pandrator-Manager-Instance": "fixture"}
+
+    def json(self):
+        return self._payload
+
+    def close(self):
+        pass
 
 
 class LocalManagerProxyTests(unittest.TestCase):
@@ -107,6 +123,99 @@ class LocalManagerProxyTests(unittest.TestCase):
             "/v1/inventory",
             timeout=10,
         )
+
+    def test_a_slow_request_does_not_block_a_fast_one(self):
+        proxy = LocalManagerProxy()
+        release = threading.Event()
+        slow_started = threading.Event()
+        results = {}
+        errors = []
+
+        def request(_session, _method, url, **_kwargs):
+            if url.endswith("/v1/doctor"):
+                slow_started.set()
+                if not release.wait(2):
+                    raise AssertionError("slow request was never released")
+            return FakeManagerResponse({"instance_id": "fixture", "ok": True})
+
+        def slow():
+            try:
+                results["slow"] = proxy.request_json("GET", "/v1/doctor", timeout=120)
+            except BaseException as error:  # noqa: BLE001 - reported by the test
+                errors.append(error)
+
+        with (
+            mock.patch.object(
+                proxy,
+                "discover",
+                return_value=ManagerConnection(
+                    "http://manager.invalid", "fixture", "fixture-secret"
+                ),
+            ),
+            mock.patch.object(requests.Session, "request", new=request),
+        ):
+            thread = threading.Thread(target=slow)
+            thread.start()
+            try:
+                self.assertTrue(slow_started.wait(5))
+                fast = proxy.request_json("GET", "/v1/health", timeout=3)
+                self.assertEqual(({"instance_id": "fixture", "ok": True}, 200), fast)
+                self.assertEqual({}, results)
+            finally:
+                release.set()
+                thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual([], errors)
+        self.assertEqual(({"instance_id": "fixture", "ok": True}, 200), results["slow"])
+
+    def test_inventory_is_cached_for_five_seconds_and_dropped_after_a_change(self):
+        proxy = LocalManagerProxy()
+        clock = [100.0]
+        calls = []
+
+        def request(_session, method, url, **_kwargs):
+            calls.append((method, url.rsplit("/v1/", 1)[-1]))
+            if url.endswith("/v1/inventory"):
+                return FakeManagerResponse(
+                    {"health": {}, "status": {}, "components": [], "services": []}
+                )
+            if url.endswith("/v1/health"):
+                return FakeManagerResponse({"instance_id": "fixture"})
+            if url.endswith("/v1/plans"):
+                return FakeManagerResponse({"id": "plan"}, status_code=201)
+            raise AssertionError(url)
+
+        with (
+            mock.patch.object(
+                proxy,
+                "discover",
+                return_value=ManagerConnection(
+                    "http://manager.invalid", "fixture", "fixture-secret"
+                ),
+            ),
+            mock.patch.object(requests.Session, "request", new=request),
+            mock.patch(
+                "pandrator.web.manager_proxy.monotonic",
+                side_effect=lambda: clock[0],
+            ),
+        ):
+            proxy.inventory()
+            proxy.inventory()
+            proxy.request_json("GET", "/v1/health")
+            proxy.inventory()
+            self.assertEqual(
+                1, sum(1 for _method, path in calls if path == "inventory")
+            )
+            clock[0] += 5.1
+            proxy.inventory()
+            self.assertEqual(
+                2, sum(1 for _method, path in calls if path == "inventory")
+            )
+            proxy.request_json("POST", "/v1/plans", body={})
+            proxy.inventory()
+            self.assertEqual(
+                3, sum(1 for _method, path in calls if path == "inventory")
+            )
 
     def test_discovery_rejects_non_loopback_descriptor(self):
         with tempfile.TemporaryDirectory() as directory:

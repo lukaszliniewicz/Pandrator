@@ -162,7 +162,6 @@ class ApplicationServices:
                 max_attempts=20, initial_block_seconds=30
             )
             capabilities = CapabilityService(
-                database,
                 paths,
                 ttl_seconds=capability_ttl_seconds,
             )

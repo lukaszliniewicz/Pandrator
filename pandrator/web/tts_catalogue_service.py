@@ -1262,6 +1262,9 @@ class TtsCatalogueService:
             for service, credential in zip(services, resolved_credentials, strict=True)
         ]
         settled_defaults: list[tuple[dict[str, Any], str]] = []
+        installed_by_service: list[
+            tuple[dict[str, Any], list[str], str, str]
+        ] = []
         for service, discovery_key in zip(
             services,
             discovery_keys,
@@ -1272,7 +1275,18 @@ class TtsCatalogueService:
             if normalize_service_id(service.get("adapter")) == "audio_cpp":
                 if not compact:
                     service["model_catalog"] = _audio_cpp_static_model_catalog(service)
+            configured_default = str(service.get("default_model") or "").strip()
+            configured_default_voice = str(service.get("default_voice") or "").strip()
             installed_models = service.pop("_installed_model_ids", None)
+            if isinstance(installed_models, list):
+                installed_by_service.append(
+                    (
+                        service,
+                        installed_models,
+                        configured_default,
+                        configured_default_voice,
+                    )
+                )
             if (
                 isinstance(installed_models, list)
                 and service.get("default_model") == AUDIO_CPP_DEFAULT_MODEL
@@ -1282,15 +1296,21 @@ class TtsCatalogueService:
                     (service, self._installed_default(installed_models, workspace_id=workspace_id))
                 )
             discovery = self._cached_native_discovery(discovery_key)
-            if discovery is None and isinstance(installed_models, list):
-                # The Manager knows what is installed without asking the server.
-                _use_installed_audio_cpp_models(service, installed_models, compact=compact)
             if discovery is not None:
                 if compact and "model_catalog" in discovery:
                     # Choosers retain the native IDs/modes without importing
                     # full discovery records into their compact model metadata.
                     discovery["model_catalog"] = _slim_model_catalog(discovery)
                 service.update(discovery)
+            if isinstance(installed_models, list):
+                # The Manager knows what is installed; the server adds the details.
+                _use_installed_audio_cpp_models(
+                    service,
+                    installed_models,
+                    compact=compact,
+                    default_model=configured_default,
+                    default_voice=configured_default_voice,
+                )
             service.pop("_adc_identity_hash", None)
             service_id = normalize_service_id(service.get("id") or service.get("name"))
             service["supports_parallel_synthesis"] = _supports_parallel_cloud_synthesis(service)
@@ -1307,6 +1327,19 @@ class TtsCatalogueService:
                 before_io=before_io,
                 allow_host_adc=allow_host_adc,
             )
+            for (
+                service,
+                installed_models,
+                configured_default,
+                configured_default_voice,
+            ) in installed_by_service:
+                _use_installed_audio_cpp_models(
+                    service,
+                    installed_models,
+                    compact=compact,
+                    default_model=configured_default,
+                    default_voice=configured_default_voice,
+                )
             if before_io is not None:
                 before_io()
             self._remember_health_observations(

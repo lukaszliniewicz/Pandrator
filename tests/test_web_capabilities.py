@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
@@ -216,6 +217,104 @@ class CapabilityCacheTests(unittest.TestCase):
                 self.assertTrue(remote["recording"]["secure_context_required"])
             finally:
                 database.dispose()
+
+    def test_capabilities_table_is_never_read_or_written_and_restarts_probe_afresh(self):
+        from pandrator.web.models import CapabilitySnapshot
+
+        with tempfile.TemporaryDirectory() as directory:
+            prepare_web_test_data_root(directory)
+            bootstrap = BootstrapTokenStore()
+            token = bootstrap.issue()
+            app = create_app(
+                data_root=directory,
+                testing=True,
+                bootstrap_tokens=bootstrap,
+                capability_ttl_seconds=60,
+            )
+            database = app.extensions["pandrator"]["database"]
+            try:
+                with database.session() as session:
+                    session.add(
+                        CapabilitySnapshot(payload_json={"stale_marker": "old process"})
+                    )
+                client = app.test_client()
+                client.post("/api/v1/auth/bootstrap", json={"token": token})
+                with mock.patch.object(
+                    capabilities,
+                    "probe_stable_capabilities",
+                    return_value=self.STABLE_CAPABILITIES,
+                ) as probe:
+                    first = client.get("/api/v1/capabilities").get_json()
+                    self.assertFalse(first["_meta"]["cache_hit"])
+                    self.assertEqual(1, probe.call_count)
+                    self.assertNotIn("stale_marker", first)
+                with database.session() as session:
+                    rows = session.query(CapabilitySnapshot).all()
+                    self.assertEqual(1, len(rows))
+                    self.assertEqual({"stale_marker": "old process"}, rows[0].payload_json)
+            finally:
+                database.dispose()
+
+            with tempfile.TemporaryDirectory() as second_directory:
+                paths = prepare_web_test_data_root(Path(second_directory) / "data")
+                with mock.patch.object(
+                    capabilities,
+                    "probe_stable_capabilities",
+                    return_value={"marker": "first"},
+                ) as first_probe:
+                    capabilities.CapabilityService(paths, ttl_seconds=60).get(
+                        local_mode=True
+                    )
+                with mock.patch.object(
+                    capabilities,
+                    "probe_stable_capabilities",
+                    return_value={"marker": "second"},
+                ) as second_probe:
+                    payload = capabilities.CapabilityService(paths, ttl_seconds=60).get(
+                        local_mode=True
+                    )
+                self.assertEqual(1, first_probe.call_count)
+                self.assertEqual(1, second_probe.call_count)
+                self.assertEqual("second", payload["marker"])
+                self.assertFalse(payload["_meta"]["cache_hit"])
+
+    def test_expired_capabilities_are_served_while_a_new_probe_is_made(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            clock = [100.0]
+            calls: list[int] = []
+            background_started = threading.Event()
+            release = threading.Event()
+
+            def probe(_paths):
+                if not calls:
+                    calls.append(1)
+                    return {"marker": "old"}
+                background_started.set()
+                release.wait(5)
+                return {"marker": "new"}
+
+            service = capabilities.CapabilityService(paths, ttl_seconds=60)
+            with mock.patch.object(
+                capabilities, "probe_stable_capabilities", side_effect=probe
+            ), mock.patch.object(capabilities, "monotonic", side_effect=lambda: clock[0]):
+                first = service.get(local_mode=True)
+                self.assertEqual("old", first["marker"])
+                self.assertFalse(first["_meta"]["cache_hit"])
+                clock[0] = 161.0
+                stale = service.get(local_mode=True)
+                self.assertEqual("old", stale["marker"])
+                self.assertTrue(stale["_meta"]["cache_hit"])
+                self.assertTrue(background_started.wait(5))
+                self.assertEqual("old", service.get(local_mode=True)["marker"])
+                release.set()
+                thread = service._refresh_thread
+                assert thread is not None
+                thread.join(timeout=5)
+                self.assertFalse(thread.is_alive())
+                fresh = service.get(local_mode=True)
+                self.assertEqual("new", fresh["marker"])
+                self.assertTrue(fresh["_meta"]["cache_hit"])
 
 
 if __name__ == "__main__":
