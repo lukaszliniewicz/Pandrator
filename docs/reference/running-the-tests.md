@@ -1,14 +1,16 @@
 # Running the tests
 
 This page is for people who change Pandrator's code. The commands use
-[Pixi](https://pixi.sh) from a source checkout.
+[Pixi](https://pixi.sh) from a source checkout. The tools are in the
+environment `dev`; `default` is what the Manager installs for people, and leaves
+them out. Both hold the same versions of everything else.
 
 | Command | What it does |
 | --- | --- |
-| `pixi run quality` | Style, types and unused code |
-| `pixi run python -m pytest -q tests/test_<name>.py` | One test file |
-| `pixi run test-fast` | Every file with less than two seconds on record, and new files, three at a time |
-| `pixi run test-full` | All of them, one at a time; this takes hours |
+| `pixi run -e dev quality` | Style, types and unused code |
+| `pixi run -e dev python -m pytest -q tests/test_<name>.py` | One test file |
+| `pixi run -e dev test-fast` | Every file with less than two seconds on record, and new files, three at a time |
+| `pixi run -e dev test-full` | All of them, one at a time; this takes hours |
 
 Run the files your change touches and leave the rest to the checks of the pull
 request. For a change in `web/`, run `npm ci`, `npm run quality`,
@@ -23,6 +25,11 @@ browser tests that work with the real server and with files
 (`npm run test:e2e:server`), in Chromium. It also builds the wheel, installs it
 apart from the source tree and starts it once. Started by hand, the workflow
 runs every browser test on both systems; do that before a minor release.
+
+The Windows jobs run on `pixi.lock`, that is, on the versions the Manager
+installs for people. The Linux jobs install with pip and take the newest version
+`pyproject.toml` allows, so they show early what a renewed lock will bring. When
+a test fails on one side only, compare the versions first.
 
 A pull request into a release branch runs only the quick checks: style, types,
 the web app's own checks and, when they are touched, the Manager's tests.

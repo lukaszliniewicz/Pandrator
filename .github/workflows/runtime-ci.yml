@@ -47,6 +47,7 @@ jobs:
           pixi-version: v0.83.0
           locked: true
           cache: true
+          environments: default dev
 
       - name: Check the canonical dependency projection
         run: pixi run --locked python -m unittest tests.test_dependency_manifests
@@ -55,11 +56,11 @@ jobs:
         run: pixi run --locked python -m pandrator --help
 
       - name: Check streamed speech cancellation
-        run: pixi run --locked python -m pytest -q tests/test_kobold_qwen_stream_lifetime.py
+        run: pixi run --locked -e dev python -m pytest -q tests/test_kobold_qwen_stream_lifetime.py
 
       - name: Check database contention and application startup ownership
         run: >-
-          pixi run --locked python -m pytest -q
+          pixi run --locked -e dev python -m pytest -q
           tests/test_audit_contention.py
           tests/test_web_application_construction_lifetime.py
           tests/test_web_database_bootstrap_lifetime.py

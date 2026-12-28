@@ -125,7 +125,7 @@ def _directed_segments(
         parent_artifacts = {parent.artifact_id for parent in parents.values() if parent.artifact_id}
         metadata = dict(session.execute(
             select(Artifact.id, Artifact.metadata_json).where(Artifact.id.in_(parent_artifacts))
-        ).tuples().all()) if parent_artifacts else {}
+        ).all()) if parent_artifacts else {}
         current, pending = pending, []
         for child, target in current:
             parent = parents.get(child.parent_take_id or "")

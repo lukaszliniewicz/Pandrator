@@ -45,7 +45,7 @@ def visible_artifact_ids_statement(
     *,
     sound_dependency_ids: Collection[str] = (),
     sound_dependency_project_id: str | None = None,
-) -> Select[tuple[str]]:
+) -> Select[str]:
     """Build fresh, role-and-credential-scoped artifact IDs for this session.
 
     Sound IDs opt into finite copy-file projection only. They never authorize

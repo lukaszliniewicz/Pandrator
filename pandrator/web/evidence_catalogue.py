@@ -58,7 +58,6 @@ def evidence_choices(
                     Provider.kind == "llm",
                     Provider.enabled.is_(True),
                     or_(ProviderModel.is_active.is_(True), ProviderModel.is_default.is_(True)),
-                    ProviderModel.input_modalities_json.contains('"audio"'),
                 )
                 .order_by(Provider.label, ProviderModel.model_id, ProviderModel.id)
             )

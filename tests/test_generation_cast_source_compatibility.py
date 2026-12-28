@@ -303,7 +303,7 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
         listed = list(session.execute(select(
             m.generation_run_takes_table.c.block_id,
             m.generation_run_takes_table.c.take_id,
-        ).where(m.generation_run_takes_table.c.run_id == run.id)).tuples())
+        ).where(m.generation_run_takes_table.c.run_id == run.id)))
         assert listed == [(ids[1], kept_id)]
         active = session.scalar(select(m.AudioTake.id).where(
             m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),

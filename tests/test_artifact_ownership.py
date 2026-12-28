@@ -105,7 +105,7 @@ def _new_archived_session(session: Session, *, workspace_id: str) -> SessionReco
         created_by_user_id=None,
     )
     session.add(project)
-    session.flush([project])
+    session.flush()
     record = SessionRecord(
         id="session-archived",
         name="Archived root",
@@ -115,9 +115,9 @@ def _new_archived_session(session: Session, *, workspace_id: str) -> SessionReco
         project_id=project.id,
     )
     session.add(record)
-    session.flush([record])
+    session.flush()
     project.source_session_id = record.id
-    session.flush([project])
+    session.flush()
     return record
 
 
@@ -205,7 +205,7 @@ def _seed_0060(
                 state="archived",
             )
             session.add(archived_workspace)
-            session.flush([archived_workspace])
+            session.flush()
             archived_session = _new_archived_session(session, workspace_id=archived_workspace.id)
             active_project_id = active_session.project_id
             assert active_project_id is not None
@@ -398,7 +398,7 @@ def test_artifact_ownership_resolves_session_project_and_personal_defaults(
                 state="active",
             )
             session.add(other_workspace)
-            session.flush([other_workspace])
+            session.flush()
 
             by_session = resolve_artifact_ownership(session, session_id=root.id)
             assert by_session == ArtifactOwnership(personal.id, root.project_id)
@@ -478,7 +478,7 @@ def test_existing_artifact_scope_checks_assets_and_same_project_sessions(
                 relative_path="stored/source.txt",
             )
             session.add(artifact)
-            session.flush([artifact])
+            session.flush()
             asset = SourceAsset(
                 id="stored-asset",
                 workspace_id=personal.id,
@@ -490,7 +490,7 @@ def test_existing_artifact_scope_checks_assets_and_same_project_sessions(
                 revision=1,
             )
             session.add(asset)
-            session.flush([asset])
+            session.flush()
 
             assert resolve_artifact_ownership(session, artifact=artifact) == ArtifactOwnership(
                 personal.id, root.project_id
@@ -508,9 +508,9 @@ def test_existing_artifact_scope_checks_assets_and_same_project_sessions(
                 state="archived",
             )
             session.add(archived_workspace)
-            session.flush([archived_workspace])
+            session.flush()
             asset.workspace_id = archived_workspace.id
-            session.flush([asset])
+            session.flush()
             with pytest.raises(ValueError, match="inactive workspace"):
                 resolve_artifact_ownership(session, artifact=artifact)
 
@@ -523,7 +523,7 @@ def test_existing_artifact_scope_checks_assets_and_same_project_sessions(
             with pytest.raises(ValueError, match="missing workspace"):
                 resolve_artifact_ownership(session, artifact=artifact)
             artifact.workspace_id = personal.id
-            session.flush([artifact])
+            session.flush()
     finally:
         database.dispose()
 
