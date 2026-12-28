@@ -486,7 +486,7 @@
   // settings a second time must start from what was just saved.
   function takeSaved(saved: Model) {
     models[saved.provider_id] = (models[saved.provider_id] ?? []).map((item) =>
-      item.id === saved.id ? saved : item
+      item.id === saved.id && item.revision <= saved.revision ? saved : item
     );
   }
 
