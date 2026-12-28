@@ -147,7 +147,6 @@ class ManagerApplication:
                 "components",
                 "planning",
                 "durable_operations",
-                "event_replay",
                 "doctor",
                 "diagnostic_bundle",
                 "legacy_import",

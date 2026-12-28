@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator_manager import control_files
+from pandrator_manager.failures import explain
 
 
 @pytest.mark.parametrize(
@@ -39,3 +40,14 @@ def test_removing_a_link_leaves_what_it_points_to(tmp_path):
     with pytest.raises(OSError, match="symbolic link"):
         control_files.remove_tree(link, attempts=1)
     assert (kept / "book.txt").is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses this")
+def test_a_file_held_by_another_program_is_a_permission_error(tmp_path):
+    source, held = tmp_path / "new.json", tmp_path / "current.json"
+    source.write_text("new")
+    held.write_text("old")
+    with held.open(), pytest.raises(PermissionError) as refused:
+        control_files.durable_replace(source, held)
+    assert refused.value.winerror in {5, 32}
+    assert explain(refused.value, folder=tmp_path).retry is True

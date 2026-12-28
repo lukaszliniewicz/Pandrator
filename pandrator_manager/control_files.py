@@ -70,10 +70,13 @@ def _durable_replace_windows(source: Path, destination: Path) -> None:
     flags = 0x00000001 | 0x00000008  # REPLACE_EXISTING | WRITE_THROUGH
     if not move_file_ex(str(source), str(destination), flags):
         error = ctypes.get_last_error()
+        # The number as winerror, so that this is a PermissionError when another
+        # program has the file open, and is explained to the person as one.
         raise OSError(
-            error,
-            "MoveFileExW failed while replacing a release path.",
+            None,
+            ctypes.FormatError(error).strip(),
             str(source),
+            error,
             str(destination),
         )
 
@@ -375,7 +378,7 @@ def acquire_handoff_lock(path: Path) -> int | None:
 
 def held_by_another_program(error: OSError) -> bool:
     return os.name == "nt" and (
-        error.errno in {errno.EACCES, errno.EPERM, 5, 32, 145}
+        error.errno in {errno.EACCES, errno.EPERM}
         or getattr(error, "winerror", None) in {5, 32, 145}
     )
 

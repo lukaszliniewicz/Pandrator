@@ -559,8 +559,7 @@ test('audio.cpp needs a model of its own before a plan is offered', async ({
       for (const id of ['audio_cpp', 'crispasr'])
         app.controlsFor(
           store.snapshot.components.find(
-            (item: { definition: { id: string } }) =>
-              item.definition.id === id
+            (item: { definition: { id: string } }) => item.definition.id === id
           )
         ).selected = true;
       app.controlsFor(modelsModule.audioComponent()).options.models =

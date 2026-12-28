@@ -1867,11 +1867,9 @@ function buildExposure({
       bind_host: remote ? bindHost : "127.0.0.1",
       port,
       public_url: remote ? normalizedUrl : null,
-      trusted_hosts: remote
-        ? trustedHosts
-            .map((value) => String(value).trim())
-            .filter(Boolean)
-        : [],
+      trusted_hosts: trustedHosts
+        .map((value) => String(value).trim())
+        .filter(Boolean),
       proxy_hops: mode === "https_proxy" ? proxyHops : 0,
       allow_insecure_remote: mode === "private_network",
     },
