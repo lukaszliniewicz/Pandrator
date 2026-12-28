@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..context import McpRuntime
-from ..errors import NextAction
+from ..errors import NextAction, UserConsentRequirement
 from ..results import ToolOutcome
 from ..schemas import (
     ControlRuntimeInput,
@@ -558,11 +558,22 @@ def plan_component_change(
         raw_plan,
         target=_target_binding(runtime),
     )
-    confirmations = [
-        str(item.get("key") or "")
+    consent = [
+        UserConsentRequirement(
+            code=str(item.get("key") or item.get("kind") or "confirmation"),
+            message=str(item.get("message") or "").strip()
+            or "Ask the person to approve this confirmation.",
+        )
         for item in plan["required_confirmations"]
-        if isinstance(item, dict) and item.get("key")
+        if isinstance(item, dict) and (item.get("key") or item.get("kind"))
     ]
+    reason = (
+        "Ask the person to approve each open confirmation before executing "
+        "the exact Manager plan; only then pass their values in "
+        "accepted_confirmations."
+        if consent
+        else "Review the exact Manager tasks, impacts, preflight and target identity before executing."
+    )
     return ToolOutcome(
         result=plan,
         next_actions=[
@@ -571,16 +582,13 @@ def plan_component_change(
                 arguments={
                     "plan_id": plan["plan_id"],
                     "plan_digest": plan["plan_digest"],
-                    "accepted_confirmations": confirmations,
+                    "accepted_confirmations": [],
                     "idempotency_key": (
                         f"manager-plan:{plan['plan_id']}"
                     ),
                 },
-                reason=(
-                    "Execute only after the user reviews the exact "
-                    "Manager tasks, impacts, preflight, target identity, "
-                    "and required confirmations."
-                ),
+                reason=reason,
+                needs_your_users_consent=consent,
             )
         ],
     )

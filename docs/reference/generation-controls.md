@@ -353,7 +353,7 @@ each compiled request part: a multivoice segment can have separate instructions
 and provider options for each part.
 
 The existing `performance` tool names remain stable for client compatibility;
-the UI calls the stage **Speech direction review**.
+the UI calls the stage **Speakers & delivery**.
 
 1. Inspect `pandrator_get_generation_controls` and
    `pandrator_get_voice_catalog`. Update identities/casting with

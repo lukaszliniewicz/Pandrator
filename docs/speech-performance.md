@@ -55,7 +55,7 @@ enable the plan for future generation but never overwrites an old take.
 
 Adopted plans are immutable. Use **Copy for editing** for a new draft. Analysis
 jobs checkpoint each validated batch and can resume unfinished work. A refresh
-shows job state; **Analyse remaining blocks** uses the configured model. There is
+shows job state; **Resume analysis** uses the configured model. There is
 no automatic adoption or audio generation at the end of analysis.
 
 For audiobooks, use a stable narrator description and planning guidance about
@@ -171,7 +171,6 @@ The initial compiler supports:
 | ElevenLabs supported v2 / v2.5 models | No general direction field | Previous/next text in native stitching fields; no v3 audio tags |
 | Native Chatterbox Turbo | Listed vocal-event tags | No claim of general instruction following |
 | IndexTTS2/2.5 through audio.cpp | Native `options.emotion_text` | Whole-request emotion; required WAV reference; no general or phrase instructions |
-| AuK Base/Flash through audio.cpp | Native `options.instruct` | Whole-request voice description; reference/duration and manual component prerequisites |
 | MOSS-TTSD through audio.cpp | Native `options.instruct` | Request delivery; one positional `[S1]` speaker per rendered request |
 
 Qwen Base/cloning and 0.6B CustomVoice do not inherit 1.7B instruction support.

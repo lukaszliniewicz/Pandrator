@@ -64,10 +64,18 @@ the target-language track used by downstream voiceover generation.
 Submit a typed correction or translation `result`; raw `response_text` exists
 only for compatibility adapters. Accepted batches advance to the next claim;
 repair a rejected result under its still-valid lease. Renew slow work or
-release it when stopping. After the final accepted batch, inspect the finalized
-artifact before selecting it for dubbing. Busy, stale-lease, source/output
-conflict, and `finalizing` responses are states to handle, not reasons to
-bypass the queue.
+release it when stopping. When a translation run finishes in a voiceover
+session that has no stored choice of generation input, the finished translation
+becomes the generation input automatically. A stored choice stays, so use
+`pandrator_get_workflow_inputs` and `pandrator_select_workflow_input` if the
+project should speak the translation instead. A speech plan names the chosen
+text in `speech_input` (role, artifact and language) and warns when a current
+translation is not used or the voice and text languages differ. With
+`"pending": true` there is no artifact yet: an earlier step of the same plan
+writes the text first. Run that step and review its text if the user wants to
+see it before it is spoken. Busy,
+stale-lease, source/output conflict, and `finalizing` responses are states to
+handle, not reasons to bypass the queue.
 
 ## Several languages from one recording
 
@@ -91,7 +99,7 @@ The order matters, because each step pins the one before it:
 3. **Check for fillers.** When the correction style removes fillers, read
    `filler_check` from `pandrator_get_dispatch_run` after the run finalises.
    `status: "fillers_remaining"` lists the passages that still contain "uh",
-   "um" or "erm" (English only). Fix them with
+   "um", "erm", "er", "ah", "uhm" or "hmm" (English only). Fix them with
    `pandrator_patch_subtitle_passages` now: every translation copies them, and
    a later edit of the source does not reach the branches.
 4. **Create the project.** Call `pandrator_create_translation_project` with the

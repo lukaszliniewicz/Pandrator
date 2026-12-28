@@ -139,12 +139,23 @@ FailureCode = Literal[
 ]
 
 
+class UserConsentRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+
+
 class NextAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tool: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     reason: str
+    needs_your_users_consent: list[UserConsentRequirement] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
 
 
 class ToolFailure(BaseModel):

@@ -43,6 +43,15 @@ def test_skill_icons_and_wheel_package_data() -> None:
     assert "skills/**" in config["tool"]["setuptools"]["package-data"]["pandrator_mcp"]
 
 
+def _documentation_pages() -> list[Path]:
+    return [
+        *sorted(SKILL.rglob("*.md")),
+        *sorted((ROOT / "pandrator_mcp" / "guides").glob("*.md")),
+        ROOT / "pandrator_mcp" / "README.md",
+        ROOT / "pandrator_mcp" / "guides" / "index.json",
+    ]
+
+
 @pytest.mark.parametrize("model", [RegenerateSegmentsInput, GenerateSpeechPlanInput])
 def test_historical_generation_selector_matches_documentation(model: type) -> None:
     assert {"settings_source", "settings_source_run_id"} <= set(model.model_fields)
@@ -51,8 +60,15 @@ def test_historical_generation_selector_matches_documentation(model: type) -> No
     docs = (SKILL / "references" / "mcp-operations.md").read_text(encoding="utf-8")
     assert "`settings_source_run_id`" in docs
     assert '`settings_source="matching_run"`' in docs
-    assert "settings_generation_run_id" not in docs
-    assert 'settings_source="matching"' not in docs
+    for page in _documentation_pages():
+        text = page.read_text(encoding="utf-8")
+        assert "settings_generation_run_id" not in text, page
+        assert 'settings_source="matching"' not in text, page
+        assert not re.search(r'settings_source="matching"', text), page
+        for value in re.findall(
+            r'settings_source\s*=\s*"([A-Za-z_]+)"', text
+        ):
+            assert value in choices, (page, value)
 
 
 def test_structured_payload_requires_structured_host() -> None:
@@ -101,8 +117,11 @@ def test_named_mcp_tools_exist_in_actual_server_registry(tmp_path: Path) -> None
     from pandrator_mcp.settings import McpSettings
 
     mentioned = set()
-    for page in SKILL.rglob("*.md"):
-        mentioned.update(re.findall(r"\bpandrator_[a-z0-9_]+\b", page.read_text()))
+    for page in _documentation_pages():
+        mentioned.update(
+            set(re.findall(r"\bpandrator_[a-z0-9_]+\b", page.read_text(encoding="utf-8")))
+            - {"pandrator_mcp", "pandrator_features"}
+        )
 
     runtime = build_runtime(
         McpSettings(
