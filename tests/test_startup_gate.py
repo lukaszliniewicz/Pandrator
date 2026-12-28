@@ -691,8 +691,8 @@ def test_h3_a_token_taken_while_preparing_counts_its_time_from_the_open() -> Non
     store.postpone(-5)
     assert store._tokens[raw[:12]].expires_at == before
     store.postpone(upgraded_for)
-    assert store.consume(raw)
-    assert not unpostponed.consume(stale)
+    assert store.consume_grant(raw) is not None
+    assert unpostponed.consume_grant(stale) is None
 
 
 def test_h4_open_in_the_manager_during_an_upgrade_signs_the_browser_in(

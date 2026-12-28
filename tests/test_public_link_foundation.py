@@ -717,7 +717,7 @@ def test_real_subtitle_publication_pins_file_hash_and_immutable_revision(case: C
     from pandrator.runtime import DataPaths
     from pandrator.web.accounts.execution_actor import execution_actor_scope
     from pandrator.web.artifacts import ArtifactService
-    from pandrator.web.subtitle_review import SubtitleReviewService
+    from tests.web_test_support import SubtitleReviewService
 
     paths = DataPaths(case.database.path.parent)
     with case.database.immediate_session() as session:

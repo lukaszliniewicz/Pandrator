@@ -5,6 +5,7 @@ from sqlalchemy import event, select
 
 from pandrator.web.job_identity import job_creation_ownership
 from pandrator.web.models import Job, QuickTranscription, ResourceClaim, utcnow
+from tests.web_test_support import waiting_for_jobs as waiting_for_jobs_in_test
 
 
 def _seed_waiting_pair(
@@ -176,7 +177,7 @@ def test_waiting_for_jobs_requires_live_matching_claim_and_owner_lease():
             )
             session.expunge_all()
         queue = case.app.extensions["pandrator"]["jobs"]
-        assert queue.waiting_for_jobs(waiters) == {}
+        assert waiting_for_jobs_in_test(queue, waiters) == {}
     finally:
         case.tearDown()
 
@@ -217,7 +218,7 @@ def test_waiting_for_jobs_canonicalizes_tts_aliases_and_ignores_other_services()
             session.expunge_all()
 
         queue = case.app.extensions["pandrator"]["jobs"]
-        assert queue.waiting_for_jobs(waiters) == {
+        assert waiting_for_jobs_in_test(queue, waiters) == {
             alias_waiter: {
                 "id": alias_blocker,
                 "kind": "generation.run",
@@ -272,7 +273,7 @@ def test_private_quick_transcription_is_never_reported_as_a_blocker():
 
         queue = case.app.extensions["pandrator"]["jobs"]
         orphan_private_waiter = queue.get(orphan_private_waiter_id)
-        assert queue.waiting_for_jobs([orphan_private_waiter]) == {}
+        assert waiting_for_jobs_in_test(queue, [orphan_private_waiter]) == {}
     finally:
         case.tearDown()
 
@@ -316,10 +317,10 @@ def test_waiting_for_jobs_uses_one_query_and_skips_query_without_candidates():
         queue = case.app.extensions["pandrator"]["jobs"]
         event.listen(case.database.engine, "before_cursor_execute", capture_sql)
         listening = True
-        assert queue.waiting_for_jobs([]) == {}
-        assert queue.waiting_for_jobs([no_resource_record]) == {}
+        assert waiting_for_jobs_in_test(queue, []) == {}
+        assert waiting_for_jobs_in_test(queue, [no_resource_record]) == {}
         assert statements == []
-        assert len(queue.waiting_for_jobs(waiter_records)) == 2
+        assert len(waiting_for_jobs_in_test(queue, waiter_records)) == 2
         assert len(statements) == 1
     finally:
         if listening:

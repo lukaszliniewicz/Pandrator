@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..accounts.execution_actor import UserActor, current_execution_actor
 from ..accounts.private_work_models import QuickTranscriptionOwner
 from ..job_execution import current_job_lease
-from ..models import Job, JobActorRecord, QuickTranscription, utcnow
+from ..models import Job, QuickTranscription, utcnow
 from .contracts import AccessDenied
 from .private_transcription_policy import PrivateTranscriptionNotFound
 from .private_workspace_policy import require_private_execution_workspace
@@ -56,7 +56,7 @@ def require_private_transcription_execution(
     *,
     expected: PrivateTranscriptionInput | None = None,
     allow_finished: bool = False,
-) -> PrivateTranscriptionInput | None:
+) -> PrivateTranscriptionInput:
     actor = current_execution_actor.get()
     lease = _private_lease(current_job_lease.get())
     if expected is not None and (actor != expected.actor or lease != expected.lease):
@@ -64,27 +64,6 @@ def require_private_transcription_execution(
     if allow_finished and expected is None:
         raise AccessDenied()
     identifier = str(payload.get("transcription_id") or "")
-    if actor is None:
-        # Missing task Context must not turn any captured private job into legacy work.
-        with unit.no_autoflush:
-            bound_job = unit.scalar(
-                select(QuickTranscription.job_id).where(QuickTranscription.id == identifier)
-            )
-            ids = {
-                value
-                for value in (payload.get("_job_id"), bound_job, lease[0] if lease else None)
-                if isinstance(value, str) and value
-            }
-            captured = (
-                unit.scalar(
-                    select(JobActorRecord.job_id).where(JobActorRecord.job_id.in_(ids)).limit(1)
-                )
-                if ids
-                else None
-            )
-        if captured is not None:
-            raise AccessDenied()
-        return None
     if type(actor) is not UserActor or lease is None:
         raise AccessDenied()
     if (

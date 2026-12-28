@@ -383,8 +383,6 @@ class PrivateTranscriptionExecution:
 def prepare_private_transcription_execution(database, paths, payload, cancel_event):
     with database.snapshot_session() as unit:
         header = require_private_transcription_execution(unit, payload)
-        if header is None:
-            return None
         settings = deepcopy(
             unit.scalar(
                 select(QuickTranscription.settings_json).where(

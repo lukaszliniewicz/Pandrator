@@ -7,7 +7,7 @@ from sqlalchemy import select
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.models import ApiIdempotency, Job, SessionSource, SourceAsset
-from pandrator.web.workspace import stable_hash
+from pandrator.web.settings_policy import stable_hash
 
 
 class MediaEditProposalRouteTests(unittest.TestCase):

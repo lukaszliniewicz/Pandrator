@@ -294,9 +294,12 @@ def test_tagged_preloads_are_immutable_and_must_match_the_selected_namespace(
 ) -> None:
     case = credential_case
     case.put("alpha", "cached-key", "synthetic-cached-value")
-    loaded = credentials._load_database_credentials(
-        case.database, {"cached-key"}, workspace_id=case.workspaces["alpha"]
-    )
+    with case.database.session() as session:
+        loaded = credentials._project_database_credentials(
+            session,
+            {"cached-key"},
+            credential_namespace(session, case.workspaces["alpha"]),
+        )
     assert isinstance(loaded, credentials.ScopedCredentialValues)
     assert "synthetic-cached-value" not in repr(loaded)
     with pytest.raises(TypeError):

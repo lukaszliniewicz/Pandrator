@@ -34,12 +34,13 @@ from pandrator.web.jobs import JobQueue, Worker
 from pandrator.web.logical_passages import source_passages
 from pandrator.web.project_export_bundles import ProjectExportBundleService
 from pandrator.web.project_operations import TranslationProjectOperationService
-from pandrator.web.speech_plan_workspace import plan_signature, review_speech_plan
+from pandrator.web.speech_plan_context import plan_signature
+from pandrator.web.speech_plan_workspace import review_speech_plan
 from pandrator.web.translation_project_routes import BranchRevisionConflictError
 from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
 from pandrator.web.tts_providers import TtsCapabilities
 from pandrator.web.workflows import WorkflowService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import prepare_web_test_data_root, save_passage_review
 
 SOURCE_CUES = (
     (0, 2000, "Hello from the source."),
@@ -551,7 +552,8 @@ def test_s3_rebase_gone_and_already_equal(case):
         for row in column["logical_passages"]
     ]
     with execution_actor_scope(actor_from_principal(case.principal)):
-        case.services.subtitle_review.save_passage_review(
+        save_passage_review(
+            case.services.subtitle_review,
             case.branch_session_id, "translation", head3["revision"], values,
             source_artifact_id=head3["artifact_id"],
             expected_source_hash=head3["content_hash"],
@@ -1835,7 +1837,6 @@ def test_hold_refuses_dispatch_submit_finalize_and_claim_fails_open_job(case):
             submission_key=str(uuid.uuid4()),
             result=second_result,
             response_text=None,
-            defer_finalization=True,
         )
     with case.database.session() as db:
         assert db.get(m.DispatchRun, second["id"]).status == "finalizing"

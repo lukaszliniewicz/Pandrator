@@ -457,11 +457,6 @@ def register_manager_routes(
     def manager_services():
         return forward("GET", "/v1/services")
 
-    @app.get("/api/v1/manager/computer")
-    @require_auth
-    def manager_computer():
-        return forward("GET", "/v1/computer")
-
     @app.get("/api/v1/manager/updates")
     @require_auth
     def manager_updates():

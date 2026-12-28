@@ -14,7 +14,6 @@ from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
-    ExportRecord,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationSegment,
@@ -24,8 +23,8 @@ from pandrator.web.models import (
     VoiceSample,
 )
 from pandrator.web.sessions import SessionService
+from pandrator.web.source_library import SourceLibraryService
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import SourceLibraryService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -417,12 +416,6 @@ class SessionOutputStorageTests(unittest.TestCase):
     def test_unreferenced_export_deletion_retires_all_own_references(self):
         artifact, path = self.artifact("exports/final.wav", "export_video", kind="export")
         with self.database.session() as session:
-            record = ExportRecord(
-                session_id=self.record.id,
-                artifact_id=artifact.id,
-                options_json={},
-                status="completed",
-            )
             assembly = OutputAssembly(
                 session_id=self.record.id, artifact_id=artifact.id, status="completed"
             )
@@ -432,9 +425,9 @@ class SessionOutputStorageTests(unittest.TestCase):
                 artifact_id=artifact.id,
                 revision=7,
             )
-            session.add_all([record, assembly, selection])
+            session.add_all([assembly, selection])
             session.flush()
-            record_id, assembly_id = record.id, assembly.id
+            assembly_id = assembly.id
 
         self.artifacts.remove_output(self.record.id, artifact.id)
 
@@ -442,14 +435,11 @@ class SessionOutputStorageTests(unittest.TestCase):
         with self.database.session() as session:
             retired = session.get(OutputAssembly, assembly_id)
             artifact_row = session.get(Artifact, artifact.id)
-            export_row = session.get(ExportRecord, record_id)
             selection = session.get(SessionStageSelection, (self.record.id, "export"))
             assert artifact_row is not None
-            assert export_row is not None
             assert retired is not None
             assert selection is not None
             self.assertEqual("deleted", artifact_row.state)
-            self.assertEqual("deleted", export_row.status)
             self.assertEqual("stale", retired.status)
             self.assertIsNone(retired.artifact_id)
             self.assertIsNone(selection.artifact_id)

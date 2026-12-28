@@ -16,7 +16,7 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import WorkspaceSettingsService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

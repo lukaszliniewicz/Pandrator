@@ -47,14 +47,12 @@ from .models import (
     SourceCleaningDispatchRun,
     SourceRecord,
     SpeechOptimizationDispatchRun,
-    StageRun,
     TrainingRun,
     TranslationProject,
     TranslationProjectBranch,
     TranslationProjectOperation,
     UploadSessionRecord,
     VoiceSample,
-    WorkflowRun,
     utcnow,
 )
 from .performance_entries import delete_plans as delete_performance_plan_entries
@@ -74,7 +72,7 @@ class PurgeBlocked(ValueError):
 
 _TERMINAL = {"complete", "completed", "succeeded", "success", "cancelled", "canceled", "failed", "error", "partial", "interrupted"}
 _WORK = (Job, GenerationRun, AgentRun, DispatchRun, SourceCleaningDispatchRun,
-         SpeechOptimizationDispatchRun, MediaEditDispatchRun, OutputAssembly, WorkflowRun)
+         SpeechOptimizationDispatchRun, MediaEditDispatchRun, OutputAssembly)
 
 
 class SessionPurgeService:
@@ -234,11 +232,6 @@ class SessionPurgeService:
                 model.status.not_in(terminal_statuses)).limit(1))
             if row is not None:
                 blockers.append(f"unfinished:{model.__tablename__}:{row.status}")
-        workflow_ids = select(WorkflowRun.id).where(WorkflowRun.session_id == session_id)
-        stage = session.scalar(select(StageRun).where(StageRun.workflow_run_id.in_(workflow_ids),
-            StageRun.status.not_in(_TERMINAL)).limit(1))
-        if stage is not None:
-            blockers.append(f"unfinished:stage_runs:{stage.status}")
         # Training runs have no session_id; jobs and artifacts connect them.
         job_ids = select(Job.id).where(Job.session_id == session_id)
         artifact_ids = select(Artifact.id).where(Artifact.session_id == session_id)

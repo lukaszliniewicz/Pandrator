@@ -34,18 +34,14 @@ from .models import (
     ProviderModel,
     Segment,
     SessionRecord,
-    WorkspaceSetting,
     new_id,
 )
 from .projects.identity import create_session_project
-from .settings_identity import settings_workspace_id
 from .sound_project_revisions import activate_speech_revision
 
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1
 _SECRET_KEYS = {"api_key", "token", "password", "secret", "access_token", "refresh_token"}
-logger = logging.getLogger(__name__)
-
 logger = logging.getLogger(__name__)
 
 
@@ -410,9 +406,6 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
         database = Database(paths.database)
         try:
             settings = _legacy_settings(paths)
-            with database.immediate_session() as session:
-                workspace_id = settings_workspace_id(session)
-                session.add(WorkspaceSetting(workspace_id=workspace_id, key="global", value_json=_redact_mapping(settings)))
             provider_count = _import_providers(database, settings)
             artifact_service = ArtifactService(database, paths)
             imported_sessions = 0

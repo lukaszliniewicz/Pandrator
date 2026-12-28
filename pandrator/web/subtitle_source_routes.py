@@ -12,15 +12,6 @@ from .subtitle_sources import (
 
 
 def register_subtitle_source_routes(app, services, require_auth, require_scope, error_response):
-    @app.get("/api/v1/sessions/<session_id>/sources/subtitle-status")
-    @require_auth
-    def session_subtitle_source_status(session_id: str):
-        try:
-            with services.database.session() as session:
-                return jsonify(subtitle_source_status_in_session(session, session_id))
-        except KeyError:
-            return error_response("not_found", "Session not found.", 404)
-
     @app.post("/api/v1/sessions/<session_id>/sources/align-subtitles")
     @require_scope("app.read", "app.write", "app.run")
     def session_align_subtitle_source(session_id: str):

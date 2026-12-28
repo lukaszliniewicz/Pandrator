@@ -209,10 +209,3 @@ def source_reference_visibility_clause() -> ColumnElement[bool]:
     return SessionSource.session_id.in_(sessions.correlate(None))
 
 
-def require_source_backfill_access(unit: Session) -> None:
-    actor = current_execution_actor.get()
-    if actor is None:
-        return
-    if type(actor) is not HostActor:
-        raise AccessDenied()
-    _fresh(unit, ProjectAction.EDIT)

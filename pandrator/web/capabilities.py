@@ -395,14 +395,6 @@ def contextualize_capabilities(stable: dict[str, Any], *, local_mode: bool) -> d
     return payload
 
 
-def probe_capabilities(paths: DataPaths, *, local_mode: bool) -> dict[str, Any]:
-    """Compatibility helper for explicit, uncached capability diagnostics."""
-    return contextualize_capabilities(
-        probe_stable_capabilities(paths),
-        local_mode=local_mode,
-    )
-
-
 class CapabilityService:
     """Persist stable capability probes and serve warm reads without subprocesses."""
 

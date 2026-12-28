@@ -21,6 +21,7 @@ from tests.test_account_authentication_integration import case as case  # noqa: 
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import model, provider, scoped_token
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
+from tests.web_test_support import prepare_agent_resume
 
 TEXT = "Shared narration."
 
@@ -328,7 +329,7 @@ def test_cancel_during_hash_keeps_incurred_usage_without_publishing_output(clean
         assert run.status == "interrupted" and run.result_artifact_id is None
     from pandrator.web.agentic_runs import AgenticRunStore
 
-    resumed, previous_job = AgenticRunStore(f.case.database).prepare_resume(receipt["id"])
+    resumed, previous_job = prepare_agent_resume(AgenticRunStore(f.case.database), receipt["id"])
     assert resumed.status == "retrying"
     assert previous_job.id == receipt["job_id"]
 

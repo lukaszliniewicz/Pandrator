@@ -28,7 +28,8 @@ from pandrator.web.models import (
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
+from pandrator.web.workspace import GenerationService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import (
     place_test_sounds,
     placed_test_sounds,

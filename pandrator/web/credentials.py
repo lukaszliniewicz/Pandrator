@@ -1133,17 +1133,6 @@ def _project_database_credentials(
     )
 
 
-def _load_database_credentials(
-    database: Database,
-    keys: set[str],
-    *,
-    workspace_id: str | None = None,
-) -> ScopedCredentialValues:
-    with database.session() as session:
-        namespace = credential_namespace(session, workspace_id)
-        return _project_database_credentials(session, keys, namespace)
-
-
 def resolve_provider_credentials(
     database: Database,
     paths: DataPaths,

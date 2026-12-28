@@ -19,7 +19,8 @@ from pandrator.web.models import Artifact, AudioTake, GenerationRun, GenerationS
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_book_export import export_book
 from pandrator.web.workflow_output_context import OutputWorkflowContext
-from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
+from pandrator.web.workspace import GenerationService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

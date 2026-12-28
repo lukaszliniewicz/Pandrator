@@ -312,7 +312,7 @@ def test_status_summary_keeps_selection_fields_with_null_counts(workspace):
         assert item["reviewed_at"] is None
 
     from pandrator.web.models import SpeechPlanReview
-    from pandrator.web.speech_plan_workspace import plan_signature
+    from pandrator.web.speech_plan_context import plan_signature
 
     with w["database"].session() as session:
         session.add(
