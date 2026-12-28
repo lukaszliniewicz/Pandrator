@@ -14,7 +14,7 @@ from pandrator.web.project_speech_references import (
 from pandrator.web.projects.copy_speech import (
     freeze_tts_reference,
     remap_tts_reference,
-    validate_tts_copy_graph,
+    validate_speech_copy_graph,
 )
 from pandrator.web.speech_input_contracts import SpeechInputOwner
 
@@ -206,7 +206,7 @@ def test_freeze_keeps_null_pin_structurally_valid_but_publication_rejects_it():
         row, EFFECTIVE_TTS, owner=OWNER, artifacts=artifacts, edges=edges
     ) == row
     with pytest.raises(ValueError):
-        validate_tts_copy_graph(copy_rows(reference=row))
+        validate_speech_copy_graph(copy_rows(reference=row))
 
 
 @pytest.mark.parametrize("revision", [0, -1, True, 1.0])
@@ -441,18 +441,18 @@ def test_freeze_rejects_missing_audio_and_owner_mismatch():
 
 
 def test_validate_graph_accepts_valid_copy_rows_and_rejects_duplicate_reference():
-    validate_tts_copy_graph(copy_rows())
+    validate_speech_copy_graph(copy_rows())
     rows = copy_rows()
     rows["project_speech_references"].append(deepcopy(rows["project_speech_references"][0]))
     with pytest.raises(ValueError):
-        validate_tts_copy_graph(rows)
+        validate_speech_copy_graph(rows)
 
 
 def test_validate_graph_accepts_remapped_tts_settings_revision():
     rows = copy_rows()
     rows["session_settings"][0]["revision"] = 1
 
-    validate_tts_copy_graph(rows)
+    validate_speech_copy_graph(rows)
 
 
 def test_validate_graph_rejects_tts_settings_without_value_json():
@@ -460,7 +460,7 @@ def test_validate_graph_rejects_tts_settings_without_value_json():
     rows["session_settings"] = [{"session_id": SESSION_ID, "section": "tts"}]
 
     with pytest.raises(ValueError):
-        validate_tts_copy_graph(rows)
+        validate_speech_copy_graph(rows)
 
 
 @pytest.mark.parametrize(
@@ -483,12 +483,12 @@ def test_validate_graph_requires_unique_owner_and_tts_settings(rows_mutation):
     rows = copy_rows()
     rows.update(rows_mutation)
     with pytest.raises(ValueError):
-        validate_tts_copy_graph(rows)
+        validate_speech_copy_graph(rows)
 
 
 def test_legacy_empty_reference_family_is_noop_without_other_row_families():
-    validate_tts_copy_graph({})
-    validate_tts_copy_graph({"project_speech_references": []})
+    validate_speech_copy_graph({})
+    validate_speech_copy_graph({"project_speech_references": []})
 
 
 @pytest.mark.parametrize(

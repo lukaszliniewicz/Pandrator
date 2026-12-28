@@ -77,7 +77,6 @@ class WorkflowResolutionContext:
     normalize_export_mode: NormalizeExportModeProtocol
     classify_source: ClassifySourceProtocol
     build_export_contract: ExportContractProtocol
-    primary_source_type: Callable[[], type[PrimarySourceResolution]]
     resolved_stage_type: Callable[[], type[ResolvedWorkflowStage]]
 
 

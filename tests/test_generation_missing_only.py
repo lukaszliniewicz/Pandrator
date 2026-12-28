@@ -35,12 +35,9 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.session_purge import SessionPurgeService
+from pandrator.web.settings_policy import RevisionConflict, stable_hash
 from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workspace import (
-    RevisionConflict,
-    expected_output_assembly_snapshot,
-    stable_hash,
-)
+from pandrator.web.workspace import expected_output_assembly_snapshot
 
 
 class GenerationMissingOnlyTests(unittest.TestCase):

@@ -74,7 +74,6 @@ def evidence_choices(
                 and "audio" in row.input_modalities_json
             ]
     routes = evidence_route_catalog(
-        None,
         language,
         **(
             {"database": database, "paths": paths, "workspace_id": workspace_id}

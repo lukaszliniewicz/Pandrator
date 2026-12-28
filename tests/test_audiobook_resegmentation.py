@@ -208,11 +208,11 @@ def test_frozen_continuation_overrides_stored_pause_and_detects_text_drift(case)
 
 
 def test_draft_cannot_be_selected_or_generated_without_adoption(case):
+    from pandrator.web.settings_policy import RevisionConflict
     from pandrator.web.speech_plan_workspace import (
         freeze_speech_snapshot,
         select_speech_plan,
     )
-    from pandrator.web.workspace import RevisionConflict
 
     result = topology(
         case,

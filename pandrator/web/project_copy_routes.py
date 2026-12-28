@@ -12,7 +12,6 @@ from .domain_blueprints import DomainBlueprints
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .project_copy_schemas import (
     ProjectCopyPreview,
-    ProjectCopyPreviewQuery,
     ProjectCopyPreviewRequest,
     ProjectCopyRequest,
     ProjectCopyStatus,
@@ -46,14 +45,6 @@ def register_project_copy_routes(app: DomainBlueprints, context: RouteContext) -
                 return guards.error_response("not_found", "Project or copy not found.", 404)
 
         return wrapped
-
-    @app.get("/api/v1/projects/<project_id>/copy-preview")
-    @guards.require_scope("app.write")
-    @errors
-    def project_copy_preview_get(project_id: str):
-        query = ProjectCopyPreviewQuery.model_validate(request.args.to_dict())
-        result = copying.preview(guards.access_context(), project_id, query.workspace_id)
-        return jsonify(ProjectCopyPreview.model_validate(result).model_dump(mode="json"))
 
     @app.post("/api/v1/projects/<project_id>/copy-preview")
     @guards.require_scope("app.write")

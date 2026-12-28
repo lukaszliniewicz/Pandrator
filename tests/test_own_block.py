@@ -399,7 +399,6 @@ def plan_with_entries(book: SimpleNamespace, block_id: str, status: str) -> str:
                 performance_plan_id=plan.id,
                 ordinal=1,
                 segment_ids_json=[block_id],
-                annotations_json={block_id: {"annotation": {"spans": []}}},
             )
         )
         session.flush()
@@ -442,7 +441,6 @@ def test_rename_blocks_moves_every_entry_of_the_revisions_plans(book) -> None:
             )
             assert batch is not None
             assert batch.segment_ids_json == [successor.id]
-            assert list(batch.annotations_json) == [successor.id]
 
 
 def test_rename_blocks_moves_a_non_canonical_annotation_markup(book) -> None:

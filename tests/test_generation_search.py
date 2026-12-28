@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_search import contains_literal, literal_matches
+from pandrator.web.generation_search import literal_matches
 from pandrator.web.models import GenerationSegment
 
 
@@ -122,27 +122,6 @@ class GenerationSearchTests(unittest.TestCase):
         self.assertEqual(80, filtered["total"])
         self.assertEqual([5], [item["ordinal"] for item in filtered["items"]])
 
-    def test_unicode_whole_word_and_punctuation_matching_is_literal(self):
-        self.assertTrue(contains_literal("Straße", "STRASSE"))
-        self.assertTrue(contains_literal("un café", "CAFÉ", whole_word=True))
-        self.assertFalse(contains_literal("caféteria", "café", whole_word=True))
-        self.assertTrue(contains_literal("literal foo% [x]", "foo%"))
-        self.assertTrue(contains_literal("literal foo% [x]", "[x]", whole_word=True))
-        self.assertTrue(contains_literal("ellipsis...", "...", whole_word=True))
-
-        self.create_plan(
-            [
-                {"text": "Straße foo% [x]"},
-                {"text": "caféteria"},
-                {"text": "un CAFÉ"},
-            ]
-        )
-        response = self.list_segments(q="STRASSE", whole_word="true").get_json()
-        self.assertEqual([0], [item["ordinal"] for item in response["items"]])
-        response = self.list_segments(q="foo%", match_case="true").get_json()
-        self.assertEqual([0], [item["ordinal"] for item in response["items"]])
-        response = self.list_segments(q="café", whole_word="true").get_json()
-        self.assertEqual([2], [item["ordinal"] for item in response["items"]])
 
     def test_literal_matches_return_utf16_spans_without_cutting_casefold_expansions(self):
         self.assertEqual(

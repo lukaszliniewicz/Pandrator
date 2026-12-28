@@ -310,7 +310,6 @@ class RunHistoryContext(RepairHistoryContext):
 
     runs_by_id: dict[str, GenerationRun]
     histories: dict[str, GenerationRunHistory]
-    revisions_by_id: dict[str, GenerationPlanRevision]
     jobs_by_id: dict[str, Job]
     repair_jobs_by_root: dict[str, list[Job]]
     blocking_jobs: list[Job]
@@ -613,7 +612,6 @@ class GenerationHistoryReader:
             "runs": runs,
             "runs_by_id": run_by_id,
             "histories": histories,
-            "revisions_by_id": revision_by_id,
             "jobs_by_id": job_by_id,
             "repair_jobs_by_root": repair_jobs_by_root,
             "blocking_jobs": blocking_jobs,

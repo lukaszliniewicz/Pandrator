@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Collection
 from pathlib import Path
 from typing import Any
@@ -15,24 +13,13 @@ from pandrator.runtime import DataPaths
 
 from .access.voice_policy import require_current_voice_library_read
 from .models import Artifact, Voice, VoiceSample
+from .settings_policy import stable_hash
 from .voice_identity import voice_creation_workspace
 from .voice_library import sample_file_status
 
 
-def _voice_key(value: str) -> str:
+def voice_key(value: str) -> str:
     return value.strip().casefold().removesuffix(".wav")
-
-
-def _hash(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            value,
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            default=str,
-        ).encode()
-    ).hexdigest()
 
 
 def voice_reference_index(
@@ -70,7 +57,7 @@ def voice_reference_index(
                 "artifact_id": artifact.id,
                 "content_hash": artifact.content_hash,
                 "state": artifact.state,
-                "transcript_hash": _hash(sample.transcript if sample.transcript_reviewed else ""),
+                "transcript_hash": stable_hash(sample.transcript if sample.transcript_reviewed else ""),
             }
         )
     for voice in session.scalars(voice_query):
@@ -108,5 +95,5 @@ def voice_reference_index(
                 )
         for name in names:
             if name.strip():
-                voices.setdefault(_voice_key(name), []).append(identity)
+                voices.setdefault(voice_key(name), []).append(identity)
     return voices

@@ -20,7 +20,6 @@ from .access.media_execution_policy import (
     require_media_execution_artifact,
 )
 from .access.output_mix_policy import MixPreviewInput, require_output_mix_access
-from .accounts.execution_actor import current_execution_actor
 from .artifacts import ArtifactService
 from .models import Artifact
 
@@ -146,9 +145,7 @@ def generate_audio_preview(
             raise RuntimeError("The source audio preview could not be prepared.") from None
 
 
-def _prove_output_mix(context: AudioPreviewContext, captured: MixPreviewInput | None) -> None:
-    if captured is None:
-        return
+def _prove_output_mix(context: AudioPreviewContext, captured: MixPreviewInput) -> None:
     with context.artifacts.database.snapshot_session() as unit:
         require_output_mix_access(
             unit,
@@ -259,31 +256,24 @@ def preview_output_mix(
     session_id = str(payload.get("session_id") or "")
     source_id = str(payload.get("source_artifact_id") or "")
     dubbing_id = str(payload.get("dubbing_artifact_id") or "")
-    captured: MixPreviewInput | None = None
-    dubbing_metadata: Any = None
-    legacy_dubbing: Artifact | None = None
-    if current_execution_actor.get() is not None:
-        with context.artifacts.database.snapshot_session() as unit:
-            captured = require_output_mix_access(unit, session_id, source_id, dubbing_id)
-            if captured is not None and payload.get("start_seconds") is None:
-                dubbing_metadata = unit.scalar(
-                    select(Artifact.metadata_json).where(Artifact.id == captured.dubbing.id)
-                )
-    if captured is not None:
-        source_path = context.paths.managed_path(captured.source.relative_path)
-        dubbing_path = context.paths.managed_path(captured.dubbing.relative_path)
-        if not source_path.is_file():
-            raise FileNotFoundError(source_path)
-        if not dubbing_path.is_file():
-            raise FileNotFoundError(dubbing_path)
-        source_id, dubbing_id = captured.source.id, captured.dubbing.id
-    else:
-        source, source_path = context.resolve_input(source_id)
-        dubbing, dubbing_path = context.resolve_input(dubbing_id)
-        if source.session_id != session_id or dubbing.session_id != session_id:
-            raise ValueError("Mix preview inputs do not belong to this session.")
-        source_id, dubbing_id = source.id, dubbing.id
-        legacy_dubbing = dubbing
+    with context.artifacts.database.snapshot_session() as unit:
+        captured = require_output_mix_access(unit, session_id, source_id, dubbing_id)
+        if captured is None:
+            raise AccessDenied()
+        dubbing_metadata = (
+            unit.scalar(
+                select(Artifact.metadata_json).where(Artifact.id == captured.dubbing.id)
+            )
+            if payload.get("start_seconds") is None
+            else None
+        )
+    source_path = context.paths.managed_path(captured.source.relative_path)
+    dubbing_path = context.paths.managed_path(captured.dubbing.relative_path)
+    if not source_path.is_file():
+        raise FileNotFoundError(source_path)
+    if not dubbing_path.is_file():
+        raise FileNotFoundError(dubbing_path)
+    source_id, dubbing_id = captured.source.id, captured.dubbing.id
 
     settings = dict(payload.get("settings") or {})
     automatic_start = payload.get("start_seconds") is None
@@ -306,9 +296,6 @@ def preview_output_mix(
         _prove_output_mix(context, captured)
         dubbing_info = probe_audio_stream(dubbing_path, cancel_event=cancel_event)
         if automatic_start:
-            if captured is None:
-                assert legacy_dubbing is not None
-                dubbing_metadata = legacy_dubbing.metadata_json
             timeline_starts = [
                 float(item["target_start_ms"])
                 for item in (dubbing_metadata or {}).get("takes", [])
@@ -332,17 +319,9 @@ def preview_output_mix(
     duration_seconds = min(requested_duration, remaining_seconds)
 
     _prove_output_mix(context, captured)
-    destination_dir = (
-        context.paths.sessions / captured.storage_key
-        if captured is not None
-        else context.session_dir(session_id)
-    ) / "previews"
+    destination_dir = (context.paths.sessions / captured.storage_key) / "previews"
     destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / (
-        f"soundtrack-mix-preview-{context.new_id()}.wav"
-        if captured is not None
-        else "soundtrack-mix-preview.wav"
-    )
+    destination = destination_dir / f"soundtrack-mix-preview-{context.new_id()}.wav"
     temporary_destination = destination_dir / f".soundtrack-mix-preview-{context.new_id()}.wav"
     command = build_mix_preview_command(
         source_path,
@@ -358,36 +337,17 @@ def preview_output_mix(
         release_ms=settings.get("mix_release_ms", 350),
         ffmpeg_executable=resolve_ffmpeg_executable(),
     )
-    previous_destination = (
-        destination_dir / f".soundtrack-mix-preview-{context.new_id()}.previous"
-        if captured is None
-        else None
-    )
-    previous_destination_staged = False
-    replaced_destination = False
+    destination_created = False
     temporary_created = False
     committed = False
     result: dict[str, Any] | None = None
-    artifact: Artifact | None = None
-    if captured is None:
-        progress(0.2, "Rendering soundtrack mix preview")
     try:
-        if captured is not None:
-            _prove_output_mix(context, captured)
-            with temporary_destination.open("xb"):
-                temporary_created = True
-            progress(0.2, "Rendering soundtrack mix preview")
+        _prove_output_mix(context, captured)
+        with temporary_destination.open("xb"):
+            temporary_created = True
+        progress(0.2, "Rendering soundtrack mix preview")
         _prove_output_mix(context, captured)
         run_media_process(command, cancel_event=cancel_event)
-        if cancel_event.is_set():
-            return {}
-        if captured is None:
-            assert previous_destination is not None
-            if destination.is_file():
-                os.replace(destination, previous_destination)
-                previous_destination_staged = True
-            os.replace(temporary_destination, destination)
-            replaced_destination = True
         if cancel_event.is_set():
             return {}
         progress(0.9, "Registering soundtrack mix preview")
@@ -403,61 +363,49 @@ def preview_output_mix(
             automatic_start,
             automatic_start_method,
         )
-        if captured is not None:
-            _prove_output_mix(context, captured)
-            prepared = replace(
-                context.artifacts.prepare_registration(temporary_destination, settings=settings),
-                relative_path=context.paths.relative_managed_path(destination),
+        _prove_output_mix(context, captured)
+        prepared = replace(
+            context.artifacts.prepare_registration(temporary_destination, settings=settings),
+            relative_path=context.paths.relative_managed_path(destination),
+        )
+        with context.artifacts.database.immediate_session() as unit:
+            require_output_mix_access(
+                unit, session_id, source_id, dubbing_id, expected=captured
             )
-            with context.artifacts.database.immediate_session() as unit:
-                require_output_mix_access(
-                    unit, session_id, source_id, dubbing_id, expected=captured
+            if cancel_event.is_set():
+                return {}
+            if (
+                unit.scalar(
+                    select(Artifact.id)
+                    .where(Artifact.relative_path == prepared.relative_path)
+                    .limit(1)
                 )
-                if cancel_event.is_set():
-                    return {}
-                if (
-                    unit.scalar(
-                        select(Artifact.id)
-                        .where(Artifact.relative_path == prepared.relative_path)
-                        .limit(1)
-                    )
-                    is not None
-                ):
-                    raise FileExistsError("Mix preview output already exists.")
-                try:
-                    with destination.open("xb"):
-                        replaced_destination = True
-                except FileExistsError:
-                    raise FileExistsError("Mix preview output already exists.") from None
-                os.replace(temporary_destination, destination)
-                artifact = context.artifacts.register_in_session(
-                    unit,
-                    destination,
-                    kind="audio",
-                    role="mix_preview",
-                    session_id=session_id,
-                    parent_ids=[source_id, dubbing_id],
-                    settings=settings,
-                    metadata=metadata,
-                    _prepared=prepared,
-                )
-                result = _mix_preview_result(
-                    artifact,
-                    requested_start,
-                    duration_seconds,
-                    automatic_start,
-                    automatic_start_method,
-                )
-        else:
-            artifact = context.artifacts.register(
+                is not None
+            ):
+                raise FileExistsError("Mix preview output already exists.")
+            try:
+                with destination.open("xb"):
+                    destination_created = True
+            except FileExistsError:
+                raise FileExistsError("Mix preview output already exists.") from None
+            os.replace(temporary_destination, destination)
+            artifact = context.artifacts.register_in_session(
+                unit,
                 destination,
                 kind="audio",
                 role="mix_preview",
                 session_id=session_id,
                 parent_ids=[source_id, dubbing_id],
-                replace_parent_ids=True,
                 settings=settings,
                 metadata=metadata,
+                _prepared=prepared,
+            )
+            result = _mix_preview_result(
+                artifact,
+                requested_start,
+                duration_seconds,
+                automatic_start,
+                automatic_start_method,
             )
         # Registration commits the receipt. Later cleanup/reporting failures
         # must not restore bytes that no longer match that receipt.
@@ -465,31 +413,15 @@ def preview_output_mix(
     except MediaProcessCancelled:
         return {}
     finally:
-        if captured is not None:
-            _cleanup_current_mix(
-                context,
-                destination,
-                temporary_destination,
-                temporary_created=temporary_created,
-                destination_created=replaced_destination,
-                committed=committed,
-            )
-        else:
-            assert previous_destination is not None
-            if not committed:
-                if previous_destination_staged:
-                    os.replace(previous_destination, destination)
-                elif replaced_destination:
-                    destination.unlink(missing_ok=True)
-            temporary_destination.unlink(missing_ok=True)
-            if committed:
-                previous_destination.unlink(missing_ok=True)
+        _cleanup_current_mix(
+            context,
+            destination,
+            temporary_destination,
+            temporary_created=temporary_created,
+            destination_created=destination_created,
+            committed=committed,
+        )
 
     progress(1.0, "Soundtrack mix preview ready")
-    if captured is not None:
-        assert result is not None
-        return result
-    assert artifact is not None
-    return _mix_preview_result(
-        artifact, requested_start, duration_seconds, automatic_start, automatic_start_method
-    )
+    assert result is not None
+    return result

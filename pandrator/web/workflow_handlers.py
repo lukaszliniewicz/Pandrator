@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from pandrator.logic import tts_service_catalogue as catalogue
 from pandrator.logic.dubbing.languages import (
     require_distinct_translation_languages,
     translation_source_language_from_settings,
@@ -92,7 +93,6 @@ from .workflow_caption_alignment import (
     transcribe_media_edit_with_ctc as _transcribe_media_edit_with_ctc_impl,
 )
 from .workflow_export import export as _export
-from .workflow_fingerprints import _research_fingerprint as _research_fingerprint
 from .workflow_fingerprints import _stage_settings_fingerprint as _stage_settings_fingerprint
 from .workflow_generation_binding import GenerationBindingContext
 from .workflow_generation_binding import generation_language as _binding_generation_language
@@ -145,15 +145,7 @@ from .workflow_stage_types import stage_key_from_input, stage_settings_from_inpu
 from .workflow_subtitle_transforms import SubtitleTransformContext
 from .workflow_subtitle_transforms import correct as _correct_impl
 from .workflow_subtitle_transforms import translate as _translate_impl
-from .workflow_voice import VOICE_CLEANUP_INPUT_SAMPLE_RATE as VOICE_CLEANUP_INPUT_SAMPLE_RATE
-from .workflow_voice import (
-    VOICE_NOISE_REDUCTION_DEEPFILTERNET2 as VOICE_NOISE_REDUCTION_DEEPFILTERNET2,
-)
-from .workflow_voice import VOICE_NOISE_REDUCTION_NONE as VOICE_NOISE_REDUCTION_NONE
-from .workflow_voice import VOICE_NOISE_REDUCTION_OPTIONS as VOICE_NOISE_REDUCTION_OPTIONS
 from .workflow_voice import VoiceWorkflowContext
-from .workflow_voice import _managed_provider_voice_id as _managed_provider_voice_id
-from .workflow_voice import _provider_endpoint_fingerprint as _provider_endpoint_fingerprint
 from .workflow_voice import convert_with_rvc as _voice_convert_with_rvc
 from .workflow_voice import normalize_voice_recording as _voice_normalize_voice_recording
 from .workflow_voice import publish_voice as _voice_publish_voice
@@ -280,17 +272,6 @@ def _source_cleaning_progress_callback(
 
 
 
-
-
-def _next_available_path(path: Path) -> Path:
-    """Return a sibling path without overwriting an existing managed output."""
-    if not path.exists():
-        return path
-    for version in range(2, 100_000):
-        candidate = path.with_name(f"{path.stem}-{version}{path.suffix}")
-        if not candidate.exists():
-            return candidate
-    raise RuntimeError(f"Could not allocate a new output filename for {path.name}.")
 
 
 def _speech_block_settings(settings: dict[str, Any]) -> tuple[int, int, int, int, int]:
@@ -451,10 +432,6 @@ def _apply_selected_segment_tts_override(
     )
 
 
-def _normalized_provider_registration_id(value: object) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().casefold()).strip("_")
-
-
 def _secret_free_tts_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Keep useful runtime settings while excluding inline audio references."""
     result = copy_sharing_frozen(settings or {})
@@ -526,8 +503,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
     def run_subtitle_evidence(self, payload, progress, cancel_event):
         """Delegate the durable subtitle-evidence job to its service."""
-        if self.subtitle_evidence is None:
-            raise RuntimeError("Subtitle evidence service is not configured.")
         from .evidence_execution import prepare_evidence_execution
 
         execution = prepare_evidence_execution(self.database, self.jobs, payload)
@@ -637,8 +612,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             str(sample.transcript or "").strip() if sample.transcript_reviewed else ""
         )
         return deepcopy(prepared)
-
-    _prepare_audio_cpp_voice_reference = prepare_audio_cpp_voice_reference
 
     def preview_tts_voice(self, payload, progress, cancel_event):
         """Generate a workspace audition under current execution and IO fences."""
@@ -1217,7 +1190,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     stage_progress,
                     cancel_event,
                     resolved_snapshot=payload.get("resolved_settings_snapshot"),
-                    settings_hash=str(payload.get("settings_hash") or "") or None,
                     job_id=str(payload.get("_job_id") or "") or None,
                 )
             else:
@@ -1325,7 +1297,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             _structured_speaker=_structured_speaker,
             _speech_block_settings=_speech_block_settings,
             _speech_block_generation_mode=_speech_block_generation_mode,
-            _next_available_path=_next_available_path,
             _generation_segmentation_settings=_generation_segmentation_settings,
             _logger=logger,
         )
@@ -1680,7 +1651,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 segments, parents, parent_file_segments,
                 language=language, speaker_overrides=speaker_overrides,
                 logical_passages=logical_passages, parent_artifact=parent_artifact,
-                hash_segments_func=_hash_segments, speaker_resolver=_dominant_speaker,
             )
 
     def _store_timed_words(
@@ -2718,23 +2688,16 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
     @staticmethod
     def _tts_urls(settings: dict[str, Any]) -> dict[str, str]:
         return {
-            key: str(settings.get(setting_key) or default)
-            for key, setting_key, default in (
-                ("audio_cpp_base_url", "audio_cpp_base_url", "http://127.0.0.1:8060"),
-                ("xtts_base_url", "xtts_base_url", "http://127.0.0.1:8020"),
-                ("voxcpm_base_url", "voxcpm_base_url", "http://127.0.0.1:8020"),
-                ("fishs2_base_url", "fishs2_base_url", "http://127.0.0.1:8020"),
-                ("voxtral_base_url", "voxtral_base_url", "http://127.0.0.1:8000"),
-                ("kokoro_base_url", "kokoro_base_url", "http://127.0.0.1:8880"),
-                ("silero_base_url", "silero_base_url", "http://127.0.0.1:8001"),
-                ("chatterbox_base_url", "chatterbox_base_url", "http://127.0.0.1:8040"),
-                (
-                    "kobold_qwen_base_url",
-                    "kobold_qwen_base_url",
-                    "http://127.0.0.1:8042",
-                ),
-                ("magpie_base_url", "magpie_base_url", "http://127.0.0.1:8030"),
-            )
+            "audio_cpp_base_url": str(settings.get("audio_cpp_base_url") or catalogue.AUDIO_CPP_API_BASE_URL),
+            "xtts_base_url": str(settings.get("xtts_base_url") or catalogue.XTTS_API_BASE_URL),
+            "voxcpm_base_url": str(settings.get("voxcpm_base_url") or catalogue.VOXCPM_API_BASE_URL),
+            "fishs2_base_url": str(settings.get("fishs2_base_url") or catalogue.FISHS2_API_BASE_URL),
+            "voxtral_base_url": str(settings.get("voxtral_base_url") or catalogue.VOXTRAL_API_BASE_URL),
+            "kokoro_base_url": str(settings.get("kokoro_base_url") or catalogue.KOKORO_API_BASE_URL),
+            "silero_base_url": str(settings.get("silero_base_url") or catalogue.SILERO_API_BASE_URL),
+            "chatterbox_base_url": str(settings.get("chatterbox_base_url") or catalogue.CHATTERBOX_API_BASE_URL),
+            "kobold_qwen_base_url": str(settings.get("kobold_qwen_base_url") or catalogue.KOBOLD_QWEN_API_BASE_URL),
+            "magpie_base_url": str(settings.get("magpie_base_url") or catalogue.MAGPIE_API_BASE_URL),
         }
 
     def _negotiated_tts_batch_size(
@@ -2995,7 +2958,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         cancel_event,
         *,
         resolved_snapshot: Any = None,
-        settings_hash: str | None = None,
         job_id: str | None = None,
     ) -> dict[str, Any]:
         return _start_run_reviewable_generation(
@@ -3004,7 +2966,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             progress,
             cancel_event,
             resolved_snapshot=resolved_snapshot,
-            settings_hash=settings_hash,
             job_id=job_id,
         )
 
@@ -3195,7 +3156,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         result = _assemble_generation_output(context, payload, progress, cancel_event)
         if result.get("artifact_id"):
             from .access.assembly_execution_policy import require_assembly_execution
-            from .models import OutputAssembly, SessionRecord
 
             with self.database.snapshot_session() as session:
                 proof = require_assembly_execution(session, payload)
@@ -3256,7 +3216,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         progress(0.1, "Downsampling audio for waveform")
         try:
             waveform = generate_waveform_peaks(
-                source_path, max_points=max_points, work_dir=destination_dir,
+                source_path, max_points=max_points,
                 cancel_event=cancel_event, start_ms=start_ms, end_ms=end_ms,
             )
         except MediaProcessCancelled:
@@ -3264,8 +3224,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         if cancel_event.is_set():
             return {}
         progress(0.9, "Writing waveform peaks")
-        if cancel_event.is_set():
-            return {}
         destination = destination_dir / (
             f"waveform-{source.id}-{waveform.start_ms}-{waveform.end_ms}-{max_points}-{new_id()}.json"
         )

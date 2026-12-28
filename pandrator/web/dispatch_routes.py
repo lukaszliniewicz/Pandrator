@@ -420,7 +420,6 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
                         db_session,
                         run_id=run.id,
                         batch_id=batch_id,
-                        defer_finalization=True,
                     )
                     services.idempotency.complete(
                         db_session,
@@ -436,7 +435,6 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
                     db_session,
                     batch_id=batch_id,
                     submission_key=key,
-                    defer_finalization=True,
                     **body,
                 )
             except DispatchError as error:

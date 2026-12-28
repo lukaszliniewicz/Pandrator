@@ -39,16 +39,15 @@ from pandrator.web.models import (
     SessionRecord,
 )
 from pandrator.web.sessions import SessionService
+from pandrator.web.settings_policy import RevisionConflict, stable_hash
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workspace import (
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     GenerationService,
-    RevisionConflict,
-    WorkspaceSettingsService,
     find_matching_output_assembly,
     output_assembly_settings_hash,
-    stable_hash,
 )
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -632,7 +631,16 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         if stamped:
             stored_snapshot["assembly_algorithm"] = OUTPUT_ASSEMBLY_ALGORITHM_VERSION
         with self.database.session() as session:
+            from pandrator.web.speech_boundaries import resolve_run_boundaries
+
             run = session.get(GenerationRun, run_id)
+            stored_snapshot["speech_boundaries"] = resolve_run_boundaries(
+                session,
+                run.plan_revision_id,
+                run.settings_snapshot_json or {},
+                legacy_snapshot.get("audio") or {},
+                run_id=run_id,
+            )
             assembly = OutputAssembly(
                 session_id=self.record.id,
                 generation_run_id=run_id,

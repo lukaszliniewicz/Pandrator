@@ -478,7 +478,6 @@ export type AuthStatus = {
   installation?: {
     mode: 'solo' | 'collaboration';
     revision: number;
-    collaboration_available: boolean;
     collaboration_enabled: boolean;
   };
   authenticated: boolean;

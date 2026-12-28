@@ -48,7 +48,6 @@ def copy_unchanged_annotations(
     in ``generation_block_parents``.
     """
     from . import performance_entries
-    from .performance_annotations import plan_annotations as _annotations
     from .speech_annotation_records import normalized_record, record_markup
     from .speech_plan_context import semantic_context_window
 
@@ -121,7 +120,7 @@ def copy_unchanged_annotations(
     source_units = {unit["id"]: unit for unit in previous_units}
     targets = {unit["id"]: unit for unit in units}
     if annotations is None:
-        annotations = _annotations(session, previous)
+        annotations = performance_entries.annotations(session, previous)
     # A shared block appears once per revision that lists it, so each revision
     # is read on its own: a row's ordinal and removal belong to one listing.
     def revision_rows(revision_id: str) -> dict[str, m.GenerationSegment]:

@@ -21,12 +21,12 @@ from pandrator.logic.dubbing.video_muxing import (
     build_video_tail_extension_command,
     video_tail_extension_seconds,
 )
+from pandrator.web.settings_policy import validate_output_settings
 from pandrator.web.soundtrack_export import (
     VideoTailExtensionRequired,
     probe_soundtrack_media,
     resolve_video_tail_extension_ms,
 )
-from pandrator.web.workspace import validate_output_settings
 
 
 def decode_audio_tail(path, seconds=0.25, rate=48000):

@@ -13,12 +13,12 @@ from pandrator.runtime import DataPaths
 
 from .artifacts import sha256_file
 from .sound_mix_inputs import (
-    _int,
     _manifest_rows,
     _read_take_wav,
     _require_audio_artifact,
     _variant_normalized_frames,
 )
+from .sound_mix_plan import _integer
 from .sound_project_schemas import SoundPlayback
 
 
@@ -33,15 +33,15 @@ def _frame_bounds(
     if has_start != has_end:
         raise _NeedsPlacement
     if has_start:
-        start = _int(row["start_frame"], "take.start_frame")
-        end = _int(row["end_frame"], "take.end_frame")
+        start = _integer(row["start_frame"], "take.start_frame")
+        end = _integer(row["end_frame"], "take.end_frame")
         timeline = metadata.get("audio_timeline")
         row_rate = row.get("sample_rate_hz")
         if row_rate is None and isinstance(timeline, dict):
             row_rate = timeline.get("sample_rate_hz")
         if row_rate is None and source_is_base:
             row_rate = base_rate
-        row_rate = _int(row_rate, "take.sample_rate_hz", minimum=1)
+        row_rate = _integer(row_rate, "take.sample_rate_hz", minimum=1)
         return round(start * base_rate / row_rate), round(end * base_rate / row_rate)
     start_ms, end_ms = row.get("target_start_ms"), row.get("target_end_ms")
     if (
@@ -194,8 +194,8 @@ def _resolve_anchor(
         before_io()
     if sha256_file(path) != take_hash:
         raise _NeedsPlacement
-    sample_rate = _int(resolution.get("take_sample_rate"), "resolution.take_sample_rate", minimum=1)
-    take_frame = _int(resolution.get("take_frame"), "resolution.take_frame")
+    sample_rate = _integer(resolution.get("take_sample_rate"), "resolution.take_sample_rate", minimum=1)
+    take_frame = _integer(resolution.get("take_frame"), "resolution.take_frame")
     if sample_rate != take_rate or take_frame > take_frames:
         raise _NeedsPlacement
     offset = round(take_frame * base_rate / take_rate)
@@ -313,8 +313,6 @@ def _cue_snapshots(
                 "playback_json": playback.model_dump(mode="json"),
                 "anchor_json": deepcopy(cue["anchor_json"]),
                 "expected_source_frames": expected_source_frames,
-                "rate": rate,
-                "channels": channels,
             }
         )
     return tuple(prepared_cues), source_paths

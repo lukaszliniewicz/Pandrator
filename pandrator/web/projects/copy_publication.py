@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 from .. import models as m
 from .. import performance_entries, plan_blocks
 from ..knowledge import KnowledgeLedgerStore, KnowledgeValidationError
-from ..recorded_speech_contracts import PROVENANCE_KEY
 from ..settings_policy import SETTING_SECTIONS, _secret_free
 from ..sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .copy_audio import (
@@ -37,16 +36,16 @@ from .copy_connections import (
     validate_current_connections,
 )
 from .copy_contracts import (
-    CONNECTION_BOUND_VERSIONS,
-    SUPPORTED_COPY_STATE_VERSIONS,
+    COPY_STATE_VERSION,
     CopyFileSource,
     ProjectCopyError,
     ProjectCopySnapshot,
+    project_copy_error,
 )
 from .copy_evidence import remap_evidence, validate_evidence_graph
 from .copy_files import StagedCopyFile, StagedProjectFiles
 from .copy_media import rebind_published_metadata, remap_revision, validate_media_graph
-from .copy_outputs import COPIED_OUTPUT_KEY, SAVED_SPEECH_ROLE, validate_output_copy_graph
+from .copy_outputs import validate_output_copy_graph
 from .copy_performance import (
     PERFORMANCE_FAMILIES,
     remap_performance_plan_rows,
@@ -341,81 +340,16 @@ def _decode(snapshot: ProjectCopySnapshot):
         or type(state) is not dict
     ):
         raise _invalid()
-    if (
-        type(state["schema_version"]) is not int
-        or state["schema_version"] not in SUPPORTED_COPY_STATE_VERSIONS
-    ):
+    if type(state["schema_version"]) is not int:
+        raise _invalid()
+    if state["schema_version"] < COPY_STATE_VERSION:
+        raise project_copy_error("copy_preview_stale")
+    if state["schema_version"] != COPY_STATE_VERSION:
         raise _invalid()
     if state["binding_fields"] != {} or state["unsupported_counts"] != {}:
         raise _invalid()
     rows = state["rows"]
-    if type(rows) is not dict:
-        raise _invalid()
-    if state["schema_version"] < 15:
-        if PERFORMANCE_FAMILIES & rows.keys():
-            raise _invalid()
-        rows = {**rows, **{key: [] for key in PERFORMANCE_FAMILIES}}
-    if state["schema_version"] < 14:
-        if SOUND_FAMILIES & rows.keys():
-            raise _invalid()
-        rows = {**rows, **{key: [] for key in SOUND_FAMILIES}}
-    if state["schema_version"] < 9:
-        if "audio_takes" in rows or any(PROVENANCE_KEY in row.get("metadata_json", {}) for row in rows.get("artifacts", [])):
-            raise _invalid()
-        rows = {**rows, "audio_takes": []}
-    if state["schema_version"] < 8:
-        if SPEECH_FAMILIES & rows.keys():
-            raise _invalid()
-        rows = {**rows, **{key: [] for key in SPEECH_FAMILIES}}
-    if state["schema_version"] < 5:
-        if "project_speech_references" in rows:
-            raise _invalid()
-        rows = {**rows, "project_speech_references": []}
-    if state["schema_version"] <= 15:
-        # Migration 0095 added the column, but only version 16 freezes it as
-        # required. A snapshot written before that version has no key on any
-        # revision row, and no revision was ever attributed, so the stored
-        # attribution reads as null. Version 16 must carry it: a snapshot
-        # that drops the key fails the exact-field check below.
-        for row in rows["document_revisions"]:
-            if type(row) is dict:
-                row.setdefault("attribution_json", None)
-    if state["schema_version"] == 1:
-        legacy_fields = set(_FIELDS) - {
-            "knowledge_ledgers",
-            "subtitle_evidence",
-            "media_edit_plans",
-            "media_edit_plan_revisions",
-        }
-        if set(rows) != legacy_fields:
-            raise _invalid()
-        rows = {
-            **rows,
-            "knowledge_ledgers": [],
-            "subtitle_evidence": [],
-            "media_edit_plans": [],
-            "media_edit_plan_revisions": [],
-        }
-    elif state["schema_version"] == 2:
-        legacy_fields = set(_FIELDS) - {
-            "subtitle_evidence",
-            "media_edit_plans",
-            "media_edit_plan_revisions",
-        }
-        if set(rows) != legacy_fields:
-            raise _invalid()
-        rows = {
-            **rows,
-            "subtitle_evidence": [],
-            "media_edit_plans": [],
-            "media_edit_plan_revisions": [],
-        }
-    elif state["schema_version"] == 3:
-        legacy_fields = set(_FIELDS) - {"media_edit_plans", "media_edit_plan_revisions"}
-        if set(rows) != legacy_fields:
-            raise _invalid()
-        rows = {**rows, "media_edit_plans": [], "media_edit_plan_revisions": []}
-    elif set(rows) != set(_FIELDS):
+    if type(rows) is not dict or set(rows) != set(_FIELDS):
         raise _invalid()
     by_id: dict[str, dict[str, dict[str, Any]]] = {}
     all_ids: set[str] = set()
@@ -440,33 +374,13 @@ def _decode(snapshot: ProjectCopySnapshot):
                     raise _invalid()
                 all_ids.add(old_id)
                 by_id[table][old_id] = row
-    if state["schema_version"] < 7 and (
-        any(row["kind"] == "generation_controls" for row in rows["knowledge_ledgers"])
-        or any(row["slot_key"] != "tts" for row in rows["project_speech_references"])
-    ):
-        raise _invalid()
-    if state["schema_version"] < 12 and any(
-        row["slot_key"].startswith("segment:") for row in rows["project_speech_references"]
-    ):
-        raise _invalid()
-    if state["schema_version"] < 13 and any(
-        type(row["metadata_json"].get(PROVENANCE_KEY)) is dict
-        and row["metadata_json"][PROVENANCE_KEY].get("version") == 2
-        for row in rows["artifacts"]
-    ):
-        raise _invalid()
-    if state["schema_version"] < 10:
-        if any(row["role"] == SAVED_SPEECH_ROLE or COPIED_OUTPUT_KEY in row["metadata_json"]
-               for row in rows["artifacts"]):
-            raise _invalid()
-    else:
-        try:
-            validate_output_copy_graph(rows, allow_sound_mix=state["schema_version"] >= 14)
-        except (ValueError, TypeError, KeyError) as error:
-            raise _invalid() from error
     try:
-        validate_sound_copy_graph(rows, allow_sounds=state["schema_version"] >= 14)
-        validate_performance_copy_graph(rows, allow_performance=state["schema_version"] >= 15)
+        validate_output_copy_graph(rows, allow_sound_mix=True)
+    except (ValueError, TypeError, KeyError) as error:
+        raise _invalid() from error
+    try:
+        validate_sound_copy_graph(rows, allow_sounds=True)
+        validate_performance_copy_graph(rows, allow_performance=True)
     except (ValueError, TypeError, KeyError) as error:
         raise _invalid() from error
     validate_connection_state(state, rows)
@@ -829,18 +743,15 @@ def _remap_json(
 def validate_project_copy_snapshot(snapshot: ProjectCopySnapshot) -> None:
     """Prove the frozen row graph before the worker starts staging any files."""
     rows, by_id, _all_ids = _decode(snapshot)
-    version = json.loads(snapshot.state_json)["schema_version"]
     _references(
-        rows, by_id, snapshot, allow_null_inputs=version >= 11,
-        allow_segment_references=version >= 12, allow_saved_selections=version >= 13,
+        rows, by_id, snapshot, allow_null_inputs=True,
+        allow_segment_references=True, allow_saved_selections=True,
     )
 
 
 def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id):
     mapped = {table: [] for table in _FIELDS}
-    version = json.loads(snapshot.state_json)["schema_version"]
-    audio_metadata = (remap_audio_metadata(rows, identities, allow_saved_selections=version >= 13)
-                      if version >= 9 else {})
+    audio_metadata = remap_audio_metadata(rows, identities, allow_saved_selections=True)
     new_root = identities[snapshot.source_project_id]
     session_ids = {row["id"] for row in rows["sessions"]}
     revision_ids = {row["id"] for row in rows["document_revisions"]}
@@ -855,11 +766,11 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
                 try:
                     if original["slot_key"] == "tts":
                         remap = remap_tts_reference
-                    elif version >= 12 and original["slot_key"].startswith("segment:"):
+                    elif original["slot_key"].startswith("segment:"):
                         remap = remap_segment_reference
                     else:
                         remap = remap_cast_reference
-                    mapped[table].append(remap(original, identities, allow_null_inputs=version >= 11))
+                    mapped[table].append(remap(original, identities, allow_null_inputs=True))
                 except (TypeError, ValueError, KeyError) as error:
                     raise _invalid() from error
                 continue
@@ -968,13 +879,11 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
             mapped[table].append(row)
     try:
         mapped["audio_takes"] = remap_audio_rows(rows, identities)
-        mapped.update(remap_speech_plan_rows(rows, identities, allow_segment_references=version >= 12))
-        if version >= 14:
-            mapped.update(remap_sound_copy_rows(
-                rows, identities, destination_workspace_id=snapshot.destination_workspace_id
-            ))
-        if version >= 15:
-            mapped.update(remap_performance_plan_rows(rows, identities, mapped_rows=mapped))
+        mapped.update(remap_speech_plan_rows(rows, identities, allow_segment_references=True))
+        mapped.update(remap_sound_copy_rows(
+            rows, identities, destination_workspace_id=snapshot.destination_workspace_id
+        ))
+        mapped.update(remap_performance_plan_rows(rows, identities, mapped_rows=mapped))
     except (TypeError, ValueError, KeyError) as error:
         raise _invalid() from error
     rebind_published_metadata(rows, mapped, identities)
@@ -995,14 +904,13 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
     except (TypeError, ValueError, KeyError) as error:
         raise _invalid() from error
     try:
-        validate_speech_copy_graph(mapped, allow_null_inputs=version >= 11,
-                                   allow_segment_references=version >= 12)
-        validate_speech_plan_graph(mapped, allow_segment_references=version >= 12)
-        validate_audio_copy_graph(mapped, allow_saved_selections=version >= 13)
-        if version >= 10:
-            validate_output_copy_graph(mapped, allow_sound_mix=version >= 14)
-        validate_sound_copy_graph(mapped, allow_sounds=version >= 14)
-        validate_performance_copy_graph(mapped, allow_performance=version >= 15)
+        validate_speech_copy_graph(mapped, allow_null_inputs=True,
+                                   allow_segment_references=True)
+        validate_speech_plan_graph(mapped, allow_segment_references=True)
+        validate_audio_copy_graph(mapped, allow_saved_selections=True)
+        validate_output_copy_graph(mapped, allow_sound_mix=True)
+        validate_sound_copy_graph(mapped, allow_sounds=True)
+        validate_performance_copy_graph(mapped, allow_performance=True)
     except (TypeError, ValueError, KeyError) as error:
         raise _invalid() from error
     return mapped
@@ -1031,11 +939,10 @@ def publish_project_copy_rows(
         rows, by_id, all_ids = _decode(snapshot)
         state = json.loads(snapshot.state_json)
         _root, source_id = _references(
-            rows, by_id, snapshot, allow_null_inputs=state["schema_version"] >= 11,
-            allow_segment_references=state["schema_version"] >= 12,
-            allow_saved_selections=state["schema_version"] >= 13,
+            rows, by_id, snapshot, allow_null_inputs=True,
+            allow_segment_references=True, allow_saved_selections=True,
         )
-        bindings = state.get("destination_connections", [])
+        bindings = state["destination_connections"]
         validate_current_connections(session, snapshot.destination_workspace_id, bindings)
         if (
             type(snapshot.name) is not str
@@ -1077,9 +984,7 @@ def publish_project_copy_rows(
             }
             for binding in bindings
         ]
-        mapped_state = {**state, "rows": prepared}
-        if state["schema_version"] in CONNECTION_BOUND_VERSIONS:
-            mapped_state["destination_connections"] = mapped_bindings
+        mapped_state = {**state, "rows": prepared, "destination_connections": mapped_bindings}
         validate_connection_state(mapped_state, prepared)
         # Collision checks, JSON-reference validation and every proof check finish
         # before the first INSERT. No partially prepared root can escape them.

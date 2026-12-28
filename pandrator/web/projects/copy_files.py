@@ -62,7 +62,6 @@ class _ResolvedSource:
     path: Path
     device: int
     inode: int
-    stat_size: int
 
 
 class _SourceChangedError(Exception):
@@ -246,7 +245,6 @@ def _resolve_sources(
                 path=source_path,
                 device=source_stat.st_dev,
                 inode=source_stat.st_ino,
-                stat_size=source_stat.st_size,
             )
         )
         total_bytes += source_stat.st_size

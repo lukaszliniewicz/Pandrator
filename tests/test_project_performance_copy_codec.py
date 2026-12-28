@@ -22,7 +22,6 @@ from pandrator.web.projects.copy_performance import (
     MAX_PERFORMANCE_UNITS,
     PERFORMANCE_FAMILIES,
     PLAN_FIELDS,
-    freeze_performance_plan,
     freeze_performance_plan_rows,
     remap_performance_plan_rows,
     validate_performance_copy_graph,
@@ -117,12 +116,13 @@ def raw_plan(rows, *, identifier="performance", status="draft", purpose="deliver
 
 
 def freeze(rows, raw=None, annotations=None, baseline=None):
-    return freeze_performance_plan(
-        raw or raw_plan(rows),
+    value = raw or raw_plan(rows)
+    return freeze_performance_plan_rows(
+        [value],
         rows=rows,
-        annotations=annotations or {},
-        base_adopted_plan_id=baseline,
-    )
+        annotations={value["id"]: annotations or {}},
+        base_adopted_plan_ids={value["id"]: baseline},
+    )[0]
 
 
 def frozen_graph():
@@ -645,12 +645,12 @@ def test_bulk_matches_single_outputs_without_sharing_input_or_plan_ownership(mon
     rows, values, annotations, baselines = _bulk_inputs()
     before = deepcopy((rows, values, annotations, baselines))
     expected = [
-        freeze_performance_plan(
-            row,
+        freeze_performance_plan_rows(
+            [row],
             rows=rows,
-            annotations=annotations[row["id"]],
-            base_adopted_plan_id=baselines[row["id"]],
-        )
+            annotations={row["id"]: annotations[row["id"]]},
+            base_adopted_plan_ids={row["id"]: baselines[row["id"]]},
+        )[0]
         for row in values
     ]
     references = Mock(wraps=codec.segment_copy_references)

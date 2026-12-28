@@ -127,7 +127,7 @@
           ></span
         ></a
       >
-      {#if appState.isAdministrator && appState.collaborationAvailable}<a
+      {#if appState.isAdministrator}<a
           href="/settings/collaboration"
           class="item"
           ><ShieldCheck /><span

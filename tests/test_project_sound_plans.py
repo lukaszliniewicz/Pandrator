@@ -25,6 +25,8 @@ from pandrator.web.models import (
 from pandrator.web.projects.identity import create_session_project, initial_personal_workspace
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan  # noqa: F401
+from pandrator.web.sound_project_queries import cue_rows
+from pandrator.web.sound_project_revisions import clone_sound_plan, rebase_sound_plan
 from pandrator.web.sound_project_schemas import SoundAnchor, SoundPlayback
 from pandrator.web.sound_project_service import ProjectSoundService
 
@@ -106,10 +108,13 @@ def test_lazy_page_budget_and_immutable_versions(sound_project):
             )
         assert changed["revision"] == 2
         with database.session() as session:
-            assert (
-                service.snapshot_in_session(session, project_id, revision=1)["cues"][0]["included"]
-                is True
+            first_plan = session.scalar(
+                select(ProjectSoundPlan).where(
+                    ProjectSoundPlan.session_id == project_id, ProjectSoundPlan.revision == 1
+                )
             )
+            assert first_plan is not None
+            assert cue_rows(session, first_plan.id)[0][0].included is True
         statements.clear()
         page = service.get_plan(project_id, limit=1)
         assert len(statements) <= 3
@@ -279,7 +284,7 @@ def test_restore_old_basis_marks_pending_and_remains_editable(sound_project):
         speech_plan.active_revision_id = next_revision.id
         next_revision_id = next_revision.id
     with database.immediate_session() as session:
-        service.rebase_in_session(session, project_id, next_revision_id, {})
+        rebase_sound_plan(session, project_id, next_revision_id, {})
     with database.immediate_session() as session:
         restored = service.restore_in_session(
             session, project_id, {"expected_revision": 2, "source_plan_id": old_plan_id}
@@ -321,13 +326,13 @@ def test_rebase_and_clone_preserve_pins_without_guessing_segments(sound_project)
         session.flush()
         next_revision_id, next_segment_id = next_revision.id, next_segment.id
     with database.immediate_session() as session:
-        receipt = service.rebase_in_session(session, project_id, next_revision_id, {})
+        receipt = rebase_sound_plan(session, project_id, next_revision_id, {})
     assert receipt["revision"] == 2
     page = service.get_plan(project_id)
     assert page["cues"]["items"][0]["placement_status"] == "needs_placement"
     assert page["cues"]["items"][0]["anchor"]["segment_id"] == segment_id
     with database.immediate_session() as session:
-        receipt = service.rebase_in_session(
+        receipt = rebase_sound_plan(
             session, project_id, next_revision_id, {(segment_id, "before_segment"): next_segment_id}
         )
     assert receipt["revision"] == 3
@@ -335,7 +340,7 @@ def test_rebase_and_clone_preserve_pins_without_guessing_segments(sound_project)
         service.get_plan(project_id)["cues"]["items"][0]["anchor"]["segment_id"] == next_segment_id
     )
     with database.immediate_session() as session:
-        clone = service.clone_in_session(
+        clone = clone_sound_plan(
             session, project_id, target_id, {next_segment_id: "untrusted"}
         )
     assert clone["revision"] == 1
@@ -386,5 +391,5 @@ def test_source_time_uses_overlay_and_clone_media_policy(sound_project):
     assert added["cue"]["playback"]["mode"] == "overlay"
     assert added["cue"]["placement_status"] == "ready"
     with database.immediate_session() as session:
-        service.clone_in_session(session, project_id, target_id, {}, carry_media_assets=False)
+        clone_sound_plan(session, project_id, target_id, {}, carry_media_assets=False)
     assert service.get_plan(target_id)["cues"]["items"][0]["placement_status"] == "needs_placement"

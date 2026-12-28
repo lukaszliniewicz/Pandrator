@@ -66,8 +66,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(original, changed)
 
     def test_cast_pause_changes_preserve_raw_identity_and_new_policy_marker(self):
-        from pandrator.web.generation_audio_identity import _hash, _material_settings
+        from pandrator.web.generation_audio_identity import _material_settings
         from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.settings_policy import stable_hash as _hash
 
         session_id, _, segment_ids = self._create_case([{"text": "First quiet line."}])
         with self.database.session() as session:
@@ -1817,7 +1818,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             get_generation_controls,
             save_generation_controls,
         )
-        from pandrator.web.speech_plan_workspace import performance_runtime_settings
+        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -1952,7 +1953,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             resolve_binding,
         )
         from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.speech_plan_workspace import performance_runtime_settings
+        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -2013,8 +2014,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
         from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
         from pandrator.web.generation_review import revision_history
-        from pandrator.web.speech_plan_workspace import performance_runtime_settings
         from tests.web_test_support import narrow_stored_run
 
         session_id, revision_id, segment_ids = self._create_case(

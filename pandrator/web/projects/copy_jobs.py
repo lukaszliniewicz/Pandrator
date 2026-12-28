@@ -57,8 +57,8 @@ from .copy_connections import (
     validate_current_connections,
 )
 from .copy_contracts import (
+    COPY_STATE_VERSION,
     PROJECT_COPY_JOB_KIND,
-    SUPPORTED_COPY_STATE_VERSIONS,
     CopyFileSource,
     CopySettingsReader,
     ProjectCopyError,
@@ -300,8 +300,11 @@ def _decode_snapshot(encoded: Any, digest: Any) -> ProjectCopySnapshot:
             or state["unsupported_counts"] != {}
             or _canonical(state) != value["state_json"]
             or type(state.get("schema_version")) is not int
-            or state["schema_version"] not in SUPPORTED_COPY_STATE_VERSIONS
         ):
+            raise ValueError()
+        if state["schema_version"] < COPY_STATE_VERSION:
+            raise project_copy_error("copy_preview_stale")
+        if state["schema_version"] != COPY_STATE_VERSION:
             raise ValueError()
         validate_connection_state(state, state["rows"])
         if type(value["files"]) is not list or len(value["files"]) > 10_000:
@@ -374,8 +377,7 @@ def _file_headers(
                 sound_ids = set()
                 try:
                     state = json.loads(snapshot.state_json)
-                    version = state.get("schema_version") if type(state) is dict else None
-                    if type(version) is int and version >= 14 and version in SUPPORTED_COPY_STATE_VERSIONS:
+                    if state.get("schema_version") == COPY_STATE_VERSION:
                         sound_ids = {row["artifact_id"] for row in state["rows"]["sound_variants"]}
                 except (ValueError, TypeError, KeyError) as error:
                     raise project_copy_error("copy_input_invalid") from error

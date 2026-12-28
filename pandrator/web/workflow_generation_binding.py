@@ -75,7 +75,6 @@ class GenerationBindingContext:
     _structured_speaker: Callable[[Any], str]
     _speech_block_settings: Callable[[dict[str, Any]], tuple[int, int, int, int, int]]
     _speech_block_generation_mode: Callable[[dict[str, Any]], str]
-    _next_available_path: Callable[[Path], Path]
     _generation_segmentation_settings: Callable[[dict[str, Any]], dict[str, Any]]
     _logger: logging.Logger
 
@@ -514,7 +513,7 @@ def materialize_subtitle_generation_plan(
             publication_session, context.database, session_id, previous_revision_id, revision_id
         )
     if revision_id != previous_revision_id:
-        destination = context._next_available_path(
+        destination = (
             context._operation_dir(session_id, "speech-blocks")
             / f"{source_path.stem}-speech-blocks.json"
         )
@@ -649,6 +648,11 @@ def refresh_generation_plan(
         return None
     source_artifact, source_path = context._resolve_input(source_artifact.id)
 
+    resolved_snapshot["source_artifact_id"] = source_artifact.id
+    resolved_snapshot["text"] = {
+        **dict(resolved_snapshot.get("text") or {}),
+        "use_existing_speech_plans": source_artifact.role == "tts_optimized",
+    }
     if source_path.suffix.lower() != ".srt":
         with context.database.session() as session:
             record = session.get(SessionRecord, session_id)
@@ -673,13 +677,6 @@ def refresh_generation_plan(
                             "The selected audiobook text differs from the speech plan. "
                             "Prepare the speech plan again before generating."
                         )
-
-    resolved_snapshot["source_artifact_id"] = source_artifact.id
-    resolved_snapshot["text"] = {
-        **dict(resolved_snapshot.get("text") or {}),
-        "use_existing_speech_plans": source_artifact.role == "tts_optimized",
-    }
-    if source_path.suffix.lower() != ".srt":
         return None
 
     from .settings_policy import adapt_runtime_settings

@@ -573,7 +573,6 @@ _litellm_speech_import_attempted = False
 _litellm_speech_import_error: BaseException | None = None
 _litellm_speech_import_lock = Lock()
 
-AUDIO_CPP_MAX_REFERENCE_BYTES = 5 * 1024 * 1024
 
 
 class TtsGenerationError(RuntimeError):

@@ -38,14 +38,14 @@ if sys.argv[1] == 'pandrator.web.generation_performance_snapshot':
     assert 'pandrator.web.generation_audio_identity' not in sys.modules
     assert 'pandrator.web.performance_plans' not in sys.modules
 from pandrator.web import generation_performance_snapshot as leaf
-from pandrator.web import speech_plan_workspace as workspace
+from pandrator.web import speech_plan_workspace
 from pandrator.web import generation_audio_identity
-for name in ('performance_runtime_settings', 'frozen_semantic_contexts',
-             'freeze_generation_performance_snapshot', 'segment_performance_settings'):
-    assert getattr(workspace, name) is getattr(leaf, name), name
-assert workspace.frozen_semantic_contexts({}) == {}
+from pandrator.web import speech_plan_context
+assert hasattr(speech_plan_workspace, 'freeze_speech_snapshot')
+assert hasattr(speech_plan_context, 'plan_signature')
+assert leaf.frozen_semantic_contexts({}) == {}
 try:
-    workspace.frozen_semantic_contexts({'semantic_context_snapshot': {'schema_version': 2}})
+    leaf.frozen_semantic_contexts({'semantic_context_snapshot': {'schema_version': 2}})
 except ValueError as error:
     assert str(error) == 'Unsupported semantic context snapshot. Start a new generation run.'
 else:
@@ -118,13 +118,12 @@ class BackendArchitectureTests(unittest.TestCase):
 
     def test_route_contract_is_partitioned_without_losing_rules(self):
         rules = list(self.app.url_map.iter_rules())
-        self.assertEqual(428, len(rules))
+        self.assertEqual(420, len(rules))
         self.assertEqual(
-            421,
+            414,
             sum(rule.rule.startswith("/api/") for rule in rules),
         )
         self.assertTrue({
-            "/api/v1/sessions/<session_id>/sources/subtitle-status",
             "/api/v1/sessions/<session_id>/sources/align-subtitles",
             "/api/v1/sessions/<session_id>/sources/adopt-subtitles",
             "/api/v1/sessions/<session_id>/generation-plan/revisions",
@@ -272,7 +271,7 @@ class BackendArchitectureTests(unittest.TestCase):
             ), patch.object(workflow_handlers, "_start_run_reviewable_generation") as owner:
                 owner.return_value = expected
                 optional = (
-                    {"resolved_snapshot": snapshot, "settings_hash": "selected-hash", "job_id": "job"}
+                    {"resolved_snapshot": snapshot, "job_id": "job"}
                     if explicit else {}
                 )
                 self.assertIs(expected, handlers._run_reviewable_generation(
@@ -285,7 +284,7 @@ class BackendArchitectureTests(unittest.TestCase):
                 self.assertIs(progress, sent_progress)
                 self.assertIs(cancel, sent_cancel)
                 self.assertEqual(
-                    optional or {"resolved_snapshot": None, "settings_hash": None, "job_id": None},
+                    optional or {"resolved_snapshot": None, "job_id": None},
                     owner.call_args.kwargs,
                 )
                 if explicit:
@@ -657,7 +656,7 @@ class BackendArchitectureTests(unittest.TestCase):
         )})
         helpers = {name: lambda *_args, **_kwargs: None for name in (
             "_structured_speaker", "_speech_block_settings", "_speech_block_generation_mode",
-            "_next_available_path", "_generation_segmentation_settings",
+            "_generation_segmentation_settings",
         )}
         helpers["logger"] = object()
         cases = (

@@ -86,28 +86,3 @@ def literal_matches(
             # starts within the rejected folded span (e.g. "ss" in "sß").
             cursor = haystack.find(needle, cursor + 1)
     return matches
-
-
-def contains_literal(
-    text: str,
-    query: str,
-    *,
-    match_case: bool = False,
-    whole_word: bool = False,
-) -> bool:
-    """Match a literal query with Unicode-aware case and word boundaries.
-
-    Case-insensitive matching uses Unicode ``casefold``. A whole-word query
-    requires a boundary only at an end whose query character is a word
-    character, so punctuation-only queries remain ordinary literal searches.
-    """
-
-    return bool(
-        not query
-        or literal_matches(
-            text,
-            query,
-            match_case=match_case,
-            whole_word=whole_word,
-        )
-    )

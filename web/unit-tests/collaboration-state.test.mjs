@@ -75,7 +75,6 @@ function identity(user, enabled = true) {
     csrf_token: 'synthetic',
     installation: {
       mode: enabled ? 'collaboration' : 'solo',
-      collaboration_available: true,
       collaboration_enabled: enabled,
       revision: 1
     },

@@ -30,11 +30,11 @@ from pandrator.web.models import (
     SourceAsset,
     utcnow,
 )
+from pandrator.web.outcome_plans import OutcomePlanService
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions import SessionService
 from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
 from pandrator.web.workflows import WorkflowService, _latest_jobs_by_kind
-from pandrator.web.workspace import OutcomePlanService
 from scripts.phase0_baseline import (
     benchmark_generation_assembly,
     benchmark_workflow_snapshot,

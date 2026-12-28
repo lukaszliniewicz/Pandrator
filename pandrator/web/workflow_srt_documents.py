@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -71,12 +70,8 @@ def store_srt_document_in_session(
     language: str | None = None,
     speaker_overrides: dict[int, str] | None = None,
     logical_passages: list[dict[str, Any]] | None = None,
-    hash_segments_func: Callable[..., str] | None = None,
-    speaker_resolver: Callable[..., str] | None = None,
     parent_artifact: Artifact | None = None,
 ) -> tuple[str, str]:
-    hash_segments_func = hash_segments_func or _hash_segments
-    speaker_resolver = speaker_resolver or _dominant_speaker
     speaker_candidates: list[Any] = parents or parent_file_segments
     resolved_segments = []
     speaker_sources: list[str] = []
@@ -84,7 +79,7 @@ def store_srt_document_in_session(
         reviewed_speaker = str((speaker_overrides or {}).get(item.index) or "").strip()
         inherited_speaker = str(
             item.speaker
-            or speaker_resolver(
+            or _dominant_speaker(
                 item.start_ms,
                 item.end_ms,
                 speaker_candidates,
@@ -104,7 +99,7 @@ def store_srt_document_in_session(
     revision = DocumentRevision(
         document_id=document.id,
         revision_number=1,
-        content_hash=hash_segments_func(resolved_segments),
+        content_hash=_hash_segments(resolved_segments),
     )
     session.add(revision)
     session.flush()

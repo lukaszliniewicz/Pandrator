@@ -202,7 +202,6 @@ def test_stt_catalogue_and_evidence_readiness_do_not_inherit_other_connections(
             assert payload["services"] == []
             assert "alpha-only" not in repr(payload)
         routes = subtitle_evidence.evidence_route_catalog(
-            None,
             database=case.database,
             paths=case.paths,
             session_id=case.sessions[owner].id,

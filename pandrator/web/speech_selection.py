@@ -29,13 +29,17 @@ from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
 from .speech_annotation_records import record_markup
-from .speech_plan_context import plan_signature_parts, signature_matches, window_blocks
+from .speech_plan_context import (
+    plan_signature,
+    plan_signature_parts,
+    signature_matches,
+    window_blocks,
+)
 from .speech_plan_preview import (
     PlanReads,
     _runtime_settings,
     preview_speech_segment_in_session,
 )
-from .speech_plan_workspace import plan_signature
 from .speech_selection_schemas import (
     SpeechSelectionApplyRequest,
     SpeechSelectionContextRequest,

@@ -765,7 +765,6 @@ def test_unrelated_user_cannot_read_private_generation_or_settings(design, monke
         session.flush()
         run_id = run.id
     paths = [
-        f"/api/v1/sessions/{source['id']}/generation-runs/latest",
         f"/api/v1/sessions/{source['id']}/generation-runs",
         f"/api/v1/generation-runs/{run_id}",
         f"/api/v1/sessions/{source['id']}/settings/tts",

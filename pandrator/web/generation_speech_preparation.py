@@ -31,7 +31,6 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
-    MissingSpeechSelection,
     PreparedSpeechInput,
     PreparedSpeechSelection,
     SpeechInputCapture,
@@ -46,10 +45,6 @@ from .speech_inputs import (
     prepare_speech_input,
     publish_speech_input,
 )
-
-# Compatibility name for earlier internal callers.
-PreparedNarratorSelection = PreparedSpeechSelection
-MissingNarratorSelection = MissingSpeechSelection
 
 
 @dataclass(slots=True)
@@ -128,7 +123,7 @@ class GenerationSpeechPreparation:
 
     def missing_selection(
         self, session: Session, selector: dict[str, Any], settings: dict[str, Any],
-    ) -> PreparedNarratorSelection | None:
+    ) -> PreparedSpeechSelection | None:
         if "audio_cpp_voice_ref" in settings:
             return None
         strict_single = is_strict_single_voice(settings)

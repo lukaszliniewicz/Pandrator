@@ -594,22 +594,6 @@ def freeze_performance_plan_rows(
         raise _invalid() from error
 
 
-def freeze_performance_plan(
-    row: Mapping[str, Any],
-    *,
-    rows: Mapping[str, Any],
-    annotations: Any,
-    base_adopted_plan_id: str | None,
-) -> dict[str, Any]:
-    """Freeze one already-qualified current source row without walking discarded fields."""
-    try:
-        if not isinstance(rows, Mapping):
-            raise _invalid()
-        return _freeze(row, annotations, base_adopted_plan_id, _graph(rows))
-    except (TypeError, ValueError, KeyError, RecursionError, OverflowError) as error:
-        raise _invalid() from error
-
-
 def _validate_performance_rows(
     values: list[dict[str, Any]],
     graph: tuple[

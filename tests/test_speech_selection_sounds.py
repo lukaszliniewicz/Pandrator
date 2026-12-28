@@ -14,7 +14,7 @@ from pandrator.web import speech_selection_sounds as adapter
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_commands import write_version
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.speech_plan_workspace import plan_signature
+from pandrator.web.speech_plan_context import plan_signature
 from pandrator.web.speech_selection_sounds import (
     apply_speech_selection,
     get_speech_selection_context,

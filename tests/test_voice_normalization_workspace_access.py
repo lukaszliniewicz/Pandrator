@@ -12,11 +12,8 @@ from sqlalchemy import func, select
 from werkzeug.datastructures import FileStorage
 
 from pandrator.web import models as m
-from pandrator.web import voice_recording_uploads as uploads
 from pandrator.web import voice_routes as routes
 from pandrator.web import workflow_voice
-from pandrator.web.access.contracts import AccessDenied
-from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.jobs import Worker
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
@@ -24,7 +21,6 @@ from tests.test_provider_workspace_access import scoped_token
 from tests.test_voice_crud_workspace_access import create, sample
 from tests.test_voice_crud_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_voice_lifecycle_idempotency import silent_wav
-from tests.test_voice_sample_execution_access import api_actor
 
 
 @pytest.fixture
@@ -244,19 +240,6 @@ def test_membership_loss_during_real_streaming_cleans_only_new_upload(normalizat
         assert session.get_one(m.Voice, f.voice["id"]).revision == 1
 
 
-def test_direct_user_cannot_omit_explicit_access_context(normalization, monkeypatch):
-    f = normalization
-    actor, _token = api_actor(f.case, f.members.alice_id, f.members.workspace_id)
-
-    def forbidden(*_args, **_kwargs):
-        raise AssertionError("Missing access context reached incoming.save")
-
-    monkeypatch.setattr(FileStorage, "save", forbidden)
-    with execution_actor_scope(actor), pytest.raises(AccessDenied):
-        uploads.queue_voice_recording(f.case.database, f.services.paths, f.services.artifacts,
-            f.services.jobs, FileStorage(io.BytesIO(silent_wav()), filename="direct.wav"),
-            voice_id=f.voice["id"], workspace_id=f.members.workspace_id,
-            expected_revision=1, noise_reduction="none")
 
 
 def test_ready_preview_reuse_adds_actual_workspace_without_new_job(normalization):

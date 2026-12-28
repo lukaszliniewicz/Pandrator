@@ -27,6 +27,7 @@ from .media_process import MediaProcessCancelled
 from .models import Artifact, Job, utcnow
 from .output_settings_snapshot import build_output_settings_snapshot
 from .output_storage import estimated_assembly_bytes, reserve_output_space
+from .sound_mix_plan import _integer
 from .workflow_output_context import (
     OutputWorkflowContext,
     authorize_output_input,
@@ -36,12 +37,6 @@ from .workflow_output_context import (
 )
 
 _FORMATS = {"wav", "mp3", "m4b", "flac", "opus"}
-
-
-def _integer(value: Any, name: str, *, minimum: int = 0) -> int:
-    if type(value) is not int or value < minimum:
-        raise ValueError(f"Sound-mixed audio {name} must be an integer.")
-    return value
 
 
 def _cancel(cancel_event: threading.Event) -> None:
