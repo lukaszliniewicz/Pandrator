@@ -573,7 +573,8 @@ class AutomationSecurityTests(unittest.TestCase):
             reservations = list(db_session.query(ApiIdempotency).all())
         self.assertEqual(1, len(sessions))
         self.assertEqual(3, sessions[0].revision)
-        self.assertEqual(1, len(settings_rows))
+        # The audio row comes with every new project.
+        self.assertEqual(["audio", "tts"], sorted(row.section for row in settings_rows))
         self.assertEqual(1, len(attachments))
         self.assertEqual(4, len(reservations))
 
