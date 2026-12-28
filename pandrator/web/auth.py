@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import cast
@@ -48,6 +49,7 @@ from .accounts.passwords import (
     verify_password,
 )
 from .database import Database, is_sqlite_busy
+from .manager_credential import is_loopback_address
 from .models import ApiToken, AutomationClient, utcnow
 
 _LOGGER = logging.getLogger(__name__)
@@ -298,6 +300,65 @@ class LoginThrottle:
     def reset(self, key: object) -> None:
         with self._lock:
             self._states.pop(str(key or "unknown"), None)
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordCheck:
+    """The outcome of one password check with both sign-in limits applied."""
+
+    account: AccountState | None
+    retry_after: int = 0
+    throttled: bool = False
+
+
+def check_sign_in_password(
+    auth: AuthService,
+    *,
+    client_throttle: LoginThrottle,
+    account_throttle: LoginThrottle,
+    client_key: str,
+    login_name: str | None,
+    password: str,
+    collaboration: bool,
+    remote_mode: bool,
+    security_event: Callable[[str, int], None],
+) -> PasswordCheck:
+    """Check a password with both limits, events and a reset on success.
+
+    Remote mode and collaboration apply the limits to loopback callers too;
+    local Solo loopback sign-in keeps its unthrottled behaviour.
+    """
+
+    # One character more than a sign-in name has, so that a longer text neither
+    # fills the memory nor counts against an account.
+    account_key = (
+        (login_name or "").strip().casefold()[:65] if collaboration else "solo-owner"
+    )
+    limited = collaboration or remote_mode or not is_loopback_address(client_key)
+    retry_after = (
+        max(
+            client_throttle.retry_after(client_key),
+            account_throttle.retry_after(account_key),
+        )
+        if limited
+        else 0
+    )
+    if retry_after:
+        security_event("authentication_throttled", 429)
+        return PasswordCheck(None, retry_after=retry_after, throttled=True)
+    account = auth.authenticate_login(login_name, password)
+    if account is None:
+        security_event("authentication_failed", 401)
+        if limited:
+            retry_after = max(
+                client_throttle.record_failure(client_key),
+                account_throttle.record_failure(account_key),
+            )
+        return PasswordCheck(None, retry_after=retry_after)
+    if limited:
+        client_throttle.reset(client_key)
+        account_throttle.reset(account_key)
+    return PasswordCheck(account)
 
 
 class AuthService:

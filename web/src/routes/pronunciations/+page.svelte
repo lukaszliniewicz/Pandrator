@@ -11,8 +11,9 @@
     Trash2,
     X
   } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { pronunciationApi } from '$lib/admin-api';
+  import { appState } from '$lib/app-state.svelte';
   import type { SessionRecord } from '$lib/api-models';
   import { modalFocus } from '$lib/modal-focus';
   import { sessionApi } from '$lib/domain-api';
@@ -56,6 +57,18 @@
     notes: ''
   });
 
+  const workspaceId = untrack(() =>
+    appState.collaborationEnabled
+      ? appState.activeWorkspaceId || undefined
+      : undefined
+  );
+  const workspaceName = $derived.by(() => {
+    if (!appState.collaborationEnabled) return undefined;
+    return appState.activeWorkspace?.kind === 'personal'
+      ? 'My workspace'
+      : appState.activeWorkspace?.name;
+  });
+  let canEdit = $state(true);
   let items = $state<Pronunciation[]>([]);
   let sessions = $state<SessionRecord[]>([]);
   let loading = $state(true);
@@ -99,8 +112,10 @@
       if (status) parameters.set('status', status);
       if (scope) parameters.set('scope', scope);
       if (language.trim()) parameters.set('language', language.trim());
+      if (workspaceId) parameters.set('workspace_id', workspaceId);
       const result = await pronunciationApi.list<Pronunciation>(parameters);
       items = result.items;
+      canEdit = result.can_edit;
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -144,7 +159,8 @@
       language: form.language.trim() || 'und',
       backend: form.backend.trim() || '*',
       session_id: form.scope === 'session' ? form.session_id || null : null,
-      notes: form.notes.trim() || null
+      notes: form.notes.trim() || null,
+      workspace_id: workspaceId ?? null
     };
     try {
       if (editing) {
@@ -169,7 +185,8 @@
     error = '';
     try {
       await pronunciationApi.update<Pronunciation>(item.id, item.revision, {
-        status: next
+        status: next,
+        workspace_id: workspaceId ?? null
       });
       await load();
     } catch (caught) {
@@ -181,7 +198,7 @@
     if (!confirm(`Delete the pronunciation for “${item.source_form}”?`)) return;
     error = '';
     try {
-      await pronunciationApi.remove(item.id, item.revision);
+      await pronunciationApi.remove(item.id, item.revision, workspaceId);
       await load();
     } catch (caught) {
       error = errorMessage(caught);
@@ -190,7 +207,7 @@
 
   onMount(async () => {
     const sessionResult = await sessionApi
-      .list()
+      .list(false, workspaceId)
       .catch(() => ({ items: [] as SessionRecord[] }));
     sessions = sessionResult.items;
     await load();
@@ -221,10 +238,20 @@
         entries are not applied. After changing an entry or the setting, regenerate
         the affected audio.
       </p>
+      {#if workspaceName}
+        <p class="mt-3 max-w-2xl text-sm leading-relaxed">
+          These entries belong to <strong>{workspaceName}</strong> and apply to
+          its projects only.{canEdit
+            ? ''
+            : ' You can read them, but not change them.'}
+        </p>
+      {/if}
     </div>
-    <button onclick={createEntry} class="btn btn-primary"
-      ><Plus size={17} /> Add pronunciation</button
-    >
+    {#if canEdit}
+      <button onclick={createEntry} class="btn btn-primary"
+        ><Plus size={17} /> Add pronunciation</button
+      >
+    {/if}
   </header>
 
   <section class="mt-7 grid gap-3 sm:grid-cols-3">
@@ -352,32 +379,34 @@
                   Suggested by a validated speech plan.
                 </p>{/if}
             </div>
-            <div class="flex flex-wrap justify-end gap-2">
-              {#if item.status === 'proposed'}<button
-                  onclick={() => setStatus(item, 'reviewed')}
-                  class="btn btn-sm btn-primary"
-                  ><Check size={14} /> Approve</button
-                >{/if}
-              {#if item.status === 'reviewed'}<button
-                  onclick={() => setStatus(item, 'disabled')}
-                  class="btn btn-sm btn-secondary">Disable</button
-                >{:else if item.status === 'disabled'}<button
-                  onclick={() => setStatus(item, 'reviewed')}
-                  class="btn btn-sm btn-secondary">Enable</button
-                >{/if}
-              <button
-                onclick={() => editEntry(item)}
-                class="btn btn-sm btn-secondary"
-                aria-label={`Edit ${item.source_form}`}
-                ><Pencil size={14} /></button
-              >
-              <button
-                onclick={() => remove(item)}
-                class="btn btn-sm btn-secondary danger"
-                aria-label={`Delete ${item.source_form}`}
-                ><Trash2 size={14} /></button
-              >
-            </div>
+            {#if canEdit}
+              <div class="flex flex-wrap justify-end gap-2">
+                {#if item.status === 'proposed'}<button
+                    onclick={() => setStatus(item, 'reviewed')}
+                    class="btn btn-sm btn-primary"
+                    ><Check size={14} /> Approve</button
+                  >{/if}
+                {#if item.status === 'reviewed'}<button
+                    onclick={() => setStatus(item, 'disabled')}
+                    class="btn btn-sm btn-secondary">Disable</button
+                  >{:else if item.status === 'disabled'}<button
+                    onclick={() => setStatus(item, 'reviewed')}
+                    class="btn btn-sm btn-secondary">Enable</button
+                  >{/if}
+                <button
+                  onclick={() => editEntry(item)}
+                  class="btn btn-sm btn-secondary"
+                  aria-label={`Edit ${item.source_form}`}
+                  ><Pencil size={14} /></button
+                >
+                <button
+                  onclick={() => remove(item)}
+                  class="btn btn-sm btn-secondary danger"
+                  aria-label={`Delete ${item.source_form}`}
+                  ><Trash2 size={14} /></button
+                >
+              </div>
+            {/if}
           </article>
         {/each}
       </div>

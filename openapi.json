@@ -9776,6 +9776,20 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Id"
           }
         },
         "required": [
@@ -9927,6 +9941,20 @@
             ],
             "default": null,
             "title": "Status"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Id"
           }
         },
         "title": "PronunciationUpdate",

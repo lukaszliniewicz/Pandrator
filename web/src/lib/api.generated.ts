@@ -9662,6 +9662,11 @@ export interface components {
              * @enum {string}
              */
             status?: "proposed" | "reviewed" | "disabled";
+            /**
+             * Workspace Id
+             * @default null
+             */
+            workspace_id?: string | null;
         };
         /** PronunciationUpdate */
         PronunciationUpdate: {
@@ -9717,6 +9722,11 @@ export interface components {
              * @default null
              */
             status?: ("proposed" | "reviewed" | "disabled") | null;
+            /**
+             * Workspace Id
+             * @default null
+             */
+            workspace_id?: string | null;
         };
         /** ProviderCreate */
         ProviderCreate: {

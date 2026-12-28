@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ def app_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         collaboration: bool = False,
         security_log: str | None = None,
         proxy_hops: int = 0,
+        remote_mode: bool = False,
     ):
         if security_log is None:
             monkeypatch.delenv("PANDRATOR_SECURITY_LOG", raising=False)
@@ -36,6 +38,7 @@ def app_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             testing=True,
             background_maintenance=False,
             proxy_hops=proxy_hops,
+            remote_mode=remote_mode,
         )
         services = app.extensions["pandrator"]
         if collaboration:
@@ -296,3 +299,150 @@ def test_disabled_security_sink_emits_no_records_or_file(app_factory, monkeypatc
     assert capsys.readouterr().out == ""
     data_root = services["paths"].root
     assert not list(Path(data_root).rglob("*security*.jsonl"))
+
+
+def _consent_query() -> dict[str, str]:
+    return {
+        "response_type": "code",
+        "state": "state",
+        "client_id": str(uuid4()),
+        "redirect_uri": "http://127.0.0.1:5000/callback",
+        "scope": "app.read",
+        "code_challenge": "a" * 43,
+        "code_challenge_method": "S256",
+    }
+
+
+def _consent_password(client, query: dict[str, str], ip: str, password: str):
+    page = client.get(
+        "/api/v1/auth/automation/authorize",
+        query_string=query,
+        environ_overrides={"REMOTE_ADDR": ip},
+    ).get_data(as_text=True)
+    nonce = re.search(r'name="authorization_nonce" value="([^"]+)"', page).group(1)
+    return client.post(
+        "/api/v1/auth/automation/authorize",
+        data={
+            "authorization_nonce": nonce,
+            "decision": "approve",
+            "password": password,
+        },
+        environ_overrides={"REMOTE_ADDR": ip},
+    )
+
+
+def test_consent_page_shares_both_limits_and_logs_events(app_factory, monkeypatch, capsys):
+    app, services = app_factory("consent-limits", security_log="stdout")
+    auth = services["auth"]
+    auth.initialize_owner("disposable owner password")
+    calls = _stub_login(auth, monkeypatch)
+    query = _consent_query()
+
+    for index in range(10):
+        login = app.test_client().post(
+            "/api/v1/auth/login",
+            json={"password": "wrong-password"},
+            environ_overrides={"REMOTE_ADDR": f"198.51.100.{index + 1}"},
+        )
+        assert login.status_code == 401
+        consent = _consent_password(
+            app.test_client(),
+            query,
+            f"192.0.2.{index + 1}",
+            "wrong-password",
+        )
+        assert consent.status_code == 401
+    assert len(calls) == 20
+
+    login_blocked = app.test_client().post(
+        "/api/v1/auth/login",
+        json={"password": "wrong-password"},
+        environ_overrides={"REMOTE_ADDR": "203.0.113.7"},
+    )
+    assert login_blocked.status_code == 429
+    assert login_blocked.get_json()["error"]["code"] == "login_throttled"
+    assert int(login_blocked.headers["Retry-After"]) >= 1
+
+    consent_blocked = _consent_password(
+        app.test_client(), query, "203.0.113.8", "wrong-password"
+    )
+    assert consent_blocked.status_code == 429
+    assert int(consent_blocked.headers["Retry-After"]) >= 1
+    assert "Too many failed sign-in attempts" in consent_blocked.get_data(as_text=True)
+
+    records = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line
+    ]
+    failed_routes = {
+        record["route"] for record in records if record["event"] == "authentication_failed"
+    }
+    assert "/api/v1/auth/login" in failed_routes
+    assert "/api/v1/auth/automation/authorize" in failed_routes
+    throttled_routes = {
+        record["route"]
+        for record in records
+        if record["event"] == "authentication_throttled" and record["status"] == 429
+    }
+    assert throttled_routes == {
+        "/api/v1/auth/login",
+        "/api/v1/auth/automation/authorize",
+    }
+
+
+def test_consent_page_renders_the_form_again_and_signs_in(app_factory):
+    app, services = app_factory("consent-form")
+    password = "disposable owner password"
+    services["auth"].initialize_owner(password)
+    query = _consent_query()
+    client = app.test_client()
+
+    wrong = _consent_password(client, query, "127.0.0.1", "wrong-password")
+    assert wrong.status_code == 401
+    page = wrong.get_data(as_text=True)
+    assert "The sign-in details were incorrect" in page
+    assert 'name="password"' in page
+    nonce = re.search(r'name="authorization_nonce" value="([^"]+)"', page).group(1)
+
+    right = client.post(
+        "/api/v1/auth/automation/authorize",
+        data={
+            "authorization_nonce": nonce,
+            "decision": "approve",
+            "password": password,
+        },
+        environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+    )
+    assert right.status_code == 302
+    assert "code=" in right.headers["Location"]
+
+
+def test_remote_mode_limits_loopback_sign_in_through_both_doors(
+    app_factory, monkeypatch
+):
+    app, services = app_factory("remote-loopback", remote_mode=True)
+    auth = services["auth"]
+    auth.initialize_owner("disposable owner password")
+    _stub_login(auth, monkeypatch)
+    services["account_login_throttle"].max_attempts = 2
+    query = _consent_query()
+
+    for _ in range(2):
+        response = app.test_client().post(
+            "/api/v1/auth/login",
+            json={"password": "wrong-password"},
+            environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        assert response.status_code == 401
+
+    blocked = app.test_client().post(
+        "/api/v1/auth/login",
+        json={"password": "wrong-password"},
+        environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+    )
+    assert blocked.status_code == 429
+    consent = _consent_password(
+        app.test_client(), query, "127.0.0.1", "wrong-password"
+    )
+    assert consent.status_code == 429
