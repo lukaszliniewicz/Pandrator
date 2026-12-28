@@ -33,6 +33,7 @@ class _ApplicationStartJournal:
     previous: dict[str, _ApplicationServiceState]
     target: dict[str, ManagedProcessSpec]
     previous_active_path: Path | None
+    database_revision: str | None = None
 
 
 def application_start_journal_path(
@@ -75,6 +76,11 @@ def _parse_application_start_journal(
             or not isinstance(payload.get("previous"), dict)
             or not isinstance(payload.get("target"), dict)
             or "previous_active_path" not in payload
+        ):
+            raise ValueError
+        raw_database_revision = payload.get("database_revision")
+        if raw_database_revision is not None and not isinstance(
+            raw_database_revision, str
         ):
             raise ValueError
         raw_previous = payload["previous"]
@@ -137,7 +143,12 @@ def _parse_application_start_journal(
             )
             versions = layout.require_within(container / "versions", roots=(container,))
             previous_active_path = layout.require_within(Path(raw_path), roots=(versions,))
-        return _ApplicationStartJournal(previous, target, previous_active_path)
+        return _ApplicationStartJournal(
+            previous,
+            target,
+            previous_active_path,
+            raw_database_revision,
+        )
     except (OSError, ValueError, TypeError, RuntimeError) as error:
         raise RuntimeError(_INVALID_JOURNAL) from error
 
@@ -181,6 +192,7 @@ def save_application_start_journal(
         "previous_active_path": (
             str(journal.previous_active_path) if journal.previous_active_path is not None else None
         ),
+        "database_revision": journal.database_revision,
     }
     normalized = _parse_application_start_journal(execution, task, payload)
     # Publish the normalized representation used by the first forward attempt.

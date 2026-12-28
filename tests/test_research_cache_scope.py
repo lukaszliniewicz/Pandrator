@@ -227,6 +227,29 @@ def test_expiry_and_upsert_keep_the_same_owned_entry(cache_case: CacheCase) -> N
         assert len(session.scalars(select(ResearchCacheEntry.cache_key)).all()) == 1
 
 
+def test_putting_a_new_entry_deletes_this_owners_expired_rows(cache_case: CacheCase) -> None:
+    case = cache_case
+    cache = case.cache("alpha")
+    cache.put("jina", "search_web", {"query": "expired"}, {"old": "alpha"}, ttl_days=1)
+    cache.put("jina", "search_web", {"query": "live"}, {"kept": "alpha"}, ttl_days=7)
+    other = case.cache("beta")
+    other.put("jina", "search_web", {"query": "expired"}, {"old": "beta"}, ttl_days=1)
+    with case.database.immediate_session() as session:
+        for row in session.scalars(select(ResearchCacheEntry)):
+            if (row.request_json or {}).get("query") == "expired":
+                row.expires_at = utcnow() - timedelta(minutes=1)
+    _put(cache, {"fresh": "alpha"})
+    with case.database.session() as session:
+        rows = {
+            (row.workspace_id, row.request_json.get("query")): row
+            for row in session.scalars(select(ResearchCacheEntry))
+        }
+    assert (case.workspaces["alpha"], "expired") not in rows
+    assert (case.workspaces["alpha"], "live") in rows
+    assert (case.workspaces["alpha"], PAYLOAD["query"]) in rows
+    assert (case.workspaces["beta"], "expired") in rows
+
+
 def test_two_concurrent_writers_share_one_scoped_key_without_integrity_failure(
     cache_case: CacheCase,
 ) -> None:

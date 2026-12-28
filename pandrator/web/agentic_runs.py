@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .database import Database
@@ -74,6 +74,7 @@ class ResumableAgentRun:
     id: str
     resumed: bool
     completed_units: dict[str, dict[str, Any]]
+    next_ordinal: int = 0
 
 
 class AgenticRunStore:
@@ -200,7 +201,12 @@ class AgenticRunStore:
             ).all()
             if step.unit_key
         }
-        return ResumableAgentRun(run.id, resumed, completed)
+        last = session.scalar(
+            select(func.max(AgentStep.ordinal)).where(AgentStep.agent_run_id == run.id)
+        )
+        return ResumableAgentRun(
+            run.id, resumed, completed, 0 if last is None else last + 1
+        )
 
     def checkpoint(
         self,
@@ -245,9 +251,12 @@ class AgenticRunStore:
             )
         )
         if step is not None and step.input_hash not in {None, input_hash}:
-            raise ValueError(
-                f"Checkpoint input drifted for unit '{unit_key}'; refusing unsafe reuse."
-            )
+            if phase != "web_research" or step.phase != "web_research":
+                raise ValueError(
+                    f"Checkpoint input drifted for unit '{unit_key}'; refusing unsafe reuse."
+                )
+            step.input_hash = input_hash
+            step.phase = phase
         if step is None:
             step = AgentStep(
                 agent_run_id=run_id,

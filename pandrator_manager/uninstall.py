@@ -10,6 +10,7 @@ fresh manager state database.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import hashlib
 import hmac
@@ -1222,6 +1223,10 @@ def run_uninstall_handoff(
         )
     finally:
         lock.release()
+        # Whoever asked for the removal may have read the outcome and tidied up
+        # already. The last of the two finds the folder empty.
+        with contextlib.suppress(OSError):
+            uninstall_control_root(layout).rmdir()
 
 
 def _run_uninstall_handoff(

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..components.kept_downloads import keep_packages
 from ..components.slots import component_container, component_pointer
-from ..models import TaskSpec
+from ..models import OperationKind, TaskSpec
 from .contracts import OperationTaskContext
 from .source_tasks import ComponentSourceTasks
 from .task_files import _atomic_json, _sha256_file
@@ -52,9 +52,10 @@ class ComponentActivationTasks(ComponentSourceTasks):
         definition = self._definition(execution, task)
         stage = self._stage_result(execution, definition.id)
         staged = Path(stage["staged_path"]).resolve(strict=False)
-        execution.context.layout.require_within(
+        layout = execution.context.layout
+        layout.require_within(
             staged,
-            roots=(execution.context.layout.staging,),
+            roots=(layout.staging,),
         )
         revision = str(stage["revision"] or execution.operation.id)
         safe_revision = (
@@ -63,26 +64,30 @@ class ComponentActivationTasks(ComponentSourceTasks):
             )[:80]
             or execution.operation.id
         )
-        container = component_container(execution.context.layout, definition.id)
+        safe_operation = "".join(
+            character for character in execution.operation.id if character.isalnum()
+        )
+        # No longer than the name of a commit: Windows limits a path to 260
+        # characters, and an environment has long ones.
+        own_slot_name = f"{safe_revision[:24]}-{safe_operation[:12] or 'operation'}"
+        container = component_container(layout, definition.id)
         versions = container / "versions"
-        destination = versions / safe_revision
+        base_destination = versions / safe_revision
         # Anchor both roots before trusting containment relative to versions.
-        execution.context.layout.require_within(
+        layout.require_within(
             container,
-            roots=(execution.context.layout.root,),
+            roots=(layout.root,),
         )
-        execution.context.layout.require_within(versions, roots=(container,))
+        layout.require_within(versions, roots=(container,))
         versions.mkdir(parents=True, exist_ok=True)
-        execution.context.layout.require_within(
-            destination,
-            roots=(versions,),
-        )
-        pointer = component_pointer(execution.context.layout, definition.id)
+        pointer = component_pointer(layout, definition.id)
         activation_journal = staged.parent / "activation.json"
-        execution.context.layout.require_within(
+        layout.require_within(
             activation_journal,
-            roots=(execution.context.layout.staging,),
+            roots=(layout.staging,),
         )
+        source_markers = self._source_markers(execution, definition)
+        destination = base_destination
         if activation_journal.is_file():
             try:
                 journal = json.loads(activation_journal.read_text(encoding="utf-8"))
@@ -91,11 +96,20 @@ class ComponentActivationTasks(ComponentSourceTasks):
             if (
                 not isinstance(journal, dict)
                 or journal.get("component_id") != definition.id
-                or journal.get("destination") != str(destination)
+                or not isinstance(journal.get("destination"), str)
             ):
                 raise RuntimeError(
                     f"{definition.label} activation journal does not match the planned slot."
                 )
+            journal_destination = layout.require_within(
+                Path(journal["destination"]),
+                roots=(versions,),
+            )
+            if journal_destination.name not in {safe_revision, own_slot_name}:
+                raise RuntimeError(
+                    f"{definition.label} activation journal does not match the planned slot."
+                )
+            destination = journal_destination
             previous_pointer = journal.get("previous_pointer")
             created_slot = bool(journal.get("created_slot"))
         else:
@@ -103,6 +117,56 @@ class ComponentActivationTasks(ComponentSourceTasks):
                 previous_pointer = json.loads(pointer.read_text(encoding="utf-8"))
             except (OSError, ValueError, TypeError, json.JSONDecodeError):
                 previous_pointer = None
+            pointer_slot: Path | None = None
+            pointer_version = None
+            if isinstance(previous_pointer, dict):
+                pointer_version = previous_pointer.get("version")
+                raw_pointer_path = previous_pointer.get("path")
+                if isinstance(raw_pointer_path, str) and raw_pointer_path:
+                    try:
+                        candidate = layout.require_within(
+                            Path(raw_pointer_path),
+                            roots=(versions,),
+                        )
+                    except Exception:
+                        candidate = None
+                    if candidate is not None and candidate.is_dir():
+                        pointer_slot = candidate
+            current_slot = (
+                pointer_slot
+                if (
+                    pointer_slot is not None
+                    and pointer_version == safe_revision
+                    and self._markers_present(pointer_slot, source_markers)
+                )
+                else None
+            )
+            replaced_slot = (
+                base_destination.is_dir()
+                and pointer_slot is not None
+                and pointer_slot != base_destination
+                and pointer_version == safe_revision
+            )
+            needs_own_slot = (
+                getattr(execution.operation, "kind", None) == OperationKind.REPAIR
+                or (
+                    base_destination.is_dir()
+                    and not self._markers_present(base_destination, source_markers)
+                )
+                or replaced_slot
+            )
+            if (
+                current_slot is not None
+                and getattr(execution.operation, "kind", None)
+                != OperationKind.REPAIR
+            ):
+                destination = current_slot
+            elif needs_own_slot:
+                destination = versions / own_slot_name
+            layout.require_within(
+                destination,
+                roots=(versions,),
+            )
             created_slot = not destination.is_dir()
             _atomic_json(
                 activation_journal,
@@ -113,14 +177,13 @@ class ComponentActivationTasks(ComponentSourceTasks):
                     "previous_pointer": previous_pointer,
                 },
             )
-        source_markers = self._source_markers(execution, definition)
         if destination.is_dir():
             if not self._markers_present(
                 destination,
                 source_markers,
             ):
                 raise RuntimeError(
-                    f"Existing {definition.label} slot {safe_revision} is incomplete."
+                    f"Existing {definition.label} slot {destination.name} is incomplete."
                 )
             if staged.exists():
                 shutil.rmtree(staged)

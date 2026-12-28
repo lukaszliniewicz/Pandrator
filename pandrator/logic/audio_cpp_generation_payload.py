@@ -284,6 +284,8 @@ def _request_option(command: list[str], name: str, value: Any) -> None:
         rendered = "true" if value else "false"
     else:
         rendered = str(value) if isinstance(value, int) else _number(value) if isinstance(value, float) else value
+    if isinstance(rendered, str) and not rendered:
+        return
     command.extend(("--request-option", f"{name}={rendered}"))
 
 

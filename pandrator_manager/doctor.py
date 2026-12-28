@@ -697,11 +697,14 @@ class ManagerDoctor:
                 launcher_message = (
                     "The digest-verified stable launcher is available."
                 )
-            elif cleanup is not None and cleanup.mode == "python":
+            elif cleanup is not None:
                 launcher_status = "pass"
                 launcher_message = (
                     "This PyPI/tool installation has an external cleanup "
                     "Python runtime."
+                    if cleanup.mode == "python"
+                    else "This native Manager can copy its own runtime outside "
+                    "the installation for cleanup."
                 )
             else:
                 launcher_status = "error"
