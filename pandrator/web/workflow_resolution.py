@@ -534,6 +534,11 @@ def resolve_workflow_stage_in_session(
             (artifact for artifact in attached_sources),
             None,
         )
+        if source is None and "tts_optimized" in prerequisite_roles:
+            # Captions imported without a recording: the text that is optimized
+            # first stands for the source.
+            chosen = str(inputs.get("generation") or "source")
+            source = by_role.get("transcription" if chosen == "source" else chosen)
     deferred_export_assembly = False
     if stage_key == "export":
         deferred_export_assembly = context.export_requires_generation_assembly(

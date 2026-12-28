@@ -15,6 +15,7 @@ import requests
 from mcp import Client
 from pydub import AudioSegment
 
+from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.jobs import Worker
@@ -251,6 +252,53 @@ async def _complete_translation(client, session_id: str, name: str) -> str:
         assert failed is False, payload
     assert payload["result"]["status"] == "completed"
     return str(payload["result"]["result_artifact_id"])
+
+
+def test_speech_optimization_of_the_settings_survives_the_finished_translation(dub_app):
+    async def walk() -> tuple[dict, dict]:
+        async with Client(
+            build_server(dub_app.runtime), mode="auto", raise_exceptions=False
+        ) as client:
+            session_id = await _start_dub(client, "Optimized dub")
+            settings = dub_app.extension["services"].workspace_settings
+            with execution_actor_scope(HostActor("pandrator-cli")):
+                settings.update(
+                    session_id, "text", 0, {"llm_tts_document_optimization": True}
+                )
+            await _complete_translation(client, session_id, "optimized")
+            failed, payload = _parse(
+                await client.call_tool(
+                    "pandrator_get_workflow_inputs", {"session_id": session_id}
+                ),
+                "pandrator_get_workflow_inputs",
+            )
+            assert failed is False, payload
+            inputs = payload["result"]
+            failed, payload = _parse(
+                await client.call_tool(
+                    "pandrator_plan_workflow",
+                    {"session_id": session_id, "target_stage": "generate_audio"},
+                ),
+                "pandrator_plan_workflow",
+            )
+            return inputs, payload
+
+    inputs, payload = asyncio.run(walk())
+    assert inputs["inputs"]["generation"] == "translation"
+    assert inputs["transformations"]["llm_tts_document_optimization"] is True
+    assert "result" in payload, payload
+    plan = payload["result"]
+    steps = {step["stage"]: step["decision"] for step in plan["ordered_steps"]}
+    assert plan["execution_mode"] == "continuation"
+    assert steps["optimize_tts"] == steps["generate_audio"] == "run", steps
+    # The optimised text does not exist yet; it will be made from the translation.
+    assert plan["speech_input"] == {
+        "role": "tts_optimized",
+        "artifact_id": None,
+        "language": "de",
+        "pending": True,
+    }
+    assert not any("current translation" in warning for warning in plan["warnings"])
 
 
 def test_a_dub_speaks_the_finished_translation_after_its_voice_is_set(dub_app):

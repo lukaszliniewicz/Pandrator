@@ -175,6 +175,18 @@ def test_short_webvtt_times_are_read_completely(subtitle_app):
             "1\n00:00:01,000 --> 00:00:02,000\nfirst line\n\n"
             "second line\n"
         ),
+        (
+            "WEBVTT\n\n00:01.000 --> 00:02.000\none\n\n"
+            "00:99.000 --> 01:40.000\nninety-nine seconds\n"
+        ),
+        (
+            "WEBVTT\n\n00:01.000 --> 00:02.000 align:start\none\n\n"
+            "00:03.000 --> 00:04.0009\nfour digits\n"
+        ),
+        (
+            "WEBVTT\n\n00:01.000 --> 00:02.000\none\n\n"
+            "00:03.000 --> 00:04.000\ntwo\n00:05.000 --> 00:06.000\nno empty line before\n"
+        ),
     ],
 )
 def test_a_caption_that_cannot_be_read_is_refused_by_number(subtitle_app, content):

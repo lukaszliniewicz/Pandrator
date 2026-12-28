@@ -19,8 +19,13 @@ def _defaults() -> dict[str, object]:
 
 
 def _parse_default(cell: str) -> tuple[bool, object]:
+    """Return whether the cell states a value, and the value.
+
+    Words without backticks describe a default and are not compared.
+    """
     cleaned = cell.strip()
-    if cleaned.startswith("`") and cleaned.endswith("`"):
+    code = len(cleaned) > 1 and cleaned.startswith("`") and cleaned.endswith("`")
+    if code:
         cleaned = cleaned[1:-1]
     if cleaned == "true":
         return True, True
@@ -35,7 +40,7 @@ def _parse_default(cell: str) -> tuple[bool, object]:
     try:
         return True, float(cleaned) if "." in cleaned else int(cleaned)
     except ValueError:
-        return False, cleaned
+        return code, cleaned
 
 
 def test_setting_default_tables_match_builtin_defaults() -> None:

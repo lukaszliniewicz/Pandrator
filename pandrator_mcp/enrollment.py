@@ -221,6 +221,10 @@ def enroll_target(
             "This profile has no automation client ID; re-add or update it "
             "before enrollment."
         )
+    stored = profile.application_credential
+    if stored is not None and stored.backend == credential_backend:
+        # Signing in again keeps the place where this target's secret is.
+        credential_reference = credential_reference or stored.reference
     reference = CredentialReference(
         backend=credential_backend,
         reference=(
@@ -434,6 +438,9 @@ def enroll_manager_recovery(
     client_id = str(
         profile.manager_automation_client_id or uuid.uuid4()
     )
+    stored = profile.manager_recovery_credential
+    if stored is not None and stored.backend == credential_backend:
+        credential_reference = credential_reference or stored.reference
     reference = CredentialReference(
         backend=credential_backend,
         reference=(

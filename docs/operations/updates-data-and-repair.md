@@ -109,13 +109,17 @@ To save a library by hand:
 2. Copy the whole data folder to another folder or disk. It contains
    `pandrator.sqlite3` together with its `-wal` and `-shm` files, `sessions`,
    `artifacts`, `voices`, `uploads`, `sounds`, `models` and `secrets.json`.
+   The copy holds your saved API keys, so keep it where only you can read it, and
+   keep the permissions of the files (on Linux: `cp -a`).
    Keep the copy together: copying the database without its `-wal` file loses
    recent changes, and a `-wal` file left beside a restored database is
    replayed by SQLite and can damage it.
 3. To put a library back, stop Pandrator and the Manager, move the current data
    folder aside, copy the whole saved folder back into its place, and start
-   Pandrator again. Open a project and play a take before removing the folder
-   you moved aside.
+   Pandrator again. Open a project, play a take, and test a connection that uses
+   a saved key before removing the folder you moved aside. On Linux, Pandrator
+   refuses a `secrets.json` that other users can read; `chmod 600 secrets.json`
+   corrects that.
 
 The copies that Pandrator makes in `backups/` (such as
 `backups/pre-web-<date and time>`) hold the database and settings made during

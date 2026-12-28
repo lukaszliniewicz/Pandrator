@@ -70,7 +70,10 @@ becomes the generation input automatically. A stored choice stays, so use
 `pandrator_get_workflow_inputs` and `pandrator_select_workflow_input` if the
 project should speak the translation instead. A speech plan names the chosen
 text in `speech_input` (role, artifact and language) and warns when a current
-translation is not used or the voice and text languages differ. Busy,
+translation is not used or the voice and text languages differ. With
+`"pending": true` there is no artifact yet: an earlier step of the same plan
+writes the text first. Run that step and review its text if the user wants to
+see it before it is spoken. Busy,
 stale-lease, source/output conflict, and `finalizing` responses are states to
 handle, not reasons to bypass the queue.
 

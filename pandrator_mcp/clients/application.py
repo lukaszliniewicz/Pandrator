@@ -57,6 +57,13 @@ _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
 
 
 def _credential_rejection_message(target: ResolvedTarget) -> str:
+    if target.mode == TargetMode.LOCAL_MANAGED:
+        # Such a target signs in through the Manager; there is nothing to enroll.
+        return (
+            "Pandrator on this computer did not accept the sign-in that the Manager "
+            "gave. Check in the Manager that Pandrator runs, restart it there, and "
+            "try again."
+        )
     command = f"pandrator-mcp target login {target.profile_name}"
     expiry = str(target.credential_expires_at or "").strip()
     if not expiry:
@@ -478,6 +485,7 @@ class ApplicationClient(
         idempotency_key: str | None = None,
         if_match_revision: int | str | None = None,
         maximum_body_bytes: int = 512 * 1024,
+        maximum_response_bytes: int | None = None,
         request_timeout_seconds: float | None = None,
         request_timeout_limit_seconds: float = _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
         _allow_local_retry: bool = True,
@@ -606,6 +614,7 @@ class ApplicationClient(
                 idempotency_key=idempotency_key,
                 if_match_revision=if_match_revision,
                 maximum_body_bytes=maximum_body_bytes,
+                maximum_response_bytes=maximum_response_bytes,
                 request_timeout_limit_seconds=request_timeout_limit_seconds,
                 _recover_lost_answer=False,
                 _deadline=deadline,
@@ -692,7 +701,9 @@ class ApplicationClient(
                     try:
                         for chunk in response.iter_content(chunk_size=64 * 1024):
                             size += len(chunk)
-                            if size > self.maximum_response_bytes:
+                            if size > max(
+                                self.maximum_response_bytes, maximum_response_bytes or 0
+                            ):
                                 raise PandratorMcpError(
                                     "response_too_large",
                                     "The Pandrator response exceeded the configured size limit.",
@@ -771,6 +782,7 @@ class ApplicationClient(
                     idempotency_key=idempotency_key,
                     if_match_revision=if_match_revision,
                     maximum_body_bytes=maximum_body_bytes,
+                    maximum_response_bytes=maximum_response_bytes,
                     request_timeout_seconds=request_timeout_seconds,
                     request_timeout_limit_seconds=request_timeout_limit_seconds,
                     _allow_local_retry=False,

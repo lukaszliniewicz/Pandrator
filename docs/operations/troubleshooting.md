@@ -97,8 +97,16 @@ data folder to a faster disk.
 ## Windows permission errors during Manager setup
 
 Manager 0.9.23 and earlier could select the wrong Windows account and cause an
-access-denied error during setup. Download a newer Manager and do not reset
-permissions by hand; preserve the workspace and its `data` directory.
+access-denied error during setup. Download the current Manager. If it reports
+the same error, an older one has left a path that your account cannot open, and
+a newer Manager does not change permissions that are there already. Then either:
+
+- choose a new, empty folder for the installation, and keep the old workspace
+  with its `data` directory as it is; or
+- have the permissions of the one path that the error names given back to your
+  Windows account. `whoami /user` shows the account.
+
+Do not reset permissions over the whole workspace, your user folder or a drive.
 
 ## A local service is unavailable
 

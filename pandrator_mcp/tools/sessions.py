@@ -1271,8 +1271,8 @@ def patch_subtitle_cues(
 
 _SUBTITLE_FILE_LIMIT = 20 * 1024 * 1024
 _CAPTION_TIMING = re.compile(
-    r"^\s*(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
-    r"(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})"
+    r"^\s*(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[,.](\d{3})\s*-->\s*"
+    r"(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[,.](\d{3})(?:\s.*)?$"
 )
 _VTT_VOICE = re.compile(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>([ \t]*))?$", re.DOTALL)
 _SRT_SPEAKER = re.compile(r"^\[(?P<speaker>[^\]]+)\]:\s*(?P<text>.*)$", re.DOTALL)
@@ -1330,6 +1330,12 @@ def _parse_exact_captions(
                 "validation_error",
                 f"Caption {number} does not end after it starts. "
                 "Correct its times in the file and import it again.",
+            )
+        if any(_CAPTION_TIMING.match(line) for line in lines[timing + 1 :]):
+            raise PandratorMcpError(
+                "validation_error",
+                f"Caption {number} has a second timing line. "
+                "Put an empty line between the two captions and import the file again.",
             )
         text = "\n".join(lines[timing + 1 :]).strip("\n")
         speaker = None

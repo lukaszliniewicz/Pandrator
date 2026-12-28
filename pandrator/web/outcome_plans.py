@@ -55,20 +55,38 @@ def derive_legacy_outcome(record: SessionRecord) -> dict[str, Any]:
     }
 
 
+def _outcome_without_a_stored_plan(
+    database: Database, session: Session, record: SessionRecord
+) -> dict[str, Any]:
+    """The defaults, with speech optimization as the settings have it."""
+    from .workspace_settings import WorkspaceSettingsService
+
+    effective = WorkspaceSettingsService(database).get_in_session(
+        session, record.id, "text"
+    )["effective"]
+    value = derive_legacy_outcome(record)
+    value["transformations"].update({
+        key: bool(effective.get(key))
+        for key in ("llm_tts_optimization", "llm_tts_document_optimization")
+    })
+    return value
+
+
 def remember_completed_translation_for_generation(
-    session: Session, session_id: str
+    session: Session, session_id: str, database: Database
 ) -> bool:
     """Use a finished translation for speech when no input was chosen yet.
 
     A stored outcome plan is an explicit choice, even when it holds the old
-    default, so it stays as it is.
+    default, so it stays as it is. The new one keeps speech optimization as it
+    is: from now on it counts as chosen too.
     """
     if session.get(OutcomePlan, session_id) is not None:
         return False
     record = session.get(SessionRecord, session_id)
     if record is None or record.workflow_kind != "voiceover":
         return False
-    value = derive_legacy_outcome(record)
+    value = _outcome_without_a_stored_plan(database, session, record)
     inputs = dict(value.get("inputs") or {})
     inputs["generation"] = "translation"
     value["inputs"] = inputs
@@ -160,16 +178,7 @@ class OutcomePlanService:
                 raise KeyError(session_id)
             plan = session.get(OutcomePlan, session_id)
             if plan is None:
-                from .workspace_settings import WorkspaceSettingsService
-
-                effective = WorkspaceSettingsService(self.database).get_in_session(
-                    session, session_id, "text"
-                )["effective"]
-                value = derive_legacy_outcome(record)
-                value["transformations"].update({
-                    key: bool(effective.get(key))
-                    for key in ("llm_tts_optimization", "llm_tts_document_optimization")
-                })
+                value = _outcome_without_a_stored_plan(self.database, session, record)
                 revision = 0
             else:
                 value = deepcopy(plan.value_json)
