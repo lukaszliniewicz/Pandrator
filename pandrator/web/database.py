@@ -507,7 +507,7 @@ def create_database_engine(
     # Write timing: these two listeners see the statements, _TimedConnection
     # sees the end of the transaction.
     @event.listens_for(engine, "before_cursor_execute")
-    def _open_write_measurement(conn, cursor, statement, parameters, context, executemany):
+    def _open_write_measurement(_conn, cursor, statement, parameters, context, executemany):
         connection = getattr(cursor, "connection", None)
         if not isinstance(connection, _TimedConnection):
             return
@@ -526,7 +526,7 @@ def create_database_engine(
         measurement.statements += 1
 
     @event.listens_for(engine, "after_cursor_execute")
-    def _measure_lock_wait(conn, cursor, statement, parameters, context, executemany):
+    def _measure_lock_wait(_conn, cursor, statement, parameters, context, executemany):
         connection = getattr(cursor, "connection", None)
         if not isinstance(connection, _TimedConnection):
             return
