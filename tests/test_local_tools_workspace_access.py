@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from dataclasses import replace
 from datetime import timedelta
@@ -484,9 +485,9 @@ def fake_local_services(t, monkeypatch, *, health=None, conversion=None, before_
             health()
         return True
 
-    def upload(_weights, _index, root):
+    def upload(_weights, _index, root, *, model_name=None):
         calls["upload"] += 1
-        target = Path(root) / "synthetic-rvc"
+        target = Path(root) / (model_name or "synthetic-rvc")
         target.mkdir(parents=True, exist_ok=True)
         (target / "model.pth").write_bytes(b"synthetic local model")
         return target.name
@@ -580,6 +581,72 @@ def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(
     with execution_actor_scope(t.owner), t.f.case.database.snapshot_session() as session:
         with pytest.raises(AccessDenied):
             require_local_tool_workspace(session, Op.RVC_READ)
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_an_interrupted_model_installation_is_settled_by_its_record(tools, monkeypatch, recorded):
+    t = tools
+    monkeypatch.setattr(rvc_handler, "_refresh_rvc_models", lambda: None)
+    monkeypatch.setattr(rvc_handler, "is_rvc_available", lambda: True)
+    first = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    outcome = t.f.services.jobs.get(first.id)
+    assert outcome.status == "succeeded", outcome.error_message
+    name = outcome.result_json["model_name"]
+    root = t.f.services.paths.models / "rvc"
+    kept = root.parent / ".rvc-replaced" / name
+    # The program stopped after it had put a new model in place, either before
+    # or after that model was recorded.
+    shutil.copytree(root / name, kept)
+    stale = kept if recorded else root / name
+    (stale / f"{name}.pth").write_bytes(b"not the recorded model")
+    if not recorded:
+        (stale / "pandrator-model.json").unlink()
+    monkeypatch.setattr(rvc_handler.shutil, "copy", failing_copy)
+    again = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    assert t.f.services.jobs.get(again.id).status == "failed"
+    assert (root / name / f"{name}.pth").read_bytes() == b"synthetic weights"
+    assert (root / name / "pandrator-model.json").is_file()
+    assert not kept.exists()
+
+
+def failing_copy(*_args, **_kwargs):
+    raise OSError("No space left on device")
+
+
+def test_a_model_of_another_workspace_is_not_overwritten(tools, monkeypatch):
+    t = tools
+    calls = fake_local_services(t, monkeypatch)
+    first = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    assert t.f.services.jobs.get(first.id).result_json["replaced"] is False
+    again = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    assert t.f.services.jobs.get(again.id).result_json["replaced"] is True
+    with t.f.case.database.immediate_session() as session:
+        receipt = session.scalars(select(m.Artifact).where(m.Artifact.role == "rvc_model")).one()
+        parents = session.scalars(
+            select(m.ArtifactEdge.parent_artifact_id).where(
+                m.ArtifactEdge.child_artifact_id == receipt.id
+            )
+        ).all()
+        assert set(parents) == {t.weights.id, t.index.id}
+        name = Path(receipt.relative_path).parent.name
+        session.add(
+            m.Artifact(
+                workspace_id=t.foreign,
+                kind="model",
+                role="rvc_model",
+                relative_path=f"models/other/{name.upper()}/pandrator-model.json",
+            )
+        )
+    refused = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    outcome = t.f.services.jobs.get(refused.id)
+    assert outcome.status == "failed"
+    assert "Another workspace has an RVC model" in str(outcome.error_message)
+    assert calls["upload"] == 2
 
 
 def test_repeated_rvc_conversion_never_rewrites_a_registered_file(tools, monkeypatch):
@@ -855,3 +922,32 @@ def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_ra
     monkeypatch.setattr(api_routes, "require_local_tool_workspace", unexpected)
     with pytest.raises(ValueError, match="Unexpected local-tool error"):
         design.users.owner.get("/api/v1/rvc/models")
+
+
+def test_rvc_upload_job_names_the_model_from_the_original_filename(tools, monkeypatch):
+    t = tools
+    with t.f.case.database.immediate_session() as session:
+        weights = session.get_one(m.Artifact, t.weights.id)
+        weights.metadata_json = {"original_filename": "Алиса.pth"}
+        index = session.get_one(m.Artifact, t.index.id)
+        index.metadata_json = {"original_filename": "Алиса.index"}
+    monkeypatch.setattr(rvc_handler, "is_rvc_available", lambda: True)
+    monkeypatch.setattr(
+        rvc_handler.requests,
+        "post",
+        lambda *_a, **_k: SimpleNamespace(raise_for_status=lambda: None),
+    )
+    messages = []
+    first = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t, kind="rvc.model.upload", progress_hook=messages.append)
+    first_result = t.f.services.jobs.get(first.id)
+    assert first_result.status == "succeeded", first_result.error_message
+    assert first_result.result_json["model_name"] == "Алиса"
+    assert (t.f.services.paths.models / "rvc" / "Алиса" / "Алиса.pth").read_bytes() == b"synthetic weights"
+    assert not any("Алиса" in message and "Replacing" in message for message in messages if message)
+    messages.clear()
+    second = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t, kind="rvc.model.upload", progress_hook=messages.append)
+    second_result = t.f.services.jobs.get(second.id)
+    assert second_result.status == "succeeded", second_result.error_message
+    assert any("Replacing" in message and "Алиса" in message for message in messages if message)

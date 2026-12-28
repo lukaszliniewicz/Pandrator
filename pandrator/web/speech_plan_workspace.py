@@ -800,6 +800,14 @@ def prepare_speech_plan(
             else {}
         ),
     }
+    from .plan_revision_operations import not_carried_counts
+
+    operation = session.scalar(
+        select(m.GenerationPlanRevision.operation_json).where(
+            m.GenerationPlanRevision.id == new_id
+        )
+    )
+    not_carried = not_carried_counts(operation)
     if expected_plan_revision_id is not None:
         from .speech_plan_audio_reuse import inherit_rebuilt_plan_audio
 
@@ -819,6 +827,7 @@ def prepare_speech_plan(
         "content_signature": plan_signature(session, new_id),
         "synthesis_started": False,
         "audio_reuse": audio_reuse,
+        **({"not_carried": not_carried} if not_carried else {}),
     }
 
 

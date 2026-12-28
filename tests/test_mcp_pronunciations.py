@@ -63,13 +63,23 @@ def _entry(**updates):
 
 
 def test_pronunciation_schemas_are_strict_and_preserve_nullable_patch_fields():
-    created = CreatePronunciationInput(source_form="Imaoka", phonetic="ee-mah-oh-kah")
+    created = CreatePronunciationInput(
+        source_form="Imaoka", phonetic="ee-mah-oh-kah", workspace_id="workspace-1"
+    )
     assert created.language == "und"
     assert created.backend == "*"
     assert created.scope == "global"
     assert created.status == "reviewed"
     assert created.alphabet == "respelling"
     assert created.metadata == {}
+    assert created.workspace_id == "workspace-1"
+    assert CreatePronunciationInput(
+        source_form="Imaoka", phonetic="ee-mah-oh-kah"
+    ).workspace_id is None
+    with pytest.raises(ValidationError):
+        CreatePronunciationInput(
+            source_form="Imaoka", phonetic="ee-mah-oh-kah", workspace_id="x" * 81
+        )
 
     with pytest.raises(ValidationError):
         CreatePronunciationInput(
@@ -146,16 +156,28 @@ def test_application_client_routes_fixed_crud_endpoints_and_revision_headers():
     assert kwargs["parameters"] == {"limit": 5, "q": "Imaoka"}
 
     client.pronunciation_request(
+        "list", {"query": "Imaoka", "limit": 5, "workspace_id": "workspace-1"}
+    )
+    _path, kwargs = client.calls[-1]
+    assert kwargs["parameters"] == {
+        "limit": 5,
+        "q": "Imaoka",
+        "workspace_id": "workspace-1",
+    }
+
+    client.pronunciation_request(
         "create",
         {
             "source_form": "Imaoka",
             "phonetic": "ee-mah-oh-kah",
             "metadata": {"language_note": "ja"},
+            "workspace_id": "workspace-1",
         },
     )
     path, kwargs = client.calls[-1]
     assert path == "/api/v1/pronunciations"
     assert kwargs["method"] == "POST"
+    assert kwargs["body"]["workspace_id"] == "workspace-1"
     assert kwargs["maximum_body_bytes"] == 32 * 1024
     assert "idempotency_key" not in kwargs
 
@@ -165,22 +187,45 @@ def test_application_client_routes_fixed_crud_endpoints_and_revision_headers():
             "entry_id": "entry/with slash",
             "expected_revision": 3,
             "changes": {"notes": None, "session_id": None},
+            "workspace_id": "workspace-1",
         },
     )
     path, kwargs = client.calls[-1]
     assert path.endswith("entry%2Fwith%20slash")
     assert kwargs["method"] == "PATCH"
-    assert kwargs["body"] == {"notes": None, "session_id": None}
+    assert kwargs["body"] == {
+        "notes": None,
+        "session_id": None,
+        "workspace_id": "workspace-1",
+    }
     assert kwargs["if_match_revision"] == 3
     assert "idempotency_key" not in kwargs
 
-    client.pronunciation_request("delete", {"entry_id": "entry-1", "expected_revision": 4})
+    client.pronunciation_request(
+        "delete",
+        {"entry_id": "entry-1", "expected_revision": 4, "workspace_id": "workspace-1"},
+    )
     path, kwargs = client.calls[-1]
     assert path.endswith("entry-1")
     assert kwargs["method"] == "DELETE"
     assert kwargs["if_match_revision"] == 4
+    assert kwargs["parameters"] == {"workspace_id": "workspace-1"}
     assert "body" not in kwargs
     assert "idempotency_key" not in kwargs
+
+    with pytest.raises(ValueError, match="workspace_id"):
+        client.pronunciation_request(
+            "list", {"limit": 5, "workspace_id": " workspace-1"}
+        )
+    with pytest.raises(ValueError, match="unsupported fields"):
+        client.pronunciation_request(
+            "update",
+            {
+                "entry_id": "entry-1",
+                "expected_revision": 3,
+                "changes": {"workspace_id": "workspace-1"},
+            },
+        )
 
     with pytest.raises(ValueError, match="Unknown pronunciation action"):
         client.pronunciation_request("arbitrary", {})
@@ -297,6 +342,7 @@ def test_tools_project_safe_results_and_report_only_static_speech_effects():
             entry_id="entry-1",
             expected_revision=2,
             changes=PronunciationChanges(notes=None, session_id=None),
+            workspace_id="workspace-1",
         ),
     )
     assert application.calls[-1] == (
@@ -305,12 +351,24 @@ def test_tools_project_safe_results_and_report_only_static_speech_effects():
             "entry_id": "entry-1",
             "expected_revision": 2,
             "changes": {"session_id": None, "notes": None},
+            "workspace_id": "workspace-1",
         },
     )
     assert updated.result["effects"] == effects
 
     deleted = delete_pronunciation(
-        runtime, DeletePronunciationInput(entry_id="entry-1", expected_revision=3)
+        runtime,
+        DeletePronunciationInput(
+            entry_id="entry-1", expected_revision=3, workspace_id="workspace-1"
+        ),
+    )
+    assert application.calls[-1] == (
+        "delete",
+        {
+            "entry_id": "entry-1",
+            "expected_revision": 3,
+            "workspace_id": "workspace-1",
+        },
     )
     assert deleted.result == {"id": "entry-1", "deleted": True, "effects": effects}
 

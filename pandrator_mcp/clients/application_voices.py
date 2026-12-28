@@ -613,6 +613,7 @@ class ApplicationVoiceMethods(ApplicationRequests):
             }
         parameters["view"] = view
         if view == "full":
+            parameters["include_profiles"] = "false"
             return self._request_json(
                 "/api/v1/services/tts", parameters=parameters,
                 maximum_body_bytes=8 * 1024 * 1024,

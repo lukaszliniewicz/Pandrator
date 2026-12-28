@@ -32,6 +32,8 @@ workspace, and putting something into a folder does not invite another person.
 4. Each person opens their own link, sets a password, then signs in with their
    login name and password. Password setup does not itself sign them in.
 
+Collaboration cannot be switched back to Solo once it is enabled.
+
 You can create accounts before enabling collaboration, but they cannot use
 named sign-in while Solo is active. A teammate who has already set a password
 must wait for enablement; the Solo sign-in screen still asks for the Owner

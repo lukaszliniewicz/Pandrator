@@ -999,6 +999,66 @@ def test_speakers_of_an_older_import_are_not_read_aloud(speech, monkeypatch, met
     assert seen == expected
 
 
+def test_configured_optimisation_drops_only_the_revision_speaker_label(speech, monkeypatch):
+    from pandrator.web import tts_optimization
+
+    f = speech
+    path = f.paths.uploads / f"{m.new_id()}.srt"
+    path.write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nRemember: the door stays shut.\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\nSPEAKER_00: Hello.\n",
+        encoding="utf-8",
+    )
+    source = f.artifacts.register(
+        path, kind="srt", role="transcription", session_id=f.target.id
+    )
+    with f.database.immediate_session() as session:
+        document = m.Document(
+            session_id=f.target.id, stage="transcription", language="en"
+        )
+        session.add(document)
+        session.flush()
+        revision = m.DocumentRevision(
+            document_id=document.id, revision_number=1, content_hash="speakers"
+        )
+        session.add(revision)
+        session.flush()
+        session.add_all([
+            m.Segment(
+                revision_id=revision.id,
+                ordinal=0,
+                start_ms=0,
+                end_ms=1000,
+                text="Remember: the door stays shut.",
+                speaker="SPEAKER_00",
+            ),
+            m.Segment(
+                revision_id=revision.id,
+                ordinal=1,
+                start_ms=1000,
+                end_ms=2000,
+                text="SPEAKER_00: Hello.",
+                speaker="SPEAKER_00",
+            ),
+        ])
+        document.active_revision_id = revision.id
+        managed = session.get(m.Artifact, source.id)
+        managed.metadata_json = {
+            **dict(managed.metadata_json or {}),
+            "revision_id": revision.id,
+        }
+    seen = []
+
+    def optimize(texts, *_args, **_kwargs):
+        seen.extend(texts)
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(tts_optimization, "optimize_texts", optimize)
+    with pytest.raises(RuntimeError, match="far enough"):
+        _run(f, source)
+    assert seen == ["Remember: the door stays shut.", "Hello."]
+
+
 def _plan_output():
     from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
 

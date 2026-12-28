@@ -69,6 +69,7 @@ class ListPronunciationsInput(_StrictModel):
     status: PronunciationStatus | None = None
     scope: PronunciationScope | None = None
     session_id: str | None = None
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
     limit: int = Field(default=20, ge=1, le=100)
 
 
@@ -85,6 +86,7 @@ class CreatePronunciationInput(_StrictModel):
     alphabet: PronunciationAlphabet = "respelling"
     notes: str | None = Field(default=None, max_length=4000)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
 
     @field_validator("metadata")
     @classmethod
@@ -159,6 +161,7 @@ class UpdatePronunciationInput(_StrictModel):
     entry_id: str = Field(min_length=1)
     expected_revision: int = Field(ge=1)
     changes: PronunciationChanges
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class DeletePronunciationInput(_StrictModel):
@@ -166,6 +169,7 @@ class DeletePronunciationInput(_StrictModel):
 
     entry_id: str = Field(min_length=1)
     expected_revision: int = Field(ge=1)
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 PRONUNCIATION_INPUT_MODELS = (

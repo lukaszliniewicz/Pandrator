@@ -784,6 +784,39 @@ def _project_managed_voices(items: Any) -> list[dict[str, Any]]:
     return voices
 
 
+def _catalog_scope_arguments(arguments: TtsCatalogInput, requested_service: str | None) -> dict[str, Any]:
+    scope: dict[str, Any] = {
+        "refresh": False,
+        "service_id": requested_service,
+    }
+    for key in ("workspace_id", "session_id"):
+        value = getattr(arguments, key)
+        if value is not None:
+            scope[key] = value
+    return scope
+
+
+def _detail_model_for_service(
+    service: dict[str, Any], requested_model: str, query: str = ""
+) -> str:
+    models = [str(value) for value in service.get("models") or []]
+    if requested_model:
+        match = _catalog_value(models, requested_model)
+        if match:
+            return match
+    wanted = query.casefold().strip()
+    named = f"{service.get('id') or ''} {service.get('name') or ''}".casefold()
+    if wanted and wanted not in named:
+        # The search is for a model, so the details are those of one it finds.
+        found = [value for value in models if wanted in value.casefold()]
+        if found and str(service.get("default_model") or "") not in found:
+            return found[0]
+    default = str(service.get("default_model") or "").strip()
+    if default:
+        return default
+    return models[0] if models else ""
+
+
 def tts_catalog(
     runtime: McpRuntime, arguments: TtsCatalogInput, *, _for_configuration: bool = False,
 ) -> dict[str, Any]:
@@ -795,21 +828,72 @@ def tts_catalog(
         )
     application = runtime.require_application()
     requested_service = _normalized_id(arguments.service_id) if arguments.service_id else None
-    catalog_arguments: dict[str, Any] = {
-        "refresh": False,
-        "service_id": requested_service,
-    }
-    for key in ("workspace_id", "session_id"):
-        value = getattr(arguments, key)
-        if value is not None:
-            catalog_arguments[key] = value
+    scope = _catalog_scope_arguments(arguments, requested_service)
     if arguments.detail == "full":
-        catalog_arguments["view"] = "full"
-    if requested_service and arguments.model and arguments.detail == "full":
-        # Selected model capabilities come from the server's approved detail,
-        # including Member reads. Ordinary collection reads stay compact.
-        catalog_arguments["model"] = arguments.model
-    payload = application.tts_catalog(**catalog_arguments)
+        if requested_service and arguments.model:
+            payload = application.tts_catalog(
+                **scope, view="full", model=arguments.model
+            )
+        else:
+            compact = application.tts_catalog(**scope, view="compact")
+            raw_services = compact.get("services") if isinstance(compact, dict) else None
+            compact_services = (
+                raw_services if isinstance(raw_services, list) else []
+            )
+            detail_services: list[dict[str, Any]] = []
+            for item in compact_services:
+                if not isinstance(item, dict):
+                    continue
+                item_id = _normalized_id(item.get("id") or item.get("name"))
+                if requested_service and item_id != requested_service:
+                    continue
+                if arguments.model and not _for_configuration:
+                    advertised = [str(value) for value in item.get("models") or []]
+                    if not any(
+                        value.casefold() == arguments.model.casefold()
+                        for value in advertised
+                    ):
+                        continue
+                detail_model = _detail_model_for_service(
+                    item, arguments.model or "", arguments.query or ""
+                )
+                if not detail_model:
+                    detail_services.append(item)
+                    continue
+                detail_scope = {
+                    "refresh": False,
+                    "service_id": str(item.get("id") or item.get("name") or ""),
+                    "model": detail_model,
+                    "view": "full",
+                }
+                for key in ("workspace_id", "session_id"):
+                    if key in scope:
+                        detail_scope[key] = scope[key]
+                detail_payload = application.tts_catalog(**detail_scope)
+                detail_rows = (
+                    detail_payload.get("services")
+                    if isinstance(detail_payload, dict)
+                    else None
+                )
+                detail_row = None
+                if isinstance(detail_rows, list):
+                    detail_row = next(
+                        (
+                            row
+                            for row in detail_rows
+                            if isinstance(row, dict)
+                            and _normalized_id(row.get("id") or row.get("name")) == item_id
+                        ),
+                        None,
+                    )
+                if detail_row is None and isinstance(detail_payload, dict):
+                    single = detail_payload.get("service")
+                    if isinstance(single, dict):
+                        detail_row = single
+                detail_services.append(detail_row if detail_row is not None else item)
+            payload = {**compact, "services": detail_services}
+    else:
+        payload = application.tts_catalog(**scope)
     voices: list[dict[str, Any]] = []
     if arguments.include_managed_voices:
         authoritative_workspace = payload.get("workspace_id")
@@ -832,7 +916,6 @@ def tts_catalog(
         _for_configuration=_for_configuration,
         managed_voices=voices,
     )
-
 
 def refresh_tts_catalog(
     runtime: McpRuntime,
@@ -883,12 +966,180 @@ def _catalog_value(values: Any, requested: str) -> str | None:
     )
 
 
+def _service_native_voices(service: dict[str, Any], model: str) -> list[Any]:
+    catalogue = service.get("voice_catalogues")
+    native: list[Any] = []
+    if isinstance(catalogue, dict) and model:
+        native = catalogue.get(model) or []
+    if not native:
+        native = service.get("voices") or []
+    return native
+
+
+def _service_voice_default(
+    service: dict[str, Any], model: str, language: str | None
+) -> str:
+    defaults = service.get("default_voices")
+    language_defaults = service.get("default_voices_by_language")
+    model_defaults = None
+    if isinstance(language_defaults, dict) and model:
+        model_defaults = next(
+            (
+                value
+                for key, value in language_defaults.items()
+                if str(key).casefold() == model.casefold()
+            ),
+            None,
+        )
+    language_voice = None
+    if isinstance(model_defaults, dict) and language:
+        language_voice = next(
+            (
+                value
+                for key, value in model_defaults.items()
+                if str(key).casefold() == language.casefold()
+            ),
+            None,
+        )
+    return str(
+        language_voice
+        or (defaults.get(model) if isinstance(defaults, dict) and model else "")
+        or service.get("default_voice")
+        or ""
+    )
+
+
+def _managed_voice_id(
+    catalog: dict[str, Any], service_id: str, value: str
+) -> str:
+    if not value:
+        return ""
+    normalized_service = _normalized_id(service_id)
+    for managed in catalog.get("managed_voices") or []:
+        if not isinstance(managed, dict):
+            continue
+        registrations = managed.get("registrations")
+        registrations = registrations if isinstance(registrations, dict) else {}
+        matches_managed = (
+            str(managed.get("id") or "").casefold() == value.casefold()
+            or str(managed.get("name") or "").casefold() == value.casefold()
+            or any(
+                _normalized_id(key) == normalized_service
+                and isinstance(registration, dict)
+                and str(registration.get("voice_id") or "").casefold() == value.casefold()
+                for key, registration in registrations.items()
+            )
+        )
+        if not matches_managed:
+            continue
+        registration = next(
+            (
+                entry
+                for key, entry in registrations.items()
+                if _normalized_id(key) == normalized_service
+            ),
+            None,
+        )
+        if (
+            isinstance(registration, dict)
+            and registration.get("status") == "ready"
+            and registration.get("voice_id")
+        ):
+            return str(registration["voice_id"])
+    return ""
+
+
+def _voice_is_valid_for_model(
+    service: dict[str, Any],
+    catalog: dict[str, Any],
+    service_id: str,
+    model: str,
+    voice: str,
+) -> bool:
+    if not voice:
+        return False
+    native = _service_native_voices(service, model)
+    if _catalog_value(native, voice):
+        return True
+    defaults = service.get("default_voices")
+    model_default = (
+        defaults.get(model) if isinstance(defaults, dict) and model else None
+    )
+    catalogues = service.get("voice_catalogues")
+    own_voices = catalogues.get(model) if isinstance(catalogues, dict) and model else None
+    if voice.casefold() == str(model_default or "").casefold():
+        return True
+    # A model with a list of its own does not have to know the service's default.
+    if not own_voices and voice.casefold() == str(service.get("default_voice") or "").casefold():
+        return True
+    return bool(_managed_voice_id(catalog, service_id, voice))
+
+
 def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutcome:
+    application = runtime.require_application()
+    requested_service = _normalized_id(arguments.service_id)
+    current = None
+    chosen_model = arguments.model or ""
+    model_origin = "argument"
+    if arguments.model is None:
+        current = application.get_session_settings(arguments.session_id, "tts")
+        current_override = dict((current or {}).get("override") or {})
+        current_service = _normalized_id(
+            current_override.get("service") or current_override.get("tts_service") or ""
+        )
+        same_service_now = bool(current_service) and current_service == requested_service
+        current_model = str(
+            current_override.get("model") or current_override.get("xtts_model") or ""
+        ).strip()
+        compact = application.tts_catalog(
+            refresh=False,
+            service_id=requested_service,
+            session_id=arguments.session_id,
+            view="compact",
+        )
+        raw_services = compact.get("services") if isinstance(compact, dict) else None
+        compact_services = raw_services if isinstance(raw_services, list) else []
+        compact_item = next(
+            (
+                item
+                for item in compact_services
+                if isinstance(item, dict)
+                and _normalized_id(item.get("id") or item.get("name"))
+                == requested_service
+            ),
+            None,
+        )
+        if compact_item is not None:
+            advertised = [str(value) for value in compact_item.get("models") or []]
+            default_model = str(compact_item.get("default_model") or "").strip()
+            if not default_model and advertised:
+                default_model = advertised[0]
+            if (
+                same_service_now
+                and current_model
+                and (
+                    not advertised
+                    or any(
+                        value.casefold() == current_model.casefold()
+                        for value in advertised
+                    )
+                    or current_model.casefold() == default_model.casefold()
+                )
+            ):
+                chosen_model = current_model
+                model_origin = "session"
+            else:
+                chosen_model = default_model
+                model_origin = "default"
+        else:
+            chosen_model = ""
+            model_origin = "default"
+
     catalog = tts_catalog(
         runtime,
         TtsCatalogInput(
             service_id=arguments.service_id,
-            model=arguments.model,
+            model=(chosen_model or None) if arguments.model is None else arguments.model,
             detail="full",
             session_id=arguments.session_id,
         ),
@@ -918,7 +1169,9 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
             )
         model = model or arguments.model
     else:
-        model = str(service.get("default_model") or (models[0] if models else ""))
+        model = chosen_model or str(service.get("default_model") or (models[0] if models else ""))
+        if not chosen_model:
+            model_origin = "default"
     profiles = service.get("expressive_capabilities")
     profile = profiles.get(model) if isinstance(profiles, dict) else None
     if arguments.tts_context_mode not in (None, "off"):
@@ -953,92 +1206,56 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
                 "validation_error",
                 "Native ElevenLabs voice settings require the ElevenLabs service.",
             )
+    if current is None:
+        current = application.get_session_settings(arguments.session_id, "tts")
+    override = dict((current or {}).get("override") or {})
+    current_service = _normalized_id(
+        override.get("service") or override.get("tts_service") or ""
+    )
+    same_service = bool(current_service) and current_service == _normalized_id(service_id)
+    current_model = str(override.get("model") or override.get("xtts_model") or "").strip()
+    current_voice = str(override.get("voice") or override.get("speaker") or "").strip()
     voice = ""
+    voice_origin = "argument"
     if arguments.voice:
-        catalogue = service.get("voice_catalogues")
-        native: list[Any] = []
-        if isinstance(catalogue, dict) and model:
-            native = catalogue.get(model) or []
-        if not native:
-            native = service.get("voices") or []
+        native = _service_native_voices(service, model)
         voice = _catalog_value(native, arguments.voice) or ""
         if not voice:
-            managed = next(
-                (
-                    item
-                    for item in catalog["managed_voices"]
-                    if str(item.get("id") or "").casefold() == arguments.voice.casefold()
-                    or str(item.get("name") or "").casefold() == arguments.voice.casefold()
-                    or any(
-                        _normalized_id(key) == _normalized_id(service_id)
-                        and str(registration.get("voice_id") or "").casefold() == arguments.voice.casefold()
-                        for key, registration in (item.get("registrations") or {}).items()
-                        if isinstance(registration, dict)
-                    )
-                ),
-                None,
-            )
-            registration = None
-            if managed:
-                registration = next(
-                    (
-                        value
-                        for key, value in (managed.get("registrations") or {}).items()
-                        if _normalized_id(key) == _normalized_id(service_id)
-                    ),
-                    None,
-                )
-            if (
-                not isinstance(registration, dict)
-                or registration.get("status") != "ready"
-                or not registration.get("voice_id")
-            ):
+            resolved_managed = _managed_voice_id(catalog, service_id, arguments.voice)
+            if not resolved_managed:
                 raise PandratorMcpError(
                     "validation_error",
                     "The requested voice is neither native to this service nor a ready managed registration.",
                 )
-            voice = str(registration["voice_id"])
+            voice = resolved_managed
     else:
-        defaults = service.get("default_voices")
-        language_defaults = service.get("default_voices_by_language")
-        model_defaults = None
-        if isinstance(language_defaults, dict) and model:
-            model_defaults = next(
-                (
-                    value
-                    for key, value in language_defaults.items()
-                    if str(key).casefold() == model.casefold()
-                ),
-                None,
-            )
-        language_voice = None
-        if isinstance(model_defaults, dict) and arguments.language:
-            language_voice = next(
-                (
-                    value
-                    for key, value in model_defaults.items()
-                    if str(key).casefold() == arguments.language.casefold()
-                ),
-                None,
-            )
-        voice = str(
-            language_voice
-            or (defaults.get(model) if isinstance(defaults, dict) and model else "")
-            or service.get("default_voice")
-            or ""
+        model_unchanged = (
+            same_service
+            and bool(current_model)
+            and current_model.casefold() == str(model).casefold()
         )
-    application = runtime.require_application()
-    current = application.get_session_settings(arguments.session_id, "tts")
-    override = dict(current.get("override") or {})
+        if (
+            model_unchanged
+            and _voice_is_valid_for_model(
+                service, catalog, service_id, model, current_voice
+            )
+        ):
+            voice = current_voice
+            voice_origin = "session"
+        else:
+            voice = _service_voice_default(service, model, arguments.language)
+            voice_origin = "default"
     if service_id == "audio_cpp":
         voice_mode = (service.get("model_voice_modes") or {}).get(model)
         linked_voice = any(
             _normalized_id(key) == "audio_cpp"
+            and isinstance(registration, dict)
             and registration.get("status") == "ready"
             and str(registration.get("voice_id") or "").casefold() == voice.casefold()
-            for managed in catalog["managed_voices"]
+            for managed in catalog.get("managed_voices") or []
+            if isinstance(managed, dict)
             for key, registration in (managed.get("registrations") or {}).items()
-            if isinstance(registration, dict) and voice
+            if voice
         )
         needs_reference = voice_mode == "cloning" or (
             voice_mode == "optional_cloning" and bool(voice)
@@ -1083,6 +1300,11 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
         expected_revision=arguments.expected_revision,
         idempotency_key=arguments.idempotency_key,
     )
+    defaults_applied = [
+        name
+        for name, origin in (("model", model_origin), ("voice", voice_origin))
+        if origin == "default"
+    ]
     return ToolOutcome(
         result={
             "schema_version": "1",
@@ -1092,6 +1314,9 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
                 "voice": voice or None,
                 "language": arguments.language,
                 "style_instructions_applied": arguments.style_instructions is not None,
+                "model_origin": model_origin,
+                "voice_origin": voice_origin,
+                "defaults_applied": defaults_applied,
                 "context": {
                     "mode": override.get("tts_context_mode", "off"),
                     "before": override.get("performance_context_before", 2),
@@ -1120,7 +1345,6 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
             )
         ],
     )
-
 
 def list_generation_runs(
     runtime: McpRuntime,

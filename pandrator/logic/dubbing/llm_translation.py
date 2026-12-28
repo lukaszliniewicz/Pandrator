@@ -411,6 +411,7 @@ def parse_translation_response_details(
     *,
     expected_numbers: list[int] | None = None,
     known_speakers: set[str] | None = None,
+    no_remove_subtitles: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str | None]]:
     """Parse translated text plus optional, validated speaker corrections."""
     translation_text, _separator, glossary_text = str(response_text or "").partition(
@@ -425,6 +426,7 @@ def parse_translation_response_details(
         expected_numbers=expected_numbers,
         known_speakers=known_speakers,
         glossary=parse_glossary_entries(glossary_text),
+        no_remove_subtitles=no_remove_subtitles,
     )
 
 
@@ -435,6 +437,7 @@ def parse_translation_items_details(
     expected_numbers: list[int] | None = None,
     known_speakers: set[str] | None = None,
     glossary: dict[str, str] | None = None,
+    no_remove_subtitles: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str | None]]:
     """Validate an already-structured translation result without text parsing."""
 
@@ -490,7 +493,14 @@ def parse_translation_items_details(
             raise ValueError(
                 f"Translation text for subtitle {number} must be a string."
             )
-        translations_by_number[number] = split_speaker_label(item["text"].strip())[1]
+        translated_text = split_speaker_label(item["text"].strip())[1]
+        if not translated_text:
+            if no_remove_subtitles:
+                raise ValueError(
+                    f"Translation text for subtitle {number} is empty and subtitle removal is disabled."
+                )
+            translated_text = "[REMOVE]"
+        translations_by_number[number] = translated_text
         raw_speaker = str(item.get("speaker") or "").strip()
         if raw_speaker:
             if (
@@ -569,6 +579,7 @@ def parse_translation_passage_items_details(
     block: list[dict[str, Any]],
     known_speakers: set[str] | None = None,
     glossary: dict[str, str] | None = None,
+    no_remove_subtitles: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str], list[list[int]]]:
     """Validate grouped translation items for logical-passage input blocks."""
     expected_ids = [int(subtitle["index"]) for subtitle in block]
@@ -644,7 +655,14 @@ def parse_translation_passage_items_details(
             raise ValueError(
                 f"Translation text for passage {item_index} must be a string."
             )
-        translations.append(split_speaker_label(item["text"].strip())[1])
+        translated_text = split_speaker_label(item["text"].strip())[1]
+        if not translated_text:
+            if no_remove_subtitles:
+                raise ValueError(
+                    f"Translation text for passage {item_index} is empty and subtitle removal is disabled."
+                )
+            translated_text = "[REMOVE]"
+        translations.append(translated_text)
         raw_speaker = str(item.get("speaker") or "").strip()
         if raw_speaker:
             if (
@@ -672,6 +690,7 @@ def parse_translation_passage_response_details(
     block: list[dict[str, Any]],
     known_speakers: set[str] | None = None,
     glossary: dict[str, str] | None = None,
+    no_remove_subtitles: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str], list[list[int]]]:
     """Parse grouped translation JSON, including the native glossary formats."""
     translation_text, _separator, glossary_text = str(response_text or "").partition(
@@ -700,6 +719,7 @@ def parse_translation_passage_response_details(
         block=block,
         known_speakers=known_speakers,
         glossary=response_glossary,
+        no_remove_subtitles=no_remove_subtitles,
     )
 
 
@@ -1070,20 +1090,20 @@ def _restore_translation_unit(
         return None
     key = translation_unit_key(unit, logical_passages=logical_passages)
     raw = completed_units.get(key)
-    if raw is None:
+    if raw is None or not isinstance(raw, Mapping):
         return None
     expected_indices = [int(subtitle["index"]) for subtitle in unit]
-    if [int(value) for value in raw.get("original_indices", [])] != expected_indices:
-        raise ValueError(
-            f"Translation checkpoint {key} does not match its source unit."
-        )
+    try:
+        if [int(value) for value in raw.get("original_indices", [])] != expected_indices:
+            return None
+    except (TypeError, ValueError):
+        return None
     translations = raw.get("translations")
     speakers = raw.get("speakers")
-    expected_indices = [int(subtitle["index"]) for subtitle in unit]
     raw_source_groups = raw.get("source_groups")
     if logical_passages:
         if not isinstance(raw_source_groups, list):
-            raise ValueError(f"Translation checkpoint {key} has invalid source groups.")
+            return None
         source_groups: list[list[int]] = []
         for group in raw_source_groups:
             if (
@@ -1094,36 +1114,33 @@ def _restore_translation_unit(
                     for value in group
                 )
             ):
-                raise ValueError(
-                    f"Translation checkpoint {key} has invalid source groups."
-                )
+                return None
             source_groups.append(list(group))
         if [cue_id for group in source_groups for cue_id in group] != expected_indices:
-            raise ValueError(
-                f"Translation checkpoint {key} has incomplete or reordered source groups."
-            )
+            return None
         positions_by_id = {
             cue_id: position for position, cue_id in enumerate(expected_indices)
         }
-        for group in source_groups:
-            _validate_passage_group(group, unit, positions_by_id)
+        try:
+            for group in source_groups:
+                _validate_passage_group(group, unit, positions_by_id)
+        except ValueError:
+            return None
     else:
         source_groups = []
     expected_count = len(source_groups) if logical_passages else len(unit)
     if not isinstance(translations, list) or len(translations) != expected_count:
-        raise ValueError(f"Translation checkpoint {key} has invalid translations.")
+        return None
     if not isinstance(speakers, list) or len(speakers) != expected_count:
-        raise ValueError(f"Translation checkpoint {key} has invalid speakers.")
+        return None
     normalized_translations = [str(text or "").strip() for text in translations]
     if any(not text for text in normalized_translations):
-        raise ValueError(f"Translation checkpoint {key} has an empty translation.")
+        return None
     try:
         cost = float(raw.get("cost") or 0.0)
         response_count = int(raw.get("response_count") or 0)
-    except (TypeError, ValueError) as error:
-        raise ValueError(
-            f"Translation checkpoint {key} has invalid metrics."
-        ) from error
+    except (TypeError, ValueError):
+        return None
     raw_usage = raw.get("usage")
     return _TranslationUnitResult(
         translations=normalized_translations,
@@ -1710,6 +1727,7 @@ def translate_srt_content(
                             content,
                             block=unit,
                             known_speakers=known_speakers,
+                            no_remove_subtitles=no_remove_subtitles,
                         )
                     else:
                         translated_texts, new_glossary, returned_speakers = (
@@ -1717,6 +1735,7 @@ def translate_srt_content(
                                 content,
                                 expected_numbers=expected_numbers,
                                 known_speakers=known_speakers,
+                                no_remove_subtitles=no_remove_subtitles,
                             )
                         )
                         source_groups = []

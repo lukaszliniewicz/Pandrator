@@ -244,6 +244,7 @@ class PronunciationCreate(StrictModel):
     alphabet: Literal["respelling"] = "respelling"
     notes: str | None = Field(default=None, max_length=4000)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class PronunciationUpdate(StrictModel):
@@ -257,6 +258,7 @@ class PronunciationUpdate(StrictModel):
     alphabet: Literal["respelling"] | None = None
     notes: str | None = Field(default=None, max_length=4000)
     metadata: dict[str, Any] | None = None
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class ProviderTestRequest(StrictModel):
@@ -692,7 +694,7 @@ class StageSelectionUpdate(StrictModel):
 
 class ChunkUploadInitialize(StrictModel):
     attach_to_session: StrictBool = True
-    filename: str = Field(min_length=1, max_length=255)
+    filename: str = Field(min_length=1, max_length=1024)
     size_bytes: int = Field(gt=0)
     mime_type: str | None = Field(default=None, max_length=160)
     session_id: str | None = None

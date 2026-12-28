@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import subprocess
 import threading
 import wave
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import audio_cpp_assets as assets
+from . import audio_cpp_cli
 from . import audio_cpp_generation_assets as generation_assets
 from . import audio_cpp_generation_models as generation_models
 from . import audio_cpp_generation_payload as generation_payload
@@ -32,9 +32,6 @@ SAMPLE_WIDTH = 2
 DEFAULT_DURATION_SECONDS = 4.0
 DEFAULT_INFERENCE_STEPS = 8
 DEFAULT_GUIDANCE_SCALE = 1.0
-_VERSION_PROBE_TIMEOUT_SECONDS = 2.0
-_VERSION_PATTERN = re.compile(r"(?m)^\s*audio\.cpp\s*(\d+\.\d+\.\d+)(?:\s|$)")
-_BACKENDS_PATTERN = re.compile(r"(?im)^\s*backends\s*:\s*([^\r\n]*)$")
 _KNOWN_BACKENDS = ("cpu", "vulkan", "cuda")
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -47,8 +44,6 @@ class AudioCppSfxError(RuntimeError):
 
 
 _runtime_lock = threading.Lock()
-_runtime_versions: dict[_RuntimeStatKey, tuple[str | None, str | None]] = {}
-_runtime_backends: dict[_RuntimeStatKey, tuple[str, ...]] = {}
 _runtime_hashes: dict[_RuntimeStatKey, str] = {}
 
 
@@ -77,75 +72,34 @@ def _runtime_status(
         return None, None, None, "audio.cpp executable is unavailable."
 
     with _runtime_lock:
-        # A replacement at the same path must not retain metadata or hashes
-        # belonging to the previous stat identity.
-        for previous_key in tuple(_runtime_versions):
+        for previous_key in tuple(_runtime_hashes):
             if previous_key[0] == key[0] and previous_key != key:
-                _runtime_versions.pop(previous_key, None)
-                _runtime_backends.pop(previous_key, None)
                 _runtime_hashes.pop(previous_key, None)
-        cached = _runtime_versions.get(key)
-    if cached is not None:
-        version, reason = cached
-        return executable, key, version, reason
-
-    compiled_backends: tuple[str, ...] = ()
+    result = audio_cpp_cli.probe(executable)
     try:
-        result = subprocess.run(
-            [str(executable), "--version"],
-            timeout=_VERSION_PROBE_TIMEOUT_SECONDS,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        version, reason = None, "audio.cpp version probe timed out after 2 seconds."
-    except OSError:
-        version, reason = None, "audio.cpp version probe could not run."
-    else:
-        output = result.stdout if isinstance(result.stdout, str) else ""
-        match = _VERSION_PATTERN.search(output) if result.returncode == 0 else None
-        version = match.group(1) if match is not None else None
-        backend_match = _BACKENDS_PATTERN.search(output) if version is not None else None
-        if backend_match is None:
-            compiled_backends = ("cpu",) if version is not None else ()
-        else:
-            names = {
-                item.strip().lower()
-                for item in re.split(r"[,\s]+", backend_match.group(1))
-                if item.strip()
-            }
-            compiled_backends = tuple(
-                backend for backend in _KNOWN_BACKENDS if backend in names
-            )
-        if version is None:
+        unchanged = _runtime_stat_key(executable) == key
+    except (OSError, RuntimeError):
+        unchanged = False
+    if not unchanged:
+        # The version may belong to another file than the key and its hash.
+        return executable, None, None, "audio.cpp changed while its version was read; try again."
+    if result.version is None:
+        reason = result.error or "Could not determine the audio.cpp version."
+        if reason.startswith("Could not determine"):
             reason = (
                 "Could not determine the audio.cpp version; audio generation "
                 f"requires {MINIMUM_RUNTIME_VERSION} or newer."
             )
-        elif _version_tuple(version) < _version_tuple(MINIMUM_RUNTIME_VERSION):
-            reason = (
-                f"audio.cpp {version} is too old; audio generation requires "
-                f"{MINIMUM_RUNTIME_VERSION} or newer."
-            )
-        else:
-            reason = None
-
-    try:
-        if _runtime_stat_key(executable) != key:
-            return (
-                executable,
-                None,
-                None,
-                "audio.cpp runtime changed during version detection; retry.",
-            )
-    except OSError:
-        return None, None, None, "audio.cpp executable is unavailable."
-
-    with _runtime_lock:
-        _runtime_versions[key] = (version, reason)
-        _runtime_backends[key] = compiled_backends
-    return executable, key, version, reason
+        return executable, key, None, reason
+    if _version_tuple(result.version) < _version_tuple(MINIMUM_RUNTIME_VERSION):
+        return (
+            executable,
+            key,
+            result.version,
+            f"audio.cpp {result.version} is too old; audio generation requires "
+            f"{MINIMUM_RUNTIME_VERSION} or newer.",
+        )
+    return executable, key, result.version, None
 
 
 def _hash_executable(path: Path) -> str:
@@ -168,11 +122,11 @@ def seed_maximum(model_id: str) -> int:
 
 def runtime_backends(settings: dict) -> tuple[str, ...]:
     """Return the backend flags reported by the managed runtime binary."""
-    _executable, key, version, _reason = _runtime_status(settings)
-    if key is None or version is None:
+    executable, key, version, _reason = _runtime_status(settings)
+    if executable is None or key is None or version is None:
         return ()
-    with _runtime_lock:
-        return _runtime_backends.get(key, ("cpu",))
+    result = audio_cpp_cli.probe(executable)
+    return tuple(backend for backend in _KNOWN_BACKENDS if backend in result.backends)
 
 
 def require_backend(settings: dict, backend: str) -> None:
@@ -183,8 +137,7 @@ def require_backend(settings: dict, backend: str) -> None:
     _executable, key, version, reason = _runtime_status(settings)
     if key is None or version is None or reason is not None:
         raise AudioCppSfxError(reason or "audio.cpp runtime is unavailable.")
-    with _runtime_lock:
-        compiled = _runtime_backends.get(key, ("cpu",))
+    compiled = runtime_backends(settings)
     if normalized not in compiled:
         raise AudioCppSfxError(
             f"The {normalized} backend is not compiled in the configured audio.cpp runtime."
@@ -215,7 +168,7 @@ def sound_catalogue(settings: dict) -> dict[str, Any]:
 
     _executable, _stat_key, version, reason = _runtime_status(settings)
     runtime_available = version is not None and reason is None
-    compiled_backends = runtime_backends(settings)
+    compiled_backends = runtime_backends(settings) if runtime_available else ()
     cached_by_id: dict[str, bool] = {}
     for model in generation_models.all_models():
         if model.id == MODEL_ID:
@@ -527,7 +480,7 @@ def generate_sound(
         dict(settings),
         cancel_event,
         run_func,
-        purpose="audio.cpp generation",
+        purpose="generation",
     )
     processing.check_cancelled(cancel_event)
     if before_io is not None:

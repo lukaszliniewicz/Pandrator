@@ -8,7 +8,6 @@ import uuid
 from pathlib import Path
 
 from werkzeug.datastructures import FileStorage
-from werkzeug.utils import secure_filename
 
 from pandrator.runtime import DataPaths
 
@@ -77,7 +76,9 @@ def queue_voice_recording(
             expected_workspace_id=selected_workspace_id,
         )
 
-    suffix = Path(secure_filename(incoming.filename or "")).suffix or ".webm"
+    from .uploads import safe_upload_filename
+
+    suffix = Path(safe_upload_filename(incoming.filename or "")).suffix or ".webm"
     temporary = paths.temporary / f"voice-{uuid.uuid4()}{suffix}"
     try:
         incoming.save(temporary)

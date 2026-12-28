@@ -532,3 +532,37 @@ def test_heartmula_positive_parameters_accept_tiny_positive_values_but_reject_ze
 def test_yue2_and_h3_do_not_accept_unmanaged_or_unsupported_controls(model_id, parameter):
     with pytest.raises(ValueError, match="Unknown parameter"):
         sfx.validate_request(_request(model_id, parameters=parameter))
+
+
+@pytest.mark.parametrize("model_id", registry.model_ids())
+def test_no_generation_request_option_is_compiled_with_an_empty_value(model_id):
+    argv = _argv_for(model_id)
+    assert all(not argument.endswith("=") for argument in argv), argv
+
+
+def test_controlfoley_negative_prompt_is_not_defaulted_or_sent_when_empty():
+    default = sfx.validate_request(
+        {
+            "model_id": "controlfoley_large_44k_q8_0",
+            "prompt": "rain",
+            "seed": 1,
+            "kind": "sound",
+        }
+    )
+    assert "negative_prompt" not in default["parameters"]
+    argv = payload.build_argv("audiocpp_cli", default, "/model", "/out.wav")
+    assert all(not argument.endswith("=") for argument in argv)
+
+    blank = sfx.validate_request(
+        {
+            "model_id": "controlfoley_large_44k_q8_0",
+            "prompt": "rain",
+            "seed": 1,
+            "kind": "sound",
+            "parameters": {"negative_prompt": ""},
+        }
+    )
+    assert blank["parameters"]["negative_prompt"] == ""
+    argv = payload.build_argv("audiocpp_cli", blank, "/model", "/out.wav")
+    assert all(not argument.endswith("=") for argument in argv)
+    assert "negative_prompt" not in _option_values(argv)

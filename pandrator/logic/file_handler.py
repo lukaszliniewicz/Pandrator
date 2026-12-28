@@ -143,7 +143,14 @@ def convert_doc_to_text(doc_path: str, output_txt_path: str) -> bool:
     """Converts a document (e.g., .docx, .mobi) to a text file using ebook-convert."""
     def run_ebook_convert(command):
         try:
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(
+                command,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             return True
         except (subprocess.CalledProcessError, FileNotFoundError):
             return False

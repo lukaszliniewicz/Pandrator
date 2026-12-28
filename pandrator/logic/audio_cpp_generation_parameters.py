@@ -273,7 +273,7 @@ def parameters_for_model(package_id: str, family: str) -> tuple[tuple[str, dict[
             "guidance_scale": _parameter(
                 "number", "Guidance scale", default=4.5, minimum=0, maximum=20
             ),
-            "negative_prompt": _parameter("string", "Negative prompt", default=""),
+            "negative_prompt": _parameter("string", "Negative prompt"),
         }
     elif family == "midashenglm_gen":
         common = {

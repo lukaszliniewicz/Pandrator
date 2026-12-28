@@ -2758,6 +2758,13 @@ def build_openapi_document() -> dict:
                             "schema": {"type": "boolean", "default": False},
                         },
                         {
+                            "name": "include_profiles",
+                            "in": "query",
+                            "required": False,
+                            "description": "Include the provider profiles in the full view.",
+                            "schema": {"type": "boolean", "default": True},
+                        },
+                        {
                             "name": "service_id",
                             "in": "query",
                             "required": False,
