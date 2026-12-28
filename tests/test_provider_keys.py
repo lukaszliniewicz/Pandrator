@@ -158,6 +158,8 @@ def test_an_endpoint_of_your_own_gets_only_a_key_meant_for_it(
         ("gemini", {}, "https://generativelanguage.googleapis.com/v1beta", "GEMINI_API_KEY"),
         ("groq", {}, "api.groq.com/openai/v1", "GROQ_API_KEY"),
         ("mistral", {}, "https://mistral.ai.example.org", ""),
+        ("trustedrouter", {}, "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY"),
+        ("trustedrouter", {}, "https://trustedrouter.com.example.org/v1", ""),
         ("openai", {}, "http://[", ""),
         ("azure", {}, "https://mine.openai.azure.com", "AZURE_API_KEY"),
     ],
@@ -168,7 +170,7 @@ def test_the_usual_variable_belongs_to_the_service_it_is_named_after(
     assert provider_environment_variable(provider_key, options, base_url) == expected
 
 
-@pytest.mark.parametrize("adapter", ["anthropic", "gemini", "mistral", "openai"])
+@pytest.mark.parametrize("adapter", ["anthropic", "gemini", "mistral", "openai", "trustedrouter"])
 def test_litellm_is_not_left_to_look_for_a_key(monkeypatch, adapter):
     monkeypatch.setenv(llm_handler.COMMON_PROVIDER_API_KEY_ENVS[adapter], HOST_KEY)
     settings = SimpleNamespace(

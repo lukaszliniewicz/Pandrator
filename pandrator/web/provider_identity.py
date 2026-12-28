@@ -17,6 +17,7 @@ NONINITIAL_LLM_PROVIDER_KEYS = frozenset(
         "anthropic",
         "gemini",
         "openrouter",
+        "trustedrouter",
         "groq",
         "mistral",
         "azure",

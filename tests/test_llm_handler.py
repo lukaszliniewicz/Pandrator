@@ -675,6 +675,7 @@ class ProviderRequestAddressTests(unittest.TestCase):
         ("anthropic", "anthropic/claude-sonnet-4-6", "https://api.anthropic.com/v1", "https://api.anthropic.com/v1/messages"),
         ("gemini", "gemini/gemini-3-flash-preview", "https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview"),
         ("openrouter", "openrouter/openai/gpt-5.4-mini", "https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/chat/completions"),
+        ("trustedrouter", "custom:trustedrouter/anthropic/claude-sonnet-5.6", "https://api.trustedrouter.com/v1", "https://api.trustedrouter.com/v1/chat/completions"),
         ("groq", "groq/llama-3.3-70b-versatile", "https://api.groq.com/openai/v1", "https://api.groq.com/openai/v1/chat/completions"),
         ("mistral", "mistral/mistral-large-latest", "https://api.mistral.ai/v1", "https://api.mistral.ai/v1/chat/completions"),
         ("openai", "openai/gpt-5.4-mini", "https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions"),

@@ -301,8 +301,9 @@ Manager-installable engines.
 
 ### Language models and translation
 
-Use **OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Mistral AI,
-Azure OpenAI, Google Vertex AI, or Amazon Bedrock**, or connect a local
+Use **OpenAI, Anthropic, Google Gemini, OpenRouter,
+[TrustedRouter](https://trustedrouter.com?utm_source=pandrator), Groq,
+Mistral AI, Azure OpenAI, Google Vertex AI, or Amazon Bedrock**, or connect a local
 **LM Studio, Ollama, or OpenAI-compatible server**. Model selection follows
 the provider's catalogue or your configured model ID.
 

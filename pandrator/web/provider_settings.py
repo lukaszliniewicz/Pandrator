@@ -59,6 +59,14 @@ LLM_PROVIDER_PROFILES: tuple[dict[str, Any], ...] = (
         "description": "A broad hosted model catalogue routed through OpenRouter.",
     },
     {
+        "id": "trustedrouter",
+        "label": "TrustedRouter",
+        "provider_key": "trustedrouter",
+        "base_url": "https://api.trustedrouter.com/v1",
+        "secret_ref": "env:TRUSTEDROUTER_API_KEY",
+        "description": "A broad hosted model catalogue routed through TrustedRouter's attested, encrypted gateways.",
+    },
+    {
         "id": "groq",
         "label": "Groq",
         "provider_key": "groq",

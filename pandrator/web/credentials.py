@@ -66,6 +66,7 @@ DEFAULT_PROVIDER_ENVS: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
+    "trustedrouter": "TRUSTEDROUTER_API_KEY",
     "groq": "GROQ_API_KEY",
     "mistral": "MISTRAL_API_KEY",
     "azure": "AZURE_API_KEY",
@@ -232,6 +233,7 @@ _SERVICE_HOSTS = {
     "mistral": "mistral.ai",
     "openai": "api.openai.com",
     "openrouter": "openrouter.ai",
+    "trustedrouter": "trustedrouter.com",
     "vertex_ai": "googleapis.com",
 }
 

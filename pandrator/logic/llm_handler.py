@@ -169,6 +169,12 @@ BUILTIN_PROVIDER_CONFIGS: dict[str, dict[str, Any]] = {
     },
 }
 
+# LiteLLM has no adapter of this name, so requests go through its OpenAI one.
+# Model names keep their maker ("anthropic/claude-sonnet-5.6"), and some are
+# TrustedRouter's own ("trustedrouter/auto"): no prefix may be taken off them.
+TRUSTEDROUTER_PROVIDER_KEY = "trustedrouter"
+TRUSTEDROUTER_API_BASE = "https://api.trustedrouter.com/v1"
+
 KNOWN_PROVIDER_PREFIXES = {
     "openai",
     "gemini",
@@ -188,6 +194,7 @@ COMMON_PROVIDER_API_KEY_ENVS = {
     "openrouter": "OPENROUTER_API_KEY",
     "groq": "GROQ_API_KEY",
     "mistral": "MISTRAL_API_KEY",
+    TRUSTEDROUTER_PROVIDER_KEY: "TRUSTEDROUTER_API_KEY",
 }
 CLOUD_API_KEY_PROVIDER_KEYS = {
     "anthropic",
@@ -197,6 +204,7 @@ CLOUD_API_KEY_PROVIDER_KEYS = {
     "groq",
     "mistral",
     "openrouter",
+    TRUSTEDROUTER_PROVIDER_KEY,
 }
 KEYLESS_PROVIDER_KEYS = {
     "ollama",
@@ -388,6 +396,9 @@ def _litellm_api_base(provider_key: str, api_base: str | None) -> str:
     in ANTHROPIC_BASE_URL, which other programs set for themselves.
     """
     base = str(api_base or "").strip()
+    if _normalize_provider_key(provider_key) == TRUSTEDROUTER_PROVIDER_KEY:
+        # Without one, the OpenAI adapter would send the key to OpenAI.
+        return base or TRUSTEDROUTER_API_BASE
     if _normalize_provider_key(provider_key) != "anthropic":
         return base
     parts = urlsplit(base.rstrip("/"))
@@ -431,7 +442,7 @@ def _normalize_model_id(raw_model: str, provider: str) -> str:
         if separator and model_part.strip():
             normalized = model_part.strip()
 
-    if "/" in normalized:
+    if "/" in normalized and provider != TRUSTEDROUTER_PROVIDER_KEY:
         prefix, remainder = normalized.split("/", 1)
         if _normalize_provider_key(prefix) == provider and remainder.strip():
             return remainder.strip()
@@ -444,6 +455,8 @@ def _to_litellm_model_name(provider: str, model_id: str) -> str:
     normalized_model = str(model_id or "").strip()
     if not normalized_model:
         return ""
+    if normalized_provider == TRUSTEDROUTER_PROVIDER_KEY:
+        return f"openai/{normalized_model}"
 
     if "/" in normalized_model:
         prefix, _ = normalized_model.split("/", 1)
@@ -816,6 +829,9 @@ def _models_endpoint(api_base: str, provider: str = "") -> str:
         if normalized.lower().endswith("/api"):
             return f"{normalized}/tags"
         return f"{normalized}/api/tags"
+    if provider == TRUSTEDROUTER_PROVIDER_KEY:
+        # The full list also has image, speech and embedding models.
+        return f"{normalized.removesuffix('/models')}/models?output_modalities=text"
     if normalized.lower().endswith("/models"):
         return normalized
     return f"{normalized}/models"
@@ -826,7 +842,8 @@ def _model_discovery_headers(provider: str, api_key: str) -> dict[str, str]:
         "Accept": "application/json",
         "User-Agent": "Pandrator/model-discovery",
     }
-    if not api_key:
+    # TrustedRouter's list is public, so the key stays here.
+    if not api_key or provider == TRUSTEDROUTER_PROVIDER_KEY:
         return headers
     if provider == "gemini":
         headers["x-goog-api-key"] = api_key
@@ -918,6 +935,8 @@ def discover_provider_models(
         )
 
     api_base = _normalize_base_url(provider_config.get("api_base"))
+    if not api_base and provider == TRUSTEDROUTER_PROVIDER_KEY:
+        api_base = TRUSTEDROUTER_API_BASE
     api_key = _resolve_api_key(provider_config)
     if api_base:
         endpoint = _models_endpoint(api_base, provider)
@@ -1477,8 +1496,8 @@ def _resolve_model_request_details(
     request_overrides.update(
         provider_request_options(provider_config.get("request_options") if provider_config else None)
     )
-    provider_api_base = (
-        _litellm_api_base(provider_key, provider_config.get("api_base")) if provider_config else ""
+    provider_api_base = _litellm_api_base(
+        provider_key, provider_config.get("api_base") if provider_config else ""
     )
     if provider_api_base:
         request_overrides["api_base"] = provider_api_base
@@ -1492,6 +1511,15 @@ def _resolve_model_request_details(
         # take the usual variable by itself.
         if provider_key in COMMON_PROVIDER_API_KEY_ENVS:
             request_overrides["api_key"] = PLACEHOLDER_API_KEY
+    if provider_key == TRUSTEDROUTER_PROVIDER_KEY:
+        # "trustedrouter/<maker>/<model>" names the provider and a model of it,
+        # "trustedrouter/auto" is a model.
+        if normalized_model.count("/") > 1:
+            normalized_model = normalized_model.split("/", 1)[1]
+        normalized_model = _to_litellm_model_name(provider_key, normalized_model)
+        if not resolved_api_key:
+            # Otherwise the OpenAI adapter would send OPENAI_API_KEY.
+            request_overrides["api_key"] = PLACEHOLDER_API_KEY
 
     return {
         "model": normalized_model,
@@ -1501,6 +1529,16 @@ def _resolve_model_request_details(
         "provider_key": provider_key,
         "is_custom": False,
     }
+
+
+def _complete_trustedrouter_request(request_payload: dict[str, Any]) -> None:
+    request_payload["extra_headers"] = {
+        "X-Title": "Pandrator",
+        **(request_payload.get("extra_headers") or {}),
+    }
+    if request_payload.get("reasoning_effort"):
+        # The OpenAI adapter leaves the effort out for models it does not know.
+        request_payload["allowed_openai_params"] = ["reasoning_effort"]
 
 
 def _resolve_model_request(
@@ -1824,6 +1862,8 @@ def chat_completion_with_metadata(
     reasoning_effort = _request_reasoning_effort(model_record, llm_settings)
     if reasoning_effort:
         request_payload["reasoning_effort"] = reasoning_effort
+    if details.get("provider_key") == TRUSTEDROUTER_PROVIDER_KEY:
+        _complete_trustedrouter_request(request_payload)
     request_payload = strip_output_limit_options(request_payload)
 
     try:
@@ -2024,6 +2064,8 @@ def _make_api_request(
         reasoning_effort = _request_reasoning_effort(model_record, llm_settings)
         if reasoning_effort:
             request_payload["reasoning_effort"] = reasoning_effort
+    if details.get("provider_key") == TRUSTEDROUTER_PROVIDER_KEY:
+        _complete_trustedrouter_request(request_payload)
     request_payload = strip_output_limit_options(request_payload)
     logging.info("LiteLLM request model=%s", resolved_model)
     logging.debug("LiteLLM request payload: %s", request_payload)
