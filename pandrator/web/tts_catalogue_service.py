@@ -629,7 +629,7 @@ class TtsCatalogueService:
                     "availability_reason": state.reason,
                 }
             )
-            if not state.online:
+            if state.online is False:
                 continue
 
             api_key = (
@@ -679,8 +679,14 @@ class TtsCatalogueService:
             key = discovery_keys[_index] if _index < len(discovery_keys) else None
             if before_io is not None:
                 before_io()
+            unknown_online = service.get("online") is None
             if error is not None:
                 self._mark_discovery_failure(service, key, error, api_key)
+                if unknown_online:
+                    service["online"] = False
+                    service["availability_reason"] = str(
+                        (service.get("catalogue") or {}).get("error") or ""
+                    )
             elif catalogue is not None:
                 # Inventory must not replace the independent health observation.
                 discovery = {
@@ -698,7 +704,14 @@ class TtsCatalogueService:
                 warning = catalogue.get("voice_catalogue_warning")
                 if warning:
                     self._mark_discovery_failure(service, key, warning, api_key)
+                    if unknown_online:
+                        service["online"] = False
+                        service["availability_reason"] = str(
+                            (service.get("catalogue") or {}).get("error") or ""
+                        )
                 else:
+                    if unknown_online and catalogue:
+                        service["online"] = True
                     service["catalogue"] = self._catalogue_metadata(
                         service,
                         source="runtime",
@@ -1153,7 +1166,12 @@ class TtsCatalogueService:
             ]
         if selected is not None:
             services = self._apply_service_selection(services, selected)
-        if refresh and before_io is not None and len(services) > MAX_TTS_SERVICE_FILTER_IDS:
+        if (
+            refresh
+            and before_io is not None
+            and selected is not None
+            and len(services) > MAX_TTS_SERVICE_FILTER_IDS
+        ):
             raise ValueError("Select at most 20 TTS services per refresh.")
         if before_io is not None:
             before_io()

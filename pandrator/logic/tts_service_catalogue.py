@@ -1053,6 +1053,12 @@ def _merge_service_config(
     record = copy.deepcopy(base_record)
     service_id = str(record["id"])
     first_class = service_id in FIRST_CLASS_SERVICE_IDS
+    custom_adapter_override = (
+        first_class
+        and bool(str(raw_record.get("adapter") or "").strip())
+        and _normalize_custom_adapter(raw_record.get("adapter"))
+        != _normalize_custom_adapter(record.get("adapter"))
+    )
     api_base = _normalize_base_url(
         raw_record.get("api_base") or raw_record.get("base_url") or "",
         "",
@@ -1188,7 +1194,7 @@ def _merge_service_config(
 
     models = _parse_model_list(raw_record.get("models", []), provider_key)
     if models:
-        if first_class:
+        if first_class and not custom_adapter_override:
             current_models = record.get("models")
             if isinstance(current_models, list):
                 models = _dedupe_ordered([*current_models, *models])

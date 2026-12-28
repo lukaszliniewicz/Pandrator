@@ -14,6 +14,7 @@ from pandrator.web import models as m
 from pandrator.web import tts_catalogue_service as catalogue_module
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal
+from pandrator.web.credentials import ResolvedCredential
 from pandrator.web.manager_proxy import ManagerProxyError
 from pandrator.web.speech_catalogue_access import require_speech_access
 from pandrator.web.tts_providers import TtsHealth
@@ -460,18 +461,25 @@ def test_refresh_current_fences_stop_later_effects_and_cache(
         assert not catalogue.calls
 
 
-def test_refresh_unfiltered_limit_precedes_hydration_and_probes(case, catalogue, monkeypatch):
+def test_refresh_unfiltered_limit_does_not_apply_without_a_selection(case, catalogue, monkeypatch):
     records = [connection(f"SYNTHETIC{i}", identifier=f"custom_{i}") for i in range(21)]
     save(case.client, {"X-CSRF-Token": case.csrf}, records=records)
     calls = []
-    monkeypatch.setattr(
-        catalogue_module,
-        "resolve_provider_credentials",
-        lambda *_a, **_k: calls.append("credentials"),
-    )
+
+    def fake_credentials(_database, _paths, inputs, **_kwargs):
+        calls.append("credentials")
+        return [ResolvedCredential() for _ in inputs]
+
+    monkeypatch.setattr(catalogue_module, "resolve_provider_credentials", fake_credentials)
     result = case.client.post("/api/v1/services/tts/refresh", headers={"X-CSRF-Token": case.csrf})
-    assert result.status_code == 422, result.get_json()
-    assert not calls and not catalogue.calls
+    assert result.status_code == 200, result.get_json()
+    assert calls and catalogue.calls
+    named = case.client.post(
+        "/api/v1/services/tts/refresh",
+        query_string={"services": ",".join(f"custom_{i}" for i in range(21))},
+        headers={"X-CSRF-Token": case.csrf},
+    )
+    assert named.status_code == 422, named.get_json()
 
 
 def test_stored_discovery_endpoint_and_hydration_revision_fences(case, catalogue, monkeypatch):
