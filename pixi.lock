@@ -7546,7 +7546,7 @@ packages:
   - anyio>=4,<5
   - authlib>=1.9.1,<2
   - mcp==2.2.0
-  - pydantic>=2.10,<3
+  - pydantic>=2.12,<3
   - requests>=2.32,<3
   - keyring>=25,<26 ; extra == 'credential-stores'
   - pandrator-manager>=0.9,<1 ; extra == 'manager'
