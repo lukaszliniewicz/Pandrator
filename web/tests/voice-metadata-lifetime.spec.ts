@@ -131,9 +131,14 @@ for (const width of [1280, 390]) {
           await page
             .getByRole('combobox', { name: 'Voice language', exact: true })
             .selectOption('pl');
-        await expect(page.getByRole('status')).toContainText(
-          kind === 'profile' ? 'Voice details saved' : 'Voice language saved'
-        );
+        await expect(
+          page.getByRole('status').filter({
+            hasText:
+              kind === 'profile'
+                ? 'Voice details saved'
+                : 'Voice language saved'
+          })
+        ).toBeVisible();
         await expect(
           page.getByRole('combobox', { name: 'Voice language', exact: true })
         ).toBeEnabled();

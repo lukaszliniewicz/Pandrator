@@ -276,11 +276,13 @@ for (const width of [1280, 390]) {
         await expect(f.second).toHaveValue(
           edited ? 'Newer manual transcript' : 'Recognized sample text'
         );
-        await expect(page.getByRole('status')).toContainText(
-          edited
-            ? 'newer transcript edits were kept'
-            : 'Transcript ready for review'
-        );
+        await expect(
+          page.getByRole('status').filter({
+            hasText: edited
+              ? 'newer transcript edits were kept'
+              : 'Transcript ready for review'
+          })
+        ).toBeVisible();
       });
     }
 
