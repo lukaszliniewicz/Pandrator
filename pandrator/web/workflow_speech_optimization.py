@@ -630,7 +630,20 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             run_store.fail(agent_run.id, error, interrupted=cancel_event.is_set())
             raise
         run_store.finish(agent_run.id, artifact_id=artifact.id)
-    progress(1.0, "Speech optimization preview ready")
+    fallback_count = sum(
+        1
+        for plan in speech_plans
+        if isinstance(plan, dict) and plan.get("status") == "safe_fallback"
+    )
+    if fallback_count:
+        progress(
+            1.0,
+            "Speech optimization preview ready "
+            f"({fallback_count} plan{'s' if fallback_count != 1 else ''} "
+            "used the safe fallback)",
+        )
+    else:
+        progress(1.0, "Speech optimization preview ready")
     input_tokens = int(usage.usage.get("prompt_tokens") or 0)
     output_tokens = int(usage.usage.get("completion_tokens") or 0)
     return {
@@ -999,6 +1012,7 @@ def optimize_generation_texts(
                 }
 
     known_by_position: dict[int, list[dict[str, Any]]] = {}
+    replanned_fallbacks = 0
     for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
         state = segment_state.get(segment_id, {})
         language = pronunciation_language_override or str(state.get("language") or default_language)
@@ -1052,6 +1066,7 @@ def optimize_generation_texts(
             if structured_mode:
                 reusable = bool(
                     plan
+                    and plan.get("status") != "safe_fallback"
                     and plan.get("source_hash") == plan_source_hash
                     and plan.get("mode_requested") == speech_mode
                     and plan.get("model") == model_name
@@ -1074,6 +1089,11 @@ def optimize_generation_texts(
                 )
             output[position] = revised
             continue
+        if (
+            plan.get("status") == "safe_fallback"
+            and state.get("optimization_status") in {"optimized", "reviewed"}
+        ):
+            replanned_fallbacks += 1
         pending_positions.append(position)
         pending_texts.append(text)
         pending_languages.append(language)
@@ -1099,6 +1119,12 @@ def optimize_generation_texts(
 
     if not pending_texts:
         return output, model_name
+    if replanned_fallbacks:
+        progress(
+            0.0,
+            f"Re-making {replanned_fallbacks} speech "
+            f"plan{'s' if replanned_fallbacks != 1 else ''} that used the safe fallback",
+        )
 
     def persist_batch(items: list[tuple[int, str]]) -> None:
         if cancel_event.is_set() or structured_mode:
@@ -1136,10 +1162,13 @@ def optimize_generation_texts(
     def persist_plan_batch(
         items: list[tuple[int, str, dict[str, Any]]],
     ) -> None:
+        nonlocal planned_fallbacks
         if cancel_event.is_set():
             return
         for local_index, revised, plan in items:
             position = pending_positions[local_index]
+            if plan.get("status") == "safe_fallback":
+                planned_fallbacks += 1
             plan["language"] = pending_languages[local_index]
             plan["voice_language"] = pending_voice_languages[local_index]
             proposals: list[dict[str, Any]] = []
@@ -1168,6 +1197,7 @@ def optimize_generation_texts(
                 segment.updated_at = context.utcnow()
 
     recorded_unit_usage = False
+    planned_fallbacks = 0
 
     def record_unit_usage(_key: str, unit: dict[str, Any]) -> None:
         nonlocal recorded_unit_usage
@@ -1243,5 +1273,11 @@ def optimize_generation_texts(
             usage,
             job_id=job_id,
             generation_run_id=generation_run_id,
+        )
+    if planned_fallbacks:
+        progress(
+            1.0,
+            f"{planned_fallbacks} speech plan"
+            f"{'s' if planned_fallbacks != 1 else ''} used the safe fallback",
         )
     return output, model_name

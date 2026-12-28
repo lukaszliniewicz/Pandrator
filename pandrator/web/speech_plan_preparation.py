@@ -229,6 +229,18 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     def capture_usage(key: str, value: dict[str, Any]) -> None:
         captured_usage[key] = dict(value)
 
+    prior_fallbacks = sum(
+        1
+        for index in positions
+        if str((records[index].get("speech_plan") or {}).get("status") or "")
+        == "safe_fallback"
+    )
+    if prior_fallbacks:
+        progress(
+            0.04,
+            f"Re-making {prior_fallbacks} speech "
+            f"plan{'s' if prior_fallbacks != 1 else ''} that used the safe fallback",
+        )
     progress(0.05, "Optimizing final speech units")
     usage_settings = {**settings, "tts_optimization_model": model, "llm_provider_configs": llm_settings.provider_configs}
     try:
@@ -301,5 +313,18 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
             expected_plan_revision_id=payload.get("expected_plan_revision_id"),
             prepared=prepared, owning_job_id=job_id,
         )
-    progress(1.0, "Optimized speech plan ready for review")
+    fallback_count = sum(
+        1
+        for plan in plans.values()
+        if isinstance(plan, dict) and plan.get("status") == "safe_fallback"
+    )
+    if fallback_count:
+        progress(
+            1.0,
+            "Optimized speech plan ready for review "
+            f"({fallback_count} plan{'s' if fallback_count != 1 else ''} "
+            "used the safe fallback)",
+        )
+    else:
+        progress(1.0, "Optimized speech plan ready for review")
     return result

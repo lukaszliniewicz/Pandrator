@@ -8,6 +8,7 @@ from unittest import mock
 
 from sqlalchemy import inspect, select
 
+from pandrator.logic import llm_handler
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.srt_utils import parse_srt
 from pandrator.logic.llm_handler import ChatCompletionResult
@@ -400,6 +401,89 @@ class TtsOptimizationUnitTests(unittest.TestCase):
             SPEECH_PROMPT_REVISION,
             next(iter(updated_checkpoints.values()))["plan"]["prompt_revision"],
         )
+
+
+class TtsOptimizationResumeTests(unittest.TestCase):
+    def test_restored_optimized_text_keeps_its_quotation_marks(self):
+        key = optimization_unit_key([0], stage=0)
+        quoted = '"Yes," he said. "No."'
+        checkpoints = {
+            key: {
+                "original_indices": [0],
+                "items": [{"index": 0, "text": quoted}],
+                "cost": 0.0,
+                "response_count": 0,
+                "usage": {},
+                "cost_sources": [],
+            }
+        }
+        output, _usage = optimize_texts(
+            ["Yes, he said. No."],
+            {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
+            SimpleNamespace(),
+            "provider/model",
+            threading.Event(),
+            lambda *_args: None,
+            completed_units=checkpoints,
+        )
+        self.assertEqual([quoted], output)
+
+    def test_failed_batch_stops_submitting_more_than_the_workers(self):
+        calls = []
+
+        def fail(**_kwargs):
+            calls.append(1)
+            raise RuntimeError("provider down")
+
+        with mock.patch(
+            "pandrator.web.tts_optimization.chat_completion_with_metadata",
+            side_effect=fail,
+        ), self.assertRaisesRegex(RuntimeError, "provider down"):
+            optimize_texts(
+                [f"Line {index}." for index in range(100)],
+                {"llm_tts_batch_size": 1, "llm_concurrent_calls": 3},
+                SimpleNamespace(),
+                "provider/model",
+                threading.Event(),
+                lambda *_args: None,
+            )
+        self.assertEqual(3, len(calls))
+
+    def test_fail_after_ten_units_hands_over_finished_batches(self):
+        calls = []
+        published = []
+
+        def respond(*, messages, **_kwargs):
+            calls.append(1)
+            if len(calls) == 11:
+                raise RuntimeError("provider refused")
+            payload = json.loads(messages[-1]["content"].split("Input JSON:\n", 1)[1])
+            return ChatCompletionResult(
+                content=json.dumps(
+                    {
+                        "items": [
+                            {"index": item["index"], "text": item["text"].upper()}
+                            for item in payload["items"]
+                        ]
+                    }
+                )
+            )
+
+        with mock.patch(
+            "pandrator.web.tts_optimization.chat_completion_with_metadata",
+            side_effect=respond,
+        ), self.assertRaisesRegex(RuntimeError, "provider refused"):
+            optimize_texts(
+                [f"Line {index}." for index in range(30)],
+                {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
+                SimpleNamespace(),
+                "provider/model",
+                threading.Event(),
+                lambda *_args: None,
+                on_batch=lambda items: published.extend(items),
+            )
+        self.assertEqual(11, len(calls))
+        self.assertEqual(10, len(published))
 
 
 class TtsOptimizationHandlerTests(unittest.TestCase):
@@ -840,6 +924,105 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 if detail == "Speech optimization preview ready"
             ),
         )
+
+    def test_guarded_job_refusal_stops_at_once_with_the_provider_message(self):
+        source_path = self.session_dir / "refusal-source.txt"
+        source_path.write_text("Hello there.", encoding="utf-8")
+        source = self.artifacts.register(
+            source_path, kind="text", role="source", session_id=self.session.id
+        )
+        handlers = WorkflowHandlers(self.database, self.paths)
+        settings = {
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
+            "llm_concurrent_calls": 1,
+            "llm_tts_batch_size": 1,
+            "llm_provider_configs": [],
+            "llm_default_model": "provider/model",
+            "tts_optimization_model": "provider/model",
+            "request_timeout_seconds": 30,
+            "language": "en",
+        }
+        calls = []
+
+        def refused(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError(
+                "AuthenticationError: bad key", status_code=401
+            )
+
+        progress_updates = []
+        with (
+            mock.patch.object(
+                handlers, "_with_database_llm_settings", return_value=settings
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=refused,
+            ),
+            self.assertRaisesRegex(llm_handler.LLMRequestError, "bad key"),
+        ):
+            handlers.optimize_tts(
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                lambda value, detail=None: progress_updates.append((value, detail)),
+                threading.Event(),
+            )
+        self.assertEqual(1, len(calls))
+        self.assertFalse(
+            any(detail == "Speech optimization preview ready" for _value, detail in progress_updates)
+        )
+
+    def test_guarded_job_invalid_answer_counts_the_safe_fallback_at_the_end(self):
+        source_path = self.session_dir / "fallback-source.txt"
+        source_path.write_text("Hello there.", encoding="utf-8")
+        source = self.artifacts.register(
+            source_path, kind="text", role="source", session_id=self.session.id
+        )
+        handlers = WorkflowHandlers(self.database, self.paths)
+        settings = {
+            "speech_optimization_mode": "guarded",
+            "speech_plan_structured_max_attempts": 1,
+            "speech_plan_save_proposals": False,
+            "llm_concurrent_calls": 1,
+            "llm_tts_batch_size": 1,
+            "llm_provider_configs": [],
+            "llm_default_model": "provider/model",
+            "tts_optimization_model": "provider/model",
+            "request_timeout_seconds": 30,
+            "language": "en",
+        }
+        calls = []
+
+        def invalid(**_kwargs):
+            calls.append(1)
+            return ChatCompletionResult(content="not a plan")
+
+        progress_updates = []
+        with (
+            mock.patch.object(
+                handlers, "_with_database_llm_settings", return_value=settings
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=invalid,
+            ),
+        ):
+            result = handlers.optimize_tts(
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                lambda value, detail=None: progress_updates.append((value, detail)),
+                threading.Event(),
+            )
+        self.assertEqual(1, len(calls))
+        output, _path = self.artifacts.resolve(result["artifact_id"])
+        plan_id = output.metadata_json["speech_plan_artifact_id"]
+        _plan, plan_path = self.artifacts.resolve(plan_id)
+        self.assertEqual(
+            "safe_fallback",
+            json.loads(plan_path.read_text(encoding="utf-8"))[0]["speech_plan"]["status"],
+        )
+        final = [detail for value, detail in progress_updates if value == 1.0]
+        self.assertIn("1 plan used the safe fallback", final[-1])
+
 
     def test_standalone_guarded_mode_uses_document_request_batch_size(self):
         source_path = self.session_dir / "guarded-source.srt"
