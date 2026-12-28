@@ -179,7 +179,7 @@ def save_in_session(
             workspace_id=workspace.id,
         )
         session.add(item)
-        session.flush([item])
+        session.flush()
     else:
         if "name" in fields or "tags" in fields:
             raise ValueError("Use update_sound to change an existing item's name or tags.")
@@ -196,7 +196,7 @@ def save_in_session(
         _validate_expected_revision(item, request.expected_revision)
 
     candidate.item_id = item.id
-    session.flush([candidate])
+    session.flush()
     if item.preferred_variant_id is None:
         item.preferred_variant_id = candidate.id
     if request.item_id is not None:

@@ -669,7 +669,7 @@ def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_i
                     m.generation_run_takes_table.c.block_id,
                     m.generation_run_takes_table.c.take_id,
                 ).where(m.generation_run_takes_table.c.run_id == run.id)
-            ).tuples()
+            )
         )
         assert listed == [(ids[1], preserved_id)]
 

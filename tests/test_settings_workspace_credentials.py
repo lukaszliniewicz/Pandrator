@@ -57,7 +57,7 @@ def settings_credential_case(tmp_path: Path):
         for owner in ("alpha", "beta"):
             workspace = Workspace(kind="team", name=f"Workspace {owner}")
             session.add(workspace)
-            session.flush([workspace])
+            session.flush()
             workspaces[owner] = workspace.id
             record = SessionRecord(
                 name=f"Session {owner}",

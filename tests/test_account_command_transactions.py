@@ -62,7 +62,7 @@ def account_database(tmp_path: Path) -> Iterator[Database]:
             updated_at=OLD,
         )
         session.add(user)
-        session.flush([user])
+        session.flush()
         credential = UserCredential(
             user_id=ADMIN_ID,
             login_name="owner",
@@ -82,7 +82,7 @@ def account_database(tmp_path: Path) -> Iterator[Database]:
             updated_at=OLD,
         )
         session.add_all([credential, workspace])
-        session.flush([credential, workspace])
+        session.flush()
         session.add(
             WorkspaceMembership(
                 workspace_id=ADMIN_WORKSPACE_ID,
@@ -124,7 +124,7 @@ def _insert_target(session: Session) -> None:
         updated_at=OLD,
     )
     session.add(user)
-    session.flush([user])
+    session.flush()
     session.add(
         UserCredential(
             user_id=TARGET_ID,
@@ -248,7 +248,7 @@ def test_reset_issue_revocation_and_caller_write_roll_back_without_storing_raw_t
             expires_at=NOW + timedelta(minutes=25),
         )
         session.add(previous_grant)
-        session.flush([previous_grant])
+        session.flush()
         previous_grant_id = previous_grant.id
 
     issued: IssuedResetGrant | None = None

@@ -404,12 +404,10 @@ def ensure_bundled_voice(
     artifacts: ArtifactService,
     *,
     workspace_id: str | None = None,
-) -> Voice | None:
+) -> Voice:
     """Idempotently materialize the bundled reference in its owning workspace."""
 
-    source = Path(__file__).resolve().parents[2] / "tts_voices" / "sample_male_new.wav"
-    if not source.is_file():
-        return None
+    source = Path(__file__).with_name("sample_male_new.wav")
 
     with database.snapshot_session() as session:
         workspace = voice_creation_workspace(session, workspace_id=workspace_id)

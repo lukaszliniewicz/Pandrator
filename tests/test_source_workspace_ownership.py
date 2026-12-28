@@ -67,12 +67,12 @@ def _new_session(
         created_by_user_id=None,
     )
     session.add(project)
-    session.flush([project])
+    session.flush()
     record.project_id = project.id
     session.add(record)
-    session.flush([record])
+    session.flush()
     project.source_session_id = record.id
-    session.flush([project])
+    session.flush()
     return record
 
 
@@ -84,7 +84,7 @@ def _new_workspace(session, workspace_id: str, *, state: str = "active") -> Work
         state=state,
     )
     session.add(workspace)
-    session.flush([workspace])
+    session.flush()
     return workspace
 
 

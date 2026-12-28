@@ -2528,7 +2528,7 @@ def ancestor_adopted_plan(
             select(m.PerformancePlan.plan_revision_id, m.PerformancePlan.id)
             .join(revisions, revisions.id == m.PerformancePlan.plan_revision_id)
             .where(revisions.plan_id == plan_id, m.PerformancePlan.status == "adopted")
-        ).tuples().all()
+        ).all()
     )
     if not adopted or revision_id in adopted:
         return None

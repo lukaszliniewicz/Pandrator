@@ -245,6 +245,8 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
                             {
                                 "product": "pandrator-manager",
                                 "version": "0.9.0",
+                                "python": "runtime/manager"
+                                + (".exe" if system == "windows" else ""),
                                 "runtime_kind": "native_launcher",
                             }
                         ),

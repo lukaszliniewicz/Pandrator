@@ -76,7 +76,7 @@ def project_ids_for_user(
     user_id: str,
     *,
     action: ProjectAction = ProjectAction.READ,
-) -> Select[tuple[str]]:
+) -> Select[str]:
     """Select action-visible roots; this alone is not credential authorization."""
     validated_action = validate_project_action(action)
     project_roles = project_roles_for_action(validated_action)
@@ -114,7 +114,7 @@ def project_ids_for_user(
     )
 
 
-def creatable_workspace_ids_for_user(user_id: str) -> Select[tuple[str]]:
+def creatable_workspace_ids_for_user(user_id: str) -> Select[str]:
     """Select active workspace-level role authority without credential scopes."""
     return (
         select(Workspace.id)

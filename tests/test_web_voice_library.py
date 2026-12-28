@@ -461,7 +461,8 @@ class VoiceLibraryApiTests(unittest.TestCase):
         target = extension["paths"].voices / BUNDLED_VOICE_KEY / "sample.wav"
         source = (
             Path(__file__).resolve().parents[1]
-            / "tts_voices"
+            / "pandrator"
+            / "web"
             / "sample_male_new.wav"
         )
         with extension["database"].session() as session:

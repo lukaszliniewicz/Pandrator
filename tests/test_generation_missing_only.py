@@ -1177,7 +1177,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                     generation_run_takes_table.c.block_id,
                     generation_run_takes_table.c.take_id,
                 ).where(generation_run_takes_table.c.run_id == started["id"])
-            ).tuples().all())
+            ).all())
             # Preserved rows are the takes the blocks already had, listed.
             self.assertEqual(
                 {
@@ -1255,7 +1255,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                         generation_run_takes_table.c.block_id,
                         generation_run_takes_table.c.take_id,
                     ).where(generation_run_takes_table.c.run_id == run_id)
-                ).tuples()
+                )
             )
 
     def _run_resolved(self, run_id, segment_ids):

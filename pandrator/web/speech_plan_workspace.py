@@ -490,7 +490,7 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
                         m.GenerationPlanRevision.id,
                         m.GenerationPlanRevision.settings_json,
                     ).where(m.GenerationPlanRevision.id.in_(item_ids))
-                ).tuples()
+                )
             }
             if item_ids
             else {}

@@ -346,7 +346,7 @@ class AccountCommands:
             updated_at=now,
         )
         session.add(user)
-        session.flush([user])
+        session.flush()
         credential = UserCredential(
             user_id=user.id,
             login_name=normalized_login,
@@ -365,7 +365,7 @@ class AccountCommands:
             updated_at=now,
         )
         session.add_all([credential, workspace])
-        session.flush([credential, workspace])
+        session.flush()
         session.add(
             WorkspaceMembership(
                 workspace_id=workspace.id,
@@ -524,7 +524,7 @@ class AccountCommands:
             expires_at=now + timedelta(seconds=ttl_seconds),
         )
         session.add(grant)
-        session.flush([grant])
+        session.flush()
         return IssuedResetGrant(
             grant_id=grant.id,
             user_id=user.id,
@@ -589,7 +589,7 @@ class AccountCommands:
 
             grant, user, credential = row
             grant.consumed_at = now
-            session.flush([grant])
+            session.flush()
             credential.password_hash = encoded
             credential.auth_revision += 1
             credential.updated_at = now

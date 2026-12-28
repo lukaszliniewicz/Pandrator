@@ -48,7 +48,7 @@ def job_queue(tmp_path):
         )
         workflow = WorkflowRun(session_id=first_record.id, preset="admission-test")
         session.add(workflow)
-        session.flush([workflow])
+        session.flush()
 
         ids = {
             "personal_workspace_id": personal.id,
