@@ -13,10 +13,8 @@ from typing import Any, TypeGuard
 from .natural_boundaries import (
     MIN_NATURAL_FRAGMENT_CHARS,
     classify_boundary,
-    period_is_non_boundary,
     resolve_speech_language,
     starts_with_safe_conjunction,
-    strip_closing_marks,
 )
 
 
@@ -50,7 +48,6 @@ UNNOTICED_LEAD_MS = 1500
 # finished sentence, a clause, a comma and a conjunction without a mark.
 NATURAL_PAUSE_WORTH_MS = 1000
 
-_BOUNDARY_PUNCTUATION = set(".!?;:,。！？；：，—")
 
 
 def _is_integer(value: Any) -> TypeGuard[int]:
@@ -178,21 +175,6 @@ def _load_cues(
     ):
         return None
     return cues
-
-
-def _without_closing_marks(value: str) -> str:
-    return strip_closing_marks(value)
-
-
-def _period_is_non_boundary(value: str, following: str) -> bool:
-    return period_is_non_boundary(value, following)
-
-
-def _has_boundary_punctuation(left: str, right: str) -> bool:
-    candidate = _without_closing_marks(left)
-    if not candidate or candidate[-1] not in _BOUNDARY_PUNCTUATION:
-        return False
-    return candidate[-1] != "." or not _period_is_non_boundary(candidate, right)
 
 
 def _layer_rank(

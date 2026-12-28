@@ -3,7 +3,7 @@ from __future__ import annotations
 import collections
 import os
 import re
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 from urllib.parse import unquote
 
 from .note_content import get_footnote_text_multi_block as get_footnote_text_multi_block
@@ -16,7 +16,6 @@ HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
 class _LanguageConfig(TypedDict):
     citation_indicators: str
-    page_volume_terms: set[str]
     exclude_words: set[str]
     chapter_patterns: str
     footnote_anchors: str
@@ -24,14 +23,12 @@ class _LanguageConfig(TypedDict):
     connectors: set[str]
     max_true_lower_ratio: float
     is_cased: bool
-    detection_words: NotRequired[set[str]]
 
 
 # Centralized configurations for all 13 supported languages
 LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     "en": {
         "citation_indicators": r"ibid|op\.\s*cit|loc\.\s*cit|see\s+also|see|cf\.?",
-        "page_volume_terms": {"p", "pp", "page", "pages", "vol", "vols", "ch", "chap", "trans", "ed", "eds", "press", "univ", "journal", "sec", "section"},
         "exclude_words": {"ibid", "op.cit", "loc.cit", "see", "cf", "p", "pp", "page", "pages", "vol", "vols", "ch", "chap", "trans", "ed", "eds", "press", "univ", "journal", "sec", "section"},
         "chapter_patterns": r"chapter|ch|part|section|book|prologue|epilogue|volume|vol",
         "footnote_anchors": r"fn|footnote|note|ref",
@@ -42,7 +39,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "pl": {
         "citation_indicators": r"tamże|tamze|tam\.?|zob\.?|por\.?|patrz\.?|vide|vid",
-        "page_volume_terms": {"s", "ss", "str", "t", "tom", "wyd", "przekł", "przekl", "red"},
         "exclude_words": {"tamże", "tamze", "tam", "zob", "por", "patrz", "vide", "vid", "s", "ss", "str", "t", "tom", "wyd", "przekł", "przekl", "red"},
         "chapter_patterns": r"rozdział|rozdz|część|cz|księga|księgi|wstęp|posłowie|tom|t",
         "footnote_anchors": r"przypis|przyp|prz|przypisy",
@@ -53,7 +49,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "de": {
         "citation_indicators": r"ebd\.?|vgl\.?|siehe|s\.a\.?|ibid",
-        "page_volume_terms": {"s", "seite", "seiten", "bd", "bde", "band", "kap", "kapitel", "u\\.a"},
         "exclude_words": {"ebd", "vgl", "siehe", "ibid", "s", "seite", "seiten", "bd", "bde", "band", "kap", "kapitel"},
         "chapter_patterns": r"kapitel|kap|teil|abschnitt|buch|band|bd|prolog|epilog|vorwort|nachwort",
         "footnote_anchors": r"anm|anmerkung|fussnote|fußnote",
@@ -64,7 +59,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "nl": {
         "citation_indicators": r"ibidem|ibid\.?|zie|zie\s+ook|vgl\.?|cf\.?",
-        "page_volume_terms": {"p", "pp", "pag", "deel", "vol", "uitg", "vert"},
         "exclude_words": {"ibidem", "ibid", "zie", "vgl", "cf", "p", "pp", "pag", "deel", "vol", "uitg", "vert"},
         "chapter_patterns": r"hoofdstuk|hst|deel|boek|inleiding|nawoord|proloog|epiloog",
         "footnote_anchors": r"voetnoot|note|ref",
@@ -75,7 +69,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "es": {
         "citation_indicators": r"ibíd|ibídem|ibid\.?|op\.\s*cit|véase|vease|cf\.?|cfr\.?",
-        "page_volume_terms": {"p", "pp", "pág", "pag", "págs", "pags", "vol", "tomo", "t", "cap", "ed", "trad"},
         "exclude_words": {"ibíd", "ibídem", "ibid", "op.cit", "véase", "vease", "cf", "cfr", "p", "pp", "pág", "pag", "págs", "pags", "vol", "tomo", "t", "cap", "ed", "trad"},
         "chapter_patterns": r"capítulo|cap|sección|seccion|parte|libro|prólogo|epílogo|introducción|tomo|t",
         "footnote_anchors": r"nota|ref",
@@ -86,7 +79,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "it": {
         "citation_indicators": r"ibid\.?|op\.\s*cit|loc\.\s*cit|vedi|cfr\.?",
-        "page_volume_terms": {"p", "pp", "pag", "pagg", "vol", "tomo", "t", "cap", "ed", "trad"},
         "exclude_words": {"ibid", "op.cit", "loc.cit", "vedi", "cfr", "p", "pp", "pag", "pagg", "vol", "tomo", "t", "cap", "ed", "trad"},
         "chapter_patterns": r"capitolo|cap|sezione|parte|libro|prologo|epilogo|introduzione|tomo|t",
         "footnote_anchors": r"nota|ref",
@@ -97,7 +89,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "fr": {
         "citation_indicators": r"ibid\.?|op\.\s*cit|loc\.\s*cit|voir|voir\s+aussi|cf\.?|sq\.?",
-        "page_volume_terms": {"p", "pp", "page", "pages", "t", "tome", "vol", "ch", "chap", "éd", "ed", "trad"},
         "exclude_words": {"ibid", "op.cit", "loc.cit", "voir", "cf", "sq", "p", "pp", "page", "pages", "t", "tome", "vol", "ch", "chap", "éd", "ed", "trad"},
         "chapter_patterns": r"chapitre|chap|partie|livre|tome|t|volume|vol|prologue|épilogue|préface|avant-propos",
         "footnote_anchors": r"note|ref",
@@ -108,7 +99,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "pt": {
         "citation_indicators": r"ibíd|ibídem|ibid\.?|op\.\s*cit|vide|cf\.?|cfr\.?",
-        "page_volume_terms": {"p", "pp", "pág", "pag", "págs", "pags", "vol", "tomo", "t", "cap", "ed", "trad"},
         "exclude_words": {"ibíd", "ibídem", "ibid", "op.cit", "vide", "cf", "cfr", "p", "pp", "pág", "pag", "págs", "pags", "vol", "tomo", "t", "cap", "ed", "trad"},
         "chapter_patterns": r"capítulo|cap|secção|seção|parte|libro|livro|prólogo|epílogo|introdução|tomo|t",
         "footnote_anchors": r"nota|ref",
@@ -119,7 +109,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "hu": {
         "citation_indicators": r"uon\.?|uo\.?|ibidem|lásd|vö\.?|cf\.?",
-        "page_volume_terms": {"o", "old", "oldal", "köt", "kötet", "fej"},
         "exclude_words": {"uon", "uo", "ibidem", "lásd", "vö", "cf", "o", "old", "oldal", "köt", "kötet", "fej"},
         "chapter_patterns": r"fejezet|fej|rész|szakasz|kötet|köt|könyv|bevezetés|előszó|utószó",
         "footnote_anchors": r"jegyzet|jegy",
@@ -130,7 +119,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "ru": {
         "citation_indicators": r"там\s+же|тамже|см\.?|ср\.?|указ\.\s*соч",
-        "page_volume_terms": {"с", "стр", "т", "том", "вып", "изд", "ред", "пер"},
         "exclude_words": {"тамже", "см", "ср", "указ", "соч", "с", "стр", "т", "том", "вып", "изд", "ред", "пер"},
         "chapter_patterns": r"глава|гл|часть|ч|книга|кн|том|т|пролог|эпилог|введение|предисловие",
         "footnote_anchors": r"prim|primech|primechanie|сноска|прим",
@@ -141,7 +129,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "hi": {
         "citation_indicators": r"यथैव|पूर्ववत्|देखें|तुलना",
-        "page_volume_terms": {"पृ", "पृष्ठ", "भाग", "संस्करण"},
         "exclude_words": {"यथैव", "पूर्ववत्", "देखें", "तुलना", "पृ", "पृष्ठ", "भाग", "संस्करण"},
         "chapter_patterns": r"अध्याय|भाग|खण्ड|सर्ग|भूमिका|प्रस्तावना",
         "footnote_anchors": r"टिप्पणी|टिप",
@@ -152,7 +139,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "zh": {
         "citation_indicators": r"同上|见|參見|参见",
-        "page_volume_terms": {"页", "頁", "卷", "册", "冊", "p", "pp"},
         "exclude_words": {"同上", "见", "參見", "参见", "页", "頁", "卷", "册", "冊"},
         "chapter_patterns": r"第?\s*(?:[0-9]+|[一二三四五六七八九十百千]+)\s*(?:章|部|节|節|卷|册|冊|页|頁)",
         "footnote_anchors": r"注|脚注|尾注",
@@ -163,7 +149,6 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     },
     "ja": {
         "citation_indicators": r"同上|書参照|参照",
-        "page_volume_terms": {"頁", "ページ", "巻", "p", "pp"},
         "exclude_words": {"同上", "書参照", "参照", "頁", "ページ", "巻"},
         "chapter_patterns": r"第?\s*(?:[0-9]+|[一二三四五六七八九十百千]+)\s*(?:章|部|節|巻|冊|頁)|プロローグ|エピローグ",
         "footnote_anchors": r"注|脚注",
@@ -230,7 +215,7 @@ def detect_book_language(metadata: dict, parsed_documents: dict) -> str:
     
     scores: dict[str, int] = {}
     for lang_code, config in LANGUAGE_REGISTRY.items():
-        words_set = config.get("detection_words") or (config["verbs"] | config["connectors"])
+        words_set = config["verbs"] | config["connectors"]
         if words_set:
             score = sum(word_counts[w] for w in words_set)
             scores[lang_code] = score

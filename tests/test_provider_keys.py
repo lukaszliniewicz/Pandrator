@@ -176,20 +176,9 @@ def test_litellm_is_not_left_to_look_for_a_key(monkeypatch, adapter):
             {"id": "mine", "provider": adapter, "api_base": "https://example.org", "api_key_env": ""}
         ]
     )
-    _model, request = llm_handler._resolve_model_request("custom:mine/some-model", settings)
+    details = llm_handler._resolve_model_request_details("custom:mine/some-model", settings)
+    request = details["request_overrides"]
     assert request["api_key"] == llm_handler.PLACEHOLDER_API_KEY
-
-
-def test_the_check_before_a_run_agrees_with_what_is_sent(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", HOST_KEY)
-    settings = SimpleNamespace(
-        provider_configs=[
-            {"id": "mine", "provider": "anthropic", "api_base": "https://example.org"}
-        ]
-    )
-    status = llm_handler.validate_model_credentials("custom:mine/some-model", settings)
-    assert not status.ok
-    assert status.needs_api_key
 
 
 @pytest.mark.parametrize(
@@ -212,7 +201,7 @@ def test_a_saved_key_comes_before_the_one_of_the_computer(
             requested_provider_id=provider["id"],
             requested_model=model_id,
         )
-        return llm_handler._resolve_model_request(resolved, settings)[1].get("api_key")
+        return llm_handler._resolve_model_request_details(resolved, settings)["request_overrides"].get("api_key")
 
     monkeypatch.setenv(variable, HOST_KEY)
     assert key_sent(provider) == HOST_KEY
@@ -248,7 +237,7 @@ def test_options_that_lead_elsewhere_are_refused_and_never_sent(web, endpoint):
         requested_provider_id=provider["id"],
         requested_model="some-model",
     )
-    _model, request = llm_handler._resolve_model_request(resolved, settings)
+    request = llm_handler._resolve_model_request_details(resolved, settings)["request_overrides"]
     assert request == {
         "top_p": 0.5,
         "api_base": endpoint.url,

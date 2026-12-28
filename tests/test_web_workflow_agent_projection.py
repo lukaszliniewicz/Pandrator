@@ -25,7 +25,7 @@ from pandrator.web.models import (
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflows import WorkflowService
-from scripts.phase0_baseline import QueryCounter
+from tests.support.phase0 import QueryCounter
 from tests.web_test_support import prepare_web_test_data_root
 
 BASE = datetime(2026, 10, 1, tzinfo=UTC)

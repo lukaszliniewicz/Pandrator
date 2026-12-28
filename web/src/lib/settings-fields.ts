@@ -293,13 +293,11 @@ export const GLOBAL_TTS_KEYS = new Set([
 
 const SETTING_ORDER: Record<string, string[]> = {
   text: [
-    'enable_sentence_splitting',
     'max_sentence_length',
     'audiobook_sentence_packing',
     'audiobook_sentence_packing_threshold',
     'enable_sentence_appending',
     'audiobook_dialogue_flow',
-    'disable_paragraph_detection',
     'remove_diacritics',
     'remove_quotation_marks',
     'remove_footnotes',

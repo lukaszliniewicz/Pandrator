@@ -188,9 +188,7 @@
       ),
       retryCount: Math.max(
         0,
-        metadataNumber(metadata, 'isolated_retry_count', 'retry_count') ||
-          metadataNumber(metadata, 'cluster_retries') +
-            metadataNumber(metadata, 'individual_retries')
+        metadataNumber(metadata, 'isolated_retry_count', 'retry_count')
       ),
       outsideMediaCount: Math.max(
         0,

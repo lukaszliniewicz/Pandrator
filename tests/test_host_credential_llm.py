@@ -87,13 +87,11 @@ def test_retired_original_openai_binding_reaches_native_helpers_with_database_ke
                 workspace_id=workspace_id,
             )
             details = llm_handler._resolve_model_request_details(selected, settings)
-            status = llm_handler.validate_model_credentials(selected, settings)
     assert selected == f"custom:{provider_id}/synthetic-model"
     assert settings.provider_binding_id == provider_id
     assert details["request_overrides"]["api_key"] == "synthetic-original-database-key"
     assert details["request_overrides"]["api_base"] == "https://api.openai.com/v1"
-    assert status.ok and status.provider_id == provider_id
-    assert len(api_key_resolver.call_args_list) == 2
+    assert len(api_key_resolver.call_args_list) == 1
     assert all(
         call.args[0]["api_key"] == "synthetic-original-database-key"
         and call.args[0]["api_key_env"] == ""
@@ -149,7 +147,6 @@ def test_retired_original_invalid_binding_fails_before_native_helpers(
     with _forbidden_host(monkeypatch):
         with monkeypatch.context() as scoped:
             scoped.setattr(llm_handler, "_resolve_model_request_details", native)
-            scoped.setattr(llm_handler, "validate_model_credentials", native)
             with pytest.raises(ValueError, match=message):
                 build_llm_settings(
                     case.database,
@@ -332,7 +329,6 @@ def test_other_workspace_database_execution_is_independent_of_original_retiremen
             case.database, case.paths, workspace_id=case.workspaces["alpha"]
         )
         details = llm_handler._resolve_model_request_details(selected, settings)
-        assert llm_handler.validate_model_credentials(selected, settings).ok
     assert selected == f"custom:{provider_id}/synthetic-model"
     assert details["request_overrides"]["api_key"] == "synthetic-independent-key"
 
@@ -363,7 +359,6 @@ def test_retired_original_vertex_uses_validated_explicit_database_json(
             case.database, case.paths, workspace_id=case.workspaces["personal"]
         )
         details = llm_handler._resolve_model_request_details(selected, settings)
-        assert llm_handler.validate_model_credentials(selected, settings).ok
     assert selected == f"custom:{provider_id}/vertex-model"
     assert settings.provider_configs[0]["api_key_env"] == ""
     assert details["request_overrides"]["vertex_credentials"] == service_account

@@ -69,12 +69,3 @@ class AudioAlignmentBlock:
             "audio_files": [str(path) for path in self.audio_files],
             "subtitles": list(self.subtitles),
         }
-
-
-@dataclass(frozen=True)
-class DubbingArtifact:
-    """Named file produced or consumed by a dubbing stage."""
-
-    role: str
-    path: Path
-    is_current: bool = True

@@ -80,7 +80,7 @@ def test_render_uses_audio_range_synthetic_background_and_same_ass(tmp_path, lay
     event = threading.Event()
     with (
         mock.patch(
-            "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles",
+            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
             return_value="ffmpeg",
         ),
         mock.patch.object(book_video, "run_cancellable", side_effect=capture),
@@ -107,7 +107,7 @@ def test_render_uses_audio_range_synthetic_background_and_same_ass(tmp_path, lay
 def test_render_cancellation_reaps_only_owned_process(tmp_path, layout):
     with (
         mock.patch(
-            "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles",
+            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
             return_value="ffmpeg",
         ),
         mock.patch.object(book_video, "run_cancellable", side_effect=ProcessCancelled("cancel")),

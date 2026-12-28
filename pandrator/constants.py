@@ -36,29 +36,12 @@ SILERO_LANGUAGES = [
     {"name": "Telugu", "code": "te"},
 ]
 
-WHISPER_LANGUAGES = [
-    'Afrikaans', 'Albanian', 'Amharic', 'Arabic', 'Armenian', 'Assamese', 'Azerbaijani', 'Bashkir', 'Basque', 
-    'Belarusian', 'Bengali', 'Bosnian', 'Breton', 'Bulgarian', 'Burmese', 'Cantonese', 'Castilian', 'Catalan', 
-    'Chinese', 'Croatian', 'Czech', 'Danish', 'Dutch', 'English', 'Estonian', 'Faroese', 'Finnish', 'Flemish', 
-    'French', 'Galician', 'Georgian', 'German', 'Greek', 'Gujarati', 'Haitian', 'Haitian Creole', 'Hausa', 
-    'Hawaiian', 'Hebrew', 'Hindi', 'Hungarian', 'Icelandic', 'Indonesian', 'Italian', 'Japanese', 'Javanese', 
-    'Kannada', 'Kazakh', 'Khmer', 'Korean', 'Lao', 'Latin', 'Latvian', 'Letzeburgesch', 'Lingala', 'Lithuanian', 
-    'Luxembourgish', 'Macedonian', 'Malagasy', 'Malay', 'Malayalam', 'Maltese', 'Maori', 'Marathi', 'Moldavian', 
-    'Moldovan', 'Mongolian', 'Myanmar', 'Nepali', 'Norwegian', 'Nynorsk', 'Occitan', 'Panjabi', 'Pashto', 
-    'Persian', 'Polish', 'Portuguese', 'Punjabi', 'Pushto', 'Romanian', 'Russian', 'Sanskrit', 'Serbian', 
-    'Shona', 'Sindhi', 'Sinhala', 'Sinhalese', 'Slovak', 'Slovenian', 'Somali', 'Spanish', 'Sundanese', 
-    'Swahili', 'Swedish', 'Tagalog', 'Tajik', 'Tamil', 'Tatar', 'Telugu', 'Thai', 'Tibetan', 'Turkish', 
-    'Turkmen', 'Ukrainian', 'Urdu', 'Uzbek', 'Valencian', 'Vietnamese', 'Welsh', 'Yiddish', 'Yoruba'
-]
-
 XTTS_LANGUAGES = ["en", "es", "fr", "de", "it", "pt", "pl", "tr", "ru", "nl", "cs", "ar", "zh-cn", "ja", "hu", "ko", "hi"]
-FISHS2_LANGUAGES = list(XTTS_LANGUAGES)
 VOXTRAL_LANGUAGES = ["ar", "en", "de", "es", "fr", "hi", "it", "nl", "pt"]
 KOKORO_LANGUAGES = ["en", "en-gb", "de", "es", "fr", "hi", "it", "ja", "pt", "zh-cn"]
 QWEN_LANGUAGES = ["zh-cn", "en", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"]
 
 MAGPIE_LANGUAGES = ["en", "es", "de", "fr", "vi", "it", "zh", "hi", "ja"]
-MAGPIE_DEFAULT_MODEL = "magpie-tts-multilingual"
 MAGPIE_TTS_MODELS = ["magpie-tts-multilingual"]
 MAGPIE_API_BASE_URL = "http://127.0.0.1:8030"
 MAGPIE_LOCALE_MAP = {

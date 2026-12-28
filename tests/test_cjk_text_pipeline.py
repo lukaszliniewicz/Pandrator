@@ -18,7 +18,7 @@ from pandrator.logic.dubbing.speech_blocks import (
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
-    compose_transcript_segments,
+    compose_transcript_segments_with_ownership,
     finalize_srt_content,
     wrap_subtitle_text,
 )
@@ -181,7 +181,7 @@ def test_asr_japanese_tokens_are_not_space_separated():
              for index, text in enumerate(["今日", "は", "日本語", "です", "。"])]
     payload = {"language": "ja", "segments": [{"start": 0, "end": 1.5, "text": "今日は日本語です。", "words": words}]}
     with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
-        cues = compose_transcript_segments(payload, {"target_language": "en", "subtitle_language_defaults": True})
+        cues = compose_transcript_segments_with_ownership(payload, {"target_language": "en", "subtitle_language_defaults": True}).segments
     assert "".join(clean_text(cue.text) for cue in cues) == "今日は日本語です。"
 
 

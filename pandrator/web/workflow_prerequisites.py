@@ -543,7 +543,13 @@ class WorkflowPrerequisiteService:
         language = str(record.source_language or "auto")
         try:
             stored = (existing.metadata_json or {}).get(PREPARATION_SETTINGS_KEY)
-            if not isinstance(stored, dict):
+            if isinstance(stored, dict):
+                stored = {
+                    key: value
+                    for key, value in stored.items()
+                    if key not in {"enable_sentence_splitting", "disable_paragraph_detection"}
+                }
+            else:
                 run_settings = self._recovered_run_settings(session_id, existing)
                 if run_settings is None:
                     return None

@@ -22,7 +22,6 @@ from pandrator.logic.source_cleaning import (
     SourceDocument,
     apply_cleaning_operations,
     build_cleaned_epub_source_document,
-    build_source_document,
     propose_embedded_chapter_operations,
     resolve_phase_max_iterations,
     run_cleaning_pipeline,
@@ -30,6 +29,9 @@ from pandrator.logic.source_cleaning import (
     validate_cleaning_result,
 )
 from pandrator.logic.source_cleaning.agent import SourceCleaningModelError, parse_json_command
+from pandrator.logic.source_cleaning.epub_adapter import (
+    build_source_document as build_epub_source_document,
+)
 from pandrator.logic.source_cleaning.pdf_text_adapter import (
     build_source_document_from_text,
 )
@@ -1009,7 +1011,7 @@ class SourceCleaningTests(unittest.TestCase):
     def test_epub_index_preserves_metadata_markup_and_nonsemantic_blocks(self):
         epub_path = self._write_epub_fixture()
 
-        document = build_source_document(epub_path)
+        document = build_epub_source_document(epub_path)
 
         self.assertEqual(document.source_type, "epub")
         self.assertEqual(document.language, "pl")
@@ -1037,7 +1039,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertTrue(any("class=\"x7\"" in raw_markup for raw_markup in occurrence_markups))
 
     def test_epub_index_uses_spine_reading_order_before_manifest_order(self):
-        document = build_source_document(self._write_out_of_order_manifest_epub_fixture())
+        document = build_epub_source_document(self._write_out_of_order_manifest_epub_fixture())
         narrative_blocks = [
             block.text
             for block in document.blocks
@@ -1051,7 +1053,7 @@ class SourceCleaningTests(unittest.TestCase):
 
     def test_structure_and_navigation_tools_handle_nonsemantic_epub_headings(self):
         epub_path = self._write_epub_fixture()
-        document = build_source_document(epub_path)
+        document = build_epub_source_document(epub_path)
         tools = SourceCleaningTools(document)
 
         overview = tools.inspect_document_structure(scope={"href": "chapter01.xhtml"})
@@ -1066,23 +1068,10 @@ class SourceCleaningTests(unittest.TestCase):
             first_entry["matches"][0]["match_reasons"],
         )
 
-    def test_epub_index_falls_back_to_extracted_text_after_structured_parser_failure(self):
-        epub_path = self._write_epub_fixture()
-
-        with patch(
-            "pandrator.logic.source_cleaning.indexer.epub_adapter.build_source_document",
-            side_effect=ValueError("broken package"),
-        ):
-            document = build_source_document(epub_path, extracted_text="Fallback title\nFallback narration.")
-
-        self.assertEqual(document.source_type, "epub_text_fallback")
-        self.assertEqual(len(document.blocks), 2)
-        self.assertTrue(any("Structured EPUB indexing failed" in item for item in document.warnings))
-
     def test_single_file_multilingual_epub_finds_cjk_heading_candidates(self):
         epub_path = self._write_single_file_multilingual_epub_fixture()
 
-        document = build_source_document(epub_path)
+        document = build_epub_source_document(epub_path)
         tools = SourceCleaningTools(document)
         headings = tools.find_heading_candidates()
         heading_texts = {item["text"] for item in headings}
@@ -1109,7 +1098,7 @@ class SourceCleaningTests(unittest.TestCase):
     def test_epub_fixture_supports_removing_image_alt_caption_and_note_blocks(self):
         epub_path = self._write_figure_notes_epub_fixture()
 
-        document = build_source_document(epub_path)
+        document = build_epub_source_document(epub_path)
         tools = SourceCleaningTools(document)
         footnotes = tools.find_footnote_candidates()
         caption_block = next(block for block in document.blocks if block.text.startswith("Figure 1."))
@@ -1265,7 +1254,7 @@ class SourceCleaningTests(unittest.TestCase):
     def test_selector_tools_preview_and_delete_entire_epub_toc(self):
         epub_path = self._write_large_toc_epub_fixture()
 
-        document = build_source_document(epub_path)
+        document = build_epub_source_document(epub_path)
         tools = SourceCleaningTools(document)
         selectors = tools.list_epub_selectors(min_count=2)
         href_selectors = selectors["selectors"]["href"]
@@ -1302,7 +1291,7 @@ class SourceCleaningTests(unittest.TestCase):
 
     def test_bulk_chapter_marking_supports_selector_exclusions(self):
         epub_path = self._write_large_toc_epub_fixture()
-        document = build_source_document(epub_path)
+        document = build_epub_source_document(epub_path)
         selector = {"tag": "h1", "exclude_hrefs": ["toc.xhtml"]}
 
         preview = SourceCleaningTools(document).preview_selector(selector)
@@ -2107,7 +2096,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("footnote", generic_roles)
 
     def test_epub_index_reserves_chapter_role_for_strong_structure(self):
-        document = build_source_document(self._write_structural_chapter_components_epub_fixture())
+        document = build_epub_source_document(self._write_structural_chapter_components_epub_fixture())
         by_text = {block.text: block for block in document.blocks}
 
         self.assertIn("deterministic_chapter", by_text["Signals and Structure"].role_candidates)
@@ -2635,23 +2624,23 @@ class SourceCleaningTests(unittest.TestCase):
         chapter_block = next(block for block in document.blocks if block.text == "Chapter One")
         typo_block = next(block for block in document.blocks if block.text == "Typoo line.")
 
-        result = apply_cleaning_operations(
-            document,
-            [
-                {"op": "set_metadata", "title": "Title", "author": "Author", "language": "en"},
-                {"op": "delete_range", "start_line": 1, "end_line": 1, "reason": "copyright"},
-                {"op": "mark_chapter", "block_id": chapter_block.block_id, "title": "Chapter One"},
-                {"op": "delete_blocks", "block_ids": [document.blocks[3].block_id], "reason": "footnote"},
-                {
-                    "op": "replace_range",
-                    "start_line": typo_block.line_start,
-                    "end_line": typo_block.line_end,
-                    "replacement": "Typo line.",
-                    "reason": "small OCR typo",
-                },
-            ],
-            output_dir=output_dir,
-        )
+        operations = [
+            {"op": "set_metadata", "title": "Title", "author": "Author", "language": "en"},
+            {"op": "delete_range", "start_line": 1, "end_line": 1, "reason": "copyright"},
+            {"op": "mark_chapter", "block_id": chapter_block.block_id, "title": "Chapter One"},
+            {"op": "delete_blocks", "block_ids": [document.blocks[3].block_id], "reason": "footnote"},
+            {
+                "op": "replace_range",
+                "start_line": typo_block.line_start,
+                "end_line": typo_block.line_end,
+                "replacement": "Typo line.",
+                "reason": "small OCR typo",
+            },
+        ]
+        result = apply_cleaning_operations(document, operations)
+        from pandrator.logic.source_cleaning import write_cleaning_artifacts
+
+        write_cleaning_artifacts(document, operations, result, output_dir)
 
         self.assertIn("[[Chapter]]Chapter One", result.cleaned_text)
         self.assertIn("Narration begins.", result.cleaned_text)
@@ -2659,11 +2648,12 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("Copyright", result.cleaned_text)
         self.assertNotIn("Footnote", result.cleaned_text)
         self.assertEqual(result.metadata["artist"], "Author")
-        self.assertIn("-Copyright 2026 Publisher", result.diff_text)
-        self.assertIn("+[[Chapter]]Chapter One", result.diff_text)
+        with open(os.path.join(output_dir, "diff.patch"), encoding="utf-8") as handle:
+            diff_text = handle.read()
+        self.assertIn("-Copyright 2026 Publisher", diff_text)
+        self.assertIn("+[[Chapter]]Chapter One", diff_text)
 
         expected_files = {
-            "raw_index.json",
             "raw_text.txt",
             "cleaned_text.txt",
             "cleaning_rules.json",
@@ -2671,6 +2661,7 @@ class SourceCleaningTests(unittest.TestCase):
             "diff.patch",
         }
         self.assertTrue(expected_files.issubset(set(os.listdir(output_dir))))
+        self.assertNotIn("raw_index.json", os.listdir(output_dir))
         with open(os.path.join(output_dir, "cleaning_report.json"), "r", encoding="utf-8") as file_handle:
             report = json.load(file_handle)
         self.assertEqual(report["chapter_count"], 1)
@@ -2882,7 +2873,9 @@ class SourceCleaningTests(unittest.TestCase):
 
         result = run_source_cleaning_agent(
             document,
-            config=SourceCleaningAgentConfig(max_iterations=3),
+            config=SourceCleaningAgentConfig(
+                phase_name="chapter_marking", max_iterations=3
+            ),
             completion_func=lambda **_kwargs: next(responses),
         )
         cleaned = apply_cleaning_operations(document, result.operations)
@@ -2928,7 +2921,9 @@ class SourceCleaningTests(unittest.TestCase):
 
         result = run_source_cleaning_agent(
             document,
-            config=SourceCleaningAgentConfig(max_iterations=3),
+            config=SourceCleaningAgentConfig(
+                phase_name="chapter_marking", max_iterations=3
+            ),
             completion_func=lambda **_kwargs: next(responses),
         )
         cleaned = apply_cleaning_operations(document, result.operations)
@@ -3456,16 +3451,6 @@ class SourceCleaningContractTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected, text=text[:15]):
                 self.assertEqual(expected, detect_book_language(metadata, self.documents(text)))
-
-    def test_explicit_detection_words_still_take_precedence_over_grammar_words(self):
-        from pandrator.logic.source_cleaning.deterministic.footnotes import (
-            LANGUAGE_REGISTRY,
-            detect_book_language,
-        )
-
-        with patch.dict(LANGUAGE_REGISTRY["de"], {"detection_words": {"sonderwort"}}):
-            self.assertEqual("de", detect_book_language({}, self.documents("sonderwort " * 11)))
-            self.assertEqual("en", detect_book_language({}, self.documents("ist " * 11)))
 
     def test_visible_text_probe_accepts_base_keyword_interface_and_keeps_suppression(self):
         from pandrator.logic.source_cleaning.deterministic.diagnostics import _VisibleTextProbe

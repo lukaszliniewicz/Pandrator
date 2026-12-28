@@ -138,7 +138,6 @@ def _label(name: str) -> str:
 # newly added default fail at import time until it receives an explanation.
 _DESCRIPTIONS: dict[str, dict[str, str]] = {
     "text": {
-        "enable_sentence_splitting": "Splits narration sentences that exceed max_sentence_length at suitable linguistic boundaries before speech-block creation.",
         "max_sentence_length": "Sets the custom character limit when audiobook chunking is manual. Automatic audiobook preparation uses the selected model's narration budget; structural boundaries may keep blocks shorter.",
         "audiobook_chunking": "Chooses model-aware narration length with headroom, or a custom character limit. Applies to new audiobook preparation, preserving paragraph and chapter breaks and existing reviewed plans.",
         "audiobook_sentence_packing": "Chooses whether split clauses can share narration blocks with neighbouring sentences. Automatic keeps complete sentences together when the effective character limit reaches the configured threshold. A sentence that alone exceeds a character, word or tokenizer budget still uses the existing splitting fallback.",
@@ -147,7 +146,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "enable_sentence_appending": "Combines adjacent short narration sentences when their combined text stays within max_sentence_length.",
         "remove_diacritics": "Transliterates narration text to remove diacritics before segmentation; this can change spelling and pronunciation and should be used only when the TTS voice requires it.",
         "remove_quotation_marks": "Removes quotation-mark characters from narration text before segmentation and synthesis.",
-        "disable_paragraph_detection": "Preserves single line breaks instead of applying source-aware paragraph normalization during narration preprocessing.",
         "remove_footnotes": "Drops resolved footnote text while cleaning EPUB or PDF source material instead of injecting it into narration.",
         "filter_citations": "Filters bibliographic citation references while resolving source footnotes, without indiscriminately removing ordinary numeric text.",
         "enable_nemo_normalization": "Runs NeMo text normalization before narration segmentation to verbalize forms such as numbers and abbreviations; availability is platform-dependent.",

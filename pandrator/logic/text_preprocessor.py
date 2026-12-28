@@ -1,4 +1,3 @@
-import concurrent.futures
 import difflib
 import re
 import unicodedata
@@ -24,7 +23,6 @@ from .dubbing.text_units import (
 from .narration_packing import preserve_sentence_boundaries
 from .preparation_control import report_share
 
-CHUNK_SIZE = 20000
 CHAPTER_MARKER = "[[Chapter]]"
 CHAPTER_LINE_RE = re.compile(rf"(?m)^[ \t]*{re.escape(CHAPTER_MARKER)}[^\n]*$")
 SCENE_GAP_MARKER = "\uE000PANDRATOR_SCENE_GAP\uE001"
@@ -534,26 +532,9 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     if progress_callback:
         progress_callback(0.2, "Splitting narration into processing chunks")
 
-    preserve_dialogue_context = (
-        settings.get("audiobook_preparation") is True
-        and settings.get("audiobook_dialogue_flow") == "auto"
-    )
-    # The availability check loads the model, so it is asked last: a book
-    # whose paragraphs the cache holds then never loads it.
-    if (
-        len(text) > CHUNK_SIZE
-        and not preserve_dialogue_context
-        and not sentence_segmenter.is_available()
-    ):
-        processed_sentences = _parallel_preprocess_text(
-            text,
-            settings,
-            progress_callback=progress_callback,
-        )
-    else:
-        processed_sentences = _sequential_preprocess_text(text, settings)
-        if progress_callback:
-            progress_callback(0.9, "Narration chunk processed")
+    processed_sentences = _sequential_preprocess_text(text, settings)
+    if progress_callback:
+        progress_callback(0.9, "Narration chunk processed")
     
     if progress_callback:
         progress_callback(0.95, "Finalizing narration boundaries")
@@ -566,33 +547,6 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     if progress_callback:
         progress_callback(1.0, f"Prepared {len(processed_sentences)} narration segments")
     return processed_sentences
-
-def _parallel_preprocess_text(text: str, settings: dict, progress_callback=None) -> list[dict]:
-    chunks = _split_text_into_chunks(text)
-    
-    processed_chunks: list[list[dict] | None] = [None] * len(chunks)
-
-    with concurrent.futures.ProcessPoolExecutor() as executor:
-        future_to_index = {executor.submit(_process_chunk, chunk, settings): i
-                           for i, chunk in enumerate(chunks)}
-
-        completed = 0
-        for future in concurrent.futures.as_completed(future_to_index):
-            index = future_to_index[future]
-            processed_chunks[index] = future.result()
-            completed += 1
-            if progress_callback:
-                progress_callback(
-                    0.2 + 0.7 * (completed / max(1, len(chunks))),
-                    f"Processed narration chunk {completed} of {len(chunks)}",
-                )
-
-    all_processed_sentences = [sentence for chunk in processed_chunks if chunk for sentence in chunk]
-
-    for i, sentence in enumerate(all_processed_sentences, start=1):
-        sentence['sentence_number'] = str(i)
-        
-    return all_processed_sentences
 
 def _sequential_preprocess_text(text: str, settings: dict) -> list[dict]:
     processed = _process_chunk(text, settings)
@@ -610,10 +564,8 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
     """Retain the existing segmentation policy for non-audiobook callers."""
     pdf_preprocessed = settings.get('pdf_preprocessed', False)
     source_file = settings.get('source_file', '')
-    disable_paragraph_detection = settings.get('disable_paragraph_detection', False)
     language = normalize_language_code(settings.get('language', 'en'))
     max_sentence_length = settings.get('max_sentence_length', 160)
-    enable_sentence_splitting = settings.get('enable_sentence_splitting', True)
     enable_sentence_appending = settings.get('enable_sentence_appending', True)
     remove_diacritics = settings.get('remove_diacritics', False)
     remove_quotation_marks = settings.get('remove_quotation_marks', False)
@@ -623,13 +575,12 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
     chunk = re.sub(r'\r\n?', '\n', chunk)
     chunk = _protect_chapter_marker_lines(chunk)
 
-    if not disable_paragraph_detection:
-        if pdf_preprocessed or source_file.endswith("_edited.txt"):
-            pass
-        elif source_file.endswith(".pdf"):
-            chunk = preprocess_text_pdf(chunk)
-        else:
-            chunk = '\n\n'.join(clean_text(paragraph) for paragraph in re.split(r'\n{2,}', chunk))
+    if pdf_preprocessed or source_file.endswith("_edited.txt"):
+        pass
+    elif source_file.endswith(".pdf"):
+        chunk = preprocess_text_pdf(chunk)
+    else:
+        chunk = '\n\n'.join(clean_text(paragraph) for paragraph in re.split(r'\n{2,}', chunk))
 
     chunk = re.sub(r'\t', ' ', chunk)
 
@@ -687,12 +638,9 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
                     "sentence_continues_after": False,
                 }
 
-                if enable_sentence_splitting:
-                    processed_sentences.extend(
-                        split_long_sentences(sentence_dict, max_sentence_length, language)
-                    )
-                else:
-                    processed_sentences.append(sentence_dict)
+                processed_sentences.extend(
+                    split_long_sentences(sentence_dict, max_sentence_length, language)
+                )
 
     if enable_sentence_appending:
         processed_sentences = append_short_sentences(
@@ -731,7 +679,6 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     """
     pdf_preprocessed = settings.get('pdf_preprocessed', False)
     source_file = settings.get('source_file', '')
-    disable_paragraph_detection = settings.get('disable_paragraph_detection', False)
     language = normalize_language_code(settings.get('language', 'en'))
     max_sentence_length = settings.get('max_sentence_length', 160)
     preserve_sentences = preserve_sentence_boundaries(settings, max_sentence_length)
@@ -750,13 +697,12 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     # pronunciation changes belong at the speech boundary.
     chunk = _protect_chapter_marker_lines(chunk)
 
-    if not disable_paragraph_detection:
-        if pdf_preprocessed or source_file.endswith("_edited.txt"):
-            pass
-        elif source_file.endswith(".pdf"):
-            chunk = preprocess_text_pdf(chunk)
-        else:
-            chunk = '\n\n'.join(clean_text(paragraph) for paragraph in re.split(r'\n{2,}', chunk))
+    if pdf_preprocessed or source_file.endswith("_edited.txt"):
+        pass
+    elif source_file.endswith(".pdf"):
+        chunk = preprocess_text_pdf(chunk)
+    else:
+        chunk = '\n\n'.join(clean_text(paragraph) for paragraph in re.split(r'\n{2,}', chunk))
 
     chunk = re.sub(r'\t', ' ', chunk)
     if source_file.endswith(".pdf") and not pdf_preprocessed:
@@ -991,38 +937,6 @@ def _limit_segment_tokenizer_bytes(
                 )
             ]
     return [segment]
-
-def _split_text_into_chunks(text: str) -> list[str]:
-    chunks = []
-    total_length = len(text)
-    if total_length == 0:
-        return []
-        
-    # Aim for roughly 4 chunks for parallel processing
-    target_chunk_size = total_length // 4
-    if target_chunk_size == 0:
-        return [text]
-        
-    start = 0
-    while start < total_length:
-        end = start + target_chunk_size
-        if end >= total_length:
-            chunks.append(text[start:])
-            break
-
-        # Each chunk is prepared on its own, so a chunk ends only at a paragraph
-        # break: a paragraph cut in two would come out as two paragraphs.
-        next_para_break = text.find('\n\n', end)
-
-        if next_para_break == -1:
-            chunks.append(text[start:])
-            break
-
-        end = next_para_break + 2
-        chunks.append(text[start:end])
-        start = end
-        
-    return [c for c in chunks if c.strip()]
 
 def preprocess_text_pdf(text, remove_double_newlines=False):
     text = regex.sub(r'\r\n|\r', '\n', text)

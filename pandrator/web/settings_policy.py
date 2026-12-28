@@ -43,7 +43,6 @@ SETTING_SECTIONS = (
 
 BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "text": {
-        "enable_sentence_splitting": True,
         "max_sentence_length": 200,
         "audiobook_chunking": "model",
         "audiobook_sentence_packing": "auto",
@@ -52,7 +51,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "enable_sentence_appending": True,
         "remove_diacritics": False,
         "remove_quotation_marks": False,
-        "disable_paragraph_detection": False,
         "remove_footnotes": False,
         "filter_citations": True,
         "enable_nemo_normalization": True,

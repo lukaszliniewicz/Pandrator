@@ -82,7 +82,6 @@
   }>();
   const common: Record<string, string[]> = {
     text: [
-      'enable_sentence_splitting',
       'max_sentence_length',
       'audiobook_sentence_packing',
       'audiobook_sentence_packing_threshold',
@@ -752,7 +751,6 @@
         ([key]) =>
           advanced ||
           [
-            'enable_sentence_splitting',
             'max_sentence_length',
             'audiobook_sentence_packing',
             'audiobook_sentence_packing_threshold',

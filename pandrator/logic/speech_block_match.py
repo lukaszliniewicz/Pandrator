@@ -40,28 +40,12 @@ class BlockMatch:
       text. Between boundaries both cuts share, as many new blocks as old ones
       are taken as those blocks, in order;
     - ``derived``: the block's text is unchanged text of its parents, cut at
-      other boundaries. ``skip`` counts the characters of the first parent,
-      whitespace aside, that come before the block.
+      other boundaries.
     """
 
     new: int
     kind: str
     parents: tuple[int, ...]
-    skip: int = 0
-
-
-@dataclass(frozen=True)
-class DerivedSlice:
-    """Where a ``derived`` block lies in the text of its joined parents.
-
-    ``seams`` is the text to join consecutive parents with, ``text`` the
-    joined text, and ``text[start:end]`` the block.
-    """
-
-    text: str
-    seams: tuple[str, ...]
-    start: int
-    end: int
 
 
 def _unspaced(text: str) -> str:
@@ -182,7 +166,7 @@ def match_blocks(old: Sequence[str], new: Sequence[str]) -> list[BlockMatch]:
             kind = SAME if old[parents[0]] == new[index] else EDITED
             matches[index] = BlockMatch(index, kind, parents)
         else:
-            matches[index] = BlockMatch(index, DERIVED, parents, low - a_bounds[first])
+            matches[index] = BlockMatch(index, DERIVED, parents)
     # Between boundaries both cuts share, as many new blocks as old ones are
     # those blocks with their text changed, in order. Whether an entry made
     # for the old text still fits is for its reader to judge.
@@ -205,48 +189,3 @@ def match_blocks(old: Sequence[str], new: Sequence[str]) -> list[BlockMatch]:
                 kind = SAME if old[old_at[i]] == new[new_at[j]] else EDITED
                 matches[new_at[j]] = BlockMatch(new_at[j], kind, (old_at[i],))
     return [matches[index] for index in sorted(matches)]
-
-
-def _gaps(text: str) -> list[str]:
-    """The whitespace that follows each character of ``text`` that is not whitespace."""
-    gaps: list[str] = []
-    index = 0
-    while index < len(text):
-        end = index + 1
-        while end < len(text) and text[end].isspace():
-            end += 1
-        gaps.append(text[index + 1 : end])
-        index = end
-    return gaps
-
-
-def derived_slice(parents: Sequence[str], text: str, skip: int) -> DerivedSlice | None:
-    """Join the parents of a ``derived`` block so that the block is a slice.
-
-    Where two parents meet inside the block, they are joined with the block's
-    own whitespace at that place. ``None`` when a text has outer whitespace, or
-    when the block spaces its words differently from a parent, so that it is
-    not a slice of them.
-    """
-    if not parents or not text or any(value != value.strip() for value in (*parents, text)):
-        return None
-    gaps = _gaps(text)
-    sizes = [len(_unspaced(parent)) for parent in parents]
-    seams: list[str] = []
-    for end in list(accumulate(sizes))[:-1]:
-        inside = end - skip
-        if not 0 < inside < len(gaps):
-            return None
-        seams.append(gaps[inside - 1])
-    joined = parents[0]
-    for seam, parent in zip(seams, parents[1:], strict=True):
-        joined += seam + parent
-    start = 0
-    for _ in range(skip):
-        start += 1
-        while start < len(parents[0]) and parents[0][start].isspace():
-            start += 1
-    end = start + len(text)
-    if joined[start:end] != text:
-        return None
-    return DerivedSlice(joined, tuple(seams), start, end)

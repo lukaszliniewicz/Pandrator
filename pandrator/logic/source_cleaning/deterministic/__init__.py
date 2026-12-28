@@ -808,31 +808,6 @@ def _is_toc_validated_numbered_heading(
     return False
 
 
-def _is_insertable_toc_heading(
-    matched_title: str,
-    block: dict,
-    metadata: dict,
-    detected_lang: str,
-) -> bool:
-    title = re.sub(r"\s+", " ", matched_title or "").strip()
-    if not title:
-        return False
-    if chapters.is_non_chapter_heading_text(title):
-        return False
-    if boilerplate.is_titlepage_metadata_text(title, metadata):
-        return False
-    if not chapters.is_plausible_heading_text(title, max_chars=180):
-        return False
-    if chapters.is_explicit_chapter_title(title, lang=detected_lang):
-        return True
-    block_text = re.sub(r"\s+", " ", block.get("text", "") or "").strip()
-    if block_text and _norm_title(block_text) == _norm_title(title):
-        return False
-    if re.search(r"[.!?]\s*$", title) and len(title.split()) > 3:
-        return False
-    return True
-
-
 def _usable_recovered_doc_title(
     doc_href: str,
     global_toc: dict[str, str],

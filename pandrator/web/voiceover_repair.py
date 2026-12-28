@@ -300,7 +300,7 @@ def advance_timing(
     )
     source = work / "timing-input.wav"
     duration = assemble_audio_plan(
-        plan, source, backend="streaming", work_dir=work, cancel_event=cancel_event
+        plan, source, work_dir=work, cancel_event=cancel_event
     ).duration_ms
     if trim_silence_enabled_from_settings(settings):
         # Assembly fits the trimmed block, so the preview measures that one.
@@ -401,7 +401,6 @@ def _take_speech_spans(
         duration = assemble_audio_plan(
             plan,
             decoded,
-            backend="streaming",
             work_dir=directory,
             cancel_event=cancel_event,
         ).duration_ms

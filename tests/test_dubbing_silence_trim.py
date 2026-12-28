@@ -188,8 +188,8 @@ class TrimSettingTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
 class SilenceTrimAssemblyTests(unittest.TestCase):
-    def _align(self, temp_dir: str, backend: str, **options):
-        source = Path(temp_dir, f"padded-take-{backend}.wav")
+    def _align(self, temp_dir: str, **options):
+        source = Path(temp_dir, "padded-take.wav")
         _padded_take(source)
         diagnostics: dict = {}
         output = audio_sync.align_audio_blocks(
@@ -199,82 +199,69 @@ class SilenceTrimAssemblyTests(unittest.TestCase):
             speed_up_percent=115,
             sentence_gap_ms=0,
             min_block_gap_ms=0,
-            output_path=Path(temp_dir, f"aligned-{backend}-{len(options)}.wav"),
+            output_path=Path(temp_dir, f"aligned-{len(options)}.wav"),
             diagnostics=diagnostics,
-            backend=backend,
             allow_slowdown=False,
             **options,
         )
         return output, diagnostics["blocks"][0]
 
-    def test_both_backends_trim_a_padded_block_to_the_guards(self):
-        trimmed_by_backend = {}
-        for backend in ("pydub", "streaming"):
-            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as temp_dir:
-                _output, detail = self._align(
-                    temp_dir, backend, trim_silence=True
-                )
+    def test_padded_block_is_trimmed_to_the_guards(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            _output, detail = self._align(temp_dir, trim_silence=True)
 
-                self.assertEqual(
-                    TAKE_LEAD_MS - audio_sync.SILENCE_TRIM_LEAD_GUARD_MS,
-                    detail["trimmed_lead_ms"],
-                )
-                self.assertEqual(
-                    TAKE_TAIL_MS - audio_sync.SILENCE_TRIM_TAIL_GUARD_MS,
-                    detail["trimmed_tail_ms"],
-                )
-                self.assertEqual(
-                    TAKE_MS - detail["trimmed_lead_ms"] - detail["trimmed_tail_ms"],
-                    detail["original_audio_ms"],
-                )
-                self.assertEqual(
-                    detail["original_audio_ms"], detail["processed_audio_ms"]
-                )
-                trimmed_by_backend[backend] = detail["original_audio_ms"]
-
-        self.assertLessEqual(
-            abs(trimmed_by_backend["pydub"] - trimmed_by_backend["streaming"]),
-            audio_sync.SILENCE_TRIM_FRAME_MS,
-        )
+            self.assertEqual(
+                TAKE_LEAD_MS - audio_sync.SILENCE_TRIM_LEAD_GUARD_MS,
+                detail["trimmed_lead_ms"],
+            )
+            self.assertEqual(
+                TAKE_TAIL_MS - audio_sync.SILENCE_TRIM_TAIL_GUARD_MS,
+                detail["trimmed_tail_ms"],
+            )
+            self.assertEqual(
+                TAKE_MS - detail["trimmed_lead_ms"] - detail["trimmed_tail_ms"],
+                detail["original_audio_ms"],
+            )
+            self.assertEqual(
+                detail["original_audio_ms"], detail["processed_audio_ms"]
+            )
 
     def test_padded_block_fitting_its_cue_no_longer_needs_speed_up(self):
-        for backend in ("pydub", "streaming"):
-            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as temp_dir:
-                _untrimmed_output, untrimmed = self._align(
-                    temp_dir, backend, trim_silence=False
-                )
-                _trimmed_output, trimmed = self._align(
-                    temp_dir, backend, trim_silence=True
-                )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            _untrimmed_output, untrimmed = self._align(
+                temp_dir, trim_silence=False
+            )
+            _trimmed_output, trimmed = self._align(
+                temp_dir, trim_silence=True
+            )
 
-                # The whole take overruns the 700 ms cue, so it is sped up.
-                self.assertEqual(TAKE_MS, untrimmed["original_audio_ms"])
-                self.assertGreater(untrimmed["requested_speed_factor"], 1.0)
-                self.assertTrue(untrimmed["speed_adjusted"])
-                # Without the padding the same speech fits as generated.
-                self.assertEqual(1.0, trimmed["requested_speed_factor"])
-                self.assertFalse(trimmed["speed_adjusted"])
-                self.assertLess(
-                    trimmed["processed_audio_ms"], untrimmed["processed_audio_ms"]
-                )
-                self.assertLessEqual(trimmed["processed_audio_ms"], 700)
+            # The whole take overruns the 700 ms cue, so it is sped up.
+            self.assertEqual(TAKE_MS, untrimmed["original_audio_ms"])
+            self.assertGreater(untrimmed["requested_speed_factor"], 1.0)
+            self.assertTrue(untrimmed["speed_adjusted"])
+            # Without the padding the same speech fits as generated.
+            self.assertEqual(1.0, trimmed["requested_speed_factor"])
+            self.assertFalse(trimmed["speed_adjusted"])
+            self.assertLess(
+                trimmed["processed_audio_ms"], untrimmed["processed_audio_ms"]
+            )
+            self.assertLessEqual(trimmed["processed_audio_ms"], 700)
 
     def test_disabled_trim_matches_the_unchanged_default(self):
-        for backend in ("pydub", "streaming"):
-            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as temp_dir:
-                default_output, default_detail = self._align(temp_dir, backend)
-                disabled_output, disabled_detail = self._align(
-                    temp_dir, backend, trim_silence=False
-                )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            default_output, default_detail = self._align(temp_dir)
+            disabled_output, disabled_detail = self._align(
+                temp_dir, trim_silence=False
+            )
 
-                self.assertEqual(0, default_detail["trimmed_lead_ms"])
-                self.assertEqual(0, default_detail["trimmed_tail_ms"])
-                self.assertEqual(TAKE_MS, default_detail["original_audio_ms"])
-                self.assertEqual(default_detail, disabled_detail)
-                self.assertEqual(
-                    AudioSegment.from_wav(default_output).raw_data,
-                    AudioSegment.from_wav(disabled_output).raw_data,
-                )
+            self.assertEqual(0, default_detail["trimmed_lead_ms"])
+            self.assertEqual(0, default_detail["trimmed_tail_ms"])
+            self.assertEqual(TAKE_MS, default_detail["original_audio_ms"])
+            self.assertEqual(default_detail, disabled_detail)
+            self.assertEqual(
+                AudioSegment.from_wav(default_output).raw_data,
+                AudioSegment.from_wav(disabled_output).raw_data,
+            )
 
     def test_summary_reports_the_trimmed_total(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -293,7 +280,6 @@ class SilenceTrimAssemblyTests(unittest.TestCase):
                 min_block_gap_ms=0,
                 output_path=Path(temp_dir, "aligned-summary.wav"),
                 diagnostics=diagnostics,
-                backend="pydub",
                 allow_slowdown=False,
                 trim_silence=True,
             )

@@ -23,7 +23,6 @@ from sqlalchemy import select
 from pandrator.logic.audio_processor import _save_metadata_and_cover
 from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audio_assembly import compose_audio, export_audio
 from pandrator.web.database import Database
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import (
@@ -52,31 +51,19 @@ from pandrator.web.workspace import (
 from tests.web_test_support import prepare_web_test_data_root
 
 
+def _encode_audio(audio, destination: Path, output_format: str, bitrate: str = "128k") -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    codecs = {"wav": "pcm_s16le", "mp3": "libmp3lame", "m4b": "aac", "opus": "libopus"}
+    ffmpeg_format = "mp4" if output_format == "m4b" else output_format
+    options = {"format": ffmpeg_format}
+    if output_format in codecs:
+        options["codec"] = codecs[output_format]
+    if output_format in {"mp3", "m4b", "opus"}:
+        options["bitrate"] = bitrate
+    audio.export(destination, **options).close()
+
+
 class AudioCompositionTests(unittest.TestCase):
-    def test_composition_applies_inter_segment_silence_without_trailing_padding(self):
-        first = Sine(440).to_audio_segment(duration=100)
-        second = Sine(660).to_audio_segment(duration=150)
-        result = compose_audio([(first, 200), (second, 999)], {"fade_enabled": False})
-        self.assertEqual(450, len(result))
-        self.assertLess(result[120:280].max, first.max // 20)
-
-    def test_composition_applies_bounded_fades(self):
-        tone = Sine(440).to_audio_segment(duration=100)
-        result = compose_audio(
-            [(tone, 0)], {"fade_enabled": True, "fade_in_ms": 30, "fade_out_ms": 30}
-        )
-        self.assertEqual(100, len(result))
-        self.assertLess(result[:5].max, result[40:60].max)
-        self.assertLess(result[-5:].max, result[40:60].max)
-
-    def test_wav_export_is_pcm_and_readable(self):
-        with tempfile.TemporaryDirectory() as directory:
-            destination = Path(directory) / "assembled.wav"
-            export_audio(Sine(440).to_audio_segment(duration=120), destination, "wav")
-            decoded = AudioSegment.from_file(destination)
-            self.assertEqual(120, len(decoded))
-            self.assertEqual(2, decoded.sample_width)
-
     def test_mp3_cover_accepts_palette_grey_and_rgb_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -92,7 +79,7 @@ class AudioCompositionTests(unittest.TestCase):
                     cover = root / f"{name}.png"
                     image.save(cover)
                     destination = root / f"{name}.mp3"
-                    export_audio(
+                    _encode_audio(
                         Sine(440).to_audio_segment(duration=120),
                         destination,
                         "mp3",
@@ -164,7 +151,7 @@ class AudioCompositionTests(unittest.TestCase):
             ):
                 with self.subTest(output_format=output_format):
                     destination = root / f"tagged.{output_format}"
-                    export_audio(
+                    _encode_audio(
                         Sine(440).to_audio_segment(duration=120),
                         destination,
                         output_format,
@@ -229,7 +216,7 @@ class AudioCompositionTests(unittest.TestCase):
                     source.write_bytes(source_bytes)
                     original_hash = hashlib.sha256(source_bytes).hexdigest()
                     destination = root / f"{Path(filename).stem}.m4b"
-                    export_audio(
+                    _encode_audio(
                         Sine(440).to_audio_segment(duration=120),
                         destination,
                         "m4b",

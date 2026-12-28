@@ -39,6 +39,10 @@ TEXT_SENTENCE_PACKING = {
     "audiobook_sentence_packing": "sentences",
     "audiobook_sentence_packing_threshold": 351,
 }
+LEGACY_TEXT_SETTINGS = {
+    "enable_sentence_splitting": False,
+    "disable_paragraph_detection": True,
+}
 NESTED = {
     "enabled": True,
     "choice": None,
@@ -115,6 +119,16 @@ CASES = [
         for tool, method, model in WRITES
     ],
     *[
+        Case(
+            method + "-text-legacy-keys",
+            tool,
+            method,
+            model,
+            {**WRITE_BASE, "section": "text", "value": LEGACY_TEXT_SETTINGS},
+        )
+        for tool, method, model in WRITES
+    ],
+    *[
         Case(method + "-empty", tool, method, model, {**WRITE_BASE, "value": {}})
         for tool, method, model in WRITES
     ],
@@ -178,7 +192,7 @@ CASES = [
         {"session_id": SESSION, "section": "subtitles"},
     ),
 ]
-assert len(CASES) == 20
+assert len(CASES) == 22
 
 
 def observe_context() -> dict[str, Any]:

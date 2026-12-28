@@ -87,8 +87,7 @@ def test_large_overrun_respects_speed_cap_and_carries_remaining_delay():
     assert math.ceil(4000 / decision.speed_factor) > decision.available_ms
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_real_assembly_and_repair_preview_share_cue_local_placement(backend):
+def test_real_assembly_and_repair_preview_share_cue_local_placement():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         paths = [root / "reply.wav", root / "closing.wav"]
@@ -103,7 +102,7 @@ def test_real_assembly_and_repair_preview_share_cue_local_placement(backend):
         ]
         diagnostics = {}
         align_audio_blocks(
-            blocks, root, output_path=root / "mix.wav", backend=backend,
+            blocks, root, output_path=root / "mix.wav",
             delay_start_ms=1000, speed_up_percent=120, diagnostics=diagnostics,
         )
         first, second = diagnostics["blocks"]
@@ -132,8 +131,7 @@ def test_real_assembly_and_repair_preview_share_cue_local_placement(backend):
             assert cursor == slot_end + detail["drift_after_ms"]
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_carried_drift_slowdown_fits_own_cue_and_repair_preview(backend):
+def test_carried_drift_slowdown_fits_own_cue_and_repair_preview():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         paths = [root / f"block-{index}.wav" for index in range(1, 4)]
@@ -148,8 +146,7 @@ def test_carried_drift_slowdown_fits_own_cue_and_repair_preview(backend):
         align_audio_blocks(
             blocks,
             root,
-            output_path=root / f"aligned-{backend}.wav",
-            backend=backend,
+            output_path=root / "aligned.wav",
             delay_start_ms=0,
             speed_up_percent=100,
             sentence_gap_ms=0,
@@ -224,10 +221,9 @@ def test_repair_preview_rejects_candidate_past_drift_adjusted_own_cue(monkeypatc
         assert cursor == 5000
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
 @pytest.mark.parametrize("configured_gap,expected_gap", [(None, 100), (0, 0), (250, 250)])
 def test_inter_block_floor_and_preview_carry_uncatchable_overrun(
-    backend, configured_gap, expected_gap
+    configured_gap, expected_gap
 ):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -251,8 +247,7 @@ def test_inter_block_floor_and_preview_carry_uncatchable_overrun(
         output = align_audio_blocks(
             blocks,
             root,
-            output_path=root / f"floor-{backend}-{configured_gap}.wav",
-            backend=backend,
+            output_path=root / f"floor-{configured_gap}.wav",
             delay_start_ms=0,
             speed_up_percent=100,
             sentence_gap_ms=0,
@@ -300,8 +295,7 @@ def test_inter_block_floor_and_preview_carry_uncatchable_overrun(
             assert cursor == slot_end + detail["drift_after_ms"]
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_existing_large_pause_and_final_padding_are_not_double_counted(backend):
+def test_existing_large_pause_and_final_padding_are_not_double_counted():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         first_path = root / "first.wav"
@@ -315,8 +309,7 @@ def test_existing_large_pause_and_final_padding_are_not_double_counted(backend):
                 AudioAlignmentBlock("2", "Last", 1000, 1500, [last_path], [2]),
             ],
             root,
-            output_path=root / f"pause-{backend}.wav",
-            backend=backend,
+            output_path=root / "pause.wav",
             delay_start_ms=0,
             speed_up_percent=100,
             sentence_gap_ms=0,
@@ -335,8 +328,7 @@ def test_existing_large_pause_and_final_padding_are_not_double_counted(backend):
         single_output = align_audio_blocks(
             [AudioAlignmentBlock("single", "Single", 0, 100, [last_path], [1])],
             root,
-            output_path=root / f"single-{backend}.wav",
-            backend=backend,
+            output_path=root / "single.wav",
             delay_start_ms=0,
             speed_up_percent=100,
             sentence_gap_ms=0,
@@ -352,8 +344,7 @@ def test_existing_large_pause_and_final_padding_are_not_double_counted(backend):
         assert rendered[:100].max_dBFS > float("-inf")
 
 
-@pytest.mark.parametrize("backend", ["streaming", "pydub"])
-def test_sentence_file_gap_is_separate_from_inter_block_floor(backend):
+def test_sentence_file_gap_is_separate_from_inter_block_floor():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         first_paths = [root / "first-a.wav", root / "first-b.wav"]
@@ -368,8 +359,7 @@ def test_sentence_file_gap_is_separate_from_inter_block_floor(backend):
                 AudioAlignmentBlock("2", "Next", 250, 1000, [next_path], [3]),
             ],
             root,
-            output_path=root / f"sentence-{backend}.wav",
-            backend=backend,
+            output_path=root / "sentence.wav",
             delay_start_ms=0,
             speed_up_percent=100,
             sentence_gap_ms=50,

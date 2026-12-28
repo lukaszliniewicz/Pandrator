@@ -12,7 +12,6 @@ from typing import Any, Iterable, Mapping
 
 from pandrator.logic.dubbing.languages import normalize_language_code
 from pandrator.logic.dubbing.settings import (
-    CORRECTION_STYLE_FAITHFUL,
     CORRECTION_STYLE_PUBLISHABLE,
     normalize_correction_style,
 )
@@ -20,7 +19,6 @@ from pandrator.logic.dubbing.settings import (
 # The styles whose definition removes incidental disfluencies. Transcript-faithful
 # correction deliberately preserves meaningful hesitation, so it is never scanned.
 FILLER_REMOVING_CORRECTION_STYLES = frozenset({CORRECTION_STYLE_PUBLISHABLE})
-PRESERVING_CORRECTION_STYLE = CORRECTION_STYLE_FAITHFUL
 
 # One place for the token list. English only for now; whole words, case-insensitive,
 # so a following comma or full stop is still a match but "uhh" or "term" is not.

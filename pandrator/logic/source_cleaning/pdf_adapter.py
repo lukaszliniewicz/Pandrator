@@ -13,98 +13,21 @@ from typing import Any
 from .models import SourceBlock, SourceDocument
 from .pdf_cache import PDF_INGESTION_VERSION as PDF_INGESTION_VERSION
 from .pdf_cache import PDFIngestionConfig as PDFIngestionConfig
-from .pdf_cache import _load_cached_document as _load_cached_document
-from .pdf_cache import _provenance_fingerprint as _provenance_fingerprint
-from .pdf_cache import _source_fingerprint as _source_fingerprint
-from .pdf_cache import _write_json as _write_json
+from .pdf_cache import _load_cached_document, _source_fingerprint, _write_json
 from .pdf_cache import has_ocr_errors as has_ocr_errors
-from .pdf_native_layout import _CHAPTER_RE as _CHAPTER_RE
-from .pdf_native_layout import _MAJOR_SECTION_RE as _MAJOR_SECTION_RE
-from .pdf_native_layout import _NUMBERED_HEADING_RE as _NUMBERED_HEADING_RE
-from .pdf_native_layout import _aligned_column_row_count as _aligned_column_row_count
-from .pdf_native_layout import _bbox_area as _bbox_area
-from .pdf_native_layout import _coalesce_native_line_fragments as _coalesce_native_line_fragments
-from .pdf_native_layout import _column_separators as _column_separators
-from .pdf_native_layout import _combined_bbox as _combined_bbox
-from .pdf_native_layout import _extract_horizontal_rules as _extract_horizontal_rules
-from .pdf_native_layout import _extract_native_lines as _extract_native_lines
-from .pdf_native_layout import _geometry_order as _geometry_order
 from .pdf_native_layout import (
-    _is_explicit_chapter_heading_text as _is_explicit_chapter_heading_text,
+    _extract_horizontal_rules,
+    _extract_native_lines,
+    _lines_to_blocks,
+    _native_diagnostics,
+    _normalize_space,
+    _round_bbox,
 )
-from .pdf_native_layout import _is_heading_like_line as _is_heading_like_line
-from .pdf_native_layout import _is_horizontal_line as _is_horizontal_line
-from .pdf_native_layout import _is_major_section_heading_text as _is_major_section_heading_text
-from .pdf_native_layout import _is_structural_heading_text as _is_structural_heading_text
-from .pdf_native_layout import _join_lines as _join_lines
-from .pdf_native_layout import _line_height as _line_height
-from .pdf_native_layout import _line_vertical_center as _line_vertical_center
-from .pdf_native_layout import _lines_to_blocks as _lines_to_blocks
-from .pdf_native_layout import _merge_line_fragments as _merge_line_fragments
-from .pdf_native_layout import _native_diagnostics as _native_diagnostics
-from .pdf_native_layout import _normalize_space as _normalize_space
-from .pdf_native_layout import _order_column_regions as _order_column_regions
-from .pdf_native_layout import _partition_column_lines as _partition_column_lines
-from .pdf_native_layout import _round_bbox as _round_bbox
-from .pdf_native_layout import _round_direction as _round_direction
-from .pdf_native_layout import _same_large_heading_run as _same_large_heading_run
-from .pdf_native_layout import _same_line_direction as _same_line_direction
-from .pdf_native_layout import _same_native_block as _same_native_block
-from .pdf_native_layout import _same_paragraph as _same_paragraph
-from .pdf_native_layout import _same_visual_row as _same_visual_row
-from .pdf_native_layout import _sort_lines_by_visual_rows as _sort_lines_by_visual_rows
-from .pdf_native_layout import _transform_direction as _transform_direction
-from .pdf_native_layout import _visual_line_sort_key as _visual_line_sort_key
-from .pdf_structure import _COPYRIGHT_RE as _COPYRIGHT_RE
-from .pdf_structure import _LATIN_LANGUAGE_STOPWORDS as _LATIN_LANGUAGE_STOPWORDS
-from .pdf_structure import _NON_NARRATIVE_HEADING_RE as _NON_NARRATIVE_HEADING_RE
-from .pdf_structure import _NOTE_PREFIX_RE as _NOTE_PREFIX_RE
-from .pdf_structure import _SINGLE_NOTE_MARKER_RE as _SINGLE_NOTE_MARKER_RE
-from .pdf_structure import _TOC_HEADING_RE as _TOC_HEADING_RE
-from .pdf_structure import _annotate_layout_continuations as _annotate_layout_continuations
-from .pdf_structure import _annotate_page_continuations as _annotate_page_continuations
-from .pdf_structure import _annotate_structural_roles as _annotate_structural_roles
-from .pdf_structure import _boundary_narrative_block as _boundary_narrative_block
-from .pdf_structure import _continuation_join_mode as _continuation_join_mode
-from .pdf_structure import _dominant_latin_language as _dominant_latin_language
-from .pdf_structure import _ends_with_sentence_terminal as _ends_with_sentence_terminal
-from .pdf_structure import _ends_with_split_hyphen as _ends_with_split_hyphen
-from .pdf_structure import _find_front_boilerplate_ids as _find_front_boilerplate_ids
-from .pdf_structure import _find_toc_block_ids as _find_toc_block_ids
-from .pdf_structure import _first_letter as _first_letter
-from .pdf_structure import _footnote_rule_boundaries as _footnote_rule_boundaries
-from .pdf_structure import _has_layout_separator_role as _has_layout_separator_role
-from .pdf_structure import _has_structural_separator_after as _has_structural_separator_after
-from .pdf_structure import _has_structural_separator_before as _has_structural_separator_before
-from .pdf_structure import _horizontal_overlap as _horizontal_overlap
-from .pdf_structure import _is_content_opener as _is_content_opener
-from .pdf_structure import _is_ignorable_layout_separator as _is_ignorable_layout_separator
-from .pdf_structure import _is_layout_structural_singleton as _is_layout_structural_singleton
-from .pdf_structure import _is_narrative_boundary_block as _is_narrative_boundary_block
-from .pdf_structure import _is_probable_page_boundary_header as _is_probable_page_boundary_header
-from .pdf_structure import _is_structural_page_separator as _is_structural_page_separator
-from .pdf_structure import _is_title_followed_by_byline as _is_title_followed_by_byline
-from .pdf_structure import _is_toc_heading_text as _is_toc_heading_text
 from .pdf_structure import (
-    _large_heading_blocks_are_contiguous as _large_heading_blocks_are_contiguous,
+    _annotate_layout_continuations,
+    _annotate_page_continuations,
+    _annotate_structural_roles,
 )
-from .pdf_structure import _large_heading_continuation_ids as _large_heading_continuation_ids
-from .pdf_structure import _layout_continuation_details as _layout_continuation_details
-from .pdf_structure import _looks_like_byline as _looks_like_byline
-from .pdf_structure import _looks_like_toc_continuation as _looks_like_toc_continuation
-from .pdf_structure import _matching_horizontal_directions as _matching_horizontal_directions
-from .pdf_structure import _non_narrative_page_span as _non_narrative_page_span
-from .pdf_structure import _normalized_marginal_key as _normalized_marginal_key
-from .pdf_structure import _page_continuation_details as _page_continuation_details
-from .pdf_structure import _running_header_ids as _running_header_ids
-from .pdf_structure import _share_native_text_container as _share_native_text_container
-from .pdf_structure import _starts_with_letter as _starts_with_letter
-from .pdf_structure import _starts_with_list_or_entry_marker as _starts_with_list_or_entry_marker
-from .pdf_structure import (
-    _starts_with_lowercase_continuation as _starts_with_lowercase_continuation,
-)
-from .pdf_structure import _tabular_page_reasons as _tabular_page_reasons
-from .pdf_structure import _weighted_median as _weighted_median
 from .pdf_text_adapter import _front_matter_metadata, _metadata_from_filename
 
 ProgressCallback = Callable[[str], None]

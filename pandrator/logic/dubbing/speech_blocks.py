@@ -32,47 +32,10 @@ from .text_units import clean_text, fragment_separator
 
 logger = logging.getLogger(__name__)
 
-try:
-    from sentence_splitter import SentenceSplitter
-except Exception:  # noqa: BLE001  # pragma: no cover - optional runtime dependency
-    SentenceSplitter = None
-
-
-SENTENCE_SPLITTER_LANGUAGES = {
-    "en",
-    "es",
-    "fr",
-    "de",
-    "it",
-    "pt",
-    "pl",
-    "tr",
-    "ru",
-    "nl",
-    "cs",
-    "hu",
-    "ca",
-    "da",
-    "fi",
-    "el",
-    "is",
-    "lv",
-    "lt",
-    "no",
-    "ro",
-    "sk",
-    "sl",
-    "sv",
-}
-
 # CONJUNCTIONS is the shared language-aware table from natural_boundaries.
 # It is re-exported here for backward compatibility.
 
-_FALLBACK_SENTENCE_RE = re.compile(r"(?<=[.!?\u3002\uff01\uff1f\u0964\u0965])\s+")
 _SPEAKER_PREFIX_RE = re.compile(r"^\[(?P<speaker>SPEAKER[^\]]*)\]:\s*", re.IGNORECASE)
-_TERMINAL_SENTENCE_RE = re.compile(
-    r"[.!?\u2026\u3002\uff01\uff1f\u0964\u0965][\"'\u201d\u2019)\]}]*$"
-)
 SAME_SPEAKER_OVERLAP_TOLERANCE_MS = 120
 
 
@@ -151,89 +114,6 @@ class _SpeechPart:
     boundary_before: dict[str, object] = field(default_factory=dict)
     risk_flags: list[str] = field(default_factory=list)
     turn_id: str = ""
-
-
-def _check_split_validity(
-    text: str, split_index: int, max_chars: int, min_chars: int
-) -> bool:
-    if split_index <= 0 or split_index >= len(text):
-        return False
-    first = text[:split_index].strip()
-    second = text[split_index:].strip()
-    return bool(
-        first
-        and second
-        and min_chars <= len(first) <= max_chars
-        and len(second) >= min_chars
-    )
-
-
-def _split_further(
-    text: str, language_code: str, max_chars: int, min_chars: int
-) -> list[str]:
-    """Suggest only complete natural fragments, never arbitrary word cuts.
-
-    An unsplittable sentence stays whole here. The public planner then
-    reports the hard-cap conflict rather than sending over-limit text to TTS.
-    """
-    text = str(text or "").strip()
-    if not text:
-        return []
-    if len(text) <= max_chars:
-        return [text]
-    maximum_parts = 1 + len(natural_split_candidates(text, language_code))
-    for count in range(_minimum_part_count(text, max_chars), maximum_parts + 1):
-        parts = _partition_variant_exact(
-            text, [], part_count=count, min_chars=min_chars,
-            max_chars=max_chars, language_code=language_code,
-        )
-        if parts is not None:
-            return [part[0] for part in parts]
-    return [text]
-
-
-def _split_subtitle_text(
-    text: str, language_code: str, min_chars: int, max_chars: int
-) -> list[str]:
-    # SRT line breaks are presentation metadata, not pauses or literal input
-    # for a speech engine.  Keep speech-block text canonical and single-line.
-    text = clean_text(text)
-    if not text:
-        return []
-    if len(text) <= max_chars:
-        return [text]
-    language_code = resolve_speech_language(language_code)
-
-    if SentenceSplitter is not None and language_code in SENTENCE_SPLITTER_LANGUAGES:
-        try:
-            splitter = SentenceSplitter(language=language_code)
-            sentences = [
-                sentence.strip()
-                for sentence in splitter.split(text=text)
-                if sentence.strip()
-            ]
-        except Exception as error:  # noqa: BLE001 - third-party splitter boundary
-            logger.warning(
-                "Could not initialize SentenceSplitter for %s: %s", language_code, error
-            )
-            sentences = []
-    else:
-        sentences = []
-
-    if not sentences:
-        sentences = [
-            part.strip() for part in _FALLBACK_SENTENCE_RE.split(text) if part.strip()
-        ]
-    if not sentences:
-        sentences = [text]
-
-    parts: list[str] = []
-    for sentence in sentences:
-        if len(sentence) <= max_chars:
-            parts.append(sentence)
-        else:
-            parts.extend(_split_further(sentence, language_code, max_chars, min_chars))
-    return [part for part in parts if part]
 
 
 def _canonical_cue_text(value: object) -> tuple[str, str]:
@@ -638,7 +518,6 @@ def _partition_variant_exact(
     max_chars: int,
     language_code: str = "en",
     source_boundaries_only: bool = False,
-    prefer_linguistic_boundaries: bool = False,
     deprefer_source_boundaries: bool = False,
 ) -> list[tuple[str, int, int, list[int]]] | None:
     """Partition one text variant into an exact number of balanced ranges.
@@ -833,13 +712,8 @@ def _split_utterance(
     *,
     reviewed_speech: bool,
     preserve_source_boundaries: bool = False,
-    prefer_linguistic_boundaries: bool = False,
 ) -> list[_SpeechPart]:
     language_code = resolve_speech_language(language_code)
-    # Reviewed translations and corrections rewrite the wording, so stale
-    # source-cue seams must not dictate where the new text is cut.  Cut the
-    # authored text on its own linguistic boundaries instead.
-    prefer_linguistic = prefer_linguistic_boundaries or reviewed_speech
     display_conjunctions = frozenset(
         conjunction_split_positions(utterance.text, language_code)
     )
@@ -853,7 +727,6 @@ def _split_utterance(
         parts = _split_utterance(
             utterance, language_code, min_chars, max_chars,
             reviewed_speech=reviewed_speech,
-            prefer_linguistic_boundaries=True,
         )
         for part in parts:
             part.risk_flags.append("shared_passage_timing")
@@ -901,7 +774,6 @@ def _split_utterance(
             max_chars=(max(len(utterance.text), 1) if reviewed_speech else max_chars),
             language_code=language_code,
             source_boundaries_only=preserve_source_boundaries,
-            prefer_linguistic_boundaries=prefer_linguistic,
             deprefer_source_boundaries=reviewed_speech,
         )
         speech_parts = _partition_variant_exact(
@@ -912,7 +784,6 @@ def _split_utterance(
             max_chars=max_chars,
             language_code=language_code,
             source_boundaries_only=preserve_source_boundaries,
-            prefer_linguistic_boundaries=prefer_linguistic,
             deprefer_source_boundaries=reviewed_speech,
         )
         if preserve_source_boundaries and speech_parts is not None:
