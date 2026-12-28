@@ -1438,7 +1438,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             {"text": "The third block changes a word."},
             {"text": "The fourth block is joined"},
             {"text": "with the fifth block."},
-            {"text": "The sixth block was removed and comes back with a break."},
+            {"text": "The sixth block was removed and stays removed."},
         ]
         first, first_ids = self._store_records(session_id, records)
         with self.database.session() as session:
@@ -1460,8 +1460,8 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             ]
             take_ids = [take.id for take in takes]
             artifact_ids = [take.artifact_id for take in takes]
-            # The sixth block was dropped from the first revision's list; its
-            # text still comes back in the next one.
+            # The source still has the sixth block's text, so it comes back in
+            # the next revision, removed as the person left it.
             session.execute(
                 m.generation_revision_blocks_table.update()
                 .where(
@@ -1519,9 +1519,9 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             }
         self.assertEqual(5, len(second_ids))
         self.assertEqual(first_ids[1], second_ids[1])
-        # The first and last blocks are new, and have the takes of the blocks
-        # they were written in place of.
-        for new_block, old_index in ((second_ids[0], 0), (second_ids[4], 5)):
+        # The first block is new, and has the take of the block it was written
+        # in place of.
+        for new_block, old_index in ((second_ids[0], 0),):
             self.assertEqual("completed", rows[new_block].status)
             self.assertEqual(1, len(takes_by_block[new_block]))
             self.assertEqual(
@@ -1540,7 +1540,9 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         for new_block in (second_ids[2], second_ids[3]):
             self.assertEqual("ready", rows[new_block].status)
             self.assertEqual([], takes_by_block[new_block])
-        self.assertEqual(3, receipt["reused_audio_count"])
+        # A removed block is not spoken, so it is neither reused nor missing.
+        self.assertEqual([], takes_by_block[second_ids[4]])
+        self.assertEqual(2, receipt["reused_audio_count"])
         self.assertEqual(2, receipt["new_audio_needed_count"])
         self.assertEqual(1, receipt["revisions_checked"])
         self.assertEqual(2, sum(receipt["reason_counts"].values()))

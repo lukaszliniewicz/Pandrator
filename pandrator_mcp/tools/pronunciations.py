@@ -73,6 +73,8 @@ def update_pronunciation(runtime: McpRuntime, arguments: UpdatePronunciationInpu
         "expected_revision": arguments.expected_revision,
         "changes": arguments.changes.model_dump(mode="json", exclude_unset=True),
     }
+    if arguments.workspace_id is not None:
+        request["workspace_id"] = arguments.workspace_id
     payload = runtime.require_application().pronunciation_request("update", request)
     if not isinstance(payload, Mapping):
         raise ValueError("The pronunciation API returned an invalid entry response.")
@@ -80,13 +82,13 @@ def update_pronunciation(runtime: McpRuntime, arguments: UpdatePronunciationInpu
 
 
 def delete_pronunciation(runtime: McpRuntime, arguments: DeletePronunciationInput) -> ToolOutcome:
-    runtime.require_application().pronunciation_request(
-        "delete",
-        {
-            "entry_id": arguments.entry_id,
-            "expected_revision": arguments.expected_revision,
-        },
-    )
+    request = {
+        "entry_id": arguments.entry_id,
+        "expected_revision": arguments.expected_revision,
+    }
+    if arguments.workspace_id is not None:
+        request["workspace_id"] = arguments.workspace_id
+    runtime.require_application().pronunciation_request("delete", request)
     return ToolOutcome(
         result={
             "id": arguments.entry_id,

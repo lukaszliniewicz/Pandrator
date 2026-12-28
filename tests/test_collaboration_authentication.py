@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from requests import Response
 from sqlalchemy import func, select
@@ -9,6 +11,7 @@ from sqlalchemy import func, select
 from pandrator.web.accounts import installation_mode
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.commands import AccountActor, AccountCommandError, AccountCommands
+from pandrator.web.api import create_app
 from pandrator.web.auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES
 from pandrator.web.models import AppSetting, AuditEvent, User
 from pandrator_manager.api.app import _browser_handoff_url
@@ -150,27 +153,63 @@ def test_stored_opt_in_cannot_bypass_closed_build_gate(case, monkeypatch):
     assert "app.workspaces.enroll" not in MCP_BOOTSTRAP_SCOPES
 
 
-def test_initial_administrator_can_retire_after_collaboration_and_replacement(case, monkeypatch):
+@pytest.mark.parametrize("retire", ["demote", "deactivate"])
+def test_initial_administrator_can_retire_after_collaboration_and_replacement(case, monkeypatch, retire):
     replacement = new_account(case, "other-admin", "administrator")
     initial = case.auth.initial_account()
     enable(case, monkeypatch)
+    with case.database.immediate_session() as session:
+        for key in ("web.preferences", "session.trash_policy"):
+            session.add(AppSetting(key=key, revision=1, value_json={}))
     response = case.client.patch(
         f"/api/v1/admin/users/{initial.user_id}",
-        json={"expected_auth_revision": initial.auth_revision, "is_active": False},
-        headers={"X-CSRF-Token": case.csrf, "Idempotency-Key": "retire-initial-admin"},
+        json={
+            "expected_auth_revision": initial.auth_revision,
+            **({"role": "user"} if retire == "demote" else {"is_active": False}),
+        },
+        headers={"X-CSRF-Token": case.csrf, "Idempotency-Key": f"retire-initial-admin-{retire}"},
     )
     assert response.status_code == 200, response.get_json()
     assert case.auth.initialized() is True
     client = case.app.test_client()
-    assert client.post("/api/v1/auth/login", json={"login_name": "other-admin", "password": PASSWORD}).status_code == 200
+    signed_in = client.post("/api/v1/auth/login", json={"login_name": "other-admin", "password": PASSWORD})
+    assert signed_in.status_code == 200, signed_in.get_json()
     status = client.get("/api/v1/auth/status").get_json()
     assert status["principal"]["user_id"] == replacement.user_id
     assert set(status["principal"]["scopes"]) == ALL_SCOPES
     assert client.get("/api/v1/admin/users").get_json()["named_user_access"] is True
+    for path in (
+        "/api/v1/settings/web.preferences",
+        "/api/v1/settings/session.trash_policy",
+        "/api/v1/pronunciations",
+        "/api/v1/voices",
+    ):
+        read = client.get(path)
+        assert read.status_code == 200, (path, read.get_json())
+    retired = case.app.test_client()
+    retired_login = retired.post(
+        "/api/v1/auth/login", json={"login_name": "owner", "password": PASSWORD}
+    )
+    if retire == "deactivate":
+        assert retired_login.status_code == 401
+    else:
+        assert retired_login.status_code == 200, retired_login.get_json()
+        assert retired.get("/api/v1/admin/users").status_code == 403
+        assert retired.get("/api/v1/settings/web.preferences").status_code == 403
     commands = AccountCommands(case.database)
     revision = status["principal"]["auth_revision"]
     with pytest.raises(AccountCommandError, match="Another active Administrator"):
         commands.update_user(AccountActor(replacement.user_id, revision, ALL_SCOPES), replacement.user_id, expected_auth_revision=revision, is_active=False)
+    root = Path(case.app.extensions["pandrator"]["paths"].root)
+    root.joinpath("config.json").write_text(
+        '{"crispasr_engine": "whisper-large-v3"}', encoding="utf-8"
+    )
+    case.app.extensions["pandrator"]["services"].close()
+    again = create_app(data_root=root, testing=True, background_maintenance=False)
+    try:
+        assert again.test_client().get("/api/v1/health").status_code == 200
+    finally:
+        again.extensions["pandrator"]["services"].close()
 
 
 def test_manager_plain_handoff_preserves_existing_browser_identity():

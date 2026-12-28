@@ -1,5 +1,6 @@
 """Regression coverage for safe missing-only generation (issue 117)."""
 
+import json
 import tempfile
 import threading
 import unittest
@@ -600,6 +601,74 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 self._end_run(third, "completed")
                 _fourth, scope, completes = self._start_missing_only(session_id)
                 self.assertEqual(("blocks", None), (scope, completes))
+
+    def test_a_workflow_run_takes_the_whole_plan_scope_and_is_completed_with_timing_repair(self):
+        created = self.client.post(
+            "/api/v1/sessions",
+            json={
+                "name": f"workflow completion {uuid.uuid4().hex[:8]}",
+                "workflow_kind": "voiceover",
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        session_id = created.get_json()["id"]
+        source_path = self.services["paths"].uploads / f"workflow-{uuid.uuid4().hex}.json"
+        source_path.write_text(
+            json.dumps([{"text": "One."}, {"text": "Two."}]), encoding="utf-8"
+        )
+        source = self.services["artifacts"].register(
+            source_path, kind="json", role="prepared_text", session_id=session_id
+        )
+        override = self._override(speech_block_early_repair_enabled=True)
+        with patch.object(
+            self.handlers, "run_generation", return_value={"status": "completed"}
+        ):
+            self.handlers._run_reviewable_generation(
+                {
+                    "session_id": session_id,
+                    "source_artifact_id": source.id,
+                    "settings": {
+                        "service": "XTTS",
+                        "llm_tts_optimization": False,
+                    },
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
+        with self.database.session() as session:
+            run = session.scalar(
+                select(GenerationRun).where(GenerationRun.session_id == session_id)
+            )
+            self.assertEqual("plan", run.settings_snapshot_json["generation_selection_scope"])
+            run_id = run.id
+            segment_ids = list(
+                session.scalars(
+                    select(GenerationSegment.id)
+                    .where(GenerationSegment.plan_revision_id == run.plan_revision_id)
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
+            run.status = "failed"
+        self.assertEqual(2, len(segment_ids))
+        self._seed_completed(session_id, segment_ids[:1], override)
+        started = self.generation.start(
+            session_id, run_override=override, missing_only=True
+        )
+        with self.database.session() as session:
+            completion = session.get(GenerationRun, started["id"])
+            snapshot = dict(completion.settings_snapshot_json)
+        self.assertEqual("completion", snapshot["generation_selection_scope"])
+        self.assertEqual(run_id, snapshot["completes_generation_run_id"])
+        self.assertEqual(
+            "repair",
+            select_second_pass(
+                snapshot,
+                operation="generate",
+                has_selected_ids=selection_is_partial(snapshot, None),
+                workflow_kind="voiceover",
+            ),
+        )
 
     def test_an_edit_between_the_two_runs_still_completes_the_interrupted_one(self):
         session_id, revision_id, segment_ids = self._create_case()

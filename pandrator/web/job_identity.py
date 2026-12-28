@@ -92,7 +92,7 @@ def _initial_workspace(session: Session) -> str:
             User.legacy_subject == "owner"
         )
     ).all()
-    if len(owners) != 1 or not owners[0].is_active or not owners[0].is_instance_admin:
+    if len(owners) != 1:
         raise RuntimeError("The migration-seeded owner user is missing or invalid.")
     workspaces = session.execute(
         select(Workspace.id, Workspace.state).where(

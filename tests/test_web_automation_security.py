@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -346,6 +346,39 @@ class AutomationSecurityTests(unittest.TestCase):
         self.assertEqual(200, admin.status_code)
         self.assertIn(b"Administrator access requested", admin.data)
         self.assertIn(b"app.admin", admin.data)
+
+    def test_automation_client_times_carry_a_time_zone(self):
+        authorization = self._authorization(scopes=("app.read",))
+        exchanged = self._exchange(authorization)
+        self.assertEqual(200, exchanged.status_code)
+        bearer = {"Authorization": f"Bearer {exchanged.get_json()['access_token']}"}
+        self.assertEqual(200, self.client.get("/api/v1/sessions", headers=bearer).status_code)
+        listed = self.client.get("/api/v1/auth/automation-clients")
+        self.assertEqual(200, listed.status_code)
+        item = next(
+            row
+            for row in listed.get_json()["items"]
+            if row["id"] == authorization["client_id"]
+        )
+        for field in ("created_at", "last_used_at"):
+            self.assertIsNotNone(item[field])
+            self.assertIsNotNone(datetime.fromisoformat(item[field]).tzinfo)
+
+        owner = self.client.post(
+            "/api/v1/auth/bootstrap", json={"token": self.owner_grant}
+        )
+        self.assertEqual(200, owner.status_code)
+        csrf = owner.get_json()["csrf_token"]
+        revoked = self.client.delete(
+            f"/api/v1/auth/automation-clients/{authorization['client_id']}",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(204, revoked.status_code)
+        after = self.client.get("/api/v1/auth/automation-clients").get_json()["items"]
+        item = next(
+            row for row in after if row["id"] == authorization["client_id"]
+        )
+        self.assertIsNotNone(datetime.fromisoformat(item["revoked_at"]).tzinfo)
 
     def test_owner_cli_lists_and_revokes_automation_clients(self):
         authorization = self._authorization(scopes=("app.read",))
@@ -1081,6 +1114,104 @@ class AutomationSecurityTests(unittest.TestCase):
             },
         )
         self.assertEqual(404, run_scoped.status_code)
+
+    def test_only_a_signed_in_browser_session_creates_api_tokens(self):
+        owner = self.client.post(
+            "/api/v1/auth/bootstrap", json={"token": self.owner_grant}
+        )
+        self.assertEqual(200, owner.status_code)
+        csrf = owner.get_json()["csrf_token"]
+        created = self.client.post(
+            "/api/v1/auth/tokens",
+            json={
+                "label": "browser token",
+                "scopes": ["app.read", "app.credentials.write"],
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        raw = created.get_json()["token"]
+
+        token_refused = self.client.post(
+            "/api/v1/auth/tokens",
+            json={"label": "child", "scopes": ["app.read"]},
+            headers={"Authorization": f"Bearer {raw}"},
+        )
+        self.assertEqual(403, token_refused.status_code)
+        error = token_refused.get_json()["error"]
+        self.assertEqual("browser_session_required", error["code"])
+        self.assertIn("signed-in browser", error["message"])
+        self.assertIn("pandrator auth token create", error["message"])
+
+        assistant = self.client.post(
+            "/api/v1/auth/tokens",
+            json={"label": "assistant child", "scopes": ["app.read"]},
+            headers=self._automation_headers(
+                "app.read", "app.write", "app.credentials.write"
+            ),
+        )
+        self.assertEqual(403, assistant.status_code)
+        self.assertEqual(
+            "browser_session_required", assistant.get_json()["error"]["code"]
+        )
+
+    def test_bootstrap_routes_limit_the_body_and_check_the_manager_first(self):
+        secret = "synthetic-local-manager-secret"
+        credential_path = Path(self.temporary.name) / "manager-credential"
+        credential_path.write_text(secret, encoding="utf-8")
+        big = '{"token": "' + "x" * (20 * 1024 * 1024) + '"}'
+
+        unauthenticated = self.app.test_client().post(
+            "/api/v1/auth/bootstrap",
+            data=big,
+            content_type="application/json",
+        )
+        self.assertEqual(413, unauthenticated.status_code)
+
+        manager = self.app.test_client()
+        with mock.patch.dict(
+            os.environ, {"PANDRATOR_MANAGER_CREDENTIAL": str(credential_path)}
+        ):
+            refused = manager.post(
+                "/api/v1/auth/manager-bootstrap",
+                data=big,
+                content_type="application/json",
+                headers={"Authorization": "Bearer wrong-secret"},
+            )
+            self.assertEqual(401, refused.status_code)
+            self.assertEqual(
+                "manager_authentication_failed",
+                refused.get_json()["error"]["code"],
+            )
+            oversized = manager.post(
+                "/api/v1/auth/manager-bootstrap",
+                data=big,
+                content_type="application/json",
+                headers={"Authorization": f"Bearer {secret}"},
+            )
+            self.assertEqual(413, oversized.status_code)
+
+    def test_manager_open_button_still_signs_in(self):
+        secret = "synthetic-local-manager-secret"
+        credential_path = Path(self.temporary.name) / "manager-credential"
+        credential_path.write_text(secret, encoding="utf-8")
+        browser = self.app.test_client()
+        with mock.patch.dict(
+            os.environ, {"PANDRATOR_MANAGER_CREDENTIAL": str(credential_path)}
+        ):
+            response = browser.post(
+                "/api/v1/auth/manager-browser-bootstrap",
+                headers={"Authorization": f"Bearer {secret}"},
+            )
+            self.assertEqual(200, response.status_code, response.get_json())
+            payload = response.get_json()
+            self.assertIn("token", payload)
+            started = browser.post(
+                "/api/v1/auth/bootstrap", json={"token": payload["token"]}
+            )
+            self.assertEqual(200, started.status_code, started.get_json())
+            self.assertTrue(started.get_json()["authenticated"])
+            self.assertEqual(200, browser.get("/api/v1/sessions").status_code)
 
     def test_openapi_declares_mcp_scopes_and_retry_headers(self):
         document = self.client.get("/api/v1/openapi.json").get_json()

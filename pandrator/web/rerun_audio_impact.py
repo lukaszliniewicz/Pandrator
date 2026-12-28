@@ -218,7 +218,9 @@ def _count(
                 characters=characters,
             ).rows
         )
-        kept, lineage, _ = _kept_rows_and_lineage(session, active_id, rows, characters)
+        kept, lineage, _, _, _ = _kept_rows_and_lineage(
+            session, active_id, rows, characters
+        )
     kept_ids = set(kept.values())
     words = {row["id"]: row["optimized_text"] or row["text"] for row in rows}
     parents = Counter(child for children in lineage.values() for child in children)
