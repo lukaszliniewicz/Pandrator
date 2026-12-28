@@ -1147,6 +1147,58 @@ class RegistryAndPlanningTests(unittest.TestCase):
             set(start.dependencies),
         )
 
+    def test_pandrator_start_is_planned_when_only_another_component_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            layout.ensure_base_directories()
+            slot = layout.root / "app" / "versions" / "r1"
+            slot.mkdir(parents=True)
+            (slot / "marker.txt").write_text("present", encoding="utf-8")
+            pointer = layout.root / "app" / "current.json"
+            pointer.write_text(
+                json.dumps({"path": str(slot), "version": "r1"}),
+                encoding="utf-8",
+            )
+            registry = ComponentRegistry(
+                (
+                    ComponentDefinition(
+                        id="pandrator",
+                        label="Pandrator",
+                        source_markers=("marker.txt",),
+                        compute_variants=(ComputeVariant.CPU,),
+                    ),
+                    ComponentDefinition(
+                        id="other",
+                        label="Other",
+                        source_markers=("run.py",),
+                        owned_paths=("services/other",),
+                        repo_url="https://example.invalid/other.git",
+                        compute_variants=(ComputeVariant.CPU,),
+                    ),
+                ),
+                (MarkerComponentDriver(),),
+            )
+            application = create_application(directory, registry=registry)
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={
+                    "pandrator": DesiredComponentState(
+                        compute=ComputeVariant.CPU,
+                        options={"start_after_install": True},
+                    ),
+                    "other": DesiredComponentState(
+                        compute=ComputeVariant.CPU
+                    ),
+                },
+            )
+        self.assertGreater(len(plan.tasks), 1)
+        start = plan.tasks[-1]
+        self.assertEqual("pandrator:start", start.id)
+        self.assertEqual(
+            {task.id for task in plan.tasks[:-1]},
+            set(start.dependencies),
+        )
+
     def test_private_network_candidates_prefer_active_private_ipv4_interfaces(self):
         addresses = {
             "lo": [mock.Mock(family=socket.AF_INET, address="127.0.0.1")],

@@ -117,14 +117,51 @@ class ComponentActivationTasks(ComponentSourceTasks):
                 previous_pointer = json.loads(pointer.read_text(encoding="utf-8"))
             except (OSError, ValueError, TypeError, json.JSONDecodeError):
                 previous_pointer = None
+            pointer_slot: Path | None = None
+            pointer_version = None
+            if isinstance(previous_pointer, dict):
+                pointer_version = previous_pointer.get("version")
+                raw_pointer_path = previous_pointer.get("path")
+                if isinstance(raw_pointer_path, str) and raw_pointer_path:
+                    try:
+                        candidate = layout.require_within(
+                            Path(raw_pointer_path),
+                            roots=(versions,),
+                        )
+                    except Exception:
+                        candidate = None
+                    if candidate is not None and candidate.is_dir():
+                        pointer_slot = candidate
+            current_slot = (
+                pointer_slot
+                if (
+                    pointer_slot is not None
+                    and pointer_version == safe_revision
+                    and self._markers_present(pointer_slot, source_markers)
+                )
+                else None
+            )
+            replaced_slot = (
+                base_destination.is_dir()
+                and pointer_slot is not None
+                and pointer_slot != base_destination
+                and pointer_version == safe_revision
+            )
             needs_own_slot = (
                 getattr(execution.operation, "kind", None) == OperationKind.REPAIR
                 or (
                     base_destination.is_dir()
                     and not self._markers_present(base_destination, source_markers)
                 )
+                or replaced_slot
             )
-            if needs_own_slot:
+            if (
+                current_slot is not None
+                and getattr(execution.operation, "kind", None)
+                != OperationKind.REPAIR
+            ):
+                destination = current_slot
+            elif needs_own_slot:
                 destination = versions / own_slot_name
             layout.require_within(
                 destination,

@@ -1916,6 +1916,7 @@ def create_api(
                 status = original.http_status
                 message = original.message
             else:
+                logging.exception("Pandrator network change failed")
                 code = "internal_error"
                 details = None
                 status = 500

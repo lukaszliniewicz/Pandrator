@@ -606,6 +606,34 @@ class ComponentRepairSlotTests(unittest.TestCase):
         self.assertFalse(stage.exists())
         self.assertFalse(result["created_slot"])
 
+    def test_update_after_repair_keeps_the_repaired_slot_at_the_same_revision(self):
+        revision = f"crispasr-{CRISPASR_VERSION}-cpu"
+        self._activate(
+            "crispasr",
+            "repair-crispasr",
+            OperationKind.REPAIR,
+            revision,
+            {"install.json": "{}", "crispasr": "GOOD"},
+            {"install.json": "{}", "crispasr": "DAMAGED"},
+        )
+        repaired = active_component_path(self.layout, "crispasr")
+        assert repaired is not None
+        damaged = self.layout.service_root("crispasr") / "versions" / revision
+
+        result, stage, _existing = self._activate(
+            "crispasr",
+            "update-crispasr",
+            OperationKind.UPDATE,
+            revision,
+            {"install.json": "{}", "crispasr": "NEW"},
+        )
+
+        self.assertEqual(repaired, active_component_path(self.layout, "crispasr"))
+        self.assertEqual("GOOD", (repaired / "crispasr").read_text())
+        self.assertEqual("DAMAGED", (damaged / "crispasr").read_text())
+        self.assertFalse(stage.exists())
+        self.assertFalse(result["created_slot"])
+
     def test_repair_resume_finds_the_same_slot(self):
         class Interrupted(FilesystemTaskHandler):
             def _execute_activate_component(self, execution, task):

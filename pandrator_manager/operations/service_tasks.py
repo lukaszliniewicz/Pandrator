@@ -389,7 +389,11 @@ class ServiceTasks(ComponentSourceTasks):
                     "The application startup journal is invalid or does not match this operation task."
                 )
             previous_path = Path(previous_pointer["path"])
-        database_revision = _application_database_revision(execution.context.layout)
+        database_revision = (
+            _application_database_revision(execution.context.layout)
+            if journal is None
+            else journal.database_revision
+        )
         preferences: dict[str, str] = {}
         crispasr = execution.plan.desired.get("crispasr")
         if crispasr is not None and crispasr.present:
@@ -432,10 +436,24 @@ class ServiceTasks(ComponentSourceTasks):
                         was_running=bool(snapshot is not None and snapshot.process is not None),
                         desired_running=bool(snapshot is not None and snapshot.desired_running),
                     )
-                if "pandrator:activate" not in execution.prior_results and all(
-                    previous[service_id].spec == specification
-                    and previous[service_id].was_running
-                    for service_id, specification in target.items()
+                core_healthy = True
+                for service_id in PANDRATOR_CORE_SERVICES:
+                    snapshot = snapshots.get(service_id)
+                    if (
+                        snapshot is None
+                        or snapshot.health is None
+                        or snapshot.health.state != HealthState.HEALTHY
+                    ):
+                        core_healthy = False
+                        break
+                if (
+                    "pandrator:activate" not in execution.prior_results
+                    and all(
+                        previous[service_id].spec == specification
+                        and previous[service_id].was_running
+                        for service_id, specification in target.items()
+                    )
+                    and core_healthy
                 ):
                     # Nothing was replaced and all of it runs: a restart would
                     # only break off the work.
@@ -447,7 +465,14 @@ class ServiceTasks(ComponentSourceTasks):
                         "mcp_error": None,
                     }
                 journal = save_application_start_journal(
-                    execution, task, _ApplicationStartJournal(previous, target, previous_path)
+                    execution,
+                    task,
+                    _ApplicationStartJournal(
+                        previous,
+                        target,
+                        previous_path,
+                        database_revision,
+                    ),
                 )
             elif target != journal.target:
                 raise RuntimeError(
