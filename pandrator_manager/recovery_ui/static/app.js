@@ -1,16 +1,42 @@
 import {
+  choicesFor,
+  choose,
+  componentById,
+  modelsChanged,
+  savedChoices,
+  selectable,
+  settleChoices,
+} from "./choices.js";
+import {
+  arrange,
+  byId,
+  clear,
+  lockButtons,
+  makeButton,
+  onPress,
+  redraw,
+  setName,
+  setNotice,
+  setText,
+  showButtons,
+  text,
+  updateButton,
+} from "./dom.js";
+import {
   hasCsrf,
   idempotencyKey,
   requestJson,
   send,
   setCsrf,
   setSessionExpiredHandler,
+  setSessionResumer,
   UNREACHABLE,
 } from "./request.js";
 import {
   isPollingStopped,
   readSnapshot,
   replaceSnapshot,
+  resumePolling,
   runtimeState,
   schedulePoll,
   snapshot,
@@ -29,14 +55,19 @@ import {
 import {
   cancelOperation,
   dismissFailedOperation,
+  dismissSpeechCheck,
   focusActiveOperation,
   focusOperationFailure,
+  focusSpeechCheck,
   issueSummary,
   renderActiveOperation,
   renderActivity,
   renderOperationFailure,
   renderRemoval,
+  renderSpeechCheck,
   retryFailedOperation,
+  speechCheckOf,
+  updateActiveComponents,
   updateFailureContext,
   wentOnWithout,
 } from "./operations.js";
@@ -53,6 +84,9 @@ let refreshQueued = false;
 let catalogueSignature = "";
 let selectionInitialized = false;
 let applicationBusy = false;
+let planning = false;
+let autostartBusy = false;
+let removalStarted = false;
 let managerUpdateBusy = false;
 let managerUpdateAnswered = false;
 let networkBusy = false;
@@ -64,7 +98,6 @@ let pendingInstallOperationId = "";
 let pendingPostInstallAccess = null;
 let finishingInstall = false;
 
-const componentState = new Map();
 const componentNodes = new Map();
 const sectionState = new Map();
 const runtimeBusy = new Set();
@@ -93,20 +126,6 @@ const sectionPresentation = {
   },
 };
 
-/** @type {(id: string) => any} */
-const byId = (id) => document.getElementById(id);
-
-function clear(node) {
-  while (node.firstChild) node.removeChild(node.firstChild);
-}
-
-function text(tag, value, className = "") {
-  const node = document.createElement(tag);
-  node.textContent = String(value ?? "");
-  if (className) node.className = className;
-  return node;
-}
-
 function blockManagerAccess(message) {
   stopPolling();
   setCsrf("");
@@ -125,10 +144,12 @@ function blockManagerAccess(message) {
   byId("guided-setup").classList.add("hidden");
   byId("selection-bar").classList.add("hidden");
   byId("application-more").classList.add("hidden");
+  lockButtons();
   for (const control of /** @type {any} */ (
     document.querySelectorAll("main button, main input, main select")
   )) {
-    if (!control.classList.contains("manager-tab")) control.disabled = true;
+    if (!control.matches(".manager-tab, #dismiss-message"))
+      control.disabled = true;
   }
   if (byId("plan-dialog").open) closePlan({ force: true });
   showMessage(message, true);
@@ -137,9 +158,9 @@ function blockManagerAccess(message) {
 function setManagerHealth(state, label) {
   const health = byId("manager-health");
   health.dataset.state = state;
-  health.setAttribute("aria-label", label);
-  byId("manager-health-text").textContent = label;
-  byId("manager-health-tooltip").textContent = label;
+  setName(health, label);
+  setText(byId("manager-health-text"), label);
+  setText(byId("manager-health-tooltip"), label);
 }
 
 function activateManagerTab(name, { focus = false } = {}) {
@@ -164,7 +185,9 @@ function activateManagerTab(name, { focus = false } = {}) {
 }
 
 function handleManagerTabKeydown(event) {
-  const tabs = /** @type {any[]} */ ([...document.querySelectorAll(".manager-tab")]);
+  const tabs = /** @type {any[]} */ ([
+    ...document.querySelectorAll(".manager-tab"),
+  ]);
   const current = tabs.indexOf(event.currentTarget);
   if (current < 0) return;
   let next;
@@ -192,18 +215,12 @@ function openSoftwareMaintenance() {
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function makeButton(label, action, className = "button secondary") {
-  const node = text("button", label, className);
-  node.type = "button";
-  node.addEventListener("click", action);
-  return node;
-}
-
 function showMessage(message, error = false) {
-  const node = byId("message");
-  node.textContent = message;
-  node.className = `message${error ? " error" : ""}`;
-  if (!message) node.classList.add("hidden");
+  // Always written, so that the same answer to a second try is read out too.
+  byId("message").textContent = message;
+  const box = byId("message-box");
+  box.classList.toggle("error", error);
+  box.classList.toggle("hidden", !message);
 }
 
 function privateHttpWorkstation() {
@@ -215,6 +232,17 @@ function privateHttpWorkstation() {
     hostname.startsWith("127.");
   return location.protocol === "http:" && !loopback;
 }
+
+/** Without an owner password nobody else may come in, and it is never sent in the clear. */
+function passwordCannotBeSet() {
+  return (
+    privateHttpWorkstation() &&
+    !snapshot.network?.application?.owner_authentication_initialized
+  );
+}
+
+const PASSWORD_ELSEWHERE =
+  "To let other devices in, Pandrator needs an owner password, and this connection is not encrypted. Open the Manager on the computer itself, or through HTTPS, to set one.";
 
 function chooseRememberedBrowser() {
   if (!privateHttpWorkstation()) return Promise.resolve(true);
@@ -316,6 +344,10 @@ async function resumeBrowserSession() {
   }
   return false;
 }
+
+// The tray and the launcher open a new tab each time, which takes over the
+// session. This tab asks for it once more before it gives up.
+setSessionResumer(resumeBrowserSession);
 
 async function establishBrowserSession() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -429,9 +461,28 @@ function serviceRuntimeState(service, inspectionState = "present") {
   return { state: "stopped", label: "Stopped", running: false };
 }
 
+const workingOnComponent = {
+  install: "Installing",
+  update: "Being changed",
+  repair: "Being repaired",
+  remove: "Being removed",
+  uninstall: "Being removed",
+};
+
 function componentRuntimeState(component) {
   const definition = component.definition;
   const inspectionState = component.inspection.state;
+  // Until the operation has ended, what is stored says nothing yet.
+  if (runtimeState.activeComponents.has(definition.id))
+    return {
+      state: "starting",
+      label:
+        workingOnComponent[runtimeState.activeOperation?.kind] ||
+        "Being changed",
+      action: null,
+      actionLabel: "",
+      serviceId: "",
+    };
   if (
     !definition.service_key ||
     !["present", "degraded"].includes(inspectionState)
@@ -509,68 +560,19 @@ function runtimeControlFor(service, component) {
   };
 }
 
-function selectable(component) {
-  const state = component.inspection.state;
-  const supported = new Set(component.definition.supported_actions || []);
-  return (
-    (["absent", "unknown"].includes(state) && supported.has("install")) ||
-    (state === "degraded" && supported.has("repair"))
-  );
-}
-
-function controlsFor(component) {
-  const id = component.definition.id;
-  let state = componentState.get(id);
-  if (state) return state;
-
-  const desired = component.desired || {};
-  const options = { ...(desired.options || {}) };
-  const definitions = component.definition.install_options || [];
-  let quantization = desired.quantization || null;
-  for (const option of definitions) {
-    if (option.state_field === "quantization") {
-      quantization ||= option.default;
-    } else if (!options[option.key]) {
-      options[option.key] = option.default;
-    }
-  }
-  if (component.definition.id === "audio_cpp") {
-    const raw =
-      options.models ?? component.inspection.resolved?.options?.models;
-    options.models = Array.isArray(raw)
-      ? [...new Set(raw.map(String).filter(Boolean))]
-      : [];
-  }
-  const choices = component.compute_choices || [];
-  const preferredCompute =
-    desired.compute ||
-    component.inspection.resolved?.compute ||
-    choices.find((choice) => choice.value === "auto")?.value ||
-    choices.find((choice) => choice.available)?.value ||
-    "cpu";
-  state = {
-    selected: false,
-    expanded: false,
-    compute: preferredCompute,
-    quantization,
-    options,
-  };
-  componentState.set(id, state);
-  return state;
-}
-
-function selectedOptionValue(state, option) {
+function selectedOptionValue(choices, option) {
   return option.state_field === "quantization"
-    ? state.quantization || option.default
-    : state.options[option.key] || option.default;
+    ? choices.quantization || option.default
+    : choices.options[option.key] || option.default;
 }
 
-function setSelectedOptionValue(state, option, value) {
-  if (option.state_field === "quantization") {
-    state.quantization = value;
-  } else {
-    state.options[option.key] = value;
-  }
+function chooseOption(component, option, value) {
+  choose(
+    component,
+    option.state_field === "quantization"
+      ? { quantization: value }
+      : { options: { [option.key]: value } },
+  );
 }
 
 function requirementsMet(choice, values) {
@@ -583,21 +585,23 @@ function requirementsMet(choice, values) {
 function refreshOptionAvailability(component) {
   const nodes = componentNodes.get(component.definition.id);
   if (!nodes) return;
-  const state = controlsFor(component);
   const definitions = component.definition.install_options || [];
 
   // Two passes are enough for the current shallow option dependencies and make
   // a CustomVoice selection immediately move Qwen to its valid 1.7B size.
   for (let pass = 0; pass < 2; pass += 1) {
+    const choices = choicesFor(component);
     const values = Object.fromEntries(
       definitions.map((option) => [
         option.key,
-        selectedOptionValue(state, option),
+        selectedOptionValue(choices, option),
       ]),
     );
     for (const option of definitions) {
       const select = nodes.optionSelects.get(option.key);
       if (!select) continue;
+      if (select.value !== values[option.key])
+        select.value = values[option.key];
       let currentAvailable = false;
       let firstAvailable = "";
       for (const choice of option.choices || []) {
@@ -613,7 +617,7 @@ function refreshOptionAvailability(component) {
       }
       if (!currentAvailable && firstAvailable) {
         select.value = firstAvailable;
-        setSelectedOptionValue(state, option, firstAvailable);
+        chooseOption(component, option, firstAvailable);
       }
     }
   }
@@ -621,26 +625,23 @@ function refreshOptionAvailability(component) {
 
 function selectionChanged(component, selected) {
   runtimeState.setupGoal = "manual";
-  const state = controlsFor(component);
-  const pandrator = snapshot.components.find(
-    (item) => item.definition.id === "pandrator",
-  );
+  const pandrator = pandratorComponent();
   if (
     component.definition.id === "pandrator" &&
     !selected &&
     snapshot.components.some(
       (item) =>
         item.definition.id !== "pandrator" &&
-        controlsFor(item).selected &&
+        choicesFor(item).selected &&
         selectable(item),
     )
   ) {
-    state.selected = true;
+    choose(component, { selected: true });
     showMessage(
       "Pandrator remains selected because optional engines need the application.",
     );
   } else {
-    state.selected = selected;
+    choose(component, { selected });
   }
   if (
     selected &&
@@ -648,7 +649,7 @@ function selectionChanged(component, selected) {
     pandrator &&
     selectable(pandrator)
   ) {
-    controlsFor(pandrator).selected = true;
+    choose(pandrator, { selected: true });
     updateComponentCard(pandrator);
   }
   updateComponentCard(component);
@@ -734,9 +735,7 @@ function selectedModelPackages(component, options) {
 function chooseSetup(goal) {
   if (runtimeState.activeOperation) return;
   const choice = setupChoice(goal);
-  const target = snapshot.components.find(
-    (item) => item.definition.id === choice?.component,
-  );
+  const target = componentById(choice?.component);
   if (
     choice &&
     (!target ||
@@ -750,38 +749,31 @@ function chooseSetup(goal) {
   if (choice) {
     for (const component of snapshot.components) {
       if (selectable(component))
-        controlsFor(component).selected =
-          component.definition.id === "pandrator" || component === target;
+        choose(component, {
+          selected:
+            component.definition.id === "pandrator" || component === target,
+        });
     }
-    const state = controlsFor(target);
-    if (choice.component === "audio_cpp") state.options.models = [choice.model];
-    else {
-      state.options.engine = choice.model;
-      state.quantization = choice.model === "whisper-large-v3" ? "f16" : "q8_0";
-    }
+    if (choice.component === "audio_cpp")
+      choose(target, { models: [choice.model] });
+    else
+      choose(target, {
+        options: { engine: choice.model },
+        quantization: choice.model === "whisper-large-v3" ? "f16" : "q8_0",
+      });
     if (
       target.compute_choices.some(
         (item) => item.value === "auto" && item.available,
       )
     )
-      state.compute = "auto";
-    const nodes = componentNodes.get(choice.component);
-    if (nodes?.detailsBuilt) {
-      for (const option of target.definition.install_options || []) {
-        const select = nodes.optionSelects.get(option.key);
-        if (select) select.value = selectedOptionValue(state, option);
-      }
-      const compute = nodes.card.querySelector('[data-role="compute"]');
-      if (compute) compute.value = state.compute;
-      refreshOptionAvailability(target);
-    }
+      choose(target, { compute: "auto" });
   } else {
     for (const component of snapshot.components) {
-      const state = controlsFor(component);
-      if (component.definition.id === "audio_cpp" && selectable(component))
-        state.options.models = [];
-      if (selectable(component))
-        state.selected = component.definition.id === "pandrator";
+      if (!selectable(component)) continue;
+      choose(component, {
+        selected: component.definition.id === "pandrator",
+        ...(component.definition.id === "audio_cpp" ? { models: [] } : {}),
+      });
     }
     byId("models-panel").scrollIntoView({ block: "start" });
   }
@@ -796,9 +788,7 @@ function renderGuidedSetup() {
   byId("guided-setup").classList.toggle("hidden", !visible);
   for (const button of byId("setup-goals").querySelectorAll("button")) {
     const choice = setupChoice(button.dataset.goal);
-    const target = snapshot.components.find(
-      (item) => item.definition.id === choice?.component,
-    );
+    const target = componentById(choice?.component);
     const model = target?.definition.models.find(
       (item) => item.id === choice?.model,
     );
@@ -809,14 +799,17 @@ function renderGuidedSetup() {
       button.append(reason);
     }
     if (model && choice?.component === "audio_cpp")
-      button.querySelector("small").textContent = namedModels([model.id]);
+      setText(button.querySelector("small"), namedModels([model.id]));
     if (reason) {
       const fit = modelVerdict(choice?.model);
-      reason.textContent = installed
-        ? "Already installed"
-        : fit.level === "unmeasured"
-          ? ""
-          : fit.text;
+      setText(
+        reason,
+        installed
+          ? "Already installed"
+          : fit.level === "unmeasured"
+            ? ""
+            : fit.text,
+      );
       reason.hidden = !reason.textContent;
     }
     button.disabled =
@@ -838,16 +831,16 @@ function renderGuidedSetup() {
     "hidden",
     runtimeState.setupGoal !== "transcribe",
   );
-  byId("setup-transcription-model").disabled = Boolean(runtimeState.activeOperation);
+  byId("setup-transcription-model").disabled = Boolean(
+    runtimeState.activeOperation,
+  );
   const summary = byId("setup-selection");
-  clear(summary);
   summary.classList.toggle("hidden", !runtimeState.setupGoal);
-  if (!runtimeState.setupGoal) return;
   const selected = snapshot.components.filter(
-    (item) => selectable(item) && controlsFor(item).selected,
+    (item) => selectable(item) && choicesFor(item).selected,
   );
   const included = selected.map((component) => {
-    const options = controlsFor(component).options;
+    const { options } = choicesFor(component);
     if (component.definition.id === "audio_cpp")
       return `${namedModels(options.models || []) || "no model yet"} (with audio.cpp, the program that runs it)`;
     const model = selectedModelPackages(component, options)[0];
@@ -855,51 +848,35 @@ function renderGuidedSetup() {
       ? `${model.label} (with ${component.definition.label}; the model itself is downloaded at first use${model.estimated_download_bytes ? `, about ${bytes(model.estimated_download_bytes)}` : ""})`
       : component.definition.label;
   });
-  summary.append(
-    text(
-      "p",
-      included.length
-        ? `This installs ${included.join(", ")}.`
-        : "Nothing is selected.",
-    ),
-  );
+  const sentences = [
+    included.length
+      ? `This installs ${included.join(", ")}.`
+      : "Nothing is selected.",
+  ];
   if (selected.length < 2)
-    summary.append(
-      text(
-        "p",
-        "Choose a model below, or connect an online service in Pandrator later.",
-        "meta",
-      ),
+    sentences.push(
+      "Choose a model below, or connect an online service in Pandrator later.",
     );
-  else if (["narrate", "clone"].includes(runtimeState.setupGoal))
-    summary.append(
-      makeButton(
-        "Choose another model",
-        () => byId("models-panel").scrollIntoView({ block: "start" }),
-        "text-button",
-      ),
-    );
+  const another =
+    selected.length > 1 &&
+    ["narrate", "clone"].includes(runtimeState.setupGoal);
+  redraw(summary, runtimeState.setupGoal ? [sentences, another] : null, () => {
+    if (!runtimeState.setupGoal) return;
+    summary.append(text("p", sentences[0]));
+    if (sentences[1]) summary.append(text("p", sentences[1], "meta"));
+    if (another)
+      summary.append(
+        makeButton(
+          "Choose another model",
+          () => byId("models-panel").scrollIntoView({ block: "start" }),
+          "text-button",
+        ),
+      );
+  });
 }
 
 function installedModels(component) {
   return component.inspection.installed_model_ids || [];
-}
-
-function modelSelectionChanged(component) {
-  if (
-    component.definition.id !== "audio_cpp" ||
-    component.inspection.state !== "present"
-  )
-    return false;
-  const current = new Set(
-    component.inspection.installed_model_ids ??
-      component.desired?.options?.models ??
-      [],
-  );
-  const selected = controlsFor(component).options.models || [];
-  return (
-    current.size !== selected.length || selected.some((id) => !current.has(id))
-  );
 }
 
 function makeModelList(definition) {
@@ -960,7 +937,9 @@ function optionConcerns(option, models) {
 function buildComponentDetails(component, nodes) {
   if (nodes.detailsBuilt) return;
   const definition = component.definition;
-  const state = controlsFor(component);
+  const choices = choicesFor(component);
+  // The page reads the components again and again; a listener needs the latest.
+  const latest = () => componentById(definition.id) || component;
   const details = document.createElement("div");
   details.className = "engine-details";
   if (definition.guidance || definition.description) {
@@ -1008,18 +987,18 @@ function buildComponentDetails(component, nodes) {
       option.value = choice.value;
       option.disabled = !choice.available;
       option.title = choice.reason || "";
-      if (choice.value === state.compute) option.selected = true;
+      if (choice.value === choices.compute) option.selected = true;
       select.append(option);
     }
     if (![...select.options].some((item) => item.selected && !item.disabled)) {
       const fallback = [...select.options].find((item) => !item.disabled);
       if (fallback) {
         fallback.selected = true;
-        state.compute = fallback.value;
+        choose(component, { compute: fallback.value });
       }
     }
     select.addEventListener("change", () => {
-      state.compute = select.value;
+      choose(latest(), { compute: select.value });
       runtimeState.setupGoal = "manual";
       if (definition.id === "audio_cpp") {
         renderModelList();
@@ -1042,7 +1021,7 @@ function buildComponentDetails(component, nodes) {
     label.append(document.createTextNode(optionDefinition.label));
     const select = document.createElement("select");
     select.dataset.optionKey = optionDefinition.key;
-    const current = selectedOptionValue(state, optionDefinition);
+    const current = selectedOptionValue(choices, optionDefinition);
     for (const choiceDefinition of optionDefinition.choices || []) {
       const option = text("option", choiceDefinition.label);
       option.value = choiceDefinition.value;
@@ -1051,9 +1030,9 @@ function buildComponentDetails(component, nodes) {
       select.append(option);
     }
     select.addEventListener("change", () => {
-      setSelectedOptionValue(state, optionDefinition, select.value);
+      chooseOption(latest(), optionDefinition, select.value);
       runtimeState.setupGoal = "manual";
-      refreshOptionAvailability(component);
+      refreshOptionAvailability(latest());
       updateSelectionSummary();
     });
     label.append(select);
@@ -1109,11 +1088,11 @@ function buildComponentDetails(component, nodes) {
 
 function buildComponentCard(component) {
   const definition = component.definition;
-  const state = controlsFor(component);
+  const latest = () => componentById(definition.id) || component;
   const card = document.createElement("details");
   card.className = "engine-card";
   card.dataset.componentId = definition.id;
-  card.open = state.expanded;
+  card.open = choicesFor(component).expanded;
 
   const summary = document.createElement("summary");
   const selectLabel = document.createElement("label");
@@ -1127,7 +1106,7 @@ function buildComponentCard(component) {
     `Select ${definition.label} for installation`,
   );
   checkbox.addEventListener("change", () =>
-    selectionChanged(component, checkbox.checked),
+    selectionChanged(latest(), checkbox.checked),
   );
   selectLabel.append(checkbox);
 
@@ -1157,7 +1136,7 @@ function buildComponentCard(component) {
       event.stopPropagation();
       const serviceId = runtimeControl.dataset.serviceId;
       const action = runtimeControl.dataset.action;
-      if (serviceId && action) runtime(serviceId, action);
+      if (serviceId && action) void runtime(serviceId, action);
     },
     "button secondary engine-runtime-action hidden",
   );
@@ -1182,8 +1161,8 @@ function buildComponentCard(component) {
   };
   componentNodes.set(definition.id, nodes);
   card.addEventListener("toggle", () => {
-    state.expanded = card.open;
-    if (card.open) buildComponentDetails(component, nodes);
+    choose(latest(), { expanded: card.open });
+    if (card.open) buildComponentDetails(latest(), nodes);
   });
   if (card.open) buildComponentDetails(component, nodes);
   return card;
@@ -1236,15 +1215,12 @@ function renderCatalogue() {
       : component.definition.section || "core";
     if (!groups.has(section)) groups.set(section, []);
     groups.get(section).push(component);
-    controlsFor(component);
   }
 
   if (!selectionInitialized) {
-    const pandrator = snapshot.components.find(
-      (component) => component.definition.id === "pandrator",
-    );
+    const pandrator = pandratorComponent();
     if (pandrator && selectable(pandrator)) {
-      controlsFor(pandrator).selected = true;
+      choose(pandrator, { selected: true });
     }
     selectionInitialized = true;
     if (!snapshot.application?.installed)
@@ -1298,61 +1274,55 @@ function renderCatalogue() {
 function updateComponentCard(component) {
   const nodes = componentNodes.get(component.definition.id);
   if (!nodes) return;
-  const state = controlsFor(component);
+  const choices = choicesFor(component);
   const definition = component.definition;
   const inspection = component.inspection;
   const supported = new Set(definition.supported_actions || []);
-  const canSelect = selectable(component) && !runtimeState.activeOperation;
-  if (!selectable(component)) state.selected = false;
+  const working = Boolean(runtimeState.activeOperation);
+  const canSelect = selectable(component) && !working;
 
-  nodes.card.classList.toggle("selected", state.selected && canSelect);
-  nodes.checkbox.checked = state.selected && canSelect;
+  nodes.card.classList.toggle("selected", choices.selected && canSelect);
+  nodes.checkbox.checked = choices.selected && canSelect;
   nodes.checkbox.disabled = !canSelect;
   nodes.checkbox.parentElement.classList.toggle(
     "hidden",
     !selectable(component),
   );
   const componentRuntime = componentRuntimeState(component);
-  nodes.status.textContent = componentRuntime.label;
+  setText(nodes.status, componentRuntime.label);
   nodes.status.className = `engine-state ${componentRuntime.state}`;
-  nodes.runtimeControl.textContent = componentRuntime.actionLabel;
   nodes.runtimeControl.dataset.action = componentRuntime.action || "";
   nodes.runtimeControl.dataset.serviceId = componentRuntime.serviceId || "";
   nodes.runtimeControl.classList.toggle("hidden", !componentRuntime.action);
-  nodes.runtimeControl.disabled =
-    Boolean(runtimeState.activeOperation) ||
-    runtimeBusy.has(componentRuntime.serviceId) ||
-    !componentRuntime.action;
-  nodes.runtimeControl.classList.toggle(
-    "busy",
-    runtimeBusy.has(componentRuntime.serviceId),
-  );
-  nodes.runtimeControl.setAttribute(
-    "aria-label",
-    componentRuntime.action
+  updateButton(nodes.runtimeControl, {
+    label: componentRuntime.actionLabel,
+    disabled: working || !componentRuntime.action,
+    busy: runtimeBusy.has(componentRuntime.serviceId),
+    name: componentRuntime.action
       ? `${componentRuntime.actionLabel} ${definition.label}`
       : `${definition.label}: ${componentRuntime.label}`,
-  );
+  });
   if (!nodes.detailsBuilt) return;
   const packages = definition.id === "audio_cpp";
+  const models = choices.options.models || [];
   if (packages)
     for (const [key, select] of nodes.optionSelects)
       select
         .closest("label")
-        .classList.toggle(
-          "hidden",
-          !optionConcerns({ key }, state.options.models),
-        );
+        .classList.toggle("hidden", !optionConcerns({ key }, models));
+  refreshOptionAvailability(component);
+  const compute = nodes.card.querySelector('[data-role="compute"]');
+  if (compute && compute.value !== choices.compute)
+    compute.value = choices.compute;
   const problems = [...(inspection.problems || [])];
   if (
-    definition.id === "audio_cpp" &&
-    (state.selected || inspection.state === "present") &&
-    !(state.options?.models || []).length
+    packages &&
+    (choices.selected || inspection.state === "present") &&
+    !models.length
   ) {
     problems.push("Choose at least one model in the list above.");
   }
-  nodes.problem.textContent = problems.join(" ");
-  nodes.problem.classList.toggle("hidden", !problems.length);
+  setNotice(nodes.problem, problems.join(" "));
   nodes.unsupported.classList.toggle(
     "hidden",
     !(
@@ -1361,73 +1331,62 @@ function updateComponentCard(component) {
     ),
   );
 
-  clear(nodes.actions);
-  if (canSelect) {
-    nodes.actions.append(
-      makeButton(
+  const present = inspection.state === "present";
+  const withoutModel = packages && !models.length;
+  const actions = [];
+  if (canSelect)
+    actions.push({
+      key: "select",
+      label:
         inspection.state === "degraded"
           ? "Select for repair"
           : "Select for installation",
-        () => selectionChanged(component, true),
-        "button secondary",
-      ),
-    );
-  }
-  if (inspection.state === "degraded" && supported.has("repair")) {
-    nodes.actions.append(
-      makeButton("Review repair", () => planComponent(component, "repair")),
-    );
-  }
-  if (inspection.state === "present" && supported.has("update")) {
-    nodes.actions.append(
-      makeButton(
-        modelSelectionChanged(component)
-          ? "Review model changes"
-          : "Review update",
-        () => planComponent(component, "update"),
-      ),
-    );
-  }
-  if (inspection.state === "present" && supported.has("repair")) {
-    nodes.actions.append(
-      makeButton(
-        "Repair installation",
-        () => planComponent(component, "repair"),
-        "button secondary",
-      ),
-    );
-  }
-  if (inspection.state === "present" && supported.has("remove")) {
-    nodes.actions.append(
-      makeButton(
-        "Remove",
-        () => planComponent(component, "remove"),
-        "button secondary danger",
-      ),
-    );
-  }
+      action: () => selectionChanged(component, true),
+      disabled: withoutModel,
+    });
+  if (present && supported.has("update"))
+    actions.push({
+      key: "update",
+      label: modelsChanged(component)
+        ? "Review model changes"
+        : "Review update",
+      action: () => planComponent(component, "update"),
+      disabled: working || withoutModel,
+    });
+  if (
+    ["present", "degraded"].includes(inspection.state) &&
+    supported.has("repair")
+  )
+    actions.push({
+      key: "repair",
+      label: present ? "Repair installation" : "Review repair",
+      action: () => planComponent(component, "repair"),
+      disabled: working,
+    });
+  if (present && supported.has("remove"))
+    actions.push({
+      key: "remove",
+      label: "Remove",
+      action: () => planComponent(component, "remove"),
+      className: "button secondary danger",
+      disabled: working,
+    });
+  showButtons(nodes.actions, actions);
   for (const control of nodes.card.querySelectorAll("select")) {
-    control.disabled = Boolean(runtimeState.activeOperation);
-  }
-  for (const button of nodes.actions.querySelectorAll("button")) {
-    button.disabled =
-      Boolean(runtimeState.activeOperation) ||
-      (packages &&
-        !(state.options.models || []).length &&
-        !button.classList.contains("danger"));
+    control.disabled = working;
   }
 }
 
 /** What the bar at the bottom offers: a first installation or model changes. */
 function pendingSelection() {
   const selected = snapshot.components.filter(
-    (component) => selectable(component) && controlsFor(component).selected,
+    (component) => selectable(component) && choicesFor(component).selected,
   );
   if (selected.length) {
     const names = selected
       .map((component) =>
         component.definition.id === "audio_cpp"
-          ? namedModels(controlsFor(component).options.models || []) ||
+          ? namedModels(choicesFor(component).options.models || []) ||
             "choose a model"
           : component.definition.label,
       )
@@ -1440,14 +1399,14 @@ function pendingSelection() {
       ready: !selected.some(
         (component) =>
           component.definition.id === "audio_cpp" &&
-          !(controlsFor(component).options.models || []).length,
+          !(choicesFor(component).options.models || []).length,
       ),
       review: planSelection,
     };
   }
   const audio = audioComponent();
-  if (audio && modelSelectionChanged(audio)) {
-    const wanted = controlsFor(audio).options.models || [];
+  if (audio && modelsChanged(audio)) {
+    const wanted = choicesFor(audio).options.models || [];
     const installed = installedModels(audio);
     const added = wanted.filter((id) => !installed.includes(id));
     const removed = installed.filter((id) => !wanted.includes(id));
@@ -1472,20 +1431,20 @@ function updateSelectionSummary() {
   const pending = pendingSelection();
   byId("selection-bar").classList.toggle("hidden", !pending);
   if (pending)
-    byId("selection-count").textContent = [pending.summary, pending.note]
-      .filter(Boolean)
-      .join(". ");
-  const review = byId("review-selection");
-  review.disabled = !pending?.ready || Boolean(runtimeState.activeOperation);
-  review.textContent = "Review";
+    setText(
+      byId("selection-count"),
+      [pending.summary, pending.note].filter(Boolean).join(". "),
+    );
+  updateButton(byId("review-selection"), {
+    label: "Review",
+    disabled: !pending?.ready || Boolean(runtimeState.activeOperation),
+  });
   renderModelList();
   renderGuidedSetup();
 }
 
 function pandratorComponent() {
-  return snapshot.components.find(
-    (component) => component.definition.id === "pandrator",
-  );
+  return componentById("pandrator");
 }
 
 async function readUpdates() {
@@ -1523,93 +1482,95 @@ function renderVersion() {
     ? versionSentence("pandrator")
     : "";
   line.classList.toggle("hidden", !sentence);
-  if (line.dataset.sentence === sentence) return;
-  line.dataset.sentence = sentence;
-  clear(line);
-  line.append(document.createTextNode(`${sentence} `));
-  if (runtimeState.updates?.pandrator?.newer) line.append(whatsNewLink());
+  const newer = Boolean(runtimeState.updates?.pandrator?.newer);
+  redraw(line, [sentence, newer], () => {
+    line.append(document.createTextNode(`${sentence} `));
+    if (newer) line.append(whatsNewLink());
+  });
 }
 
 function renderApplicationMaintenance() {
   const component = pandratorComponent();
   const detail = byId("application-maintenance-detail");
-  const actions = byId("application-maintenance-actions");
+  const working = Boolean(runtimeState.activeOperation);
   const managerUpdate = byId("check-manager-update");
-  clear(actions);
-  managerUpdate.disabled = managerUpdateBusy || Boolean(runtimeState.activeOperation);
-  managerUpdate.classList.toggle("busy", managerUpdateBusy);
   const managerNewer = Boolean(runtimeState.updates?.manager?.newer);
-  managerUpdate.textContent = managerNewer
-    ? "Review update"
-    : "Check for an update";
+  updateButton(managerUpdate, {
+    label: managerNewer ? "Review update" : "Check for an update",
+    disabled: working,
+    busy: managerUpdateBusy,
+  });
   managerUpdate.classList.toggle("primary", managerNewer);
   managerUpdate.classList.toggle("secondary", !managerNewer);
   if (!managerUpdateBusy && !managerUpdateAnswered)
-    byId("manager-update-status").textContent = [
-      "This program: it installs, updates and repairs the rest.",
-      versionSentence("manager"),
-    ]
-      .filter(Boolean)
-      .join(" ");
+    setText(
+      byId("manager-update-status"),
+      [
+        "This program: it installs, updates and repairs the rest.",
+        versionSentence("manager"),
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
   if (!component) {
-    detail.textContent = "Checking the Pandrator installation…";
+    setText(detail, "Checking the Pandrator installation…");
     return;
   }
 
   const state = component.inspection.state;
   const supported = new Set(component.definition.supported_actions || []);
+  const actions = [];
   if (["absent", "unknown"].includes(state)) {
-    detail.textContent =
-      "Pandrator is not installed yet. Start from Install & launch.";
-    actions.append(
-      makeButton(
-        "Go to installation",
-        () => activateManagerTab("install", { focus: true }),
-        "button secondary",
-      ),
+    setText(
+      detail,
+      "Pandrator is not installed yet. Start from Install & launch.",
     );
+    actions.push({
+      key: "install",
+      label: "Go to installation",
+      action: () => activateManagerTab("install", { focus: true }),
+    });
   } else if (state === "degraded") {
-    detail.textContent =
-      "The application installation is incomplete. Repair leaves projects and generated media untouched.";
-    if (supported.has("repair")) {
-      actions.append(
-        makeButton(
-          "Review repair",
-          () => planComponent(component, "repair"),
-          "button primary",
-        ),
-      );
-    }
+    setText(
+      detail,
+      "The application installation is incomplete. Repair leaves projects and generated media untouched.",
+    );
+    if (supported.has("repair"))
+      actions.push({
+        key: "repair",
+        label: "Review repair",
+        action: () => planComponent(component, "repair"),
+        className: "button primary",
+      });
   } else {
     const newer = Boolean(runtimeState.updates?.pandrator?.newer);
-    detail.textContent = `${versionSentence("pandrator") || "Pandrator is installed."} An update or a repair leaves your projects as they are.`;
-    if (supported.has("update")) {
-      actions.append(
-        makeButton(
-          newer ? "Review update" : "Check for an update",
-          () => planComponent(component, "update"),
-          `button ${newer ? "primary" : "secondary"}`,
-        ),
-      );
-    }
-    if (supported.has("repair")) {
-      actions.append(
-        makeButton(
-          "Repair installation",
-          () => planComponent(component, "repair"),
-          "button secondary",
-        ),
-      );
-    }
+    setText(
+      detail,
+      `${versionSentence("pandrator") || "Pandrator is installed."} An update or a repair leaves your projects as they are.`,
+    );
+    if (supported.has("update"))
+      actions.push({
+        key: "update",
+        label: newer ? "Review update" : "Check for an update",
+        action: () => planComponent(component, "update"),
+        className: `button ${newer ? "primary" : "secondary"}`,
+      });
+    if (supported.has("repair"))
+      actions.push({
+        key: "repair",
+        label: "Repair installation",
+        action: () => planComponent(component, "repair"),
+      });
   }
-  for (const button of actions.querySelectorAll("button")) {
-    button.disabled = Boolean(runtimeState.activeOperation);
-  }
+  showButtons(
+    byId("application-maintenance-actions"),
+    actions.map((item) => ({ ...item, disabled: working })),
+  );
 }
 
 function setApplicationState(label, state = "") {
   const node = byId("application-state");
-  node.textContent = label;
+  setText(node, label);
   node.className = `application-state${state ? ` ${state}` : ""}`;
 }
 
@@ -1620,100 +1581,145 @@ function renderMcpAccess() {
   const actionButton = byId("mcp-action");
   const current = snapshot.application;
   const service = snapshot.services.find((item) => item.id === "pandrator.mcp");
+  const available = Boolean(
+    current?.installed && current.mcp_available && service,
+  );
+  const control = available ? runtimeControlFor(service, null) : null;
 
   row.classList.toggle("hidden", !current?.installed);
-  endpoint.textContent = "";
-  actionButton.classList.add("hidden");
-  actionButton.disabled = true;
-  actionButton.classList.remove("busy");
-  delete actionButton.dataset.action;
-
+  actionButton.classList.toggle("hidden", !control?.action);
+  actionButton.dataset.action = control?.action || "";
   if (!current?.installed) return;
-  if (!current.mcp_available || !service) {
-    summary.textContent = "MCP server is not available in this installation";
-    return;
-  }
+  setText(
+    summary,
+    available
+      ? `MCP server ${serviceRuntimeState(service).label.toLowerCase()}`
+      : "MCP server is not available in this installation",
+  );
+  setText(
+    endpoint,
+    available ? current.mcp_endpoint || service.endpoint || "" : "",
+  );
+  updateButton(actionButton, {
+    label: control?.action === "restart" ? "Restart MCP" : "Start MCP",
+    disabled:
+      !control?.action ||
+      Boolean(runtimeState.activeOperation) ||
+      applicationBusy,
+    busy: available && runtimeBusy.has(service.id),
+  });
+}
 
-  const presentation = serviceRuntimeState(service);
-  const control = runtimeControlFor(service, null);
-  if (!control) return;
-  summary.textContent = `MCP server ${presentation.label.toLowerCase()}`;
-  endpoint.textContent = current.mcp_endpoint || service.endpoint || "";
-  actionButton.textContent =
-    control.action === "restart" ? "Restart MCP" : "Start MCP";
-  actionButton.dataset.action = control.action;
-  actionButton.classList.remove("hidden");
-  const busy = runtimeBusy.has(service.id);
-  actionButton.disabled =
-    !control.action || Boolean(runtimeState.activeOperation) || applicationBusy || busy;
-  actionButton.classList.toggle("busy", busy);
+const workingOnPandrator = {
+  install: ["Installing", "Installing…"],
+  update: ["Updating", "Updating…"],
+  repair: ["Being repaired", "Repairing…"],
+  remove: ["Being removed", "Removing…"],
+  uninstall: ["Being removed", "Removing…"],
+};
+
+/** What the panel says and offers: [state, its colour, sentence, button, action, problem]. */
+function applicationView(current) {
+  if (!current)
+    return {
+      label: "Checking…",
+      detail: "The manager is inspecting the application.",
+      primary: "Please wait…",
+    };
+  const operation = runtimeState.activeOperation;
+  if (operation && runtimeState.activeComponents.has("pandrator")) {
+    const [label, primary] = workingOnPandrator[operation.kind] || [
+      "Being changed",
+      "Please wait…",
+    ];
+    return {
+      label,
+      state: "degraded",
+      detail: "You can see how far it is at the top of this page.",
+      primary,
+    };
+  }
+  if (!current.installed)
+    return {
+      label: "Not installed",
+      state: "absent",
+      detail:
+        "The app is your workspace. Local speech models are installed separately, or you can connect a remote provider later.",
+      primary: runtimeState.setupGoal
+        ? "Review installation"
+        : "Choose your setup",
+      action: "install",
+    };
+  if (current.component_state === "degraded")
+    return {
+      label: "Needs repair",
+      state: "degraded",
+      detail:
+        "The application installation is incomplete. Your projects remain separate.",
+      primary: "Review repair",
+      action: "repair",
+      problem: "Repair the application before trying to start it.",
+    };
+  const failed = snapshot.services
+    .filter(
+      (service) =>
+        service.component_id === "pandrator" && service.id !== "pandrator.mcp",
+    )
+    .map(serviceFailure)
+    .find(Boolean);
+  if (current.running && current.healthy)
+    return {
+      label: "Installed and running",
+      state: "present",
+      detail: "Your browser workspace is ready.",
+      primary: applicationBusy ? "Opening…" : "Open Pandrator",
+      action: "launch",
+      more: true,
+    };
+  if (current.running)
+    return {
+      label: "Starting",
+      state: "degraded",
+      detail:
+        "The manager will finish starting the application and open it when healthy.",
+      primary: applicationBusy ? "Starting…" : "Finish starting",
+      action: "launch",
+      problem: failed,
+      more: true,
+    };
+  return {
+    label: applicationBusy ? "Starting" : "Installed",
+    state: applicationBusy ? "degraded" : "present",
+    detail: applicationBusy
+      ? "The first start can take a few minutes."
+      : "The application is stopped.",
+    primary: applicationBusy ? "Starting…" : "Start Pandrator",
+    action: "launch",
+    problem: applicationBusy ? "" : failed,
+  };
 }
 
 function renderApplication() {
   const current = snapshot.application;
   const primary = byId("application-primary");
-  const more = byId("application-more");
-  const problem = byId("application-problem");
   renderApplicationMaintenance();
   renderVersion();
   renderMcpAccess();
-  primary.classList.toggle("busy", applicationBusy);
-  primary.disabled = applicationBusy || !current || Boolean(runtimeState.activeOperation);
-  problem.classList.add("hidden");
-  problem.textContent = "";
-
-  if (!current) {
-    setApplicationState("Checking…");
-    byId("application-detail").textContent =
-      "The manager is inspecting the application.";
-    primary.textContent = "Please wait…";
-    more.classList.add("hidden");
-    return;
-  }
-  if (!current.installed) {
-    setApplicationState("Not installed", "absent");
-    byId("application-detail").textContent =
-      "The app is your workspace. Local speech models are installed separately, or you can connect a remote provider later.";
-    primary.textContent = runtimeState.setupGoal
-      ? "Review installation"
-      : "Choose your setup";
-    primary.dataset.action = "install";
-    more.classList.add("hidden");
-    return;
-  }
-  if (current.component_state === "degraded") {
-    setApplicationState("Needs repair", "degraded");
-    byId("application-detail").textContent =
-      "The application installation is incomplete. Your projects remain separate.";
-    primary.textContent = "Review repair";
-    primary.dataset.action = "repair";
-    more.classList.add("hidden");
-    problem.textContent = "Repair the application before trying to start it.";
-    problem.classList.remove("hidden");
-    return;
-  }
-  if (current.running && current.healthy) {
-    setApplicationState("Installed and running", "present");
-    byId("application-detail").textContent = "Your browser workspace is ready.";
-    primary.textContent = applicationBusy ? "Opening…" : "Open Pandrator";
-    primary.dataset.action = "launch";
-    more.classList.remove("hidden");
-    return;
-  }
-  if (current.running) {
-    setApplicationState("Starting", "degraded");
-    byId("application-detail").textContent =
-      "The manager will finish starting the application and open it when healthy.";
-    primary.textContent = applicationBusy ? "Starting…" : "Finish starting";
-    primary.dataset.action = "launch";
-    more.classList.remove("hidden");
-    return;
-  }
-  setApplicationState("Installed", "present");
-  byId("application-detail").textContent = "The application is stopped.";
-  primary.textContent = applicationBusy ? "Starting…" : "Start Pandrator";
-  primary.dataset.action = "launch";
-  more.classList.add("hidden");
+  const view = applicationView(current);
+  setApplicationState(view.label, view.state);
+  setText(byId("application-detail"), view.detail);
+  primary.dataset.action = view.action || "";
+  updateButton(primary, {
+    label: view.primary,
+    // Pandrator can be opened while a model is being installed beside it.
+    disabled:
+      !view.action ||
+      (Boolean(runtimeState.activeOperation) &&
+        !(view.action === "launch" && current.running && current.healthy)),
+    busy: applicationBusy,
+  });
+  byId("application-more").classList.toggle("hidden", !view.more);
+  setNotice(byId("application-problem"), view.problem || "");
 }
 
 function updateNetworkFields() {
@@ -1729,55 +1735,83 @@ function updateNetworkFields() {
   for (const node of document.querySelectorAll(".network-proxy-field")) {
     node.classList.toggle("hidden", !proxy);
   }
-  const warning = byId("network-warning");
-  warning.classList.toggle("hidden", !remote);
-  if (mode === "private_network") {
-    byId("network-mode-help").textContent =
-      "Convenient on a trusted LAN or private VPN; traffic is not encrypted.";
-    warning.textContent =
-      "Private-network mode uses HTTP. Use it only on a network you trust; use the HTTPS option for public cloud addresses.";
-    if (byId("network-bind-host").value === "127.0.0.1") {
-      byId("network-bind-host").value = "0.0.0.0";
-    }
-    const candidates =
-      snapshot.network?.application?.private_network_candidates || [];
-    if (!byId("network-public-url").value.trim() && candidates.length) {
-      byId("network-public-url").value = candidates[0].url;
-    }
-    byId("network-public-url-help").textContent = candidates.length
-      ? "A private address detected on this computer is filled in for you. Change it only if you use another LAN hostname."
-      : "No private IPv4 address was detected. Enter the LAN hostname or IP address you use from another device.";
-  } else if (proxy) {
-    byId("network-mode-help").textContent =
-      "Recommended for pods, rented GPU machines, and internet-facing servers.";
-    warning.textContent =
-      "Only configure the number of reverse proxies you operate. The public URL must already terminate HTTPS.";
-    byId("network-public-url-help").textContent =
-      "Enter the exact HTTPS origin configured in your proxy or ingress.";
-  } else {
-    byId("network-mode-help").textContent =
-      "Pandrator listens only on this computer.";
-    byId("network-bind-host").value = "127.0.0.1";
-    byId("network-public-url-help").textContent =
-      "Pandrator is not exposed outside this computer.";
-  }
   const application = snapshot.network?.application;
-  if (application?.owner_authentication_initialized) {
-    byId("network-password-help").textContent =
-      "Leave blank to keep the current owner password.";
-  } else if (mode === "private_network") {
-    byId("network-password-help").textContent =
-      "For safety, initialize the owner password on the server or use HTTPS; a password cannot be submitted over remote plain HTTP.";
+  const locked = passwordCannotBeSet();
+  for (const option of byId("network-mode").options)
+    option.disabled = locked && option.value !== "local";
+  const candidates = application?.private_network_candidates || [];
+  if (mode === "private_network") {
+    setText(
+      byId("network-mode-help"),
+      "Convenient on a trusted LAN or private VPN; traffic is not encrypted.",
+    );
+    setText(
+      byId("network-public-url-help"),
+      candidates.length
+        ? "A private address detected on this computer is filled in for you. Change it only if you use another LAN hostname."
+        : "No private IPv4 address was detected. Enter the LAN hostname or IP address you use from another device.",
+    );
+  } else if (proxy) {
+    setText(
+      byId("network-mode-help"),
+      "Recommended for pods, rented GPU machines, and internet-facing servers.",
+    );
+    setText(
+      byId("network-public-url-help"),
+      "Enter the exact HTTPS origin configured in your proxy or ingress.",
+    );
   } else {
-    byId("network-password-help").textContent =
-      "Required before first network exposure; it is never saved by the manager.";
+    setText(
+      byId("network-mode-help"),
+      locked ? PASSWORD_ELSEWHERE : "Pandrator listens only on this computer.",
+    );
   }
+  setNotice(
+    byId("network-warning"),
+    mode === "private_network"
+      ? "Private-network mode uses HTTP. Use it only on a network you trust; use the HTTPS option for public cloud addresses."
+      : proxy
+        ? "Only configure the number of reverse proxies you operate. The public URL must already terminate HTTPS."
+        : "",
+  );
+  const unencrypted = privateHttpWorkstation();
+  for (const id of ["network-owner-password", "network-owner-confirm"])
+    byId(id).disabled = unencrypted;
+  setText(
+    byId("network-password-help"),
+    unencrypted
+      ? "The password can be changed on the computer itself, or through HTTPS."
+      : application?.owner_authentication_initialized
+        ? "Leave blank to keep the current owner password."
+        : "Required before first network exposure; it is never saved by the manager.",
+  );
   const installed = Boolean(snapshot.application?.installed);
-  const save = byId("save-network");
-  save.disabled =
-    networkBusy || Boolean(runtimeState.activeOperation) || (remote && !installed);
-  save.classList.toggle("busy", networkBusy);
-  save.textContent = networkBusy ? "Saving…" : "Save access settings";
+  updateButton(byId("save-network"), {
+    label: networkBusy ? "Saving…" : "Save access settings",
+    disabled: Boolean(runtimeState.activeOperation) || (remote && !installed),
+    busy: networkBusy,
+  });
+}
+
+/** What another way of access needs, filled in when it is chosen and not later. */
+function networkModeChanged() {
+  const mode = byId("network-mode").value;
+  const bind = byId("network-bind-host");
+  if (
+    mode === "https_proxy" &&
+    networkPreviousMode !== "https_proxy" &&
+    ["0.0.0.0", "::"].includes(bind.value)
+  ) {
+    bind.value = "127.0.0.1";
+  } else if (mode === "private_network" && bind.value === "127.0.0.1") {
+    bind.value = "0.0.0.0";
+  }
+  const address = byId("network-public-url");
+  const [candidate] =
+    snapshot.network?.application?.private_network_candidates || [];
+  if (mode === "private_network" && !address.value.trim() && candidate)
+    address.value = candidate.url;
+  networkPreviousMode = mode;
 }
 
 function renderNetwork() {
@@ -1790,17 +1824,21 @@ function renderNetwork() {
       ? "Available through HTTPS"
       : "Available on private network"
     : "This device only";
-  byId("network-summary").textContent = accessLabel;
+  setText(byId("network-summary"), accessLabel);
   byId("network-summary").className = `access-value${
     application.remote_enabled ? " remote" : ""
   }`;
-  byId("network-maintenance-summary").textContent = accessLabel;
-  byId("network-browser-url").textContent = application.remote_enabled
-    ? `· ${application.browser_url}`
-    : "";
-  byId("manager-network-detail").textContent = manager.remote_enabled
-    ? `Setup manager remote link: ${manager.browser_url}`
-    : "The setup manager is currently available only on the server itself.";
+  setText(byId("network-maintenance-summary"), accessLabel);
+  setText(
+    byId("network-browser-url"),
+    application.remote_enabled ? `· ${application.browser_url}` : "",
+  );
+  setText(
+    byId("manager-network-detail"),
+    manager.remote_enabled
+      ? `Setup manager remote link: ${manager.browser_url}`
+      : "The setup manager is currently available only on the server itself.",
+  );
 
   const editing =
     byId("network-details").contains(document.activeElement) || networkDirty;
@@ -1840,7 +1878,9 @@ function buildExposure({
     throw new Error("The owner password must contain at least 10 characters.");
   }
   const remote = mode !== "local";
-  const normalizedUrl = String(publicUrl || "").trim().replace(/\/+$/, "");
+  const normalizedUrl = String(publicUrl || "")
+    .trim()
+    .replace(/\/+$/, "");
   if (remote) {
     const requiredScheme = mode === "https_proxy" ? "https://" : "http://";
     if (!normalizedUrl.toLowerCase().startsWith(requiredScheme)) {
@@ -1883,6 +1923,8 @@ function buildExposure({
 
 async function saveNetwork() {
   if (networkBusy) return;
+  const problem = byId("network-error");
+  setNotice(problem, "");
   const mode = byId("network-mode").value;
   const remote = mode !== "local";
   let payload;
@@ -1899,7 +1941,7 @@ async function saveNetwork() {
       application: snapshot.network?.application || {},
     });
   } catch (error) {
-    showMessage(error.message, true);
+    setNotice(problem, error.message);
     return;
   }
   networkBusy = true;
@@ -1920,17 +1962,88 @@ async function saveNetwork() {
         : "Pandrator is restricted to this device.",
     );
   } catch (error) {
-    showMessage(error.message, true);
+    setNotice(problem, error.message);
   } finally {
     networkBusy = false;
     renderNetwork();
   }
 }
 
+/** Why a service does not run as it should, in the Manager's words. */
+function serviceFailure(service) {
+  if (!["failed", "unhealthy", "degraded"].includes(service.health?.state))
+    return "";
+  return service.failure || service.health.message || "";
+}
+
+function restartSentence(service) {
+  const restart = service.last_unrequested_restart;
+  if (!restart) return "";
+  const at = new Date(restart.at).toLocaleString([], {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return `The Manager started it again on ${at}. ${restart.reason}`.trim();
+}
+
+/** @type {Map<string, any>} */
+const serviceRows = new Map();
+
+function buildServiceRow(serviceId) {
+  const item = document.createElement("div");
+  item.className = "service-item";
+  const row = document.createElement("div");
+  row.className = "service-row";
+  const copy = document.createElement("div");
+  const title = document.createElement("div");
+  title.className = "service-title";
+  const label = text("strong", "");
+  const state = text("span", "", "engine-state");
+  const meta = text("div", "", "meta");
+  title.append(label, state);
+  copy.append(title, meta);
+  const controls = document.createElement("div");
+  controls.className = "service-controls";
+  const endpoint = text("span", "", "service-endpoint");
+  const button = makeButton(
+    "",
+    () => void runtime(serviceId, button.dataset.action),
+    "button secondary service-runtime-action",
+  );
+  controls.append(endpoint, button);
+  row.append(copy, controls);
+  const failure = text("p", "", "problem hidden");
+  const restart = text("p", "", "meta hidden");
+  const log = document.createElement("details");
+  log.className = "service-log";
+  const lines = document.createElement("pre");
+  lines.tabIndex = 0;
+  log.append(text("summary", "Log"), lines);
+  log.addEventListener("toggle", async () => {
+    if (!log.open) return;
+    setText(lines, "Reading…");
+    try {
+      const answer = await requestJson(
+        `/v1/logs?service_id=${encodeURIComponent(serviceId)}&bytes=16384`,
+      );
+      setText(lines, answer.tail?.trim() || "Nothing has been written yet.");
+      lines.scrollTop = lines.scrollHeight;
+    } catch (error) {
+      setText(lines, error.message);
+    }
+  });
+  item.append(row, failure, restart, log);
+  return { item, label, state, meta, endpoint, button, failure, restart, log };
+}
+
 function renderServices() {
   const root = byId("services");
-  clear(root);
-  for (const service of snapshot.services) {
+  const items = snapshot.services.map((service) => {
+    let row = serviceRows.get(service.id);
+    if (!row) {
+      row = buildServiceRow(service.id);
+      serviceRows.set(service.id, row);
+    }
     const component = snapshot.components.find(
       (item) =>
         item.definition.service_key === service.id ||
@@ -1940,50 +2053,37 @@ function renderServices() {
       service,
       component?.inspection.state || "present",
     );
-    const runtimeControl = runtimeControlFor(service, component);
+    const control = runtimeControlFor(service, component);
     const label = serviceLabel(service.id, component);
-    const row = document.createElement("div");
-    row.className = "service-row";
-    const copy = document.createElement("div");
-    copy.append(
-      text("strong", label),
-      text("span", serviceState.label, `engine-state ${serviceState.state}`),
-      text(
-        "div",
-        `${service.id}${service.process?.pid ? ` · PID ${service.process.pid}` : ""}`,
-        "meta",
-      ),
+    setText(row.label, label);
+    setText(row.state, serviceState.label);
+    row.state.className = `engine-state ${serviceState.state}`;
+    setText(
+      row.meta,
+      `${service.id}${service.process?.pid ? ` · PID ${service.process.pid}` : ""}`,
     );
-    const controls = document.createElement("div");
-    controls.className = "service-controls";
-    controls.append(
-      text("span", service.endpoint || "No endpoint", "service-endpoint"),
-    );
-    if (runtimeControl?.action) {
-      const button = makeButton(
-        runtimeControl.actionLabel,
-        () => runtime(runtimeControl.serviceId, runtimeControl.action),
-        "button secondary service-runtime-action",
+    setText(row.endpoint, service.endpoint || "No endpoint");
+    setNotice(row.failure, serviceFailure(service));
+    setNotice(row.restart, restartSentence(service));
+    setName(row.log.firstElementChild, `Log of ${label}`);
+    row.button.classList.toggle("hidden", !control?.action);
+    row.button.dataset.action = control?.action || "";
+    updateButton(row.button, {
+      label: control?.actionLabel || "",
+      disabled: Boolean(runtimeState.activeOperation),
+      busy: runtimeBusy.has(service.id),
+      name: `${control?.actionLabel || ""} ${label}`,
+    });
+    return row.item;
+  });
+  if (!items.length) {
+    if (!root.querySelector(".no-services"))
+      root.replaceChildren(
+        text("p", "No managed services are registered.", "muted no-services"),
       );
-      button.disabled =
-        Boolean(runtimeState.activeOperation) ||
-        runtimeBusy.has(runtimeControl.serviceId);
-      button.classList.toggle(
-        "busy",
-        runtimeBusy.has(runtimeControl.serviceId),
-      );
-      button.setAttribute(
-        "aria-label",
-        `${runtimeControl.actionLabel} ${label}`,
-      );
-      controls.append(button);
-    }
-    row.append(copy, controls);
-    root.append(row);
+    return;
   }
-  if (!snapshot.services.length) {
-    root.append(text("p", "No managed services are registered.", "muted"));
-  }
+  arrange(root, items);
 }
 
 async function copyIssueSummary() {
@@ -2012,12 +2112,7 @@ async function copyIssueSummary() {
   }
 }
 
-async function downloadDiagnostics(event) {
-  const button = event?.currentTarget;
-  if (button) {
-    button.disabled = true;
-    button.classList.add("busy");
-  }
+async function downloadDiagnostics() {
   try {
     const response = await send("/v1/diagnostics/bundle", {
       headers: { Accept: "application/zip" },
@@ -2044,11 +2139,6 @@ async function downloadDiagnostics(event) {
     );
   } catch (error) {
     showMessage(`Diagnostics could not be downloaded: ${error.message}`, true);
-  } finally {
-    if (button) {
-      button.classList.remove("busy");
-      button.disabled = false;
-    }
   }
 }
 
@@ -2095,8 +2185,10 @@ async function finishPendingInstall(
     return;
   }
   finishingInstall = true;
+  applicationBusy = true;
   pendingInstallOperationId = "";
   pendingPostInstallAccess = null;
+  renderApplication();
   let accessWarning = "";
   try {
     showMessage("Starting Pandrator. The first start can take a few minutes.");
@@ -2107,12 +2199,12 @@ async function finishPendingInstall(
           body: JSON.stringify(access),
         });
       } catch (error) {
-        accessWarning = ` Access settings need attention: ${error.message}`;
+        accessWarning = ` It is open to this device only: ${error.message} You can change it under Maintenance.`;
       }
     }
     const result = await launchApplication();
+    // Stay here when something is left to do: this is the page for it.
     if (wentOnWithout(operation)) {
-      // Stay here: this page is where it can be tried again.
       showMessage(
         `Pandrator is installed and running.${accessWarning}`,
         Boolean(accessWarning),
@@ -2120,11 +2212,19 @@ async function finishPendingInstall(
       focusOperationFailure();
       return;
     }
-    if (result.launch_url) {
+    if (speechCheckOf(operation) && !accessWarning) {
+      showMessage("");
+      focusSpeechCheck();
+      return;
+    }
+    if (result.launch_url && !accessWarning) {
       window.location.assign(result.launch_url);
       return;
     }
-    showMessage(`Pandrator is installed and running.${accessWarning}`);
+    showMessage(
+      `Pandrator is installed and running.${accessWarning}`,
+      Boolean(accessWarning),
+    );
   } catch (error) {
     showMessage(
       `Pandrator is installed, but could not be opened automatically: ${error.message}${accessWarning}`,
@@ -2132,12 +2232,38 @@ async function finishPendingInstall(
     );
   } finally {
     finishingInstall = false;
+    applicationBusy = false;
+    renderApplication();
+    void refresh();
+  }
+}
+
+function renderAutostart() {
+  const autostart = snapshot.autostart;
+  const box = byId("start-at-login");
+  byId("login-panel").classList.toggle("hidden", !autostart?.supported);
+  if (!autostart || autostartBusy) return;
+  box.checked = Boolean(autostart.enabled);
+}
+
+async function saveAutostart(enabled) {
+  const problem = byId("start-at-login-error");
+  setNotice(problem, "");
+  autostartBusy = true;
+  try {
+    snapshot.autostart = await requestJson("/v1/autostart", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+  } catch (error) {
+    setNotice(problem, error.message);
+  } finally {
+    autostartBusy = false;
+    renderAutostart();
   }
 }
 
 function renderReleaseStatus() {
-  const root = byId("release-status");
-  clear(root);
   const current = snapshot.releases?.current || {};
   const labels = Object.values(current)
     .map(
@@ -2145,24 +2271,22 @@ function renderReleaseStatus() {
         `${release.product || "product"} ${release.version || "unknown version"}`,
     )
     .join(" · ");
-  root.append(
-    text(
-      "p",
-      labels || "No signed release has been accepted in this workspace.",
-      "meta",
-    ),
+  setText(
+    byId("release-status"),
+    labels || "No signed release has been accepted in this workspace.",
   );
 }
 
-/** What the last reading failed with, taken back once one succeeds. */
-let readProblem = "";
+/** After an update of the Manager this page still runs the older one's code. */
+let loadedVersion = "";
 
-/** Say what cannot be read, and take it back when it can be read again. */
-function showReadProblem(problem) {
-  if (problem) showMessage(problem, true);
-  else if (readProblem && byId("message").textContent === readProblem)
-    showMessage("");
-  readProblem = problem;
+function reloadAfterManagerUpdate() {
+  const version = snapshot.status?.manager_version || "";
+  loadedVersion ||= version;
+  if (version === loadedVersion || networkDirty || finishingInstall) return;
+  if (document.querySelector("dialog[open]") || pendingInstallOperationId)
+    return;
+  window.location.reload();
 }
 
 async function refresh() {
@@ -2174,7 +2298,8 @@ async function refresh() {
         refreshQueued = false;
         const { next, problem } = await readSnapshot();
         replaceSnapshot(next);
-        showReadProblem(problem);
+        settleChoices();
+        setNotice(byId("connection-problem"), problem);
         const wasChanging = Boolean(runtimeState.activeOperation);
         runtimeState.activeOperation =
           snapshot.operations.find(
@@ -2182,31 +2307,35 @@ async function refresh() {
           ) || null;
         if (wasChanging && !runtimeState.activeOperation)
           runtimeState.updatesAskedAt = 0;
+        await updateActiveComponents();
         await updateFailureContext();
-        byId("status").textContent = JSON.stringify(snapshot.status, null, 2);
+        setText(byId("status"), JSON.stringify(snapshot.status, null, 2));
         setManagerHealth("ready", "Manager ready");
         renderApplication();
         renderNetwork();
         renderCatalogue();
         renderServices();
         renderActivity();
+        renderAutostart();
         renderReleaseStatus();
         renderActiveOperation();
         renderOperationFailure();
-        await finishPendingInstall();
+        renderSpeechCheck();
+        void finishPendingInstall();
+        reloadAfterManagerUpdate();
       }
     } catch (error) {
-      showReadProblem(
+      if (error.code === "authentication_required") {
+        blockManagerAccess(error.message);
+        return;
+      }
+      setNotice(
+        byId("connection-problem"),
         error.code === UNREACHABLE
           ? `${error.message} Trying again every few seconds.`
           : error.message,
       );
-      if (error.code === "authentication_required") {
-        stopPolling();
-        blockManagerAccess(error.message);
-      } else {
-        setManagerHealth("error", "Manager unavailable");
-      }
+      setManagerHealth("error", "Manager unavailable");
     } finally {
       refreshInFlight = null;
     }
@@ -2221,25 +2350,23 @@ async function poll() {
   schedulePoll(poll);
 }
 
-function desiredFor(component, present = true) {
-  const state = controlsFor(component);
-  const options = {
-    ...(component.desired?.options || {}),
-    ...state.options,
-    start_after_install: present,
-  };
-  if (Array.isArray(state.options?.models)) {
-    options.models = [...state.options.models];
-  }
+/** What a plan asks for. A repair restores what is saved and changes nothing. */
+function desiredFor(component, kind) {
+  const present = kind !== "remove";
+  const { compute, quantization, options } =
+    kind === "repair" ? savedChoices(component) : choicesFor(component);
   return {
     present,
-    compute: state.compute || component.desired?.compute || "auto",
-    quantization: state.quantization || null,
-    options,
+    compute: compute || "auto",
+    quantization: quantization || null,
+    options: { ...options, start_after_install: present },
   };
 }
 
 async function createPlan(kind, desired, title) {
+  // A second click, or a click elsewhere while the first plan is being made.
+  if (planning) return;
+  planning = true;
   try {
     const operationPlan = await requestJson("/v1/plans", {
       method: "POST",
@@ -2252,12 +2379,14 @@ async function createPlan(kind, desired, title) {
     showPlan(operationPlan, title);
   } catch (error) {
     showMessage(error.message, true);
+  } finally {
+    planning = false;
   }
 }
 
 /** A component as people know it: for audio.cpp that is its model. */
 function shortName(component) {
-  const models = controlsFor(component).options?.models || [];
+  const models = choicesFor(component).options.models || [];
   if (component.definition.id !== "audio_cpp" || !models.length)
     return component.definition.label;
   return models.length === 1
@@ -2267,7 +2396,7 @@ function shortName(component) {
 
 async function planSelection() {
   const selected = snapshot.components.filter(
-    (component) => selectable(component) && controlsFor(component).selected,
+    (component) => selectable(component) && choicesFor(component).selected,
   );
   if (!selected.length) {
     showMessage("Select at least one item to install.", true);
@@ -2276,7 +2405,7 @@ async function planSelection() {
   const desired = Object.fromEntries(
     selected.map((component) => [
       component.definition.id,
-      desiredFor(component, true),
+      desiredFor(component, "install"),
     ]),
   );
   await createPlan(
@@ -2292,7 +2421,7 @@ async function planComponent(component, kind) {
   await createPlan(
     kind,
     {
-      [component.definition.id]: desiredFor(component, kind !== "remove"),
+      [component.definition.id]: desiredFor(component, kind),
     },
     `${stateLabel(kind)} ${component.definition.label}`,
   );
@@ -2315,6 +2444,14 @@ function updatePlanAccessFields() {
   byId("plan-password-fields").classList.toggle("hidden", mode === "local");
 }
 
+/** Whether Pandrator is to be opened to other devices once it is installed. */
+function changesAccess(access) {
+  const mode = snapshot.network?.application?.mode || "local";
+  return Boolean(
+    access && !(access.exposure.mode === "local" && mode === "local"),
+  );
+}
+
 function preparePlanAccess() {
   const root = byId("plan-access");
   const includesPandrator =
@@ -2328,11 +2465,21 @@ function preparePlanAccess() {
   const selected = /** @type {any} */ (
     document.querySelector(
       `input[name="plan-access-mode"][value="${currentMode}"]`,
-    ) ||
-      document.querySelector('input[name="plan-access-mode"][value="local"]')
+    ) || document.querySelector('input[name="plan-access-mode"][value="local"]')
   );
   selected.checked = true;
   byId("plan-remote-access").open = currentMode !== "local";
+  const locked = passwordCannotBeSet();
+  for (const option of /** @type {any} */ (
+    document.querySelectorAll('input[name="plan-access-mode"]')
+  ))
+    option.disabled = locked && option.value !== "local";
+  setNotice(byId("plan-access-locked"), locked ? PASSWORD_ELSEWHERE : "");
+  byId("plan-start-at-login").checked = false;
+  byId("plan-start-at-login-row").classList.toggle(
+    "hidden",
+    !snapshot.autostart?.supported,
+  );
 
   const candidates = application.private_network_candidates || [];
   const candidateSelect = byId("plan-lan-candidate");
@@ -2720,12 +2867,22 @@ async function executePlan() {
     const kind = runtimeState.activeOperation.kind;
     if (postInstallAccess) {
       pendingInstallOperationId = runtimeState.activeOperation.id;
-      pendingPostInstallAccess = postInstallAccess;
+      pendingPostInstallAccess = changesAccess(postInstallAccess)
+        ? postInstallAccess
+        : null;
+      if (byId("plan-start-at-login").checked) void saveAutostart(true);
     }
+    setText(
+      byId("operation-note"),
+      pendingPostInstallAccess
+        ? "Keep this page open. It lets your other devices in when the installation has finished."
+        : "You can close this page. The work goes on without it.",
+    );
     closePlan({ force: true });
     focusActiveOperation();
     if (kind === "uninstall") {
       stopPolling();
+      removalStarted = true;
       renderRemoval();
     } else {
       showMessage("");
@@ -2759,7 +2916,7 @@ async function applicationPrimary() {
       !runtimeState.setupGoal &&
       !snapshot.components.some(
         (item) =>
-          item.definition.id !== "pandrator" && controlsFor(item).selected,
+          item.definition.id !== "pandrator" && choicesFor(item).selected,
       )
     ) {
       byId("guided-setup").scrollIntoView({
@@ -2773,8 +2930,20 @@ async function applicationPrimary() {
     }
     const component = pandratorComponent();
     if (component) {
-      controlsFor(component).selected = true;
+      choose(component, { selected: true });
       updateSelectionSummary();
+      const pending = pendingSelection();
+      if (pending && !pending.ready) {
+        showMessage(
+          "Choose a model first, or go on with Pandrator alone.",
+          true,
+        );
+        byId("models-panel").scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+        return;
+      }
       await planSelection();
     }
     return;
@@ -2847,7 +3016,7 @@ async function runtime(serviceId, action) {
     );
     const label = serviceLabel(serviceId, component);
     showMessage(
-      action === "stop" ? `${label} stopped.` : `${label} is starting.`,
+      action === "stop" ? `${label} stopped.` : `${label} is running.`,
     );
   } catch (error) {
     showMessage(error.message, true);
@@ -2926,17 +3095,15 @@ function renderDoctor(report) {
 }
 
 async function runDoctor() {
+  const root = byId("doctor-summary");
+  root.classList.add("muted");
+  root.replaceChildren(
+    text("p", "Checking. With a large library this can take a few minutes."),
+  );
   try {
-    const report = await requestJson("/v1/doctor");
-    renderDoctor(report);
-    showMessage(
-      report.healthy
-        ? "Diagnostics completed without errors."
-        : "Diagnostics found issues. Review the details and repair targets.",
-      !report.healthy,
-    );
+    renderDoctor(await requestJson("/v1/doctor"));
   } catch (error) {
-    showMessage(error.message, true);
+    root.replaceChildren(text("p", error.message, "problem"));
   }
 }
 
@@ -3038,10 +3205,12 @@ function renderLegacy(payload) {
 }
 
 async function inspectLegacy() {
+  const root = byId("legacy-status");
+  root.replaceChildren(text("p", "Looking…", "muted"));
   try {
     renderLegacy(await requestJson("/v1/legacy"));
   } catch (error) {
-    showMessage(error.message, true);
+    root.replaceChildren(text("p", error.message, "problem"));
   }
 }
 
@@ -3079,13 +3248,15 @@ async function importLegacy(report) {
 }
 
 async function reviewRelease() {
+  const problem = byId("release-error");
+  setNotice(problem, "");
   const selected = byId("release-manifest").files?.[0];
   if (!selected) {
-    showMessage("Choose the release file first.", true);
+    setNotice(problem, "Choose the release file first.");
     return;
   }
   if (selected.size > 1024 * 1024) {
-    showMessage("This is not a release file: it is larger than 1 MB.", true);
+    setNotice(problem, "This is not a release file: it is larger than 1 MB.");
     return;
   }
   try {
@@ -3104,7 +3275,7 @@ async function reviewRelease() {
     });
     showPlan(operationPlan, "Activate signed update");
   } catch (error) {
-    showMessage(error.message, true);
+    setNotice(problem, error.message);
   }
 }
 
@@ -3142,6 +3313,8 @@ async function checkManagerUpdate() {
 }
 
 async function reviewUninstall() {
+  const problem = byId("uninstall-error");
+  setNotice(problem, "");
   try {
     const exportValue = byId("uninstall-export").value.trim();
     const operationPlan = await requestJson("/v1/uninstall/plans", {
@@ -3154,7 +3327,7 @@ async function reviewUninstall() {
     });
     showPlan(operationPlan, "Uninstall Pandrator");
   } catch (error) {
-    showMessage(error.message, true);
+    setNotice(problem, error.message);
   }
 }
 
@@ -3197,6 +3370,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     button.addEventListener("click", () => chooseSetup(button.dataset.goal));
   }
   byId("refresh").addEventListener("click", refresh);
+  byId("dismiss-message").addEventListener("click", () => showMessage(""));
   byId("open-network-settings").addEventListener("click", openNetworkSettings);
   byId("open-software-maintenance").addEventListener(
     "click",
@@ -3205,60 +3379,36 @@ document.addEventListener("DOMContentLoaded", async () => {
   byId("setup-transcription-model").addEventListener("change", () =>
     chooseSetup("transcribe"),
   );
-  byId("review-selection").addEventListener("click", () =>
-    pendingSelection()?.review(),
-  );
-  byId("application-primary").addEventListener("click", applicationPrimary);
-  byId("application-restart").addEventListener("click", () =>
-    applicationAction("restart"),
-  );
-  byId("application-stop").addEventListener("click", () =>
-    applicationAction("stop"),
-  );
-  byId("mcp-action").addEventListener("click", (event) => {
-    const action = event.currentTarget.dataset.action;
-    if (action) runtime("pandrator.mcp", action);
+  onPress(byId("review-selection"), () => pendingSelection()?.review());
+  onPress(byId("application-primary"), applicationPrimary);
+  onPress(byId("application-restart"), () => applicationAction("restart"));
+  onPress(byId("application-stop"), () => applicationAction("stop"));
+  onPress(byId("mcp-action"), () => {
+    const { action } = byId("mcp-action").dataset;
+    if (action) void runtime("pandrator.mcp", action);
   });
-  byId("network-mode").addEventListener("change", (event) => {
-    const mode = event.target.value;
-    const bind = byId("network-bind-host");
-    if (
-      mode === "https_proxy" &&
-      networkPreviousMode !== "https_proxy" &&
-      ["0.0.0.0", "::"].includes(bind.value)
-    ) {
-      bind.value = "127.0.0.1";
-    } else if (
-      mode === "private_network" &&
-      networkPreviousMode !== "private_network" &&
-      bind.value === "127.0.0.1"
-    ) {
-      bind.value = "0.0.0.0";
-    }
-    networkPreviousMode = mode;
-    networkDirty = true;
-    updateNetworkFields();
-  });
+  byId("network-mode").addEventListener("change", networkModeChanged);
   for (const control of byId("network-details").querySelectorAll(
     "select, input",
   )) {
-    control.addEventListener("input", () => {
-      networkDirty = true;
-      updateNetworkFields();
-    });
-    control.addEventListener("change", () => {
-      networkDirty = true;
-      updateNetworkFields();
-    });
+    for (const event of ["input", "change"])
+      control.addEventListener(event, () => {
+        networkDirty = true;
+        setNotice(byId("network-error"), "");
+        updateNetworkFields();
+      });
   }
-  byId("save-network").addEventListener("click", saveNetwork);
+  onPress(byId("save-network"), saveNetwork);
+  byId("start-at-login").addEventListener("change", (event) =>
+    saveAutostart(event.currentTarget.checked),
+  );
   for (const option of document.querySelectorAll(
     'input[name="plan-access-mode"]',
   )) {
     option.addEventListener("change", updatePlanAccessFields);
   }
   byId("confirm-plan").addEventListener("click", executePlan);
-  byId("retry-failed").addEventListener("click", retryFailedOperation);
+  onPress(byId("retry-failed"), retryFailedOperation);
   byId("model-show-all").addEventListener("click", () => {
     showAllModels();
   });
@@ -3268,24 +3418,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   byId("close-plan").addEventListener("click", () => closePlan());
   byId("cancel-plan").addEventListener("click", () => closePlan());
-  byId("cancel-operation").addEventListener("click", cancelOperation);
-  byId("run-doctor").addEventListener("click", runDoctor);
-  byId("download-diagnostics").addEventListener("click", downloadDiagnostics);
-  byId("download-failure-diagnostics").addEventListener(
-    "click",
-    downloadDiagnostics,
-  );
+  onPress(byId("cancel-operation"), cancelOperation);
+  onPress(byId("run-doctor"), runDoctor, "Checking…");
+  for (const id of ["download-diagnostics", "download-failure-diagnostics"])
+    onPress(byId(id), downloadDiagnostics, "Collecting…");
   byId("copy-failure-summary").addEventListener("click", copyIssueSummary);
   byId("dismiss-failure").addEventListener("click", dismissFailedOperation);
-  byId("inspect-legacy").addEventListener("click", inspectLegacy);
-  byId("review-release").addEventListener("click", reviewRelease);
-  byId("check-manager-update").addEventListener("click", checkManagerUpdate);
-  byId("review-uninstall").addEventListener("click", reviewUninstall);
-  byId("sign-out-session").addEventListener("click", signOutBrowser);
-  byId("forget-browser-sessions").addEventListener(
-    "click",
-    forgetAuthorizedBrowsers,
-  );
+  byId("dismiss-speech-check").addEventListener("click", dismissSpeechCheck);
+  onPress(byId("inspect-legacy"), inspectLegacy, "Looking…");
+  onPress(byId("review-release"), reviewRelease);
+  onPress(byId("check-manager-update"), checkManagerUpdate);
+  onPress(byId("review-uninstall"), reviewUninstall);
+  onPress(byId("sign-out-session"), signOutBrowser);
+  onPress(byId("forget-browser-sessions"), forgetAuthorizedBrowsers);
   try {
     await establishBrowserSession();
     await refresh();
@@ -3301,26 +3446,31 @@ window.addEventListener("pagehide", () => {
   stopPolling();
 });
 
+// A page that comes back with the browser's Back button goes on where it was.
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted || !hasCsrf() || removalStarted) return;
+  resumePolling();
+  void poll();
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (pendingPostInstallAccess) event.preventDefault();
+});
+
 export {
-  byId,
   bytes,
-  clear,
-  controlsFor,
   finishPendingInstall,
   installedModels,
-  makeButton,
   pendingSelection,
   renderApplication,
   renderCatalogue,
   renderGuidedSetup,
   renderNetwork,
-  selectable,
   selectionChanged,
   setManagerHealth,
   showMessage,
   showPlan,
   stateLabel,
-  text,
   updateComponentCard,
   updateSelectionSummary,
 };
