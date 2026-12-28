@@ -1041,11 +1041,13 @@ def prepare_text(
             db_session=unit,
             **({"prepared_rows": prepared_rows} if prepared_rows is not None else {}),
         )
+        from .generation_plan_store import plan_not_carried
         from .speech_plan_audio_reuse import inherit_after_store
 
         audio_reuse = inherit_after_store(
             unit, context.database, session_id, previous_revision_id, generation_revision_id
         )
+        not_carried = plan_not_carried(unit, generation_revision_id)
         result = {
             "artifact_id": artifact_id,
             "path": relative_path,
@@ -1054,6 +1056,7 @@ def prepare_text(
             "segmentation": segmentation,
             "segmentation_budget": budget,
             **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
+            **({"not_carried": not_carried} if not_carried else {}),
         }
 
     progress(1.0, "Narration segments ready")

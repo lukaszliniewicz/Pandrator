@@ -1529,6 +1529,37 @@ class WorkflowExecutionPlanService:
             tail["audio_only"] = True
         return tail
 
+    def _document_optimisation_warnings(
+        self,
+        session_id: str,
+        steps: list[dict[str, Any]],
+    ) -> list[str]:
+        """Say that document speech optimisation reads the text, not the plan."""
+        if not any(
+            step.get("stage") == "optimize_tts"
+            and str(step.get("decision") or "")
+            in {"run", "rerun_explicit"}
+            for step in steps
+        ):
+            return []
+        with self.database.snapshot_session() as db_session:
+            record = db_session.get(SessionRecord, session_id)
+            outcome = db_session.scalar(
+                select(OutcomePlan).where(OutcomePlan.session_id == session_id)
+            )
+            if record is None:
+                return []
+            transformations = workflow_transformations(
+                db_session, session_id, outcome, self.database
+            )
+        if not bool(transformations.get("llm_tts_document_optimization")):
+            return []
+        return [
+            "Document speech optimisation reads the text before speech planning, "
+            "not the speech plan, so edits, removals and chapter marks made in the "
+            "speech plan are not part of its input."
+        ]
+
     def _reusable_takes_warnings(
         self,
         steps: list[dict[str, Any]],
@@ -2246,6 +2277,7 @@ class WorkflowExecutionPlanService:
                 target_stage=target_stage,
                 resolved=resolved,
             )
+        warnings.extend(self._document_optimisation_warnings(session_id, steps))
         for step in steps:
             if step["decision"] == "run" and step["stage"] in upstream_reruns:
                 warnings.append(

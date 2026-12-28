@@ -919,6 +919,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             any("'optimize_tts' will be re-run" in warning for warning in plan["warnings"]),
             plan["warnings"],
         )
+        self.assertTrue(
+            any(
+                "edits, removals and chapter marks made in the speech plan" in warning
+                for warning in plan["warnings"]
+            ),
+            plan["warnings"],
+        )
         optimised.assert_called_once()
 
     def test_current_document_optimisation_is_kept_by_the_plan_and_the_worker(self):
