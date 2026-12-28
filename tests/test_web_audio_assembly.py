@@ -77,6 +77,53 @@ class AudioCompositionTests(unittest.TestCase):
             self.assertEqual(120, len(decoded))
             self.assertEqual(2, decoded.sample_width)
 
+    def test_mp3_cover_accepts_palette_grey_and_rgb_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            covers = {
+                "rgb": Image.new("RGB", (32, 32), color=(92, 52, 35)),
+                "rgba": Image.new("RGBA", (32, 32), color=(92, 52, 35, 128)),
+                "palette": Image.new("P", (32, 32), color=1),
+                "grey_alpha": Image.new("LA", (32, 32), color=(120, 0)),
+                "grey16": Image.new("I;16", (32, 32), color=30000),
+            }
+            for name, image in covers.items():
+                with self.subTest(mode=image.mode):
+                    cover = root / f"{name}.png"
+                    image.save(cover)
+                    destination = root / f"{name}.mp3"
+                    export_audio(
+                        Sine(440).to_audio_segment(duration=120),
+                        destination,
+                        "mp3",
+                        "128k",
+                    )
+                    self.assertTrue(
+                        _save_metadata_and_cover(
+                            str(destination), "mp3", {"title": "Cover test"},
+                            str(cover), raise_on_error=True,
+                        )
+                    )
+                    pictures = ID3(destination).getall("APIC")
+                    self.assertEqual(1, len(pictures))
+                    with Image.open(io.BytesIO(pictures[0].data)) as embedded:
+                        embedded.load()
+                        self.assertEqual("JPEG", embedded.format)
+
+    def test_transparent_cover_is_placed_on_white(self):
+        from pandrator.logic.audio_processor import _optimize_image
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for mode, colour in (("RGBA", (0, 0, 0, 0)), ("LA", (0, 0))):
+                with self.subTest(mode=mode):
+                    cover = root / f"{mode}.png"
+                    Image.new(mode, (8, 8), color=colour).save(cover)
+                    with Image.open(io.BytesIO(_optimize_image(str(cover)))) as embedded:
+                        embedded.load()
+                        red, green, blue = embedded.getpixel((4, 4))[:3]
+                        self.assertGreater(min(red, green, blue), 235)
+
     def test_supported_tagged_containers_receive_metadata_and_cover(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
