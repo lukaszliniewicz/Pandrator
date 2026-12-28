@@ -74,9 +74,10 @@ the resulting translation is correct.
 
 Sequential execution is the quality-first default. Higher native LLM
 concurrency can reduce elapsed time, but separate batches then lose some
-previous accepted output and evolving glossary continuity. Passive dispatch is
-sequential. Increase concurrency only after deciding that latency matters more
-than cross-batch consistency.
+previous accepted output and evolving glossary continuity. Passive dispatch
+defaults to one batch at a time and allows 2 to 8 parallel batches on request.
+Increase concurrency only after deciding that latency matters more than
+cross-batch consistency.
 
 ## Parallel languages from one recording
 

@@ -62,7 +62,15 @@ def ffmpeg_video_encoder_ids(executable: str | None) -> set[str]:
     if not executable:
         return set()
     try:
-        result = subprocess.run([executable, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=8, check=True)
+        result = subprocess.run(
+            [executable, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=True,
+        )
     except (OSError, subprocess.SubprocessError):
         return set()
     return {

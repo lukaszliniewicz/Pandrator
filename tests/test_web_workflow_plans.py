@@ -473,8 +473,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     workspace_id = initial_personal_workspace(writer).id
                     writer.add_all([
                         SessionSetting(session_id=session_id, section="text", value_json={"max_sentence_length": 999}),
-                        SessionSetting(session_id=session_id, section="audio", value_json={"sentence_silence_ms": 999}),
                     ])
+                    audio = writer.get(SessionSetting, (session_id, "audio"))
+                    audio.value_json = {**audio.value_json, "sentence_silence_ms": 999}
                     connection = writer.get(WorkspaceSetting, (workspace_id, "services.tts"))
                     connection.value_json = {"service": "silero"}
                     connection.revision += 1
@@ -917,6 +918,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual("run", decisions["optimize_tts"])
         self.assertTrue(
             any("'optimize_tts' will be re-run" in warning for warning in plan["warnings"]),
+            plan["warnings"],
+        )
+        self.assertTrue(
+            any(
+                "edits, removals and chapter marks made in the speech plan" in warning
+                for warning in plan["warnings"]
+            ),
             plan["warnings"],
         )
         optimised.assert_called_once()

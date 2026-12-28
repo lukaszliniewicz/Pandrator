@@ -13,6 +13,8 @@
   import SpeechPlanCard from './SpeechPlanCard.svelte';
   import WorkflowStageCard from './WorkflowStageCard.svelte';
   import SpeechPlanPicker from './SpeechPlanPicker.svelte';
+  import TranslateIntoDialog from './TranslateIntoDialog.svelte';
+  import { translatesNothing } from './language-registry';
   import WorkflowRunDialogs from './WorkflowRunDialogs.svelte';
   import GenerationStartDialog from './GenerationStartDialog.svelte';
   import GuidedTour from './GuidedTour.svelte';
@@ -422,7 +424,8 @@
   async function run(
     stage: Stage,
     confirmed = false,
-    reuseStages: string[] | null = null
+    reuseStages: string[] | null = null,
+    serviceChecked = false
   ) {
     if (stage.key === 'edit_media') {
       location.href = `/sessions/${session.id}/edit`;
@@ -441,10 +444,21 @@
       await generateSelectedPlan();
       return;
     }
-    if (stage.key === 'generate_audio') {
+    if (stage.key === 'generate_audio' && !serviceChecked) {
       const serviceProblem = await generationServiceProblem();
       if (serviceProblem) {
         error = serviceProblem;
+        return;
+      }
+    }
+    if (stage.key === 'translate' && !confirmed) {
+      try {
+        if (await needsTargetLanguage()) {
+          translateInto = stage;
+          return;
+        }
+      } catch (caught) {
+        error = errorMessage(caught);
         return;
       }
     }
@@ -492,6 +506,26 @@
       error = errorMessage(caught);
       if (needsVoiceChoice(caught)) voiceChoiceError = error;
     }
+  }
+
+  // A project made without a translation has only the program's default
+  // language, which nobody chose.
+  let translateInto = $state<Stage | null>(null);
+  let translateSource = $state('');
+  async function needsTargetLanguage() {
+    const { effective, override } = await sessionApi.settings(
+      session.id,
+      'translation'
+    );
+    const known = (value: unknown) =>
+      value && value !== 'auto' ? String(value) : '';
+    translateSource =
+      known(effective?.source_language) || known(session.source_language);
+    if (!override?.target_language && !session.target_language) return true;
+    return translatesNothing(
+      translateSource,
+      String(effective?.target_language || session.target_language || '')
+    );
   }
 
   async function sourceAdded(message: string) {
@@ -854,13 +888,28 @@
     });
   }
 
+  let starting = $state(false);
+
   async function generateAutomatically() {
+    if (starting) return;
+    starting = true;
+    try {
+      await startGeneration();
+    } finally {
+      starting = false;
+    }
+  }
+
+  // Asking for the speech service takes a moment, in which somebody may open
+  // another tab. The settings dialog that answers is then gone, and nobody
+  // would see a refusal: the run starts, and says itself what is wrong.
+  async function startGeneration() {
     const stage = snapshot?.stages.find(
       (item) => item.key === 'generate_audio'
     );
     if (!stage) return;
     const serviceProblem = await generationServiceProblem();
-    if (serviceProblem) {
+    if (serviceProblem && !disposed) {
       error = serviceProblem;
       return;
     }
@@ -878,14 +927,15 @@
         await run(
           stage,
           true,
-          mismatches.map((item) => item.stage)
+          mismatches.map((item) => item.stage),
+          true
         );
         return;
       }
     } catch {
       /* the settings check is advisory; continue with the run */
     }
-    await run(stage);
+    await run(stage, false, null, true);
   }
 
   // SSR renders stage buttons before their client click handlers are attached.
@@ -1030,11 +1080,14 @@
       </div>
       <button
         onclick={generateAutomatically}
-        disabled={!snapshot?.sources.length ||
+        disabled={starting ||
+          !snapshot?.sources.length ||
           snapshot?.stages.find((item) => item.key === 'generate_audio')
             ?.status === 'running'}
         class="flex shrink-0 items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40"
-        ><Play size={17} /> Generate audio segments</button
+        >{#if starting}<LoaderCircle size={17} class="animate-spin" /> Starting…{:else}<Play
+            size={17}
+          /> Generate audio segments{/if}</button
       >
     </section>
   {/if}
@@ -1152,6 +1205,7 @@
         {#if session.workflow_kind === 'audiobook' || (session.workflow_kind === 'voiceover' && session.included_stages_json.includes('generate_audio'))}
           <VoiceSetupCard
             sessionId={session.id}
+            workflowKind={session.workflow_kind}
             plan={speechPlan}
             busy={planBusy || inputsLocked}
             onchanged={async () => {
@@ -1330,6 +1384,21 @@
     onadded={sourceAdded}
   />{/if}
 
+{#if translateInto}<TranslateIntoDialog
+    source={translateSource}
+    oncancel={() => (translateInto = null)}
+    onchoose={async (language) => {
+      await persistSection('translation', { target_language: language });
+      const stage = translateInto;
+      translateInto = null;
+      stageSettings = {
+        ...stageSettings,
+        translate: { ...stageSettings.translate, target_language: language }
+      };
+      if (stage) await run(stage);
+    }}
+  />{/if}
+
 <WorkflowRunDialogs
   {pendingRun}
   pendingMismatch={pendingSettingsMismatch}
@@ -1425,11 +1494,14 @@
     }
     .workflow-mode {
       width: 100%;
+      height: auto;
+      min-height: 2.55rem;
     }
     .workflow-mode .mode-choice {
       min-width: 0;
       flex: 1;
-      padding-inline: 0.5rem;
+      padding: 0.35rem 0.5rem;
+      line-height: 1.2;
     }
   }
   .mode-choice {

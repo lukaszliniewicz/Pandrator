@@ -20,15 +20,18 @@ directions and multiple voices are independent options.
 ## Settings origins and bounded reads
 
 MCP regeneration defaults to `settings_source="current"`. Historical settings
-require `settings_source="run"` and `settings_generation_run_id`; `matching`
+require `settings_source="run"` and `settings_source_run_id`; `matching_run`
 chooses the latest compatible frozen snapshot. The audio-selection
 `generation_run_id` is separate. Receipts identify both origins, so editing a
 direction and regenerating does not accidentally keep an old setting snapshot.
 
 List runs with `view="compact"` and optionally a specific `generation_run_id`.
-Plan lists default to `view="summary"`, `include_units=false`; request units
-explicitly with `view="annotations"`, `include_units=true`, bounded
-`segment_ids`, or a page. Annotations provide one speech-text field and compact
+`pandrator_list_performance_plans` defaults to `view="summary"`,
+`include_units=false`; read one plan's units explicitly with
+`pandrator_get_performance_plan` (`view="annotations"`, `include_units=true`,
+bounded `segment_ids`). For all units of a long plan, repeat the call with
+`offset` raised by `limit` until it reaches `filtered_total`. Annotations provide
+one speech-text field and compact
 spans/events; `full` retains XML and snapshots. Segment fields are an enum shared
 by contract with OpenAPI; invalid projections return allowed and invalid fields.
 Historical segment reads expose `effective_take` with the actual originating
@@ -134,9 +137,11 @@ built-in speakers; it cannot use a cloned cast reference.
 
 Long-form generation keeps a dialogue exchange integral. `dialogue_turn` uses
 the sentence pause; `continuation` avoids an added paragraph pause. Explicit
-paragraph/scene/chapter boundaries use the configured paragraph pause.
+paragraph/scene/chapter boundaries use the configured paragraph pause; the
+chapter pauses described below can raise it.
 
-These effective pauses are frozen with the generation run and assembly.
+A run freezes which boundary each block ends on, not the pause lengths. Those
+come from the current audio settings and are frozen with each assembly.
 Punctuation-only spans stay in the accepted text but are folded into a nearby
 speakable request, so a closing quote does not become its own narrator take.
 
@@ -151,6 +156,31 @@ resolved voice changes inside a segment. Use 50 ms for a tighter join or zero
 to disable it; natural silence already in the audio remains. The separate
 `audio.voice_change_silence_ms` is a minimum between segments, disabled by
 default. Structural pauses and explicit segment overrides take priority.
+`audio.chapter_silence_ms` (default 3000) is the pause before a chapter
+heading, applied after the block before a chapter marker and after a block
+marked `boundary_after="chapter"`; `audio.chapter_title_silence_ms` (default
+1750) is the pause after the spoken chapter title, after a chapter marker
+block. A project made before these settings
+existed has neither pause until it is set in the project or in the workspace defaults.
+At a chapter break the longest applicable pause wins, including the
+voice-change minimum, and a manually set segment pause overrides it. A chapter
+marker block whose own markup ends with `boundary_after="chapter"` gets the
+chapter title pause after it, not the chapter pause, which already
+falls before the title; when another chapter marker follows it (a part title,
+then a chapter title), it gets the chapter pause that falls before that next
+title. The same markup on any other block gets the chapter pause. A manual pause
+is set with `silence_after_ms` (0 to 60000 ms; larger values are refused). To
+clear it so these rules apply again, send `clear_silence_after=true` on
+`pandrator_update_generation_segment`, or `clear_silence_after: true` inside a
+`changes` object of `pandrator_update_generation_segments`. In that `changes`
+object an explicit `silence_after_ms: null` also clears it; in the
+single-segment tool null leaves the pause as it is. The flag with a pause value
+is refused. A run keeps only which boundary each block ends on; assembling it, and
+the playlist with it chosen, take every pause length from the current audio
+settings, so a pause change needs a new assembly, not new takes. One exception:
+a run of selected blocks that started with `audio.voice_change_silence_ms` at 0
+does not know the voices of the cast blocks it kept, so raising that minimum
+later adds no pause beside them. A new run does.
 Fixed subtitle timing receives no added pause. Saved takes and resumed runs
 retain their original pacing; changing an internal gap requires a new take in
 a new generation run.
@@ -181,7 +211,7 @@ each compiled request part: a multivoice segment can have separate instructions
 and provider options for each part.
 
 The existing `performance` tool names remain stable for client compatibility;
-the UI calls the stage **Speech direction review**.
+the UI calls the stage **Speakers & delivery**.
 
 1. Inspect `pandrator_get_generation_controls` and
    `pandrator_get_voice_catalog`. Update identities/casting with

@@ -14,6 +14,7 @@ from sqlalchemy import Connection, event, func, select
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
+from .block_content import PAUSE_BEFORE_OVERRIDE_KEY
 from .credentials import redact_inline_secrets
 from .database import Database
 from .model_base import new_id
@@ -28,8 +29,16 @@ from .models import (
     generation_revision_blocks_table,
     utcnow,
 )
-from .plan_revision_operations import PREPARE_ACTION, PREPARED_FROM_KEY
+from .plan_revision_operations import (
+    NOT_CARRIED_KEY,
+    PREPARE_ACTION,
+    PREPARED_FROM_KEY,
+)
 from .sound_project_revisions import activate_speech_revision
+
+# On a prepared revision: the source node_kind of each block whose own
+# node_kind is a hand edit.
+PREPARED_NODE_KINDS_KEY = "prepared_node_kinds"
 
 
 class DefaultSilenceProtocol(Protocol):
@@ -352,8 +361,10 @@ def store_generation_plan(
         kept: dict[int, str] = {}
         lineage: dict[str, list[str]] = {}
         prepared_from: dict[str, str] = {}
+        prepared_kinds: dict[str, str] = {}
+        not_carried: dict[str, int] = {}
         if previous_id is not None and rows:
-            kept, lineage, prepared_from = _kept_rows_and_lineage(
+            kept, lineage, prepared_from, prepared_kinds, not_carried = _kept_rows_and_lineage(
                 session, previous_id, rows, characters
             )
         fresh = [row for index, row in enumerate(rows) if index not in kept]
@@ -364,7 +375,12 @@ def store_generation_plan(
                 session,
                 revision.id,
                 [
-                    (kept[index], row["ordinal"], row["alignment_group"], False)
+                    (
+                        kept[index],
+                        row["ordinal"],
+                        row["alignment_group"],
+                        bool(row.get("removed", False)),
+                    )
                     for index, row in enumerate(rows)
                     if index in kept
                 ],
@@ -379,6 +395,8 @@ def store_generation_plan(
                 "action": PREPARE_ACTION,
                 "lineage": lineage,
                 **({PREPARED_FROM_KEY: prepared_from} if prepared_from else {}),
+                **({PREPARED_NODE_KINDS_KEY: prepared_kinds} if prepared_kinds else {}),
+                **({NOT_CARRIED_KEY: not_carried} if not_carried else {}),
             }
             previous = session.get(GenerationPlanRevision, previous_id)
             waiver = (
@@ -444,7 +462,9 @@ _SPOKEN_FORM_FIELDS = (
     "optimization_model",
 )
 # What a block's speech plan holds beside its spoken form.
-_NOT_SPOKEN_FORM_KEYS = frozenset({"pause_kind", "silence_override_ms", "speech_xml"})
+_NOT_SPOKEN_FORM_KEYS = frozenset(
+    {"pause_kind", "silence_override_ms", PAUSE_BEFORE_OVERRIDE_KEY, "speech_xml"}
+)
 # What it says about the blocks it was cut from or joined out of. A new block
 # made in its place was not made from those.
 _EARLIER_BLOCK_KEYS = frozenset(
@@ -493,12 +513,19 @@ def _last_preparation(session: Session, revision_id: str) -> dict[str, Any]:
 
 
 def _texts_before_edits(
-    session: Session, revision_id: str, texts: dict[str, str]
+    session: Session,
+    revision_id: str,
+    texts: dict[str, str],
+    preparation: dict[str, Any] | None = None,
+    *,
+    field: str = "text",
+    noted_key: str = PREPARED_FROM_KEY,
 ) -> dict[str, str]:
     """The source text of each hand-edited block of the revision, by block ID.
 
     ``texts`` holds the current text of the revision's blocks; a block whose
-    text was not edited is not in the result.
+    text was not edited is not in the result. With another ``field`` it is the
+    same for that one: the node_kind each block was prepared with.
 
     The last preparation noted the source text of every block it left with an
     edit. Any other block it listed had the source's text then, also one whose
@@ -508,8 +535,9 @@ def _texts_before_edits(
     turn while the texts agree, back to the blocks the preparation listed.
     """
 
-    preparation = _last_preparation(session, revision_id)
-    noted: dict[str, str] = preparation.get(PREPARED_FROM_KEY) or {}
+    if preparation is None:
+        preparation = _last_preparation(session, revision_id)
+    noted: dict[str, str] = preparation.get(noted_key) or {}
     lineage: dict[str, list[str]] = preparation.get("lineage") or {}
     # The preparation kept these as they were and wrote those.
     kept = {block_id for block_id, children in lineage.items() if block_id in children}
@@ -540,13 +568,14 @@ def _texts_before_edits(
                 .group_by(history.generation_segment_id)
             )
             for block_id, text in session.execute(
-                select(history.generation_segment_id, history.text).where(
+                select(history.generation_segment_id, getattr(history, field)).where(
                     history.id.in_(lowest)
                 )
             ):
-                made_with[block_id] = text
+                if text is not None:
+                    made_with[block_id] = text
             for block_id, count, parent_id, text in session.execute(
-                select(parents.c.block_id, func.count(), blocks.c.id, blocks.c.text)
+                select(parents.c.block_id, func.count(), blocks.c.id, blocks.c[field])
                 .join(blocks, blocks.c.id == parents.c.parent_id)
                 .where(parents.c.block_id.in_(chunk))
                 .group_by(parents.c.block_id)
@@ -566,7 +595,12 @@ def _texts_before_edits(
 
 
 def _with_carried_edits(
-    row: dict[str, Any], block: Any, *, text_edited: bool
+    row: dict[str, Any],
+    block: Any,
+    *,
+    text_edited: bool,
+    removed: bool = False,
+    hand_edited_node_kind: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The prepared ``row`` with the edits of the block it stands for.
 
@@ -579,33 +613,55 @@ def _with_carried_edits(
     - a reviewed spoken form goes onto a row without either when it was made
       for the text the row now has. One in markup belongs to the speaker plan.
 
-    A pause is not carried: nothing tells one set by hand from one the source
-    supplied.
+    A removal and a node_kind set by hand follow the exact source text and
+    are not carried onto a row that supplies its own spoken form or markup.
+
+    A pause set by hand goes onto a row without a supplied pause. Only the
+    segment edit notes the pause the block had before it, which is what tells a
+    manual pause from one the source supplied. A row written as another block
+    notes its own prepared pause there, so clearing the manual pause gives that
+    one back.
     """
 
     speech_plan = dict(row["speech_plan_json"] or {})
-    if row["optimized_text"] or speech_plan.get("speech_xml"):
-        return row, row
-    text = block.text if text_edited else row["text"]
-    carried: dict[str, Any] = {"text": text}
+    carried: dict[str, Any] = {}
     earlier_plan = block.speech_plan_json or {}
-    if (
-        block.optimized_text
-        and block.optimization_status == "reviewed"
-        and block.optimization_source_hash == hashlib.sha256(text.encode("utf-8")).hexdigest()
-        and not earlier_plan.get("speech_xml")
-    ):
-        carried.update({field: getattr(block, field) for field in _SPOKEN_FORM_FIELDS})
-        speech_plan.update(
-            {
-                key: value
-                for key, value in earlier_plan.items()
-                if key not in _NOT_SPOKEN_FORM_KEYS
-            }
-        )
+    if not row["optimized_text"] and not speech_plan.get("speech_xml"):
+        text = block.text if text_edited else row["text"]
+        carried["text"] = text
+        if hand_edited_node_kind:
+            carried["node_kind"] = block.node_kind
+        if removed:
+            carried["removed"] = True
+        if (
+            block.optimized_text
+            and block.optimization_status == "reviewed"
+            and block.optimization_source_hash == hashlib.sha256(text.encode("utf-8")).hexdigest()
+            and not earlier_plan.get("speech_xml")
+        ):
+            carried.update({field: getattr(block, field) for field in _SPOKEN_FORM_FIELDS})
+            speech_plan.update(
+                {
+                    key: value
+                    for key, value in earlier_plan.items()
+                    if key not in _NOT_SPOKEN_FORM_KEYS
+                }
+            )
     new_plan = {
         key: value for key, value in speech_plan.items() if key not in _EARLIER_BLOCK_KEYS
     }
+    if (
+        "silence_override_ms" in earlier_plan
+        and PAUSE_BEFORE_OVERRIDE_KEY in earlier_plan
+        and "silence_override_ms" not in speech_plan
+    ):
+        manual = earlier_plan["silence_override_ms"]
+        carried["silence_after_ms"] = block.silence_after_ms
+        speech_plan["silence_override_ms"] = new_plan["silence_override_ms"] = manual
+        speech_plan[PAUSE_BEFORE_OVERRIDE_KEY] = earlier_plan[PAUSE_BEFORE_OVERRIDE_KEY]
+        new_plan[PAUSE_BEFORE_OVERRIDE_KEY] = row["silence_after_ms"]
+    if not carried:
+        return row, row
     return (
         {**row, **carried, "speech_plan_json": speech_plan},
         {**row, **carried, "speech_plan_json": new_plan},
@@ -617,7 +673,13 @@ def _kept_rows_and_lineage(
     previous_revision_id: str,
     rows: list[dict[str, Any]],
     characters: Any,
-) -> tuple[dict[int, str], dict[str, list[str]], dict[str, str]]:
+) -> tuple[
+    dict[int, str],
+    dict[str, list[str]],
+    dict[str, str],
+    dict[str, str],
+    dict[str, int],
+]:
     """Which prepared rows are blocks of the previous revision, and the lineage.
 
     One read of the previous revision's blocks, removed ones included, in its
@@ -655,7 +717,10 @@ def _kept_rows_and_lineage(
             blocks.c.voice,
             blocks.c.voice_id,
             blocks.c.marked,
+            blocks.c.silence_after_ms,
             blocks.c.speech_plan_json,
+            blocks.c.node_kind,
+            listing.c.removed,
             *(blocks.c[field] for field in _SPOKEN_FORM_FIELDS),
         )
         .select_from(listing.join(blocks, blocks.c.id == listing.c.block_id))
@@ -672,13 +737,29 @@ def _kept_rows_and_lineage(
     kept: dict[int, str] = {}
     lineage: dict[str, list[str]] = {row.id: [] for row in old}
     prepared_from: dict[str, str] = {}
+    prepared_kinds: dict[str, str] = {}
+    removed_not_carried: set[str] = set()
+    node_kinds_not_carried: set[str] = set()
     texts: dict[str, str] = {row.id: row.text for row in old}
     new_texts = [row["text"] for row in rows]
+    preparation = _last_preparation(session, previous_revision_id)
+    kinds_before = _texts_before_edits(
+        session,
+        previous_revision_id,
+        {row.id: row.node_kind for row in old},
+        preparation,
+        field="node_kind",
+        noted_key=PREPARED_NODE_KINDS_KEY,
+    )
+    texts_not_carried: set[str] = set()
+    by_first_text: dict[str, str] = {}
     prepared_with: dict[str, str] = {}
     matches = match_blocks(list(texts.values()), new_texts)
     unchanged = sum(match.kind == SAME for match in matches)
     if unchanged < max(len(rows), len(old)):
-        before = _texts_before_edits(session, previous_revision_id, texts)
+        before = _texts_before_edits(
+            session, previous_revision_id, texts, preparation
+        )
         in_source = Counter(new_texts)
         prepared = Counter((texts | before).values())
         in_place = {old[match.parents[0]].id for match in matches if match.kind == SAME}
@@ -688,7 +769,6 @@ def _kept_rows_and_lineage(
         # block is looked for by the text it was prepared with, so one edited to
         # read as its neighbour does not take the neighbour's place.
         taken_over = in_source - prepared
-        by_first_text: dict[str, str] = {}
         for block_id in sorted(
             before,
             key=lambda block_id: (
@@ -706,11 +786,32 @@ def _kept_rows_and_lineage(
                 matches, prepared_with = found, by_first_text
     for match in matches:
         row = rows[match.new]
+        hand_kind_source: str | None = None
         if match.kind == SAME:
             block = old[match.parents[0]]
-            row, rows[match.new] = _with_carried_edits(
-                row, block, text_edited=block.id in prepared_with
+            source_kind = row["node_kind"]
+            hand_kind = block.id in kinds_before
+            carry_allowed = not (
+                row["optimized_text"]
+                or (row["speech_plan_json"] or {}).get("speech_xml")
             )
+            if hand_kind and not carry_allowed:
+                node_kinds_not_carried.add(block.id)
+            if block.removed and not carry_allowed:
+                removed_not_carried.add(block.id)
+            if block.id in prepared_with and not carry_allowed:
+                texts_not_carried.add(block.id)
+            row, rows[match.new] = _with_carried_edits(
+                row,
+                block,
+                text_edited=block.id in prepared_with,
+                removed=bool(block.removed),
+                hand_edited_node_kind=hand_kind,
+            )
+            if carry_allowed and (hand_kind or source_kind != "paragraph"):
+                # Also where the source has the mark by now: the block's own
+                # history still says that a person set it.
+                hand_kind_source = source_kind
             speech_plan = row["speech_plan_json"]
             xml = speech_plan.get("speech_xml")
             if isinstance(xml, str) and xml:
@@ -735,12 +836,33 @@ def _kept_rows_and_lineage(
             ):
                 kept[match.new] = block.id
                 lineage[block.id] = [block.id]
+            if hand_kind_source is not None:
+                holder = kept[match.new] if match.new in kept else row["id"]
+                prepared_kinds[holder] = hand_kind_source
             if row["text"] != new_texts[match.new]:
                 holder = kept[match.new] if match.new in kept else row["id"]
                 prepared_from[holder] = new_texts[match.new]
             if match.new in kept:
                 continue
         for parent in match.parents:
-            lineage[old[parent].id].append(row["id"])
+            old_block = old[parent]
+            if match.kind != SAME:
+                if old_block.removed:
+                    removed_not_carried.add(old_block.id)
+                if old_block.id in kinds_before:
+                    node_kinds_not_carried.add(old_block.id)
+                if old_block.id in by_first_text:
+                    texts_not_carried.add(old_block.id)
+            lineage[old_block.id].append(row["id"])
     assert len(set(kept.values())) == len(kept), "An old block is kept twice."
-    return kept, lineage, prepared_from
+    # An edit whose passage is gone from the source is not among them.
+    not_carried = {
+        key: len(blocks)
+        for key, blocks in (
+            ("texts", texts_not_carried),
+            ("removed_blocks", removed_not_carried),
+            ("node_kinds", node_kinds_not_carried),
+        )
+        if blocks
+    }
+    return kept, lineage, prepared_from, prepared_kinds, not_carried

@@ -22,9 +22,11 @@ from .models import (
     SessionStageSelection,
 )
 from .outcome_plans import (
+    SPEECH_OPTIMIZATION_KEYS,
     WORKFLOW_INPUT_CONSUMERS,
     derive_legacy_outcome,
     resolve_workflow_inputs,
+    resolved_transformations,
 )
 from .settings_policy import RevisionConflict
 from .source_management import assert_session_idle
@@ -61,6 +63,10 @@ def _current_outcome(
         revision = 0
     else:
         value = deepcopy(plan.value_json) if isinstance(plan.value_json, dict) else {}
+        if isinstance(value.get("transformations"), dict):
+            value["transformations"] = workflow_transformations(
+                session, record.id, plan, _service(services, "database")
+            )
         revision = int(plan.revision)
     return value, revision
 
@@ -662,13 +668,12 @@ def workflow_transformations(
     # A saved outcome is an explicit workflow choice, including disabled steps.
     if outcome is not None:
         value = (outcome.value_json or {}).get("transformations")
-        return dict(value) if isinstance(value, dict) else {}
+        return resolved_transformations(
+            database, session, session_id, value if isinstance(value, dict) else {}
+        )
 
     # MCP sessions can be configured directly without creating an outcome plan.
     # Use their effective text settings at every planning/execution boundary.
-    from .workspace_settings import WorkspaceSettingsService
-
-    settings = WorkspaceSettingsService(database).get_in_session(session, session_id, "text")["effective"]
-    return {key: bool(settings.get(key)) for key in (
-        "llm_tts_optimization", "llm_tts_document_optimization",
-    )}
+    return resolved_transformations(
+        database, session, session_id, dict.fromkeys(SPEECH_OPTIMIZATION_KEYS)
+    )

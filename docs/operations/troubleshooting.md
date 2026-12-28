@@ -96,27 +96,17 @@ data folder to a faster disk.
 
 ## Windows permission errors during Manager setup
 
-Manager 0.9.23 and earlier can select the wrong Windows account when shell tools
-set `LOGNAME`, `USER`, or `LNAME`. The resulting permissions can cause an
-access-denied error while hashing a copied launcher or reopening the workspace's
-`bin` directory. Manager 0.9.24 fixes issue #116 by identifying the account through the
-Manager process's Windows access token, then replaces the protected path's access
-list with full control for that account. It does not trust any username environment
-variable, grant access to Everyone, change ownership, or request elevation.
+Manager 0.9.23 and earlier could select the wrong Windows account and cause an
+access-denied error during setup. Download the current Manager. If it reports
+the same error, an older one has left a path that your account cannot open, and
+a newer Manager does not change permissions that are there already. Then either:
 
-Download Manager 0.9.24 or newer. An older published executable is not
-updated merely by updating the Pandrator application package. Existing inaccessible
-paths may still stop startup before the protection helper can run. Preserve the
-workspace and its `data` directory; do not delete sessions or recursively reset
-permissions over the workspace, user profile, or drive.
+- choose a new, empty folder for the installation, and keep the old workspace
+  with its `data` directory as it is; or
+- have the permissions of the one path that the error names given back to your
+  Windows account. `whoami /user` shows the account.
 
-For an affected installation, record `whoami /user` and the ACL of the exact path
-shown in the error. In PowerShell, use `$env:USERNAME` rather than `%USERNAME%`.
-Request targeted permission recovery for the confirmed Manager-owned path, or test
-the fixed Manager in a new empty workspace. Recovery must use the intended Windows
-account; launching as a different administrator would protect files for that
-administrator instead. Explicit permissions on already-protected descendants are
-not silently rewritten by repairing a parent directory.
+Do not reset permissions over the whole workspace, your user folder or a drive.
 
 ## A local service is unavailable
 

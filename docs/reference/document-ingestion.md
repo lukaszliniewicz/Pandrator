@@ -421,28 +421,31 @@ warning is logged, and a preparation a minute or more later tries the model
 again.
 
 Model-aware targets are application policies with headroom, not claims of an
-acoustic optimum. Qwen and VoxCPM2 target 1,800 characters; OpenAI and native
-Azure Speech and Gemini target 3,600; Kokoro 216; Fish S2 270; XTTS 200;
-unknown providers 300. Qwen uses 450 for Chinese, Japanese, and Korean, and
-scales down for explicitly lower output-token limits. Short paragraphs remain
-short. Prepared artifacts record the resolved budget and observed lengths.
+acoustic optimum. Qwen and VoxCPM2 target 350 characters (including Chinese,
+Japanese and Korean); OpenAI and native Azure Speech and Gemini target 3,600;
+Kokoro 216; Fish S2 270; XTTS 200; unknown providers 300. Qwen scales down for
+explicitly lower output-token limits. Short paragraphs remain short. Prepared
+artifacts record the resolved budget and observed lengths.
 Changes affect new preparation only; annotated XML is never silently repacked.
 The [narration length reference](narration-segmentation.md) lists audio.cpp
 family defaults, language exceptions, word/token budgets, and the UI controls.
 
-Timed subtitle/voiceover generation uses separate speech-block limits; these
-do not reduce audiobook narration to 220-character blocks. Assembly pause
+Timed subtitle/voiceover generation uses separate speech-block limits, described
+in the [subtitle-to-speech pipeline reference](subtitle-pipeline.md#4-from-display-cues-to-speech-blocks);
+these do not reduce audiobook narration to 220-character blocks. Assembly pause
 settings apply to narration too:
 
-| TTS/audio setting | Default | Effect |
+| Audio setting | Default | Effect |
 | --- | --- | --- |
-| `speech_block_min_chars` | `10` | Preferred lower size for a synthesis block. |
-| `speech_block_max_chars` | `220` | Maximum provider-facing block size. |
-| `speech_block_merge_threshold` | `1500` ms | Maximum short gap for merging complete neighboring utterances; generated speech blocks remain reviewable before synthesis. |
-| `speech_block_continuation_threshold_ms` | `3000` ms | Pause tolerance when an unfinished sentence continues. |
-| `speech_block_max_internal_gap_ms` | `1800` ms | Maximum silence allowed inside one synthesis block. |
-| `sentence_silence_ms` | `250` ms | Default assembly pause after an ordinary sentence. |
-| `paragraph_silence_ms` | `700` ms | Default assembly pause after a paragraph. |
+| `sentence_silence_ms` | `250` ms | Pause after an ordinary sentence. |
+| `paragraph_silence_ms` | `700` ms | Pause after a paragraph. |
+| `chapter_silence_ms` | `3000` ms | Pause before a chapter heading; the longer of this and the regular pause applies. |
+| `chapter_title_silence_ms` | `1750` ms | Pause after a spoken chapter title; the longer of this and the regular pause applies. |
+
+The two chapter pauses apply to new projects. A project made before they existed sounds as
+before: both are 0 there until somebody sets them in the project or in the workspace
+defaults. A copy keeps the values of the project it was made from. A project imported from a
+bundle also starts at 0, because a bundle carries no settings.
 
 Narration segments and TTS blocks are related but not interchangeable. Editing
 or resegmenting the generation plan stales only the takes of blocks whose text

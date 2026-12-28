@@ -1,5 +1,6 @@
 """Measured fitting, safe ASS data and owned, cancellable video command contracts."""
 
+import re
 import threading
 from pathlib import Path
 from unittest import mock
@@ -125,3 +126,65 @@ def test_render_cancellation_reaps_only_owned_process(tmp_path, layout):
                 cancel_event=threading.Event(),
             )
     assert not list(tmp_path.glob(".book-video-*"))
+
+
+def test_the_font_is_read_as_fontconfig_writes_it_on_windows_too(tmp_path):
+    font = tmp_path / "my-font, bold.ttc"
+    font.write_bytes(b"")
+    escaped = re.sub(r"([:,-])", r"\\\1", font.as_posix())
+    calls = []
+
+    def answer(arguments, **_options):
+        calls.append(arguments)
+        return mock.Mock(stdout=f"Yu\\-Gothic,游ゴシック:file={escaped}:index=65538\n")
+
+    with (
+        mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
+        mock.patch.object(book_video.subprocess, "run", side_effect=answer),
+    ):
+        assert book_video._font_choice({}, "ja") == (font, 65538, "Yu-Gothic")
+    # fc-match reads no options on Windows, it takes them for names of fonts.
+    assert not [part for part in calls[0][1:] if part.startswith("-")]
+
+
+def test_a_matcher_without_an_answer_leaves_the_usual_fonts(tmp_path):
+    with (
+        mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
+        mock.patch.object(book_video.subprocess, "run", return_value=mock.Mock(stdout="\n")),
+        mock.patch.object(book_video.Path, "is_file", lambda path: path.name == "arial.ttf"),
+    ):
+        assert book_video._font_choice({}, "ja") == (Path("C:/Windows/Fonts/arial.ttf"), 0, "")
+
+
+@pytest.mark.parametrize(
+    ("language", "text", "fontconfig_language"),
+    [
+        ("zh", "今天天气很好。", "zh-cn"),
+        ("zh-CN", "今天天气很好。", "zh-cn"),
+        ("zh-TW", "今天天氣很好。", "zh-tw"),
+        ("ja", "今日はいい天気です。", "ja"),
+        ("ko", "오늘 날씨 좋다", "ko"),
+    ],
+)
+def test_cjk_languages_use_the_matching_fontconfig_face(
+    language, text, fontconfig_language
+):
+    import shutil
+    import subprocess
+
+    if shutil.which("fc-match") is None:
+        pytest.skip("fontconfig is not installed")
+    probe = subprocess.run(
+        ["fc-match", "-f", "%{family[0]}\t%{index}", f":lang={fontconfig_language}"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    ).stdout.strip()
+    family, _separator, index_text = probe.partition("\t")
+    if "CJK" not in family:
+        pytest.skip(f"a CJK font for {fontconfig_language} is not installed")
+    layout = book_video.prepare_book_layout({}, text, language)
+    assert layout.font_family == family
+    assert int(index_text) & 0xFFFF == layout.font_index
+    assert layout.fit_lines(text)

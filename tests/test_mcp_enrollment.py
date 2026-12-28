@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import requests
 from werkzeug.serving import make_server
 
@@ -196,6 +197,32 @@ class McpEnrollmentTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=5)
                 app.extensions["pandrator"]["database"].dispose()
+
+
+def test_signing_in_again_keeps_the_place_of_the_secret():
+    client_id = str(uuid.uuid4())
+    stored = CredentialReference(
+        backend="keyring", reference="my-own-name", audience="application"
+    )
+    profile = TargetProfile(
+        name="team",
+        mode=TargetMode.EXTERNAL_HTTPS,
+        application_origin="https://pandrator.example",
+        automation_client_id=client_id,
+        application_credential=stored,
+    )
+
+    def sign_in(**options):
+        # Without scopes the enrollment stops right after the references were compared.
+        with pytest.raises(ValueError) as caught:
+            enroll_target(
+                profile=profile, binding=None, store=None, credentials=None, scopes=(), **options
+            )
+        return str(caught.value)
+
+    assert "scope is required" in sign_in()
+    assert "scope is required" in sign_in(credential_reference="my-own-name")
+    assert "can orphan" in sign_in(credential_reference="another-name")
 
 
 if __name__ == "__main__":

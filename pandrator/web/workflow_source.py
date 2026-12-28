@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
@@ -28,6 +28,7 @@ from .accounts.model_acquisition import require_model_acquisition
 from .models import (
     Artifact,
     GenerationPlan,
+    GenerationPlanRevision,
     SourceRecord,
     new_id,
 )
@@ -332,6 +333,26 @@ def _text_preparation_progress_callback(
     return guarded
 
 
+class _DownloadLog:
+    """Sends what yt-dlp warns about to the job's log, and nothing else.
+
+    It says there when a site has changed and formats are missing, which a
+    person otherwise sees only as a poor or failed download.
+    """
+
+    def debug(self, message: str) -> None:
+        """Leave out yt-dlp's progress; the job reports its own."""
+
+    def info(self, message: str) -> None:
+        """Leave out yt-dlp's progress; the job reports its own."""
+
+    def warning(self, message: str) -> None:
+        logger.warning("yt-dlp: %s", message)
+
+    def error(self, message: str) -> None:
+        logger.error("yt-dlp: %s", message)
+
+
 def download_source_url(
     context: SourceWorkflowContext,
     payload: dict[str, Any],
@@ -432,17 +453,16 @@ def download_source_url(
             ingress_error = error
             raise
 
+    options: dict[str, Any] = {
+        "outtmpl": str(destination_dir / "%(title).160B-%(id)s.%(ext)s"),
+        "restrictfilenames": True,
+        "noplaylist": True,
+        "quiet": True,
+        "logger": _DownloadLog(),
+        "progress_hooks": [download_progress],
+    }
     try:
-        with yt_dlp.YoutubeDL(
-            {
-                "outtmpl": str(destination_dir / "%(title).160B-%(id)s.%(ext)s"),
-                "restrictfilenames": True,
-                "noplaylist": True,
-                "quiet": True,
-                "no_warnings": True,
-                "progress_hooks": [download_progress],
-            }
-        ) as downloader:
+        with yt_dlp.YoutubeDL(cast(Any, options)) as downloader:
             _check_source_ingress(context, session_id, "source.download_url")
             information = downloader.extract_info(url, download=True)
             output_candidate = Path(downloader.prepare_filename(information))
@@ -1022,11 +1042,18 @@ def prepare_text(
             db_session=unit,
             **({"prepared_rows": prepared_rows} if prepared_rows is not None else {}),
         )
+        from .plan_revision_operations import not_carried_counts
         from .speech_plan_audio_reuse import inherit_after_store
 
         audio_reuse = inherit_after_store(
             unit, context.database, session_id, previous_revision_id, generation_revision_id
         )
+        operation = unit.scalar(
+            select(GenerationPlanRevision.operation_json).where(
+                GenerationPlanRevision.id == generation_revision_id
+            )
+        )
+        not_carried = not_carried_counts(operation)
         result = {
             "artifact_id": artifact_id,
             "path": relative_path,
@@ -1035,6 +1062,7 @@ def prepare_text(
             "segmentation": segmentation,
             "segmentation_budget": budget,
             **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
+            **({"not_carried": not_carried} if not_carried else {}),
         }
 
     progress(1.0, "Narration segments ready")

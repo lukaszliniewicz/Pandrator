@@ -15,6 +15,7 @@ from pandrator.logic.speech_markup_edits import join_speech_markup, slice_speech
 from . import models as m
 from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
+from .block_content import BLOCK_END_PLAN_KEYS
 from .generation_cast_runtime import remap_markup
 from .generation_controls import get_generation_controls
 from .project_speech_references import (
@@ -551,7 +552,7 @@ def prepare_resegmentation(
                 **(
                     {
                         key: value for key, value in (terminal_source.speech_plan_json or {}).items()
-                        if key in {"silence_override_ms", "pause_kind"}
+                        if key in BLOCK_END_PLAN_KEYS
                     } if terminal_source else {}
                 ),
                 "speech_xml": slice_speech_markup(

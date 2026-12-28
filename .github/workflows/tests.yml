@@ -1,0 +1,353 @@
+name: Tests
+
+# A pull request into main runs everything here except the browser tests in
+# all four combinations of system and browser: those run when this workflow is
+# started by hand, before a minor release. A pull request into a release branch
+# runs only the job "Frontend and contract".
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+    inputs:
+      skip_python:
+        description: 'Browser and package checks only'
+        type: boolean
+        default: false
+      coverage:
+        description: 'Measure what the Python tests reach, on Linux'
+        type: boolean
+        default: false
+      e2e_os:
+        description: 'Browser test operating system'
+        type: choice
+        default: all
+        options: [all, ubuntu-latest, windows-latest]
+      e2e_browser:
+        description: 'Browser test engine'
+        type: choice
+        default: all
+        options: [all, chromium, firefox]
+      e2e_shard:
+        description: 'Browser shard (Linux 1-2; Windows 1-4)'
+        type: choice
+        default: all
+        options: [all, '1', '2', '3', '4']
+
+permissions:
+  contents: read
+
+# A newer push to a pull request or branch cancels its superseded run, so a
+# burst of merges cannot queue full runs for every intermediate commit.
+# Manual runs never cancel or get cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('push-{0}', github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+jobs:
+  passed-before:
+    name: Look for an earlier green run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      content: ${{ steps.look.outputs.content }}
+      run: ${{ steps.look.outputs.run }}
+      e2e: ${{ steps.e2e.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the browser jobs
+        id: e2e
+        # On Windows a pull request runs the specs that work with the real
+        # server and files, in Chromium. All of them there took a quarter of
+        # the time, and between 12 November and 26 December 2026 17 of 60 red
+        # runs were red only because of a test in Windows that did not wait
+        # long enough; none had found a fault of Windows.
+        env:
+          EVENT: ${{ github.event_name }}
+          E2E_OS: ${{ inputs.e2e_os }}
+          E2E_BROWSER: ${{ inputs.e2e_browser }}
+          E2E_SHARD: ${{ inputs.e2e_shard }}
+        run: python3 scripts/ci_browser_jobs.py >> "$GITHUB_OUTPUT"
+      - name: Look for a run that passed with this content
+        id: look
+        # A green run leaves an artifact named after everything in the tree but
+        # docs/, which no test reads. Runs of forks do not count: their
+        # workflow could have been changed. After three days it is gone, as the
+        # tests also check new releases of the dependencies. If GitHub does not
+        # answer, the tests run.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          content=$(git ls-tree -r HEAD | grep -vP '\tdocs/' | sha256sum | cut -c1-40)
+          echo "content=$content" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = workflow_dispatch ]; then exit 0; fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$content" --jq '
+            [.artifacts[] | select(.expired | not) | .workflow_run
+             | select(.head_repository_id == .repository_id) | .id][0] // empty') || run=
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then
+            echo "This content passed in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  python-tests:
+    needs: passed-before
+    if: ${{ (github.base_ref == '' || github.base_ref == 'main') && !inputs.skip_python && !needs.passed-before.outputs.run }}
+    name: Python tests (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.count }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, shard: 1, count: 10}
+          - {os: windows-latest, shard: 2, count: 10}
+          - {os: windows-latest, shard: 3, count: 10}
+          - {os: windows-latest, shard: 4, count: 10}
+          - {os: windows-latest, shard: 5, count: 10}
+          - {os: windows-latest, shard: 6, count: 10}
+          - {os: windows-latest, shard: 7, count: 10}
+          - {os: windows-latest, shard: 8, count: 10}
+          - {os: windows-latest, shard: 9, count: 10}
+          - {os: windows-latest, shard: 10, count: 10}
+          - {os: ubuntu-latest, shard: 1, count: 8}
+          - {os: ubuntu-latest, shard: 2, count: 8}
+          - {os: ubuntu-latest, shard: 3, count: 8}
+          - {os: ubuntu-latest, shard: 4, count: 8}
+          - {os: ubuntu-latest, shard: 5, count: 8}
+          - {os: ubuntu-latest, shard: 6, count: 8}
+          - {os: ubuntu-latest, shard: 7, count: 8}
+          - {os: ubuntu-latest, shard: 8, count: 8}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            pandrator_installer/pyproject.toml
+            pandrator_manager/pyproject.toml
+            pandrator_mcp/pyproject.toml
+      - name: Install Linux FFmpeg
+        if: runner.os == 'Linux'
+        # The runner image's Microsoft package source sometimes answers 403,
+        # which fails apt-get update; nothing here installs from it.
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+      - name: Install Windows FFmpeg
+        if: runner.os == 'Windows'
+        # The build the Windows installer pins, not Chocolatey's newest.
+        run: python scripts/ci_install_windows_ffmpeg.py
+      - name: Install Python dependencies
+        run: >-
+          python -m pip install --disable-pip-version-check
+          -e ".[dev]"
+          -e "./pandrator_installer"
+          -e "./pandrator_manager[dev]"
+          -e "./pandrator_mcp[dev]"
+      - name: Measure what the tests reach
+        if: inputs.coverage && runner.os == 'Linux'
+        run: |
+          python -m pip install --disable-pip-version-check "pytest-cov>=7,<8"
+          echo "COVERAGE_FILE=$PWD/coverage-data/.coverage.${{ matrix.shard }}" >> "$GITHUB_ENV"
+          echo "PYTEST_ADDOPTS=--cov=pandrator --cov=pandrator_manager --cov=pandrator_mcp --cov-report=" >> "$GITHUB_ENV"
+      - name: Run this part of the tests
+        run: >-
+          python scripts/test_shards.py run ${{ matrix.shard }} ${{ matrix.count }}
+          --junitxml test-results/${{ runner.os }}-${{ matrix.shard }}.xml
+      - name: Upload JUnit result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ runner.os }}-${{ matrix.shard }}
+          path: test-results
+          if-no-files-found: warn
+
+      - name: Upload what the tests reached
+        if: inputs.coverage && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-data
+          include-hidden-files: true
+
+  coverage:
+    name: What the tests reach
+    needs: python-tests
+    if: ${{ inputs.coverage }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-data
+          merge-multiple: true
+      - name: Add the parts up
+        # To look at before a file is split or rewritten. There is no target.
+        run: |
+          python -m pip install --disable-pip-version-check "coverage>=7,<8"
+          python -m coverage combine coverage-data
+          python -m coverage html --directory coverage-html
+          python -m coverage report --sort=cover --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage-html
+
+  frontend-contract:
+    needs: passed-before
+    if: ${{ !needs.passed-before.outputs.run }}
+    name: Frontend and contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend and contract dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -e ".[dev]"
+          npm ci --prefix web
+      - name: Check generated API contract
+        run: |
+          python scripts/generate_web_contract.py
+          npm --prefix web run generate-api
+          git diff --exit-code -- openapi.json web/src/lib/api.generated.ts
+      - name: Check the Manager's copy of the speech model metadata
+        run: python scripts/generate_audio_cpp_model_metadata.py --check
+      - name: Run frontend quality checks
+        run: npm --prefix web run quality
+      - name: Run frontend unit tests
+        run: npm --prefix web run test:unit
+      - name: Build production frontend
+        run: npm --prefix web run build
+      - name: Verify tracked static build output
+        # On a release branch the built files are renewed after each merge, so
+        # that pull requests that touch the web app do not clash in them.
+        if: github.base_ref == '' || github.base_ref == 'main'
+        shell: bash
+        run: |
+          git status --porcelain -- pandrator/web/static
+          test -z "$(git status --porcelain -- pandrator/web/static)"
+
+  e2e:
+    needs: passed-before
+    if: ${{ (github.base_ref == '' || github.base_ref == 'main') && !needs.passed-before.outputs.run }}
+    name: E2E (${{ matrix.os }}, ${{ matrix.browser }}, ${{ matrix.shard }}/${{ matrix.count }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.passed-before.outputs.e2e) }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install E2E Python dependencies
+        run: python -m pip install --disable-pip-version-check -e ".[dev]"
+      - name: Install frontend dependencies
+        run: npm ci --prefix web
+      - name: Install Linux FFmpeg and selected browser
+        if: runner.os == 'Linux'
+        # As above; playwright's --with-deps runs apt-get update again.
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+          npx --prefix web playwright install --with-deps ${{ matrix.browser }}
+      - name: Install Windows FFmpeg
+        if: runner.os == 'Windows'
+        # The build the Windows installer pins, not Chocolatey's newest.
+        run: python scripts/ci_install_windows_ffmpeg.py
+      - name: Install selected Windows browser
+        if: runner.os == 'Windows'
+        run: npx --prefix web playwright install ${{ matrix.browser }}
+      - name: Run selected Playwright project
+        run: >-
+          npm --prefix web run ${{ matrix.script }} -- --project=${{ matrix.browser }}
+          --shard=${{ matrix.shard }}/${{ matrix.count }}
+      - name: Upload Playwright diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-${{ matrix.os }}-${{ matrix.browser }}-${{ matrix.shard }}of${{ matrix.count }}
+          path: |
+            web/playwright-report
+            web/test-results
+          if-no-files-found: warn
+
+  wheel:
+    needs: passed-before
+    if: ${{ (github.base_ref == '' || github.base_ref == 'main') && !needs.passed-before.outputs.run }}
+    name: Installation from the wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Build the wheel
+        run: |
+          python -m pip install --disable-pip-version-check "build>=1.6,<2"
+          python -m build --wheel --outdir wheel-dist .
+      - name: Install it apart from the source tree and start it
+        # The other jobs install from the source tree, where a module or a data
+        # file that is missing from the wheel is still found.
+        run: |
+          python -m venv "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/bin/python" -m pip install --disable-pip-version-check wheel-dist/pandrator-*.whl
+          cd "$RUNNER_TEMP"
+          installed/bin/pandrator --help > /dev/null
+          installed/bin/python -I "$GITHUB_WORKSPACE/scripts/ci_start_installed_wheel.py" "$RUNNER_TEMP/data"
+
+  record:
+    name: Record that this content passed
+    needs: [passed-before, python-tests, frontend-contract, e2e, wheel]
+    # Only a complete run counts: a skipped job skips this one too.
+    if: ${{ !inputs.e2e_os || (inputs.e2e_os == 'all' && inputs.e2e_browser == 'all' && inputs.e2e_shard == 'all') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$GITHUB_SHA" > passed.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passed-${{ needs.passed-before.outputs.content }}
+          path: passed.txt
+          retention-days: 3
+          overwrite: true

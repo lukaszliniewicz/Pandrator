@@ -7,15 +7,19 @@ defaults. The fixture and its performance-plan helpers are imported.
 
 from __future__ import annotations
 
+import threading
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from pydub.generators import Sine
 from sqlalchemy import func, select, update
 
 from pandrator.web import models as m
 from pandrator.web import performance_plans as plans
 from pandrator.web import plan_blocks
+from pandrator.web.block_content import PAUSE_BEFORE_OVERRIDE_KEY
 from pandrator.web.generation_review import revision_history
 from pandrator.web.plan_revision_operations import written_by_an_edit
 from pandrator.web.project_speech_references import (
@@ -40,7 +44,7 @@ SENTENCES = [
 ]
 
 
-def _rebuild(case, records, *, force_new=False):
+def _rebuild(case, records, *, force_new=False, settings=None):
     handlers = case["services"]["workflow_handlers"]
     return handlers._store_generation_plan(
         case["session_id"],
@@ -48,7 +52,7 @@ def _rebuild(case, records, *, force_new=False):
             {"speaker": "A", **(record if isinstance(record, dict) else {"text": record})}
             for record in records
         ],
-        settings={},
+        settings=settings or {},
         force_new=force_new,
     )
 
@@ -317,33 +321,225 @@ def test_a_kept_block_keeps_its_state(case):
     assert voice_ids[0] not in ids
 
 
-def test_a_removed_block_comes_back_listed_with_its_take(case):
+def _remove_block(case, revision, block_id):
+    with case["services"]["database"].session() as session:
+        session.execute(
+            update(m.generation_revision_blocks_table)
+            .where(
+                m.generation_revision_blocks_table.c.revision_id == revision,
+                m.generation_revision_blocks_table.c.block_id == block_id,
+            )
+            .values(removed=True)
+        )
+
+
+def _voice_block(case, block_id, duration_ms=100):
+    path = case["services"]["paths"].uploads / f"take-{uuid.uuid4().hex}.wav"
+    Sine(440).to_audio_segment(duration=duration_ms).export(path, format="wav").close()
+    artifact = case["services"]["artifacts"].register(
+        path, kind="audio", role="generation_take", session_id=case["session_id"]
+    )
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, block_id)
+        block.status = "completed"
+        take = m.AudioTake(
+            generation_segment_id=block_id,
+            artifact_id=artifact.id,
+            kind="tts",
+            status="completed",
+            duration_ms=duration_ms,
+            is_active=True,
+        )
+        session.add(take)
+        session.flush()
+        return take.id
+
+
+def test_a_removed_block_stays_removed_with_its_take(case):
     revision, ids = _rebuild(case, SENTENCES)
     with case["services"]["database"].session() as session:
-        block = plan_blocks.block_by_id(session, ids[1])
-        block.status = "completed"
+        plan_blocks.block_by_id(session, ids[1]).status = "completed"
         session.add(
             m.AudioTake(
                 generation_segment_id=ids[1], kind="tts", status="completed", is_active=True
             )
         )
-        session.execute(
-            update(m.generation_revision_blocks_table)
-            .where(
-                m.generation_revision_blocks_table.c.revision_id == revision,
-                m.generation_revision_blocks_table.c.block_id == ids[1],
-            )
-            .values(removed=True)
-        )
+    _remove_block(case, revision, ids[1])
     new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
     assert new_ids == ids
     with case["services"]["database"].session() as session:
         listed = plan_blocks.block_in_revision(session, new_revision, ids[1])
-        assert listed is not None and listed.removed is False
+        assert listed is not None and listed.removed is True
         assert listed.status == "completed"
         assert session.scalar(
             select(m.AudioTake.id).where(m.AudioTake.generation_segment_id == ids[1])
         )
+
+
+def test_a_removed_block_split_differently_is_narrated_again(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    _remove_block(case, revision, ids[2])
+    new_revision, new_ids = _rebuild(
+        case,
+        [SENTENCES[0], SENTENCES[1], "Membership doubled", "soon afterwards."],
+        force_new=True,
+    )
+    assert len(new_ids) == 4
+    with case["services"]["database"].session() as session:
+        listed = [
+            plan_blocks.block_in_revision(session, new_revision, block_id)
+            for block_id in new_ids
+        ]
+    assert all(block is not None and block.removed is False for block in listed)
+    assert _lineage(case, new_revision)[ids[2]] == new_ids[2:]
+    assert _revision(case, new_revision).operation_json["not_carried"] == {
+        "removed_blocks": 1
+    }
+    shown = {
+        item["id"]: item.get("not_carried")
+        for item in revision_history(case["services"]["database"], case["session_id"])["items"]
+    }
+    assert shown[new_revision] == {"removed_blocks": 1}
+    assert shown[revision] is None
+
+
+def test_removals_of_equal_lines_follow_the_line_at_their_own_place(case):
+    long_one = "A long sentence that anchors the first place firmly."
+    long_two = "Another long sentence that anchors the second place firmly."
+    records = ["Yes.", long_one, "Yes.", long_two, "Yes."]
+    revision, ids = _rebuild(case, records)
+    _remove_block(case, revision, ids[2])
+    new_revision, new_ids = _rebuild(case, records, force_new=True)
+    assert new_ids == ids
+    with case["services"]["database"].session() as session:
+        removed = [
+            plan_blocks.block_in_revision(session, new_revision, block_id).removed
+            for block_id in new_ids
+        ]
+    assert removed == [False, False, True, False, False]
+
+
+def test_a_hand_marked_chapter_survives_preparing_again(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    edited = _edit(case, ids[0], node_kind="chapter_marker")
+    ids = [edited, *ids[1:]]
+    for settings in ({}, {"max_sentence_length": 50}):
+        new_revision, new_ids = _rebuild(
+            case, SENTENCES, force_new=True, settings=settings
+        )
+        assert new_ids == ids
+        with case["services"]["database"].session() as session:
+            block = plan_blocks.block_in_revision(session, new_revision, ids[0])
+            assert block is not None and block.node_kind == "chapter_marker"
+
+
+def test_a_chapter_marked_before_its_text_was_corrected_survives_too(case):
+    _revision_id, ids = _rebuild(case, SENTENCES)
+    # Each edit writes another block, which starts with what the one before it was.
+    marked = _edit(case, ids[0], node_kind="chapter_marker")
+    _rebuild(case, SENTENCES, force_new=True)
+    corrected = _edit(case, marked, text="Chapter one, corrected.")
+    assert corrected != marked
+    new_revision, new_ids = _rebuild(
+        case, SENTENCES, force_new=True, settings={"max_sentence_length": 50}
+    )
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_in_revision(session, new_revision, new_ids[0])
+        assert block.text == "Chapter one, corrected."
+        assert block.node_kind == "chapter_marker"
+
+
+def test_a_mark_the_source_took_over_and_dropped_again_is_gone(case):
+    _revision_id, ids = _rebuild(case, SENTENCES)
+    _edit(case, ids[0], node_kind="chapter_marker")
+    marked = [{"text": SENTENCES[0], "node_kind": "chapter_marker"}, *SENTENCES[1:]]
+    _rebuild(case, marked, force_new=True)
+    _rebuild(case, [*marked[:-1], "Another last sentence."], force_new=True)
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_in_revision(session, new_revision, new_ids[0])
+        assert block.node_kind == "paragraph"
+
+
+def test_a_correction_whose_sentence_is_split_differently_is_counted(case):
+    _revision_id, ids = _rebuild(case, SENTENCES)
+    _edit(case, ids[2], text="Membership tripled soon afterwards.")
+    new_revision, _new_ids = _rebuild(
+        case,
+        [SENTENCES[0], SENTENCES[1], "Membership doubled", "soon afterwards."],
+        force_new=True,
+    )
+    assert _revision(case, new_revision).operation_json["not_carried"] == {"texts": 1}
+
+
+def test_preparing_again_keeps_removed_chapter_and_corrected_text_in_the_m4b(case):
+    sentences = [
+        "CHAPTER ONE.",
+        "The request was rejected.",
+        "Copyright notice the reader removed.",
+        "Membership doubled soon afterwards.",
+    ]
+    revision, ids = _rebuild(case, sentences)
+    ids[0] = _edit(case, ids[0], node_kind="chapter_marker")
+    ids[1] = _edit(case, ids[1], text="The request was refused.")
+    _remove_block(case, revision, ids[2])
+    for block_id in ids:
+        _voice_block(case, block_id, 5000 if block_id == ids[2] else 100)
+
+    for settings in ({}, {"max_sentence_length": 50}):
+        new_revision, new_ids = _rebuild(
+            case, sentences, force_new=True, settings=settings
+        )
+        assert new_ids == ids
+    with case["services"]["database"].session() as session:
+        active = [
+            plan_blocks.block_in_revision(session, new_revision, block_id)
+            for block_id in new_ids
+        ]
+    assert [block.node_kind for block in active] == [
+        "chapter_marker",
+        "paragraph",
+        "paragraph",
+        "paragraph",
+    ]
+    assert active[0].text == "CHAPTER ONE."
+    assert active[1].text == "The request was refused."
+    assert [block.removed for block in active] == [False, False, True, False]
+
+    current = case["services"]["workspace_settings"].get(case["session_id"], "output")
+    case["services"]["workspace_settings"].update(
+        case["session_id"],
+        "output",
+        current["revision"],
+        {"format": "m4b", "bitrate": "128k", "title": "Prepared again"},
+    )
+    queued = case["services"]["generation"].create_assembly(case["session_id"])
+    result = case["services"]["workflow_handlers"].assemble_generation_output(
+        {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
+    )
+    artifact, output_path = case["services"]["artifacts"].resolve(result["artifact_id"])
+    assert artifact.metadata_json["chapters"] == [
+        {"start_ms": 0, "title": "CHAPTER ONE."}
+    ]
+    assert output_path.is_file()
+    # The removed block's five-second take was not narrated.
+    assert result["duration_ms"] < 4000
+
+    with case["services"]["database"].session() as session:
+        removed = plan_blocks.block_in_revision(session, new_revision, ids[2])
+        revision_number = removed.revision
+    with case["services"]["database"].session() as session:
+        take = session.scalar(
+            select(m.AudioTake).where(m.AudioTake.generation_segment_id == ids[2])
+        )
+        assert take is not None and take.status == "completed"
+        expected_take_id = take.id
+    restored = case["services"]["generation"].update_segment(
+        ids[2], revision_number, {"removed": False}
+    )
+    assert restored["id"] == ids[2]
+    with case["services"]["database"].session() as session:
+        assert session.get(m.AudioTake, expected_take_id).generation_segment_id == ids[2]
 
 
 def test_a_block_without_a_stored_hash_is_still_recognised(case):
@@ -985,38 +1181,32 @@ def test_what_the_source_says_now_wins_over_an_edit(case):
         for edit in ({"text": EDITED_TEXT}, {"optimized_text": SPOKEN}):
             _, ids = _rebuild(case, SENTENCES, force_new=True)
             edited = _edit(case, ids[0], **edit)
+            _voiced(case, edited)
             revision, new_ids = _rebuild(case, [record, *SENTENCES[1:]], force_new=True)
             assert new_ids[0] != edited and new_ids[1:] == ids[1:]
             assert _lineage(case, revision)[edited] == [new_ids[0]]
             block = _block(case, new_ids[0])
             assert (block.text, block.optimized_text) == (text, optimized)
             assert "compiled_text" not in block.speech_plan_json
+            assert ("speech_xml" in block.speech_plan_json) == (record is markup)
+            assert _takes_of(case, new_ids[0]) == []
             # The next round starts from blocks without edits.
             _rebuild(case, ["Something else entirely."], force_new=True)
 
 
-def test_a_stale_spoken_form_and_a_manual_pause_are_not_carried(case):
+def test_a_stale_spoken_form_is_not_carried(case):
     _, ids = _rebuild(case, SENTENCES)
-    prepared = [_block(case, block_id) for block_id in ids]
+    prepared = _block(case, ids[0])
     stale = _edit(case, ids[0], optimized_text=SPOKEN)
     _set_block(case, stale, optimization_source_hash="0" * 64)
-    paused = _edit(case, ids[1], text=EDITED_TEXT, silence_after_ms=2000)
-    both = _edit(case, ids[2], optimized_text=SPOKEN, silence_after_ms=2000)
-
     _, new_ids = _rebuild(case, SENTENCES, force_new=True)
-    assert not {stale, paused, both} & set(new_ids)
-    first, second, third = (_block(case, block_id) for block_id in new_ids)
+    assert new_ids[0] != stale and new_ids[1:] == ids[1:]
+    first = _block(case, new_ids[0])
     assert (first.optimized_text, first.optimization_status) == (None, "not_requested")
-    assert first.speech_plan_json == prepared[0].speech_plan_json
-    # The pause is the prepared one again; the edit beside it stays.
-    assert (second.text, third.optimized_text) == (EDITED_TEXT, SPOKEN)
-    for block, before in ((second, prepared[1]), (third, prepared[2])):
-        assert block.silence_after_ms == before.silence_after_ms
-        assert "silence_override_ms" not in block.speech_plan_json
-        assert block.speech_plan_json.get("pause_kind") == before.speech_plan_json.get("pause_kind")
+    assert first.speech_plan_json == prepared.speech_plan_json
 
     # Neither is a spoken form nobody reviewed, or one that comes with markup.
-    markup = {**third.speech_plan_json, "speech_xml": "<speak>Before.</speak>"}
+    markup = {**first.speech_plan_json, "speech_xml": "<speak>Before.</speak>"}
     for changes in ({"optimization_status": "optimized"}, {"speech_plan_json": markup}):
         _, ids = _rebuild(case, ["Something else entirely."], force_new=True)
         _, ids = _rebuild(case, SENTENCES, force_new=True)
@@ -1025,3 +1215,140 @@ def test_a_stale_spoken_form_and_a_manual_pause_are_not_carried(case):
         _, new_ids = _rebuild(case, SENTENCES, force_new=True)
         assert new_ids[0] != block_id and new_ids[1:] == ids[1:]
         assert _block(case, new_ids[0]).optimized_text is None
+
+
+def _takes_of(case, block_id):
+    with case["services"]["database"].session() as session:
+        return list(
+            session.scalars(
+                select(m.AudioTake.id).where(m.AudioTake.generation_segment_id == block_id)
+            )
+        )
+
+
+def _spoken_form(case, ids):
+    return _edit(case, ids[0], optimized_text=SPOKEN)
+
+
+def _manual_pause(case, ids, pause=2000):
+    return _edit(case, ids[0], silence_after_ms=pause)
+
+
+@pytest.mark.parametrize("pause", [2000, 0])
+def test_a_manual_pause_keeps_its_block_and_take(case, pause):
+    _, ids = _rebuild(case, SENTENCES)
+    prepared = _block(case, ids[0]).silence_after_ms
+    edited = _manual_pause(case, ids, pause)
+    assert edited == ids[0]
+    take = _voiced(case, edited)
+    count = _block_count(case)
+    _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == [edited, *ids[1:]]
+    assert _block_count(case) == count
+    after = _block(case, edited)
+    assert after.silence_after_ms == pause
+    assert after.speech_plan_json["silence_override_ms"] == pause
+    assert after.speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == prepared
+    assert _take(case, take) == (edited, "completed")
+
+
+@pytest.mark.parametrize("markup", [None, "<em>cross</em>"])
+def test_an_edited_block_whose_other_content_changed_keeps_its_edits(case, markup):
+    _, ids = _rebuild(case, SENTENCES)
+    prepared = _block(case, ids[0]).silence_after_ms
+    edited = _spoken_form(case, ids)
+    _voiced(case, edited)
+    edited = _manual_pause(case, [edited])
+    _, new_ids = _rebuild(case, _first_with(markup, speaker="B"), force_new=True)
+    assert new_ids[0] not in (ids[0], edited)
+    assert new_ids[1:] == ids[1:]
+    block = _block(case, new_ids[0])
+    assert block.speaker == "B"
+    assert block.silence_after_ms == 2000
+    assert block.speech_plan_json["silence_override_ms"] == 2000
+    # Clearing the manual pause gives back the pause the block was prepared with.
+    assert block.speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == prepared
+    if markup is None:
+        assert (block.optimized_text, block.optimization_status) == (SPOKEN, "reviewed")
+        assert block.speech_plan_json["compiled_text"] == SPOKEN
+    else:
+        # The markup was made for the text; the spoken form is not carried onto it.
+        assert block.optimized_text is None
+        assert "compiled_text" not in block.speech_plan_json
+    assert _takes_of(case, new_ids[0]) == []
+
+
+def test_a_record_with_its_own_pause_or_spoken_form_wins(case):
+    _, ids = _rebuild(case, SENTENCES)
+    prepared = _block(case, ids[0])
+    edited = _manual_pause(case, ids)
+    _, paused_ids = _rebuild(
+        case, [{"text": SENTENCES[0], "silence_after_ms": 500}, *SENTENCES[1:]], force_new=True
+    )
+    assert paused_ids[0] != edited
+    paused = _block(case, paused_ids[0])
+    assert paused.silence_after_ms == 500
+    assert paused.speech_plan_json["silence_override_ms"] == 500
+    assert PAUSE_BEFORE_OVERRIDE_KEY not in paused.speech_plan_json
+    # A pause the record supplied is no owner's edit: records without one give
+    # the block its prepared pause back.
+    _, unpaused_ids = _rebuild(case, SENTENCES, force_new=True)
+    unpaused = _block(case, unpaused_ids[0])
+    assert unpaused.silence_after_ms == prepared.silence_after_ms
+    assert "silence_override_ms" not in unpaused.speech_plan_json
+    assert PAUSE_BEFORE_OVERRIDE_KEY not in unpaused.speech_plan_json
+    assert unpaused.speech_plan_json == prepared.speech_plan_json
+
+    _, ids = _rebuild(case, SENTENCES, force_new=True)
+    edited = _spoken_form(case, ids)
+    _, spoken_ids = _rebuild(
+        case,
+        [{"text": SENTENCES[0], "tts_optimized_sentence": "Its own words."}, *SENTENCES[1:]],
+        force_new=True,
+    )
+    assert spoken_ids[0] != edited
+    spoken = _block(case, spoken_ids[0])
+    assert (spoken.optimized_text, spoken.optimization_status) == ("Its own words.", "optimized")
+    assert "compiled_text" not in spoken.speech_plan_json
+
+
+def test_a_pause_set_by_hand_over_a_supplied_one_is_kept_once_the_source_has_none(case):
+    _, ids = _rebuild(
+        case, [{"text": SENTENCES[0], "silence_after_ms": 500}, *SENTENCES[1:]]
+    )
+    edited = _manual_pause(case, ids, 1200)
+    assert _block(case, edited).speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == 500
+    _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert _block(case, new_ids[0]).speech_plan_json["silence_override_ms"] == 1200
+
+
+def test_manual_pause_keeps_unchanged_block_and_updates_baseline_on_reinsert(case):
+    _, ids = _rebuild(case, SENTENCES, settings={"sentence_silence_ms": 250})
+    assert _block(case, ids[0]).silence_after_ms == 250
+    edited = _manual_pause(case, ids, 2000)
+    assert _block(case, edited).speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == 250
+
+    # Prepared pause setting changes 250 -> 700 ms: unchanged block stays kept
+    # using its old baseline for comparison.
+    _, kept_ids = _rebuild(
+        case, SENTENCES, settings={"sentence_silence_ms": 700}, force_new=True
+    )
+    assert kept_ids[0] == edited
+    kept = _block(case, edited)
+    assert kept.silence_after_ms == 2000
+    assert kept.speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == 250
+
+    # When another content field (speaker) changes, the newly inserted block
+    # preserves the manual pause while recording the new 700 ms prepared baseline.
+    _, inserted_ids = _rebuild(
+        case,
+        [{"text": SENTENCES[0], "speaker": "B"}, *SENTENCES[1:]],
+        settings={"sentence_silence_ms": 700},
+        force_new=True,
+    )
+    assert inserted_ids[0] != edited
+    inserted = _block(case, inserted_ids[0])
+    assert inserted.speaker == "B"
+    assert inserted.silence_after_ms == 2000
+    assert inserted.speech_plan_json["silence_override_ms"] == 2000
+    assert inserted.speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == 700

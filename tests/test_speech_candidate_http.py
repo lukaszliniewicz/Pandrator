@@ -541,7 +541,7 @@ def test_local_custom_payload_and_environment_key_precedence(
         (
             URLS[0],
             {
-                "headers": {"Authorization": "Bearer env-key"},
+                "headers": {"Authorization": "Bearer explicit-key"},
                 "json": expected_payload,
                 "timeout": 300,
             },

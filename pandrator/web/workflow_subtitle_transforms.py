@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
+
 from .workflow_text_protocols import (
     BeginAgenticOperationProtocol,
     PreparePassageInputProtocol,
@@ -303,6 +308,15 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
         ).encode("utf-8")
     ).hexdigest()
     settings = requested_settings
+    from .models import SessionRecord
+    with context.database.session() as record_session:
+        record = record_session.get(SessionRecord, session_id)
+        record_source = record.source_language if record is not None else ""
+        record_target = record.target_language if record is not None else ""
+    require_distinct_translation_languages(
+        translation_source_language_from_settings(settings, record_source),
+        str(settings.get("target_language") or record_target or ""),
+    )
     research_result = None
     run_store = None
     agent_run = None
@@ -519,6 +533,9 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
                 settings=settings,
                 _prepared=registration,
             )
+            from .outcome_plans import remember_completed_translation_for_generation
+
+            remember_completed_translation_for_generation(session, session_id)
             if cancel_event.is_set():
                 raise RuntimeError("Subtitle translation was canceled.")
         if run_store is not None and agent_run is not None:

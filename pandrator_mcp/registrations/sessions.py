@@ -132,7 +132,7 @@ def register_session_setup_tools(
 ) -> None:
     @server.tool(
         name="pandrator_create_session",
-        title="Create a Pandrator session",
+        title="Create a new project for an audiobook, dub, subtitles or media edit",
         annotations=write_action,
     )
     def session_create_tool(
@@ -180,7 +180,7 @@ def register_session_setup_tools(
             Field(min_length=1, max_length=80),
         ] = None,
     ) -> dict[str, Any]:
-        """Create one session; retries with the same key replay the first result."""
+        """Create a new project to make an audiobook from a text file, dub a video into another language, or transcribe, translate and edit subtitles. A session holds the source, languages, workflow stages, voices and settings for one job; retries with the same key replay the first result."""
 
         return _call_with_input_factory(
             create_session,

@@ -33,6 +33,7 @@ class BookLayout:
     max_lines: int
     style: str
     alignment: str
+    font_index: int
     _font: ImageFont.FreeTypeFont = field(repr=False, compare=False)
 
     def fit_lines(self, text: str) -> tuple[str, ...] | None:
@@ -69,30 +70,60 @@ class BookLayout:
             "max_lines": self.max_lines,
             "style": self.style,
             "alignment": self.alignment,
+            "font_index": self.font_index,
         }
 
 
-def _font_path(settings: dict, language: str) -> Path:
+def _fontconfig_language(language: str) -> str:
+    tag = str(language or "").strip().lower().replace("_", "-")
+    if not tag or tag == "und":
+        return ""
+    if tag == "zh" or tag.startswith("zh-hans"):
+        return "zh-cn"
+    if tag.startswith("zh-hant"):
+        return "zh-tw"
+    if tag == "yue" or tag.startswith("yue-"):
+        return "zh-hk"
+    return tag
+
+
+def _parse_font_match(output: str) -> tuple[Path, int, str] | None:
+    """Read ``family,alias:file=C\\:/Fonts/name.ttc:index=0`` as fontconfig writes it."""
+    line = next((item for item in output.splitlines() if item.strip()), "")
+    names, *properties = regex.split(r"(?<!\\):", line.strip())
+    values = dict(item.split("=", 1) for item in properties if "=" in item)
+    path = Path(regex.sub(r"\\(.)", r"\1", values.get("file", "")))
+    if not path.is_file():
+        return None
+    index = values.get("index", "")
+    family = regex.sub(r"\\(.)", r"\1", regex.split(r"(?<!\\),", names)[0]).strip()
+    return path, int(index) if index.isdecimal() else 0, family
+
+
+def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
     supplied = str(settings.get("book_font_path") or "").strip()
     if supplied:
         path = Path(supplied).expanduser()
         if path.is_file():
-            return path
+            return path, 0, ""
         raise ValueError("The selected font file is unavailable.")
     matcher = shutil.which("fc-match")
     if matcher:
-        code = language.split("-")[0]
-        pattern = f":lang={code}" if code and code != "und" else "Noto Sans"
+        code = _fontconfig_language(language)
+        pattern = f":lang={code}" if code else "Noto Sans"
+        # The Windows build of fc-match reads no options: "-f" would be a font's name.
         result = subprocess.run(
-            [matcher, "-f", "%{file}", pattern],
+            [matcher, pattern, "family", "file", "index"],
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
-        path = Path(result.stdout.strip())
-        if path.is_file():
-            return path
+        match = _parse_font_match(result.stdout)
+        if match is not None:
+            return match
     candidates = (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
@@ -101,20 +132,25 @@ def _font_path(settings: dict, language: str) -> Path:
     )
     for candidate in candidates:
         if Path(candidate).is_file():
-            return Path(candidate)
+            return Path(candidate), 0, ""
     raise ValueError(
         "Video books need a font file. Install Noto Sans or select a font in the video settings."
     )
+
+
+def _font_path(settings: dict, language: str) -> Path:
+    return _font_choice(settings, language)[0]
 
 
 def prepare_book_layout(settings: dict, text: str, language: str) -> BookLayout:
     validate_book_settings(settings)
     options = {**BOOK_DEFAULTS, **settings}
     width, height = (1280, 720) if options["book_resolution"] == "720p" else (1920, 1080)
-    path = _font_path(options, language)
+    path, face_index, matched_family = _font_choice(options, language)
+    font_index = face_index & 0xFFFF
     size = round(options["book_font_size"] * height / 1080)
     try:
-        font = ImageFont.truetype(str(path), size)
+        font = ImageFont.truetype(str(path), size, index=font_index)
     except OSError as error:
         raise ValueError("The selected font file cannot be opened.") from error
     if regex.search(
@@ -140,7 +176,10 @@ def prepare_book_layout(settings: dict, text: str, language: str) -> BookLayout:
             "The text size and line limit exceed the video's reading area. Reduce either setting."
         )
     family = (
-        (font.getname()[0] or path.stem).replace(",", " ").replace("\n", " ").replace("\r", " ")
+        (matched_family or font.getname()[0] or path.stem)
+        .replace(",", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
     )
     return BookLayout(
         width,
@@ -152,6 +191,7 @@ def prepare_book_layout(settings: dict, text: str, language: str) -> BookLayout:
         lines,
         style,
         options["book_alignment"],
+        font_index,
         font,
     )
 
@@ -212,7 +252,10 @@ def write_book_ass(
             2,
             layout.style,
             "center",
-            ImageFont.truetype(str(layout.font_path), heading_size),
+            layout.font_index,
+            ImageFont.truetype(
+                str(layout.font_path), heading_size, index=layout.font_index
+            ),
         )
     for cue in cues:
         start, end = _ass_time(cue.start_ms), _ass_time(cue.end_ms)
@@ -323,7 +366,13 @@ def render_book_video(
             before_io()
         try:
             run_cancellable(
-                command, cancel_event=cancel_event, check=True, capture_output=True, text=True
+                command,
+                cancel_event=cancel_event,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
         except ProcessCancelled as error:
             raise InterruptedError("Video-book export canceled.") from error

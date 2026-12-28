@@ -10,6 +10,11 @@ from .application_requests import ApplicationRequests
 # Large generation histories need several guarded SQLite cascade rehearsals.
 _PURGE_PREVIEW_TIMEOUT_SECONDS = 300.0
 _PURGE_TIMEOUT_SECONDS = 900.0
+# A two-hour film can hold several thousand cues; the whole document is sent back.
+_SUBTITLE_SAVE_BODY_LIMIT_BYTES = 16 * 1024 * 1024
+# Every stage of a project comes back at once, each up to the size of a save.
+_SUBTITLE_READ_LIMIT_BYTES = 128 * 1024 * 1024
+_SUBTITLE_SAVE_TIMEOUT_SECONDS = 120.0
 
 
 class ApplicationSessionMethods(ApplicationRequests):
@@ -124,7 +129,10 @@ class ApplicationSessionMethods(ApplicationRequests):
         return self._request_json(path)
 
     def get_subtitles(self, session_id: str) -> dict[str, Any]:
-        return self._request_json(f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles")
+        return self._request_json(
+            f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles",
+            maximum_response_bytes=_SUBTITLE_READ_LIMIT_BYTES,
+        )
 
     def get_subtitle_catalog(self, session_id: str) -> dict[str, Any]:
         return self._request_json(f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles/catalog")
@@ -165,6 +173,7 @@ class ApplicationSessionMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles/review",
             parameters=[("artifact_id", item) for item in artifact_ids],
+            maximum_response_bytes=_SUBTITLE_READ_LIMIT_BYTES,
         )
 
     def save_subtitle_review(
@@ -197,6 +206,8 @@ class ApplicationSessionMethods(ApplicationRequests):
             method="POST",
             body=payload,
             idempotency_key=idempotency_key,
+            maximum_body_bytes=_SUBTITLE_SAVE_BODY_LIMIT_BYTES,
+            request_timeout_seconds=_SUBTITLE_SAVE_TIMEOUT_SECONDS,
         )
 
     def save_subtitle_passage_review(
@@ -217,6 +228,8 @@ class ApplicationSessionMethods(ApplicationRequests):
                 "dry_run": dry_run,
             },
             idempotency_key=idempotency_key,
+            maximum_body_bytes=_SUBTITLE_SAVE_BODY_LIMIT_BYTES,
+            request_timeout_seconds=_SUBTITLE_SAVE_TIMEOUT_SECONDS,
         )
 
     def get_session_settings(

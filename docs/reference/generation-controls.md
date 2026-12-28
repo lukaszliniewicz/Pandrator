@@ -301,7 +301,10 @@ for the differences between models and serving routes.
 
 Long-form generation keeps a dialogue exchange integral. `dialogue_turn` uses
 the sentence pause; `continuation` avoids an added paragraph pause. Explicit
-paragraph/scene/chapter boundaries use the configured paragraph pause.
+paragraph/scene/chapter boundaries use the configured paragraph pause, raised to
+the chapter pauses where those apply. Assembling a run, and the playlist with it
+chosen, take every pause length from the current audio settings, so a pause
+change needs a new assembly, not new takes.
 
 A timed annotated cue retains its source timing envelope. Internal voice
 changes do not fabricate subtitle timestamps or create additional visible
@@ -353,7 +356,7 @@ each compiled request part: a multivoice segment can have separate instructions
 and provider options for each part.
 
 The existing `performance` tool names remain stable for client compatibility;
-the UI calls the stage **Speech direction review**.
+the UI calls the stage **Speakers & delivery**.
 
 1. Inspect `pandrator_get_generation_controls` and
    `pandrator_get_voice_catalog`. Update identities/casting with

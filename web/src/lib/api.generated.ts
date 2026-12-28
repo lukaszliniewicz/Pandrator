@@ -5972,7 +5972,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.21.2
+             * @default 0.21.3
              */
             application_version?: string;
             /** Canonical Origin */
@@ -7707,6 +7707,7 @@ export interface components {
             paragraph_break_after?: boolean;
             /**
              * Silence After Ms
+             * @description A supplied pause after the block, in milliseconds (0-60000); it is kept as the block's manual pause.
              * @default 0
              */
             silence_after_ms?: number;
@@ -7787,6 +7788,7 @@ export interface components {
             removed?: boolean | null;
             /**
              * Silence After Ms
+             * @description The block's manual pause after it, in milliseconds (0-60000); it overrides the pause rules. Null clears it, so the rules apply again. Changed alone, or only with marked, on the active plan revision, it keeps the block, the revision and their audio: the audio needs only re-assembly, and a reviewed revision reads as unreviewed until it is reviewed again.
              * @default null
              */
             silence_after_ms?: number | null;
@@ -9660,6 +9662,11 @@ export interface components {
              * @enum {string}
              */
             status?: "proposed" | "reviewed" | "disabled";
+            /**
+             * Workspace Id
+             * @default null
+             */
+            workspace_id?: string | null;
         };
         /** PronunciationUpdate */
         PronunciationUpdate: {
@@ -9715,6 +9722,11 @@ export interface components {
              * @default null
              */
             status?: ("proposed" | "reviewed" | "disabled") | null;
+            /**
+             * Workspace Id
+             * @default null
+             */
+            workspace_id?: string | null;
         };
         /** ProviderCreate */
         ProviderCreate: {
@@ -19103,6 +19115,8 @@ export interface operations {
                 view?: "full" | "compact" | "summary";
                 /** @description Compatibility parameter. A true value returns 409; use explicit POST refresh. */
                 refresh?: boolean;
+                /** @description Include the provider profiles in the full view. */
+                include_profiles?: boolean;
                 /** @description Restrict the payload to one service (id or name, mutually exclusive with services). */
                 service_id?: string;
                 /** @description Comma-separated service ids or names (at most 20, mutually exclusive with service_id). */
@@ -19185,6 +19199,8 @@ export interface operations {
             query?: {
                 /** @description Full configuration, compact UI choices, or a small approved summary without connection credentials, large catalogues or model schemas. */
                 view?: "full" | "compact" | "summary";
+                /** @description Include the provider profiles in the full view. */
+                include_profiles?: boolean;
                 /** @description Restrict the payload to one service (id or name, mutually exclusive with services). */
                 service_id?: string;
                 /** @description Comma-separated service ids or names (at most 20, mutually exclusive with service_id). */

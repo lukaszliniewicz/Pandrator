@@ -415,15 +415,30 @@ def register_performance_routes(app, context) -> None:
                     "plan_revision_id": plan.plan_revision_id,
                     "source_artifact_id": (session.get(m.GenerationPlanRevision, plan.plan_revision_id).settings_json or {}).get("_source_artifact_id"),
                 }
-                from .speech_boundaries import boundary_pause
+                from .speech_boundaries import preview_block_pause
+
                 # ``preview_segment`` above already resolved this block.
                 row = cast(m.GenerationSegment, plan_blocks.block_by_id(session, payload.segment_id))
                 boundary = (result.get("speech_structure") or {}).get("boundary_after")
-                audio = services.workspace_settings.get_in_session(session, session_id, "audio")["effective"]
+                # The sections the playlist resolves, connections and provider defaults included.
+                resolved, _ = services.workspace_settings.resolve_in_session(
+                    session, session_id, sections=["tts", "audio"]
+                )
+                audio, tts = resolved["audio"], resolved["tts"]
                 result["assembly_boundary"] = {
                     "boundary_after": boundary,
                     "stored_silence_after_ms": row.silence_after_ms,
-                    "effective_silence_after_ms": boundary_pause(boundary, row.silence_after_ms, audio),
+                    "effective_silence_after_ms": preview_block_pause(
+                        session,
+                        row,
+                        boundary,
+                        audio,
+                        tts,
+                        # Only the adopted plan's markup is what the playlist reads.
+                        saved_markup=payload.annotation is None
+                        and payload.speech_xml is None
+                        and plan.status == "adopted",
+                    ),
                 }
                 model = result["capabilities"].get("model")
                 backend = result["capabilities"].get("backend")

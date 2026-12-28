@@ -182,3 +182,82 @@ class SessionBundleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_import_strips_an_old_uuid_prefix_instead_of_stacking_one():
+    import uuid as _uuid
+    from pathlib import Path as _Path
+
+    temporary = tempfile.TemporaryDirectory()
+    try:
+        paths = prepare_web_test_data_root(temporary.name)
+        database = Database(paths.database)
+        bundles = SessionBundleService(database, paths)
+        sessions = SessionService(database)
+        artifacts = ArtifactService(database, paths)
+        source_session = sessions.create("Prefixed")
+        directory = paths.sessions / source_session.storage_key
+        directory.mkdir()
+        old_uuid = _uuid.uuid4()
+        source_path = directory / f"{old_uuid}-story.txt"
+        source_path.write_text("Some text.", encoding="utf-8")
+        artifacts.register(
+            source_path,
+            kind="text",
+            role="upload",
+            session_id=source_session.id,
+            metadata={"original_filename": "story.txt"},
+        )
+        bundle_path = paths.root / "prefixed.pandrator-session"
+        bundles.export_bundle(source_session.id, bundle_path)
+        imported = bundles.import_bundle(bundle_path)
+        with database.session() as session:
+            row = session.scalar(
+                select(Artifact).where(Artifact.session_id == imported["session_id"])
+            )
+            name = _Path(row.relative_path).name
+            assert name.endswith("-story.txt")
+            assert not name.startswith(str(old_uuid))
+            assert name == f"{name.rsplit('-', 1)[0]}-story.txt" or "story.txt" in name
+            assert str(old_uuid) not in name
+        database.dispose()
+    finally:
+        temporary.cleanup()
+
+
+def test_session_export_help_and_output_say_it_carries_files_only(monkeypatch):
+    import contextlib
+    import io
+    from types import SimpleNamespace
+
+    from pandrator.web import cli
+
+    with contextlib.redirect_stdout(io.StringIO()) as help_output:
+        try:
+            cli.build_parser().parse_args(["session", "export", "--help"])
+        except SystemExit:
+            pass
+    assert "files" in help_output.getvalue().lower()
+    assert "work" in help_output.getvalue().lower()
+
+    class FakeService:
+        def __init__(self, database, paths):
+            pass
+
+        def export_bundle(self, session_id, destination, include_sources=True):
+            return {"path": str(destination), "sha256": "a" * 64, "artifacts": 1, "version": 1}
+
+    monkeypatch.setattr(cli, "_database", lambda args: (None, SimpleNamespace(dispose=lambda: None)))
+    monkeypatch.setattr(cli, "SessionBundleService", FakeService)
+    args = cli.build_parser().parse_args(
+        ["--data-dir", "/nonexistent", "--json", "session", "export", "session-1", "/tmp/out"]
+    )
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        import json as _json
+
+        # command_session_export emits its result through _emit
+        args.json = True
+        assert args.handler(args) == 0
+    result = _json.loads(output.getvalue())
+    assert result["contents"] == "files only"
+    assert "files" in result["note"] and "are not restored by an import" in result["note"]

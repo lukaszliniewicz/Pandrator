@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.21.2",
+            "default": "0.21.3",
             "title": "Application Version",
             "type": "string"
           },
@@ -2285,7 +2285,7 @@
             "type": "integer"
           },
           "filename": {
-            "maxLength": 255,
+            "maxLength": 1024,
             "minLength": 1,
             "title": "Filename",
             "type": "string"
@@ -4744,6 +4744,8 @@
           },
           "silence_after_ms": {
             "default": 0,
+            "description": "A supplied pause after the block, in milliseconds (0-60000); it is kept as the block's manual pause.",
+            "maximum": 60000,
             "minimum": 0,
             "title": "Silence After Ms",
             "type": "integer"
@@ -4969,6 +4971,7 @@
           "silence_after_ms": {
             "anyOf": [
               {
+                "maximum": 60000,
                 "minimum": 0,
                 "type": "integer"
               },
@@ -4977,6 +4980,7 @@
               }
             ],
             "default": null,
+            "description": "The block's manual pause after it, in milliseconds (0-60000); it overrides the pause rules. Null clears it, so the rules apply again. Changed alone, or only with marked, on the active plan revision, it keeps the block, the revision and their audio: the audio needs only re-assembly, and a reviewed revision reads as unreviewed until it is reviewed again.",
             "title": "Silence After Ms"
           },
           "text": {
@@ -9772,6 +9776,20 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Id"
           }
         },
         "required": [
@@ -9923,6 +9941,20 @@
             ],
             "default": null,
             "title": "Status"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Id"
           }
         },
         "title": "PronunciationUpdate",
@@ -26965,6 +26997,16 @@
             }
           },
           {
+            "description": "Include the provider profiles in the full view.",
+            "in": "query",
+            "name": "include_profiles",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Restrict the payload to one service (id or name, mutually exclusive with services).",
             "in": "query",
             "name": "service_id",
@@ -27116,6 +27158,16 @@
                 "summary"
               ],
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the provider profiles in the full view.",
+            "in": "query",
+            "name": "include_profiles",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
             }
           },
           {

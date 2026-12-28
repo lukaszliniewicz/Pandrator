@@ -1007,9 +1007,7 @@ def test_logical_checkpoint_is_invalidated_by_speaker_changes():
     assert [row["speaker"] for row in result.logical_passages] == ["A", "B"]
 
 
-def test_restored_logical_groups_revalidate_speaker_and_timing_boundaries():
-    import pytest
-
+def test_restored_logical_groups_reject_speaker_boundaries_by_retranslating():
     unit = [
         {"index": 1, "text": "First.", "start_ms": 0, "end_ms": 5000, "speaker": "A"},
         {
@@ -1029,9 +1027,143 @@ def test_restored_logical_groups_revalidate_speaker_and_timing_boundaries():
             "speakers": ["A"],
         }
     }
-    with pytest.raises(ValueError, match="differing source speakers"):
-        llm_translation._restore_translation_unit(
-            unit, checkpoint, logical_passages=True
+    assert llm_translation._restore_translation_unit(
+        unit, checkpoint, logical_passages=True
+    ) is None
+
+
+def test_empty_translation_is_rejected_when_removal_is_disabled():
+    responses = iter(
+        [
+            '[{"cue_id":1,"text":"Cześć."},{"cue_id":2,"text":""}]',
+            '[{"cue_id":1,"text":"Cześć."},{"cue_id":2,"text":"Żegnaj."}]',
+        ]
+    )
+    result = llm_translation.translate_srt_content(
+        SAMPLE_SRT,
+        {
+            **_settings(),
+            "no_remove_subtitles": True,
+            "translation_structured_max_attempts": 2,
+        },
+        completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
+            content=next(responses)
+        ),
+    )
+    assert result.response_count == 2
+    assert [
+        segment.text for segment in srt_utils.parse_srt(result.srt_content)
+    ] == ["Cześć.", "Żegnaj."]
+
+
+def test_empty_translation_is_stored_as_remove_when_removal_is_allowed():
+    checkpoints = {}
+    result = llm_translation.translate_srt_content(
+        SAMPLE_SRT,
+        _settings(),
+        completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
+            content='[{"cue_id":1,"text":"Cześć."},{"cue_id":2,"text":""}]'
+        ),
+        on_unit_completed=lambda key, payload: checkpoints.__setitem__(key, payload),
+    )
+    assert result.response_count == 1
+    assert list(checkpoints.values())[0]["translations"] == ["Cześć.", "[REMOVE]"]
+    assert [
+        segment.text for segment in srt_utils.parse_srt(result.srt_content)
+    ] == ["Cześć."]
+
+
+def test_stored_bad_translation_unit_is_asked_again_and_valid_units_are_kept():
+    settings = {
+        **_settings(),
+        "max_segments_per_batch": 1,
+        "no_remove_subtitles": True,
+    }
+
+    def first_completion(**kwargs):
+        prompt = kwargs["messages"][0]["content"]
+        cues = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
+        return llm_handler.ChatCompletionResult(
+            content=json.dumps(
+                [
+                    {
+                        "cue_id": cues[0]["cue_id"],
+                        "text": "Cześć." if cues[0]["cue_id"] == 1 else "Żegnaj.",
+                    }
+                ]
+            )
+        )
+
+    checkpoints = {}
+    llm_translation.translate_srt_content(
+        SAMPLE_SRT,
+        settings,
+        completion_func=first_completion,
+        on_unit_completed=lambda key, payload: checkpoints.__setitem__(key, payload),
+    )
+    bad_key = next(
+        key
+        for key, payload in checkpoints.items()
+        if payload.get("original_indices") == [2]
+    )
+    bad_checkpoints = {
+        **checkpoints,
+        bad_key: {**checkpoints[bad_key], "translations": [""]},
+    }
+    unit_two = [
+        {"index": 2, "start_ms": 1100, "end_ms": 2000, "text": "Remove this."}
+    ]
+    assert (
+        llm_translation._restore_translation_unit(unit_two, bad_checkpoints) is None
+    )
+
+    asked = []
+
+    def resumed_completion(**kwargs):
+        prompt = kwargs["messages"][0]["content"]
+        cues = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
+        asked.extend(item["cue_id"] for item in cues)
+        return llm_handler.ChatCompletionResult(
+            content='[{"cue_id":2,"text":"Żegnaj."}]'
+        )
+
+    result = llm_translation.translate_srt_content(
+        SAMPLE_SRT,
+        settings,
+        completed_units=bad_checkpoints,
+        completion_func=resumed_completion,
+    )
+    assert asked == [2]
+    assert [
+        segment.text for segment in srt_utils.parse_srt(result.srt_content)
+    ] == ["Cześć.", "Żegnaj."]
+
+
+def test_empty_passage_translation_obeys_removal_policy():
+    import pytest
+
+    block = [{"index": 1, "text": "First.", "start_ms": 0, "end_ms": 1000}]
+    translations, _glossary, _speakers, _groups = (
+        llm_translation.parse_translation_passage_items_details(
+            [{"cue_id": 1, "text": ""}], block=block
+        )
+    )
+    assert translations == ["[REMOVE]"]
+    with pytest.raises(ValueError, match="empty"):
+        llm_translation.parse_translation_passage_items_details(
+            [{"cue_id": 1, "text": ""}], block=block, no_remove_subtitles=True
+        )
+    translations, _glossary, _speakers = (
+        llm_translation.parse_translation_items_details(
+            [{"cue_id": 1, "text": ""}], expected_numbers=[1]
+        )
+    )
+    assert translations == ["[REMOVE]"]
+    with pytest.raises(ValueError, match="empty"):
+        llm_translation.parse_translation_items_details(
+            [{"cue_id": 1, "text": ""}],
+            expected_numbers=[1],
+            no_remove_subtitles=True,
         )
 
 

@@ -568,7 +568,7 @@ def test_invalid_branch_target_fails_before_preparation_io(simple_case, monkeypa
     before_ids = _persisted_ids(case)
     _forbid_preparation_io(monkeypatch)
     response = case.client.post(url, json=payload, headers=headers)
-    assert response.status_code == 409, response.get_json()
+    assert response.status_code == (422 if duplicate == "source" else 409), response.get_json()
     assert {path.name for path in case.paths.sessions.iterdir()} == before
     assert _persisted_ids(case) == before_ids
 

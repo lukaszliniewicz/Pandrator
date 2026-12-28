@@ -582,13 +582,18 @@ class Planner:
                 *adjusted_tasks,
             )
         pandrator_desired = normalized.get("pandrator")
-        if (
-            tasks
-            and task_groups.get("pandrator")
-            and pandrator_desired is not None
+        start_requested = (
+            pandrator_desired is not None
             and pandrator_desired.present
             and bool(pandrator_desired.options.get("start_after_install", False))
-        ):
+        )
+        if start_requested:
+            pandrator_inspection = inspections["pandrator"]
+            first_installation = (
+                kind == OperationKind.INSTALL
+                and pandrator_inspection.state
+                in {ComponentState.ABSENT, ComponentState.UNKNOWN}
+            )
             tasks = (
                 *tasks,
                 TaskSpec(
@@ -598,7 +603,13 @@ class Planner:
                     component_id="pandrator",
                     dependencies=tuple(task.id for task in tasks),
                     resource_locks=("service:pandrator",),
-                    inputs={"failure_policy": "report_without_rollback"},
+                    inputs={
+                        "failure_policy": (
+                            "report_without_rollback"
+                            if first_installation
+                            else "rollback"
+                        )
+                    },
                     verification={"strategy": "supervisor_health"},
                     rollback={"strategy": "stop_started_application"},
                 ),

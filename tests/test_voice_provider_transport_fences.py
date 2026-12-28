@@ -57,6 +57,7 @@ def _registered_voice_roundtrip(
     service: str,
     api_key: str,
     allow_environment_credentials: bool | None,
+    base_url: str = BASE_URL,
 ) -> tuple[list[str], list[str]]:
     registry = TtsProviderRegistry()
     wav = _wav(tmp_path)
@@ -74,7 +75,7 @@ def _registered_voice_roundtrip(
     monkeypatch.setattr(tts_handler.requests, "post", post)
     monkeypatch.setattr(tts_handler.requests, "delete", delete)
     options: dict[str, object] = {
-        "base_url": BASE_URL,
+        "base_url": base_url,
         "service": service,
         "api_key": api_key,
     }
@@ -447,6 +448,11 @@ def test_legacy_environment_credential_default_still_resolves_host_key(
         return original_resolver(*args, **kwargs)
 
     monkeypatch.setattr(tts_handler, resolver_name, observe_resolution)
+    official_base_url = {
+        "voxcpm": tts_handler.VOXCPM_API_BASE_URL,
+        "fishs2": tts_handler.FISHS2_API_BASE_URL,
+        "kobold_qwen": tts_handler.KOBOLD_QWEN_API_BASE_URL,
+    }[service_id]
     upload_authorization, delete_authorization = _registered_voice_roundtrip(
         monkeypatch,
         tmp_path,
@@ -454,6 +460,7 @@ def test_legacy_environment_credential_default_still_resolves_host_key(
         service=service,
         api_key="",
         allow_environment_credentials=None,
+        base_url=official_base_url,
     )
 
     expected = f"Bearer {HOST_KEY_SENTINEL}"

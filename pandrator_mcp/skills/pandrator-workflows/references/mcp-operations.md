@@ -81,9 +81,11 @@ speech (an audiobook, or a voiceover with `audio_mode` `mixed` or
 Follow each phase's returned create/claim/submit actions and the
 [semantic contracts](semantic-dispatch.md). Wait for the artifact to finalize.
 Then obtain a fresh `pandrator_plan_workflow`, inspect its effects, reuse,
-providers, locks, and confirmations, and execute the unchanged plan/digest
-through `pandrator_execute_workflow_plan` with an idempotency key. Re-plan on
-revision conflicts, expiry, or a stale digest.
+providers, locks, and confirmations, ask the person about every open
+confirmation, and execute the unchanged plan/digest through
+`pandrator_execute_workflow_plan` with an idempotency key and the approved
+`accepted_confirmations`. Re-plan on revision conflicts, expiry, or a stale
+digest.
 
 ## Several languages
 
@@ -100,7 +102,8 @@ subtitles session, with pinned copies of the source text and timeline.
    translation project refuses its text.
 2. After the correction finalises, read `filler_check` from
    `pandrator_get_dispatch_run`. Passages listed under `fillers_remaining`
-   kept an "uh" or "um"; fix them with `pandrator_patch_subtitle_passages`.
+   kept a filler such as "uh", "um", "erm", "er", "ah", "uhm" or "hmm"; fix
+   them with `pandrator_patch_subtitle_passages`.
    Every translation copies what the source says, and later source edits do
    not reach existing branches.
 3. `pandrator_create_translation_project` takes the corrected checkpoint and
@@ -168,10 +171,12 @@ until terminal. Quick transcription has its own polling and cancellation tools.
 ## Generation and delivery
 
 For routine inspection, list runs with `view="compact"`; set `generation_run_id`
-to retrieve a retained run directly. List speech plans with `view="summary"`,
-`include_units=false`. Read only affected units with `view="annotations"`,
-`include_units=true`, and `segment_ids` (up to 100 unique IDs); otherwise page with
-the returned cursor. `full` retains XML and detailed snapshots for diagnosis.
+to retrieve a retained run directly. List performance plans with
+`pandrator_list_performance_plans` (`view="summary"`, `include_units=false`);
+read one plan's affected units with `pandrator_get_performance_plan`
+(`view="annotations"`, `include_units=true`, `segment_ids` up to 100 unique IDs);
+otherwise page with the returned cursor. `full` retains XML and detailed
+snapshots for diagnosis.
 Segment `fields` is an advertised enum, not an arbitrary field list. A historical
 segment read returns `effective_take` with its originating run, artifact and hash,
 including reused audio. Current active audio is a separate selection.
@@ -197,7 +202,7 @@ instead of substituting current settings. Returned origins make this explicit.
 2. Execute the reviewed generation plan and wait for terminal work.
 3. Inspect `pandrator_list_generation_runs` and
    `pandrator_list_generation_segments`. Use
-   `pandrator_update_generation_segment` for actual text, voice, or language changes,
+   `pandrator_update_generation_segment` for actual text, voice, language or manual pause changes,
    `pandrator_regenerate_segments` for new takes, and `pandrator_select_take`
    for selection. Timing/block changes may require
    `pandrator_revise_speech_block_plan`; inspect its contract first. Review a
@@ -330,7 +335,9 @@ now, then returns a work handle to poll with `pandrator_get_work`. The frozen
 `speech_block_early_repair_enabled` flag decides only whether the automatic
 second pass of a full run happens; it does not gate this request. It requires
 run permission, an active original speech plan and a run that is **not** an
-assembled/recast audio version. Second-pass child runs are ineligible. The same
+assembled/recast audio version. Second-pass child runs are ineligible. It is
+refused for a voiceover generated with casting or performance directions; split
+the block in the speech plan and review the speaker plan instead. The same
 route exists as `POST /api/v1/generation-runs/{run_id}/repair-timing` on the
 application. Retain history and
 selection identity on retries. See [recovery](recovery.md).
@@ -412,5 +419,8 @@ exact tool contracts. Do not put native provider tags in the saved transcript.
   Orchestration accepts `generation_run_id` for export from completed audio;
   it rejects upstream passive stages with that historical selection.
 - Plan creation persists a snapshot; execution is separate. Review its exact
-  effects/confirmations and follow the canonical execute next action. Structured
-  responses preserve the whole plan once without repeating it in text.
+  effects and confirmations, ask the person about each one listed under
+  `needs_your_users_consent`, and then execute with the approved values in
+  `accepted_confirmations`. The execute next action leaves that list empty on
+  purpose. Structured responses preserve the whole plan once without repeating
+  it in text.

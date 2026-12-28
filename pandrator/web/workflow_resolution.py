@@ -10,6 +10,10 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from pandrator.logic.tts_service_identity import normalize_service_id
 
 from .database import Database
@@ -354,6 +358,11 @@ def resolve_workflow_stage_in_session(
     record = session.get(SessionRecord, session_id)
     if record is None:
         raise KeyError(session_id)
+    if stage_key == "translate":
+        require_distinct_translation_languages(
+            translation_source_language_from_settings(flattened, record.source_language),
+            str(flattened.get("target_language") or record.target_language or ""),
+        )
     if stage_key == "export" and record.workflow_kind == "audiobook" and flattened.get("export_mode") in {"video_book", "subtitles"}:
         from .settings_policy import BUILTIN_DEFAULTS, stable_hash, validate_output_settings
 
@@ -525,6 +534,11 @@ def resolve_workflow_stage_in_session(
             (artifact for artifact in attached_sources),
             None,
         )
+        if source is None and "tts_optimized" in prerequisite_roles:
+            # Captions imported without a recording: the text that is optimized
+            # first stands for the source.
+            chosen = str(inputs.get("generation") or "source")
+            source = by_role.get("transcription" if chosen == "source" else chosen)
     deferred_export_assembly = False
     if stage_key == "export":
         deferred_export_assembly = context.export_requires_generation_assembly(
@@ -753,6 +767,29 @@ def resolve_workflow_stage_in_session(
             ),
         )
     if stage_key == "generate_audio" or continuation:
+        translation_wanted = (
+            "translate" in (record.included_stages_json or [])
+            or bool(transformations.get("translation"))
+            or str(inputs.get("generation") or "") == "translation"
+        )
+        if (
+            stage_key in {"generate_audio", "export"}
+            and record.workflow_kind != "audiobook"
+            and translation_wanted
+            and "translate" not in selections
+        ):
+            # Refused before anything is queued, not after a long transcription.
+            translation_values = resolved_stage_settings.get("translate") or {}
+            require_distinct_translation_languages(
+                translation_source_language_from_settings(
+                    translation_values, record.source_language
+                ),
+                str(
+                    translation_values.get("target_language")
+                    or record.target_language
+                    or ""
+                ),
+            )
         payload.update(
             {"target_stage": stage_key, "stage_settings": resolved_stage_settings}
         )

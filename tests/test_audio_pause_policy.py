@@ -25,6 +25,8 @@ PAUSE_KEYS = (
     "clause_silence_ms",
     "voice_change_silence_ms",
     "in_segment_voice_change_silence_ms",
+    "chapter_silence_ms",
+    "chapter_title_silence_ms",
 )
 
 
@@ -431,6 +433,238 @@ def test_voice_change_floor_uses_actual_voice_and_explicit_pause_wins(case):
         assert assembly_pause(segments[0], snapshot) == 700
 
 
+CHAPTER_AUDIO = {
+    "sentence_silence_ms": 250,
+    "paragraph_silence_ms": 700,
+    "clause_silence_ms": 83,
+    "chapter_silence_ms": 3000,
+    "chapter_title_silence_ms": 1750,
+}
+
+
+def _chapter_rows(session, case, kinds=("speech", "chapter_marker", "speech")):
+    """The case's three blocks with the given kinds, all stored at 700 ms."""
+    segments = list(
+        session.scalars(
+            select(m.GenerationSegment)
+            .where(m.GenerationSegment.plan_revision_id == case["revision_id"])
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    )
+    for row, kind in zip(segments, kinds, strict=True):
+        row.node_kind = kind
+        row.silence_after_ms = 700
+        row.speech_plan_json = {}
+    session.flush()
+    return segments
+
+
+def _frozen_pauses(session, case, audio, segments=None):
+    snapshot = {"audio": dict(audio), "tts": {"performance_enabled": False}}
+    rows_ = list(
+        session.scalars(
+            select(m.GenerationSegment)
+            .where(m.GenerationSegment.plan_revision_id == case["revision_id"])
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    )
+    freeze_boundaries(session, case["revision_id"], snapshot, segments=segments)
+    return [assembly_pause(row, snapshot) for row in rows_], snapshot
+
+
+def test_chapter_defaults_and_bounds():
+    assert BUILTIN_DEFAULTS["audio"]["chapter_silence_ms"] == 3000
+    assert BUILTIN_DEFAULTS["audio"]["chapter_title_silence_ms"] == 1750
+
+
+@pytest.mark.parametrize("key", ["chapter_silence_ms", "chapter_title_silence_ms"])
+@pytest.mark.parametrize("value", [-1, 10001, "100", 1.5, True, None])
+def test_chapter_pause_save_names_the_key(case, key, value):
+    with pytest.raises(ValueError, match=f"{key} must be an integer from 0 to 10000"):
+        case["services"]["workspace_settings"].update(
+            case["session_id"], "audio", 0, {key: value}
+        )
+
+
+def test_chapter_pauses_resolve_through_settings_by_default(case):
+    resolved, _ = case["services"]["workspace_settings"].resolve(
+        case["session_id"], sections=["audio"]
+    )
+    assert resolved["audio"]["chapter_silence_ms"] == 3000
+    assert resolved["audio"]["chapter_title_silence_ms"] == 1750
+
+
+def test_chapter_marker_gets_before_and_after_pauses_and_others_keep_theirs(case):
+    with case["services"]["database"].session() as session:
+        _chapter_rows(session, case)
+        pauses, snapshot = _frozen_pauses(session, case, CHAPTER_AUDIO)
+        assert pauses == [3000, 1750, 700]
+        assert snapshot["speech_boundaries"][case["segment_ids"][0]]["silence_after_ms"] == 3000
+        # Away from a break nothing changes.
+        _chapter_rows(session, case, kinds=("speech", "speech", "speech"))
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [700, 700, 700]
+
+
+def test_longer_regular_pause_beats_the_chapter_pause(case):
+    with case["services"]["database"].session() as session:
+        _chapter_rows(session, case)
+        audio = CHAPTER_AUDIO | {"chapter_silence_ms": 500, "chapter_title_silence_ms": 100}
+        assert _frozen_pauses(session, case, audio)[0] == [700, 700, 700]
+
+
+def test_chapter_boundary_after_markup_gets_the_chapter_pause_without_title_pause(case):
+    with case["services"]["database"].session() as session:
+        segments = _chapter_rows(session, case, kinds=("speech", "speech", "speech"))
+        row = segments[0]
+        row.speech_plan_json = {
+            "speech_xml": f'<segment id="{row.id}" boundary_after="chapter">{row.text}</segment>'
+        }
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [3000, 700, 700]
+        # Both marks on one block: one pause, the longest.
+        segments[1].node_kind = "chapter_marker"
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [3000, 1750, 700]
+        # A marker whose own markup ends a chapter gets the title pause, not the chapter
+        # pause: the chapter pause already falls before the title.
+        segments[1].speech_plan_json = {
+            "speech_xml": (
+                f'<segment id="{segments[1].id}" boundary_after="chapter">'
+                f"{segments[1].text}</segment>"
+            )
+        }
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [3000, 1750, 700]
+        # The same markup on a block that is not a marker still gets the chapter pause.
+        segments[1].node_kind = "speech"
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [3000, 3000, 700]
+        # The title pause is raised by the paragraph pause, the longest wins.
+        segments[1].node_kind = "chapter_marker"
+        audio = CHAPTER_AUDIO | {"paragraph_silence_ms": 2200}
+        assert _frozen_pauses(session, case, audio)[0] == [3000, 2200, 700]
+        # Followed by another marker (a part title, then a chapter title), it gets the
+        # chapter pause that falls before the next title.
+        segments[2].node_kind = "chapter_marker"
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [3000, 3000, 1750]
+
+
+def test_voice_change_minimum_still_applies_after_the_chapter_rule(case):
+    with case["services"]["database"].session() as session:
+        segments = _chapter_rows(session, case)
+        for row, voice in zip(segments, ["one", "two", "three"], strict=True):
+            row.voice = voice
+        audio = CHAPTER_AUDIO | {"voice_change_silence_ms": 3500}
+        assert _frozen_pauses(session, case, audio)[0] == [3500, 3500, 700]
+        audio = CHAPTER_AUDIO | {"voice_change_silence_ms": 2000}
+        assert _frozen_pauses(session, case, audio)[0] == [3000, 2000, 700]
+
+
+def test_manual_pause_overrides_the_chapter_pauses(case):
+    with case["services"]["database"].session() as session:
+        segments = _chapter_rows(session, case)
+        segments[0].speech_plan_json = {"silence_override_ms": 400}
+        segments[1].speech_plan_json = {"silence_override_ms": 0}
+        for row, voice in zip(segments, ["one", "two", "three"], strict=True):
+            row.voice = voice
+        audio = CHAPTER_AUDIO | {"voice_change_silence_ms": 3500}
+        assert _frozen_pauses(session, case, audio)[0] == [400, 0, 700]
+
+
+def test_snapshot_without_chapter_keys_applies_no_chapter_rule(case):
+    with case["services"]["database"].session() as session:
+        _chapter_rows(session, case)
+        old_audio = {key: value for key, value in CHAPTER_AUDIO.items() if "chapter" not in key}
+        assert _frozen_pauses(session, case, old_audio)[0] == [700, 700, 700]
+        # A frozen snapshot keeps what it froze when the setting changes later.
+        _, frozen = _frozen_pauses(session, case, CHAPTER_AUDIO)
+        frozen["audio"]["chapter_silence_ms"] = 9000
+        rows_ = _chapter_rows(session, case)
+        assert [assembly_pause(row, frozen) for row in rows_] == [3000, 1750, 700]
+
+
+def test_subset_freeze_and_removed_blocks_find_the_marker_successor(case):
+    with case["services"]["database"].session() as session:
+        segments = _chapter_rows(session, case)
+        # Only the block before the marker is given; its successor is not.
+        snapshot = {"audio": dict(CHAPTER_AUDIO)}
+        freeze_boundaries(session, case["revision_id"], snapshot, segments=[segments[0]])
+        assert set(snapshot["speech_boundaries"]) == {segments[0].id}
+        assert assembly_pause(segments[0], snapshot) == 3000
+        # The marker alone gets its title pause.
+        snapshot = {"audio": dict(CHAPTER_AUDIO)}
+        freeze_boundaries(session, case["revision_id"], snapshot, segments=[segments[1]])
+        assert assembly_pause(segments[1], snapshot) == 1750
+        # A removed block between them does not hide the marker.
+        segments = _chapter_rows(session, case, kinds=("speech", "speech", "chapter_marker"))
+        segments[1].removed = True
+        session.flush()
+        snapshot = {"audio": dict(CHAPTER_AUDIO)}
+        freeze_boundaries(session, case["revision_id"], snapshot, segments=[segments[0]])
+        assert assembly_pause(segments[0], snapshot) == 3000
+
+
+def test_chapter_freeze_reads_successor_kinds_with_one_bounded_query(case):
+    from sqlalchemy import event
+
+    statements: list[str] = []
+
+    def capture(_connection, _cursor, statement, _parameters, _context, _many):
+        normalized = " ".join(statement.lower().split())
+        # A block is the join of its revision listing and its content row.
+        if "from generation_revision_blocks" in normalized:
+            statements.append(normalized)
+
+    with case["services"]["database"].session() as session:
+        segments = _chapter_rows(session, case)
+        engine = case["services"]["database"].engine
+        snapshot = {"audio": dict(CHAPTER_AUDIO)}
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            freeze_boundaries(session, case["revision_id"], snapshot, segments=segments[:1])
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        # The successor of the last given row is read, and the answer is right.
+        assert assembly_pause(segments[0], snapshot) == 3000
+    reads = [sql for sql in statements if "node_kind" in sql and ">=" in sql]
+    assert len(reads) == 1 and " limit " in reads[0] and "lead(" not in reads[0], statements
+    assert len(statements) == 1, statements
+
+
+def test_chapter_rule_skips_subtitle_cues(case):
+    with case["services"]["database"].session() as session:
+        segments = _chapter_rows(session, case)
+        segments[0].node_kind = "subtitle_cue"
+        segments[1].node_kind = "chapter_marker"
+        session.flush()
+        pauses, _ = _frozen_pauses(session, case, CHAPTER_AUDIO)
+        assert pauses[0] == 700  # a subtitle cue before a marker gets no chapter pause
+        segments[0].node_kind = "speech"
+        segments[1].node_kind = "subtitle_cue"
+        segments[2].node_kind = "chapter_marker"
+        session.flush()
+        pauses, _ = _frozen_pauses(session, case, CHAPTER_AUDIO)
+        assert pauses[1] == 700  # a cue gets no chapter pause
+
+
+def test_consecutive_chapter_markers_each_take_the_longest_pause(case):
+    with case["services"]["database"].session() as session:
+        _chapter_rows(session, case, kinds=("chapter_marker", "chapter_marker", "speech"))
+        # The first marker is both a title and the block before a marker.
+        assert _frozen_pauses(session, case, CHAPTER_AUDIO)[0] == [3000, 1750, 700]
+        audio = CHAPTER_AUDIO | {"chapter_silence_ms": 1000}
+        assert _frozen_pauses(session, case, audio)[0] == [1750, 1750, 700]
+
+
+def test_boundary_pause_gives_the_longer_of_paragraph_and_chapter_pause():
+    from pandrator.web.speech_boundaries import boundary_pause
+
+    audio = CHAPTER_AUDIO | {"chapter_silence_ms": 3000}
+    assert boundary_pause("chapter", 700, audio) == 3000
+    # A scene boundary has no pause of its own: it is a paragraph one.
+    assert boundary_pause("scene", 700, audio) == 700
+    assert boundary_pause("chapter", 700, audio | {"paragraph_silence_ms": 3500}) == 3500
+    assert boundary_pause("chapter", 700, audio | {"chapter_silence_ms": 0}) == 700
+    # No boundary: the stored pause.
+    assert boundary_pause(None, 450, audio) == 450
+
+
 @pytest.mark.parametrize(
     "same_voice,subtitle,gap,expected_gaps,expected_duration",
     [
@@ -623,6 +857,24 @@ def test_api_omitted_pause_follows_defaults_but_explicit_zero_survives_split(cas
     assert descendants[1].speech_plan_json["silence_override_ms"] == 0
 
 
+def test_api_plan_creation_takes_the_manual_pause_ceiling(case):
+    def create(silence_after_ms):
+        return case["client"].post(
+            f"/api/v1/sessions/{case['session_id']}/generation-plan",
+            json={"segments": [{"text": "A pause given at creation.", "silence_after_ms": silence_after_ms}]},
+            headers=case["headers"],
+        )
+
+    for refused in (60_001, 2**31):
+        response = create(refused)
+        assert response.status_code == 422, response.get_json()
+        assert "60000" in str(response.get_json())
+    response = create(60_000)
+    assert response.status_code == 201, response.get_json()
+    (segment,) = rows(case, response.get_json()["active_revision_id"])
+    assert segment.speech_plan_json["silence_override_ms"] == 60_000
+
+
 def test_resegmentation_retains_only_terminal_explicit_pause(case):
     with case["services"]["database"].session() as session:
         terminal = plan_blocks.block_by_id(session, case["segment_ids"][1])
@@ -642,6 +894,8 @@ def test_resegmentation_retains_only_terminal_explicit_pause(case):
     descendants = rows(case, response.get_json()["plan_revision_id"])[:2]
     assert "silence_override_ms" not in descendants[0].speech_plan_json
     assert descendants[1].speech_plan_json["silence_override_ms"] == 0
+    # With the pause from before, it still counts as set by hand at the next preparation.
+    assert "silence_before_override_ms" in descendants[1].speech_plan_json
     assert rows(case, case["revision_id"])[1].speech_plan_json["silence_override_ms"] == 0
 
 

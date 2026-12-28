@@ -4,6 +4,9 @@ Pandrator stores projects locally. Where their contents are processed depends
 on the service selected for each stage and on how the installation is exposed.
 Check those choices before processing sensitive documents, media or voice samples.
 
+Report a suspected security fault privately through GitHub's private
+vulnerability reporting form; see [SECURITY.md](../../SECURITY.md).
+
 ## Data-flow overview
 
 | Action | Data involved | Where it can go |
@@ -34,12 +37,13 @@ redacted from routine diagnostics and job events. Supported storage includes:
 - environment variables for documented deployments; and
 - platform secret stores for containers and pods.
 
-For language models, a key saved in Connections comes before one in the
-environment, and a key or a variable such as `OPENAI_API_KEY` is used only for
-the service it belongs to. An
-endpoint of your own, such as an OpenAI-compatible server, gets a key only when
-you enter one for it or name a variable for it in Connections. Pandrator does
-not read `.env` files.
+For language models and speech services, a key saved in Connections comes
+before one in the environment, and a key or a variable such as
+`OPENAI_API_KEY` is used only for the service it belongs to. An endpoint of
+your own, such as an OpenAI-compatible server, gets a key only when you enter
+one for it or name a variable for it in Connections. A speech server with a
+variable of its own, such as `VOXCPM_API_KEY`, gets that one wherever the
+server runs. Pandrator does not read `.env` files.
 
 Protect the data directory and use full-disk encryption where appropriate.
 Never place tokens in prompts, source artifacts, issue reports, Git, MCP tool

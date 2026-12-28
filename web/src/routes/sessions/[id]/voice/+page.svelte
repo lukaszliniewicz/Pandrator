@@ -55,6 +55,7 @@
   {#if context.session && ['audiobook', 'voiceover'].includes(context.session.workflow_kind)}
     <VoiceSetupCard
       {sessionId}
+      workflowKind={context.session.workflow_kind}
       initialCastOpen={true}
       onchanged={loadSettings}
     />

@@ -8,6 +8,7 @@ complete.
 
 | Goal | Guide |
 | --- | --- |
+| Follow written tutorials with screenshots | [Tutorials](https://pandrator.liniewicz.eu/en/tutorials) |
 | Install or update Pandrator | [Installation](getting-started/installation.md) |
 | Make an audiobook | [Your first audiobook](getting-started/first-audiobook.md) |
 | Transcribe, correct, or translate subtitles | [Your first subtitles](getting-started/first-subtitles.md) |
@@ -59,9 +60,11 @@ For comparison, tools panes and draft handling, see [Reviewing and previewing wo
 
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases) has the
 latest downloads, checksums, and release notes. Read the
-[0.21.2 release notes](release-notes-0.21.2.md) for the current release, and the [0.21.1 release notes](release-notes-0.21.1.md) with their [detailed changes](release-changes-0.21.1.md) for the one before it, on the same day.
+[0.21.3 release notes](release-notes-0.21.3.md) and their [detailed changes](release-changes-0.21.3.md) for the current release.
 The [next release notes](release-notes-next.md) track further development.
-Earlier changes are described in the [0.21.0 notes](release-notes-0.21.0.md)
+Earlier changes are described in the [0.21.2 notes](release-notes-0.21.2.md),
+the [0.21.1 notes](release-notes-0.21.1.md)
+and [detailed changes](release-changes-0.21.1.md), the [0.21.0 notes](release-notes-0.21.0.md)
 and [detailed changes](release-changes-0.21.0.md), the [0.20.8 notes](release-notes-0.20.8.md)
 and [detailed changes](release-changes-0.20.8.md), the [0.20.7 notes](release-notes-0.20.7.md)
 and [detailed changes](release-changes-0.20.7.md), the [0.20.6 notes](release-notes-0.20.6.md)

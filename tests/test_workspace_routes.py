@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -47,9 +48,14 @@ def test_two_people_share_content_and_workspace_survives_creator_departure(case,
     before = client.get('/api/v1/workspaces').get_json()
     WorkspaceListResponse.model_validate(before)
     assert [item['kind'] for item in before['items']] == ['personal']
+    for field in ('created_at', 'updated_at'):
+        assert datetime.fromisoformat(before['items'][0][field]).tzinfo is not None
+    assert datetime.fromisoformat(workspace['created_at']).tzinfo is not None
     assert client.get(f'/api/v1/workspaces/{wid}').status_code == 404
     invitation = invite(case, workspace, peer)
     WorkspaceInvitationResponse.model_validate(invitation)
+    for field in ('created_at', 'expires_at'):
+        assert datetime.fromisoformat(invitation[field]).tzinfo is not None
     inbox = client.get('/api/v1/workspace-invitations').get_json()['items']
     assert [item['id'] for item in inbox] == [invitation['id']]
     assert client.get(f'/api/v1/workspaces/{wid}/members').status_code == 404

@@ -353,6 +353,215 @@ def test_preview_returns_compiled_request_without_synthesis(case):
     assert result["transcript"] == "Yet this defeat would be temporary."
 
 
+def test_preview_effective_pause_applies_the_chapter_pauses_and_regular_pause(case):
+    with case["services"]["database"].session() as session:
+        plan_blocks.block_by_id(session, case["segment_ids"][1]).node_kind = "chapter_marker"
+        for segment_id in case["segment_ids"]:
+            row = plan_blocks.block_by_id(session, segment_id)
+            row.silence_after_ms = 700
+            # No pause kind, so the stored pause is the regular one, as in the playlist.
+            row.speech_plan_json = {}
+    plan = create(case)
+
+    def effective(index):
+        response = case["post"](
+            "/" + plan["id"] + "/preview",
+            {
+                "segment_id": case["segment_ids"][index],
+                "service": "audio_cpp",
+                "model": "fish_audio_s2_pro_q8_0",
+            },
+        )
+        assert response.status_code == 200, response.get_json()
+        return response.get_json()["assembly_boundary"]["effective_silence_after_ms"]
+
+    # Before a chapter heading, on the heading, and on an ordinary block.
+    assert [effective(0), effective(1), effective(2)] == [3000, 1750, 700]
+
+
+def _playlist_pauses(book):
+    """The no-run playlist's pause after each block: what assembly would leave."""
+    items = book["services"]["generation"].list_segments(
+        book["session_id"], fields=["assembly_silence_after_ms"], take_history="selected"
+    )["items"]
+    return [item["assembly_silence_after_ms"] for item in items]
+
+
+def _preview_pause(book, plan, index, **extra):
+    response = book["post"](
+        "/" + plan["id"] + "/preview",
+        {"segment_id": book["segment_ids"][index], **extra},
+    )
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()["assembly_boundary"]["effective_silence_after_ms"]
+
+
+def _set_plan(book, index, plan, silence_after_ms=700):
+    with book["services"]["database"].session() as session:
+        row = plan_blocks.block_by_id(session, book["segment_ids"][index])
+        row.silence_after_ms = silence_after_ms
+        row.speech_plan_json = plan
+
+
+def test_preview_pause_equals_the_playlists_for_a_manual_pause_and_a_pause_kind(case):
+    ids = case["segment_ids"]
+    with case["services"]["database"].session() as session:
+        first = plan_blocks.block_by_id(session, ids[0])
+        turn = (
+            f'<segment id="{first.id}" boundary_after="dialogue_turn">{first.text}</segment>'
+        )
+    # A manual pause on a block that ends a dialogue turn, a sentence-kind block, a plain one.
+    _set_plan(case, 0, {"speech_xml": turn, "silence_override_ms": 2000}, 2000)
+    _set_plan(case, 1, {"pause_kind": "sentence"})
+    _set_plan(case, 2, {})
+    plan = create(case)
+    assert _playlist_pauses(case) == [2000, 250, 700]
+    assert [_preview_pause(case, plan, index) for index in range(3)] == [2000, 250, 700]
+
+
+def _cast_plan(case, **audio):
+    from tests.test_playlist_pause_projection import _cast_book, _update_audio
+
+    book = _cast_book(case)
+    _update_audio(book, **audio)
+    with book["services"]["database"].session() as session:
+        plan_id = session.scalar(
+            select(m.PerformancePlan.id).where(m.PerformancePlan.status == "adopted")
+        )
+    return book, {"id": plan_id}
+
+
+def _pause_edit(book, index, silence_after_ms):
+    """A manual pause set as an assistant does, which keeps the adopted plan fitting."""
+    block_id = book["segment_ids"][index]
+    with book["services"]["database"].session() as session:
+        revision = plan_blocks.block_by_id(session, block_id).revision
+    response = book["client"].patch(
+        f"/api/v1/generation-segments/{block_id}",
+        json={"silence_after_ms": silence_after_ms},
+        headers={
+            **book["headers"],
+            "If-Match": f'"{revision}"',
+            "Idempotency-Key": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 200, response.get_json()
+
+
+def test_preview_pause_equals_the_playlists_at_a_voice_change(case):
+    book, plan = _cast_plan(case, voice_change_silence_ms=1500)
+    # c-one to c-two raises the dialogue-turn pause to the minimum; c-two to c-two keeps it,
+    # and the last block has no successor.
+    assert _playlist_pauses(book) == [1500, 250, 250]
+    assert [_preview_pause(book, plan, index) for index in range(3)] == [1500, 250, 250]
+    # A manual pause on the block at the change keeps its own length.
+    _pause_edit(book, 0, 400)
+    assert _playlist_pauses(book) == [400, 250, 250]
+    assert _preview_pause(book, plan, 0) == 400
+
+
+def test_preview_pause_follows_the_playlists_warn_path_when_the_cast_is_refused(case):
+    from tests.test_playlist_pause_projection import _cast_book, _update_audio
+
+    book = _cast_book(
+        case,
+        cast={
+            "characters": {"c-one": {"voice": "one"}, "c-two": {"voice": "two", "service": "xtts"}}
+        },
+    )
+    _update_audio(book, voice_change_silence_ms=1500)
+    with book["services"]["database"].session() as session:
+        plan = {"id": session.scalar(select(m.PerformancePlan.id))}
+    assert _playlist_pauses(book) == [250, 250, 250]
+    assert [_preview_pause(book, plan, index) for index in range(3)] == [250, 250, 250]
+
+
+def test_preview_pause_with_unsaved_markup_keeps_a_manual_pause_and_the_stored_cast_minimum(case):
+    book, _adopted = _cast_plan(case, voice_change_silence_ms=1500, paragraph_silence_ms=900)
+    plan = create(book, annotation_format="xml")
+    first, second = book["segment_ids"][:2]
+    paragraph = (
+        f'<segment id="{first}" boundary_after="paragraph"><dialogue>'
+        '<speaker ref="c-one">Line 0.</speaker></dialogue></segment>'
+    )
+    unsaved = (
+        f'<segment id="{second}" boundary_after="paragraph"><dialogue>'
+        '<speaker ref="c-two">Line 1.</speaker></dialogue></segment>'
+    )
+    # The unsaved boundary is read, and the stored cast's voice change raises it.
+    assert _preview_pause(book, plan, 0, speech_xml=paragraph) == 1500
+    # Where the paragraph pause is above the minimum, the longer wins.
+    assert _preview_pause(book, plan, 1, speech_xml=unsaved) == 900
+    # A manual pause is kept as set, over the boundary and the voice change.
+    _pause_edit(book, 0, 400)
+    plan = create(book, annotation_format="xml")
+    assert _preview_pause(book, plan, 0, speech_xml=paragraph) == 400
+
+
+def test_preview_pause_with_an_unsaved_annotation_uses_the_previewed_boundary(case):
+    book, adopted = _cast_plan(case, voice_change_silence_ms=0, paragraph_silence_ms=900)
+    first = book["segment_ids"][0]
+    # The adopted plan's saved markup ends the block on a dialogue turn: the sentence pause.
+    assert _playlist_pauses(book)[0] == 250
+    assert _preview_pause(book, adopted, 0) == 250
+    response = book["post"](
+        "/" + adopted["id"] + "/preview",
+        {"segment_id": first, "annotation": {"decision": "none"}},
+    )
+    assert response.status_code == 200, response.get_json()
+    boundary = response.get_json()["assembly_boundary"]
+    # An unsaved annotation carries no markup, so no boundary: the block's paragraph
+    # pause kind gives the paragraph pause, not the saved markup's.
+    assert boundary["boundary_after"] is None, boundary
+    assert boundary["effective_silence_after_ms"] == 900, boundary
+
+
+def test_preview_pause_is_zero_for_a_cue_and_a_non_audiobook_session_as_in_the_playlist(case):
+    _set_plan(case, 0, {})
+    _set_plan(case, 1, {})
+    _set_plan(case, 2, {})
+    with case["services"]["database"].session() as session:
+        plan_blocks.block_by_id(session, case["segment_ids"][0]).node_kind = "subtitle_cue"
+    plan = create(case)
+    assert _playlist_pauses(case)[0] == 0
+    assert _preview_pause(case, plan, 0) == 0
+    assert _preview_pause(case, plan, 1) == _playlist_pauses(case)[1] != 0
+    with case["services"]["database"].session() as session:
+        session.get(m.SessionRecord, case["session_id"]).workflow_kind = "voiceover"
+    assert _playlist_pauses(case) == [0, 0, 0]
+    assert [_preview_pause(case, plan, index) for index in range(3)] == [0, 0, 0]
+
+
+def test_preview_pause_answers_when_the_successors_stored_markup_cannot_be_read(case):
+    _set_plan(case, 0, {})
+    _set_plan(case, 1, {"speech_xml": "<segment id=", "pause_kind": "paragraph"})
+    _set_plan(case, 2, {})
+    plan = create(case)
+    from pandrator.web.speech_boundaries import freeze_current_boundaries
+
+    with case["services"]["database"].session() as session:
+        rows = [plan_blocks.block_by_id(session, sid) for sid in case["segment_ids"][:2]]
+        with pytest.raises(ValueError):
+            freeze_current_boundaries(session, case["revision_id"], {}, {}, segments=rows)
+    # The block's own markup is fine; only its successor's cannot be read.
+    assert _preview_pause(case, plan, 0) == 700
+
+
+def test_preview_pause_of_a_draft_plan_agrees_with_its_own_boundary(case):
+    book, _adopted = _cast_plan(case, voice_change_silence_ms=0, paragraph_silence_ms=900)
+    first = book["segment_ids"][0]
+    # The adopted plan's stored markup ends the block on a dialogue turn: the sentence pause.
+    assert _playlist_pauses(book)[0] == 250
+    draft = create(book, annotation_format="xml")
+    response = book["post"]("/" + draft["id"] + "/preview", {"segment_id": first})
+    assert response.status_code == 200, response.get_json()
+    boundary = response.get_json()["assembly_boundary"]
+    # The draft's boundary differs, and the pause is the one for that boundary.
+    assert boundary["boundary_after"] != "dialogue_turn", boundary
+    # No boundary: the block's paragraph pause kind gives the paragraph pause.
+    assert boundary["effective_silence_after_ms"] == 900, boundary
+
+
 def test_passive_reanalysis_preserves_locked_entries(case):
     adopted = adopt(case, edit(case, create(case)))
     new = create(case, mode="passive", copy_from_id=adopted["id"])

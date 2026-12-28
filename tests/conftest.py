@@ -19,6 +19,10 @@ if repo_root_str not in sys.path:
 # write that leaves one stale fails loudly here instead of drifting.
 os.environ["PANDRATOR_VERIFY_BLOCK_HASHES"] = "1"
 
+from scripts.closed_speech_ports import close_speech_ports  # noqa: E402
+
+close_speech_ports()
+
 
 def _retention_keep(config: pytest.Config) -> int:
     """The number of finished runs pytest itself would keep under this config.
@@ -59,6 +63,27 @@ def pytest_configure(config: pytest.Config) -> None:
         config.option.basetemp = run.path
         # Held until the session ends, so other runs' pruning leaves this run alone.
         config.add_cleanup(functools.partial(os.close, run.lock_fd))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Give the test a copy of a finished database where it would build a new one.
+
+    A build runs every migration, two to three seconds; a copy takes a few
+    milliseconds. A hook and not a fixture, so that databases made for a whole
+    module or class are copies too. A test marked ``fresh_database`` builds
+    its own, and so does every test with PANDRATOR_TEST_FRESH_DATABASES=1.
+    """
+    module = sys.modules.get("pandrator.web.database")
+    if module is None:
+        return
+    fresh = (
+        os.environ.get("PANDRATOR_TEST_FRESH_DATABASES") == "1"
+        or item.get_closest_marker("fresh_database") is not None
+    )
+    from tests import database_template
+
+    database_template.use(module, not fresh)
 
 
 @pytest.fixture(autouse=True)

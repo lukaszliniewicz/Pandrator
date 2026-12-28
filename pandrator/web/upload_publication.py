@@ -125,7 +125,7 @@ def publish_multipart_upload(
                     "artifact_id": artifact.id,
                     "source_asset_id": source_asset.id if source_asset else None,
                     "attachment": attachment,
-                    "filename": filename,
+                    "filename": original_filename,
                     "size_bytes": prepared.size_bytes,
                     "sha256": digest,
                 }

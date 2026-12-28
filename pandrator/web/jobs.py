@@ -38,7 +38,7 @@ from .accounts.execution_actor import (
 from .accounts.job_authorization import require_execution_actor_in_session
 from .accounts.model_acquisition import model_acquisition_for_actor
 from .credentials import SecretRedactor
-from .database import Database, is_sqlite_busy, write_scope
+from .database import Database, database_problem, is_sqlite_busy, write_scope
 from .generation_progress import job_progress_state
 from .job_execution import current_job_lease
 from .job_identity import job_creation_ownership
@@ -102,6 +102,16 @@ DATABASE_BUSY_CODE = "database_busy"
 DATABASE_BUSY_MESSAGE = (
     "The database stayed busy for too long, so this job had to stop. "
     "What it had already saved is kept. Run it again to continue."
+)
+# The job kinds that may own a generation run. The repair at start and the
+# reaper both read this one set.
+GENERATION_RUN_OWNER_JOB_KINDS = frozenset(
+    {
+        "generation.run",
+        "workflow.continue",
+        "outputs.refresh",
+        "generation.repair-existing",
+    }
 )
 # A paused parent whose release failed after its replacement ended is tried
 # again from the reaper's pass, first after this many seconds, then at twice
@@ -779,11 +789,13 @@ class JobQueue:
 
     @staticmethod
     def _is_generation_owner(run: GenerationRun, job: Job) -> bool:
+        if job.kind not in GENERATION_RUN_OWNER_JOB_KINDS:
+            return False
         payload = job.payload_json if isinstance(job.payload_json, dict) else {}
         root_id = str(payload.get("generation_run_id") or "")
         if job.kind == "generation.run":
             return bool(job.session_id == run.session_id and root_id == run.id)
-        if job.kind == "outputs.refresh":
+        if job.kind in {"outputs.refresh", "workflow.continue"}:
             return bool(job.session_id == run.session_id and run.job_id == job.id)
         if job.kind == "generation.repair-existing":
             snapshot = (
@@ -811,22 +823,31 @@ class JobQueue:
         status = self.GENERATION_JOB_TERMINAL_STATUS.get(str(job.status or ""))
         if status is None or not self._is_generation_owner(run, job):
             return False
-        if job.kind == "generation.repair-existing" and status == "completed":
-            # A successful repair worker finalizes each staged child itself.
-            # A terminal queue success cannot fabricate missing audio for a
-            # child that is still queued or running; fail that orphan instead.
+        if job.kind in {"generation.repair-existing", "workflow.continue"} and status == "completed":
+            # A successful repair worker or workflow finalizes each run it
+            # owns itself. A terminal queue success cannot fabricate missing
+            # audio for a run that is still queued or running; fail that
+            # orphan instead.
             status = "failed"
-        if job.kind == "generation.run" and status == "failed":
+        if (
+            job.kind in {"generation.run", "workflow.continue"}
+            and str(job.status or "") == "failed"
+        ):
             # The optional second pass runs inside the generation job after the
             # first pass finished. Losing that job (dead worker, expired lease)
             # says nothing about the finished audio, so the first pass's own
             # status stands instead of a failure. A cancellation stays one.
-            first_pass = (
-                job.result_json.get("first_pass_status")
-                if isinstance(job.result_json, dict)
-                else None
-            )
-            if isinstance(first_pass, str) and first_pass:
+            # A run the second pass staged under the same job earned nothing yet.
+            result = job.result_json if isinstance(job.result_json, dict) else {}
+            first_pass = result.get("first_pass_status")
+            if (
+                isinstance(first_pass, str)
+                and first_pass
+                and (
+                    job.kind == "generation.run"
+                    or result.get("first_pass_run_id") == run.id
+                )
+            ):
                 status = first_pass
         run.status = status
         run.cancel_requested = False
@@ -854,7 +875,7 @@ class JobQueue:
             for child in children:
                 self._apply_generation_job_status(child, job)
             return
-        if job.kind == "outputs.refresh":
+        if job.kind in {"outputs.refresh", "workflow.continue"}:
             runs = session.scalars(
                 select(GenerationRun).where(
                     GenerationRun.job_id == job.id,
@@ -2565,7 +2586,7 @@ class Worker:
     def _record_cancellation(self, job: Job, lease_generation: int) -> None:
         self._record_outcome(
             lambda: self._update_agent_run_status(
-                job, "canceled", lease_generation, accept_expired_lease=True
+                job, "interrupted", lease_generation, accept_expired_lease=True
             )
         )
         self._record_outcome(
@@ -2927,19 +2948,25 @@ class Worker:
                         )
                     except Exception:
                         long_path_message = None
-                failure_code = getattr(error, "code", None)
-                if not isinstance(failure_code, str) or not failure_code:
-                    failure_code = type(error).__name__
+                database_issue = database_problem(error)
+                if database_issue is not None:
+                    failure_code = database_issue.code
+                    failure_message = database_issue.message
+                else:
+                    failure_code = getattr(error, "code", None)
+                    if not isinstance(failure_code, str) or not failure_code:
+                        failure_code = type(error).__name__
+                    failure_message = (
+                        self.queue.secret_redactor.redact(long_path_message)
+                        if long_path_message
+                        else safe_message
+                    )
                 failure_details = getattr(error, "details", None)
                 self._record_failure(
                     job,
                     lease_generation,
                     failure_code,
-                    (
-                        self.queue.secret_redactor.redact(long_path_message)
-                        if long_path_message
-                        else safe_message
-                    ),
+                    failure_message,
                     trace=safe_trace,
                     details=(
                         failure_details

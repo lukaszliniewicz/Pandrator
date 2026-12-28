@@ -99,19 +99,19 @@ by older Pandrator installers.
 ## Basic use
 
 ```bash
-pandrator-manager --workspace /path/to/workspace start-manager
-pandrator-manager --workspace /path/to/workspace status
-pandrator-manager --workspace /path/to/workspace list
-pandrator-manager --workspace /path/to/workspace open --recovery
+pandrator-manager --workspace /path/to/parent start-manager
+pandrator-manager --workspace /path/to/parent status
+pandrator-manager --workspace /path/to/parent list
+pandrator-manager --workspace /path/to/parent open --recovery
 ```
 
 The mutation grammar is plan first, then execute the same action only when the
 component reports it as supported:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace plan \
+pandrator-manager --workspace /path/to/parent plan \
   --kind ACTION --component ID[:COMPUTE[:QUANTIZATION]]
-pandrator-manager --workspace /path/to/workspace ACTION \
+pandrator-manager --workspace /path/to/parent ACTION \
   --component ID[:COMPUTE[:QUANTIZATION]] --yes --wait
 ```
 
@@ -132,9 +132,9 @@ installed, with the download size, languages and licence class:
 
 ```bash
 pandrator-manager models --language pl
-pandrator-manager --workspace /path/to/workspace install \
+pandrator-manager --workspace /path/to/parent install \
   --model qwen3_tts_1_7b_base_q8_0 --yes --wait
-pandrator-manager --workspace /path/to/workspace update \
+pandrator-manager --workspace /path/to/parent update \
   --add-model kitten_tts2_q8_0 --yes --wait
 ```
 
@@ -155,7 +155,7 @@ Manager supervises an authenticated MCP service on the local computer. Generate
 the configuration fragment for the agent host in a private terminal:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace mcp-config codex --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
 ```
 
 Replace `codex` with `claude-code`, `opencode`, or `antigravity` as needed. The
@@ -166,9 +166,9 @@ Approve local input and output directories without locating the application's
 private Python environment:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace mcp-paths source-add downloads /home/me/Downloads
-pandrator-manager --workspace /path/to/workspace mcp-paths output-set /home/me/Pandrator-outputs
-pandrator-manager --workspace /path/to/workspace mcp-paths list
+pandrator-manager --workspace /path/to/parent mcp-paths source-add downloads /home/me/Downloads
+pandrator-manager --workspace /path/to/parent mcp-paths output-set /home/me/Pandrator-outputs
+pandrator-manager --workspace /path/to/parent mcp-paths list
 ```
 
 Start Pandrator once before configuring paths, and start its assistant service
@@ -178,12 +178,12 @@ guide is [Connect an agent to Pandrator](https://github.com/lukaszliniewicz/Pand
 Runtime and recovery examples:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace runtime-start tts.xtts
-pandrator-manager --workspace /path/to/workspace runtime-restart pandrator
-pandrator-manager --workspace /path/to/workspace operations --active
-pandrator-manager --workspace /path/to/workspace cancel OPERATION_ID
-pandrator-manager --workspace /path/to/workspace doctor
-pandrator-manager --workspace /path/to/workspace autostart enable
+pandrator-manager --workspace /path/to/parent runtime-start tts.xtts
+pandrator-manager --workspace /path/to/parent runtime-restart pandrator
+pandrator-manager --workspace /path/to/parent operations --active
+pandrator-manager --workspace /path/to/parent cancel OPERATION_ID
+pandrator-manager --workspace /path/to/parent doctor
+pandrator-manager --workspace /path/to/parent autostart enable
 ```
 
 `runtime-start`, `runtime-stop` and `runtime-restart` take service IDs or a
@@ -208,7 +208,7 @@ setup/recovery and Pandrator:
 
 ```bash
 pandrator-manager-launcher setup \
-  --workspace /srv/pandrator \
+  --workspace /srv \
   --remote-setup-url https://setup.example.test \
   --remote-pandrator-url https://pandrator.example.test \
   --trusted-proxy-hops 1 \
@@ -289,8 +289,8 @@ The local workspace owner can inspect and revoke recovery clients without
 copying the permanent Manager bearer out of the host:
 
 ```bash
-pandrator-manager --workspace /srv/pandrator automation-client list
-pandrator-manager --workspace /srv/pandrator automation-client revoke CLIENT_ID --yes
+pandrator-manager --workspace /srv automation-client list
+pandrator-manager --workspace /srv automation-client revoke CLIENT_ID --yes
 ```
 
 The recovery browser offers the same owner operation. After server-side
@@ -311,8 +311,8 @@ the
 Inspect legacy state without changing it:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace legacy
-pandrator-manager --workspace /path/to/workspace legacy-import --yes
+pandrator-manager --workspace /path/to/parent legacy
+pandrator-manager --workspace /path/to/parent legacy-import --yes
 ```
 
 The first command only inspects the older installation. Import keeps unknown
@@ -322,10 +322,10 @@ source changes before confirmation. Use `--json` for automation.
 Inspect accepted release slots or review a signed release:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace releases
-pandrator-manager --workspace /path/to/workspace release-plan \
+pandrator-manager --workspace /path/to/parent releases
+pandrator-manager --workspace /path/to/parent release-plan \
   --manifest /path/to/release-manifest.json
-pandrator-manager --workspace /path/to/workspace release-update \
+pandrator-manager --workspace /path/to/parent release-update \
   --manifest /path/to/release-manifest.json --yes --wait
 ```
 
@@ -337,12 +337,12 @@ with an arbitrary one.
 Uninstall first emits a reviewable plan:
 
 ```bash
-pandrator-manager --workspace /path/to/workspace uninstall
-pandrator-manager --workspace /path/to/workspace uninstall \
+pandrator-manager --workspace /path/to/parent uninstall
+pandrator-manager --workspace /path/to/parent uninstall \
   --preserve-data --yes --wait
-pandrator-manager --workspace /path/to/workspace uninstall \
+pandrator-manager --workspace /path/to/parent uninstall \
   --export-data /new/path/pandrator-data.zip --preserve-data --yes --wait
-pandrator-manager --workspace /path/to/workspace uninstall \
+pandrator-manager --workspace /path/to/parent uninstall \
   --purge-data --yes --wait
 ```
 
@@ -382,6 +382,9 @@ component catalogue. A first installation finishes without an optional
 component that fails: the page names it and the reason, and it can be tried
 again later. Every other change is undone as a whole when a part of it fails.
 
+- audio.cpp, Pandrator's default speech provider, supports CPU, CUDA or Vulkan
+  on Linux x86-64 and Windows x86-64. It carries the packaged voice models and
+  is installed and updated by the Manager.
 - Kokoro supports CPU, CUDA, ROCm on supported modern AMD hardware, and Metal.
   On Windows its Japanese part comes ready-made, so no C++ compiler is needed.
 - VoxCPM is made for CUDA; it also runs on the processor, slowly.

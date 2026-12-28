@@ -169,7 +169,7 @@
     >
       {message}
     </p>{/if}
-  <div class="mt-6 grid gap-4 md:grid-cols-2">
+  <div class="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
     {#each sources as source}
       <article
         class:stale={!source.attachment.is_current}

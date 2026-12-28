@@ -2,12 +2,15 @@ import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 // One port for the server the tests start and the URL they open, so a busy
-// default port can be moved from the environment.
+// default port can be moved from the environment. PANDRATOR_E2E_SPEECH_PORT
+// moves the speech service of real-audiobook.spec.ts (8198).
 const port = process.env.PANDRATOR_E2E_PORT ?? '8098';
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './tests',
+  // A test.only left in a spec would make a run green without the others.
+  forbidOnly: Boolean(process.env.CI),
   fullyParallel: false,
   workers: 1,
   // Routed pages bypass the browser cache. Cold Windows loads can consume

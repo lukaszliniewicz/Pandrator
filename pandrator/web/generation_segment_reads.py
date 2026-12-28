@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from copy import deepcopy
 from typing import Any
 
 from sqlalchemy import func, select
@@ -28,70 +27,6 @@ from .models import (
     SessionRecord,
 )
 from .workspace_settings import WorkspaceSettingsService
-
-
-def _unresolved_legacy_speaker(error: ValueError) -> bool:
-    message = str(error).lower()
-    return "unresolved speaker" in message or "ambiguous speaker" in message
-
-
-def _freeze_legacy_boundaries(
-    session,
-    revision_id: str,
-    snapshot: dict[str, Any],
-    segments: list[GenerationSegment],
-) -> None:
-    """Freeze available legacy rows without consulting current cast controls.
-
-    Rows whose historical markup refers to a speaker absent from the run's
-    snapshot remain unprojected, so ``assembly_pause`` returns their stored
-    pause. Other rows still use their frozen audio settings and annotations.
-    """
-    from .speech_boundaries import freeze_boundaries
-
-    try:
-        freeze_boundaries(session, revision_id, snapshot, segments=segments)
-        return
-    except ValueError as exc:
-        if not _unresolved_legacy_speaker(exc):
-            raise
-
-    unresolved_ids: set[str] = set()
-
-    def locate_unresolved(rows: list[GenerationSegment]) -> None:
-        # freeze_boundaries writes only the top-level speech_boundaries key;
-        # a shallow copy keeps probes bounded even for annotation-rich runs.
-        probe = dict(snapshot)
-        try:
-            freeze_boundaries(session, revision_id, probe, segments=rows)
-        except ValueError as exc:
-            if not _unresolved_legacy_speaker(exc):
-                raise
-            if len(rows) == 1:
-                unresolved_ids.add(rows[0].id)
-                return
-            midpoint = len(rows) // 2
-            locate_unresolved(rows[:midpoint])
-            locate_unresolved(rows[midpoint:])
-
-    locate_unresolved(segments)
-    frozen_boundaries: dict[str, Any] = {}
-    safe_chunk: list[GenerationSegment] = []
-
-    def freeze_chunk() -> None:
-        if not safe_chunk:
-            return
-        freeze_boundaries(session, revision_id, snapshot, segments=safe_chunk)
-        frozen_boundaries.update(snapshot.pop("speech_boundaries", {}))
-        safe_chunk.clear()
-
-    for segment in segments:
-        if segment.id in unresolved_ids:
-            freeze_chunk()
-        else:
-            safe_chunk.append(segment)
-    freeze_chunk()
-    snapshot["speech_boundaries"] = frozen_boundaries
 
 
 def _take_payload(
@@ -406,141 +341,65 @@ class GenerationSegmentReader:
                 if session_record.workflow_kind != "audiobook":
                     assembly_pauses = {row.id: 0 for row in rows}
                 elif rows:
-                    if selected_run is not None:
-                        boundary_snapshot = deepcopy(dict(run_settings_snapshot))
-                    else:
-                        boundary_snapshot = {
-                            "audio": deepcopy(audio_snapshot.get("audio") or {})
-                        }
-                    stored_boundaries = None
-                    lenient_run_map = False
-                    if selected_run is not None and "speech_boundaries" in boundary_snapshot:
-                        from .speech_boundaries import boundaries_cover_revision
+                    boundary_rows = [row for row in rows if not row.removed]
+                    audio_settings_now = audio_snapshot.get("audio") or {}
+                    if boundary_rows and int(audio_settings_now.get("voice_change_silence_ms") or 0) > 0:
+                        # The voice-change minimum needs each row's next block.
+                        next_ordinals = [
+                            select(func.min(GenerationSegment.ordinal))
+                            .where(
+                                GenerationSegment.plan_revision_id == plan_revision_id,
+                                GenerationSegment.removed.is_(False),
+                                GenerationSegment.ordinal > row.ordinal,
+                            )
+                            .scalar_subquery()
+                            for row in boundary_rows
+                        ]
+                        successors = session.scalars(
+                            select(GenerationSegment)
+                            .where(
+                                GenerationSegment.plan_revision_id == plan_revision_id,
+                                GenerationSegment.removed.is_(False),
+                                GenerationSegment.ordinal.in_(next_ordinals),
+                            )
+                            .order_by(GenerationSegment.ordinal)
+                            .limit(len(boundary_rows))
+                        ).all()
+                        boundary_rows = sorted(
+                            {row.id: row for row in (*boundary_rows, *successors)}.values(),
+                            key=lambda row: row.ordinal,
+                        )
+                    from .speech_boundaries import (
+                        assembly_pause,
+                        freeze_current_boundaries,
+                        resolve_run_boundaries,
+                    )
 
-                        if not boundaries_cover_revision(
+                    if not boundary_rows:
+                        boundaries: dict[str, dict[str, Any]] = {}
+                    elif selected_run is not None:
+                        # The run's boundary facts with the current pause
+                        # settings: what assembling this run now gives.
+                        boundaries = resolve_run_boundaries(
                             session,
                             plan_revision_id,
-                            boundary_snapshot.get("speech_boundaries") or {},
-                        ):
-                            # A map frozen before every block's pause was kept:
-                            # drop it and re-freeze the page leniently, as its
-                            # assembly does, so the list shows what it puts.
-                            lenient_run_map = True
-                            stored_boundaries = boundary_snapshot.pop(
-                                "speech_boundaries"
-                            )
-                            from .speech_boundaries import refreeze_snapshot
-
-                            boundary_snapshot = refreeze_snapshot(boundary_snapshot)
-                    if "speech_boundaries" not in boundary_snapshot:
-                        if selected_run is not None:
-                            performance_snapshot = boundary_snapshot.get(
-                                "performance_snapshot"
-                            )
-                            if not isinstance(performance_snapshot, Mapping):
-                                performance_snapshot = {}
-                            else:
-                                performance_snapshot = dict(performance_snapshot)
-                            if not isinstance(
-                                performance_snapshot.get("character_dictionary"), list
-                            ):
-                                # The parser expects a catalogue list; an empty
-                                # list prevents fallback to mutable current cast data.
-                                performance_snapshot["character_dictionary"] = []
-                            boundary_snapshot["performance_snapshot"] = (
-                                performance_snapshot
-                            )
-                        boundary_rows = [row for row in rows if not row.removed]
-                        if boundary_rows:
-                            next_ordinals = [
-                                select(func.min(GenerationSegment.ordinal))
-                                .where(
-                                    GenerationSegment.plan_revision_id == plan_revision_id,
-                                    GenerationSegment.removed.is_(False),
-                                    GenerationSegment.ordinal > row.ordinal,
-                                )
-                                .scalar_subquery()
-                                for row in boundary_rows
-                            ]
-                            successors = list(
-                                session.scalars(
-                                    select(GenerationSegment)
-                                    .where(
-                                        GenerationSegment.plan_revision_id == plan_revision_id,
-                                        GenerationSegment.removed.is_(False),
-                                        GenerationSegment.ordinal.in_(next_ordinals),
-                                    )
-                                    .order_by(GenerationSegment.ordinal)
-                                    .limit(len(boundary_rows))
-                                ).all()
-                            )
-                            boundary_rows = sorted(
-                                {row.id: row for row in (*boundary_rows, *successors)}.values(),
-                                key=lambda row: row.ordinal,
-                            )
-                        if selected_run is None:
-                            # Use the same resolved provider/project settings as
-                            # the audio identity below, without a second read.
-                            tts_settings = audio_snapshot.get("tts") or {}
-                            if (
-                                tts_settings.get("casting_enabled")
-                                or tts_settings.get("performance_enabled")
-                            ):
-                                from .models import PerformancePlan
-
-                                adopted_plan = session.scalar(
-                                    select(PerformancePlan.id).where(
-                                        PerformancePlan.plan_revision_id == plan_revision_id,
-                                        PerformancePlan.status == "adopted",
-                                    )
-                                )
-                                if adopted_plan:
-                                    from .performance_plans import freeze_performance_snapshot
-
-                                    # The page reads a row and, for a boundary
-                                    # pause, its successor: nothing else.
-                                    freeze_performance_snapshot(
-                                        session,
-                                        plan_revision_id,
-                                        boundary_snapshot,
-                                        block_ids=[row.id for row in boundary_rows],
-                                    )
-                        if selected_run is not None:
-                            if lenient_run_map:
-                                from .speech_boundaries import freeze_boundaries
-
-                                try:
-                                    freeze_boundaries(
-                                        session,
-                                        plan_revision_id,
-                                        boundary_snapshot,
-                                        segments=boundary_rows,
-                                        strict_ids=(),
-                                    )
-                                except ValueError:
-                                    # Assembly falls back to the stored map, so
-                                    # the list must show those same pauses.
-                                    boundary_snapshot["speech_boundaries"] = (
-                                        stored_boundaries or {}
-                                    )
-                            else:
-                                _freeze_legacy_boundaries(
-                                    session,
-                                    plan_revision_id,
-                                    boundary_snapshot,
-                                    boundary_rows,
-                                )
-                        else:
-                            from .speech_boundaries import freeze_boundaries
-
-                            freeze_boundaries(
-                                session,
-                                plan_revision_id,
-                                boundary_snapshot,
-                                segments=boundary_rows,
-                            )
-                    from .speech_boundaries import assembly_pause
-
+                            run_settings_snapshot,
+                            audio_settings_now,
+                            segments=boundary_rows,
+                            run_id=selected_run.id,
+                        )
+                    else:
+                        # Use the same resolved provider/project settings as
+                        # the audio identity below, without a second read.
+                        boundaries = freeze_current_boundaries(
+                            session,
+                            plan_revision_id,
+                            audio_settings_now,
+                            audio_snapshot.get("tts") or {},
+                            segments=boundary_rows,
+                            cast_refusal="warn",
+                        )
+                    boundary_snapshot = {"speech_boundaries": boundaries}
                     assembly_pauses = {
                         row.id: (
                             0

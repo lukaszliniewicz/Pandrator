@@ -102,6 +102,9 @@ then enroll the HTTPS target:
    `pandrator-mcp host-config HOST --target NAME`.
 
 Application enrollment uses the signed-in account's consent and S256 PKCE.
+An application credential lasts 30 days by default; `target login NAME
+--expires-in-days N` selects 1 to 90 days. After expiry, calls fail with
+`authentication_required` until `target login NAME` is run again.
 Recovery enrollment separately requires an authorized Manager recovery browser.
 The CLI stores each result directly in the operating-system keyring.
 

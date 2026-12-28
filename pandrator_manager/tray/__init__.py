@@ -10,10 +10,15 @@ import os
 import subprocess
 import sys
 import threading
+import uuid
 from collections.abc import Callable
-from typing import NotRequired, TypedDict
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import NotRequired, TypedDict, TypeVar
 
-from ..client import ManagerClient
+import requests
+
+from ..client import ManagerClient, ManagerUnavailable
 from ..context import WorkspaceLayout
 from ..desktop import host_process_environment, notify_desktop, open_desktop_url
 from ..tray_autostart import _tray_command as _tray_command
@@ -34,6 +39,62 @@ from .menu import (
     unavailable_engine_snapshot,
 )
 
+_LOGGER = logging.getLogger(__name__)
+_ResultT = TypeVar("_ResultT")
+_TRAY_LOG_BYTES = 1024 * 1024
+_TRAY_LOG_BACKUPS = 3
+_TRAY_HOST_WAIT_SECONDS = 30.0
+_LOST_CONNECTION = (
+    ManagerUnavailable,
+    requests.ConnectionError,
+    requests.exceptions.ChunkedEncodingError,
+    ConnectionError,
+)
+
+
+def _configure_tray_logging(layout: WorkspaceLayout) -> None:
+    """Write the tray's own rotating log beside the Manager's logs."""
+
+    path = layout.logs / "tray.log"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        resolved = path.resolve(strict=False)
+    except OSError:
+        return
+    root = logging.getLogger()
+    for existing in root.handlers:
+        if isinstance(existing, RotatingFileHandler):
+            try:
+                if Path(existing.baseFilename).resolve(strict=False) == resolved:
+                    return
+            except OSError:
+                continue
+    try:
+        handler = RotatingFileHandler(
+            path,
+            maxBytes=_TRAY_LOG_BYTES,
+            backupCount=_TRAY_LOG_BACKUPS,
+            encoding="utf-8",
+        )
+    except OSError:
+        return
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    )
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+
+
+def desktop_session_available() -> bool:
+    """Whether this computer has a graphical session the tray can use."""
+
+    if sys.platform.startswith("linux"):
+        return bool(
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        )
+    return True
+
 
 def tray_available() -> tuple[bool, str]:
     if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
@@ -47,9 +108,7 @@ def tray_available() -> tuple[bool, str]:
     # pystray selects and initializes its X11 backend during import.  Check
     # session availability first so a headless Linux host gets a normal
     # optional-feature result instead of an Xlib traceback.
-    if sys.platform.startswith("linux") and not (
-        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-    ):
+    if not desktop_session_available():
         return False, "No graphical desktop session is available."
     try:
         import pystray
@@ -118,7 +177,10 @@ class TrayApplication:
         self.icon = None
         self._engine_snapshot = unavailable_engine_snapshot("Loading engine status")
         self._menu_refresh_stop = threading.Event()
-        self._busy = threading.Lock()
+        self._busy_guard = threading.Lock()
+        self._busy: set[str] = set()
+        self._snapshot_failure_key: tuple | None = None
+        self._icon_failure_key: tuple | None = None
 
     def _image(self):
         from .icon import load_tray_icon
@@ -126,19 +188,61 @@ class TrayApplication:
         return load_tray_icon()
 
     def _status_label(self, _item=None) -> str:
-        return f"Pandrator Manager — {self._engine_snapshot.summary}"
+        return f"Pandrator Manager: {self._engine_snapshot.summary}"
+
+    @staticmethod
+    def _failure_key(error: Exception, *extra: object) -> tuple:
+        return (type(error).__name__, str(error), *extra)
+
+    def _log_snapshot_failure(self, error: Exception) -> None:
+        descriptor = getattr(self.client, "descriptor", None)
+        key = self._failure_key(
+            error,
+            getattr(descriptor, "base_url", None) if descriptor is not None else None,
+            getattr(descriptor, "instance_id", None) if descriptor is not None else None,
+        )
+        if key == self._snapshot_failure_key:
+            return
+        self._snapshot_failure_key = key
+        _LOGGER.warning("Could not refresh desktop tray engine status: %s", error)
+
+    def _log_icon_failure(self, label: str, error: Exception) -> None:
+        key = self._failure_key(error, label)
+        if key == self._icon_failure_key:
+            return
+        self._icon_failure_key = key
+        _LOGGER.warning("Could not update the desktop tray icon: %s", error)
+
+    def _with_reconnect(
+        self,
+        operation: Callable[[ManagerClient], _ResultT],
+    ) -> _ResultT:
+        try:
+            return operation(self.client)
+        except _LOST_CONNECTION:
+            fresh = ManagerClient.discover(self.client.layout.workspace)
+            self.client = fresh
+            return operation(fresh)
+
+    def _load_engine_snapshot(self) -> EngineMenuSnapshot:
+        def load(client: ManagerClient) -> EngineMenuSnapshot:
+            status = client.status()
+            return build_engine_menu_snapshot(
+                client.components(),
+                client.services(),
+                busy=bool(status.get("active_operation_id")),
+            )
+
+        return self._with_reconnect(load)
 
     def engine_snapshot(self) -> EngineMenuSnapshot:
         try:
-            status = self.client.status()
-            snapshot = build_engine_menu_snapshot(
-                self.client.components(),
-                self.client.services(),
-                busy=bool(status.get("active_operation_id")),
-            )
-        except Exception:
-            logging.exception("Could not refresh desktop tray engine status.")
+            snapshot = self._load_engine_snapshot()
+        except Exception as error:
+            self._log_snapshot_failure(error)
             snapshot = unavailable_engine_snapshot()
+        else:
+            self._snapshot_failure_key = None
         self._engine_snapshot = snapshot
         return snapshot
 
@@ -152,6 +256,38 @@ class TrayApplication:
         mcp = self._engine_snapshot.mcp
         return f"MCP server — {mcp.state_label}"
 
+    def _update_icon(self, icon=None) -> None:
+        selected = icon or self.icon
+        if selected is None:
+            return
+        label = self._status_label()
+        try:
+            selected.title = label
+            selected.update_menu()
+        except Exception as error:
+            self._log_icon_failure(label, error)
+        else:
+            self._icon_failure_key = None
+
+    def _run_engine_action(
+        self,
+        service_id: str,
+        action: str,
+        icon=None,
+    ) -> None:
+        try:
+            idempotency_key = str(uuid.uuid4())
+            self._with_reconnect(
+                lambda client: client.runtime(
+                    action,
+                    (service_id,),
+                    idempotency_key=idempotency_key,
+                )
+            )
+        finally:
+            self.engine_snapshot()
+            self._update_icon(icon)
+
     def control_engine(
         self,
         service_id: str,
@@ -159,19 +295,19 @@ class TrayApplication:
         icon=None,
         _item=None,
     ) -> None:
-        try:
-            self.client.runtime(action, (service_id,))
-        except Exception:
-            logging.exception(
-                "Desktop tray could not %s engine %s.",
-                action,
-                service_id,
-            )
-        self.engine_snapshot()
-        selected = icon or self.icon
-        if selected is not None:
-            selected.title = self._status_label()
-            selected.update_menu()
+        label = next(
+            (
+                item.label
+                for item in self._engine_snapshot.items
+                if item.service_id == service_id
+            ),
+            service_id,
+        )
+        self._in_background(
+            f"Could not {action} {label}",
+            lambda: self._run_engine_action(service_id, action, icon),
+            service=service_id,
+        )
 
     def _pystray_engine_items(self):
         import pystray
@@ -277,45 +413,84 @@ class TrayApplication:
         )
 
     def _refresh_pystray_menu(self, icon) -> None:
-        icon.visible = True
+        try:
+            icon.visible = True
+        except Exception as error:
+            self._log_icon_failure("visible", error)
         while not self._menu_refresh_stop.is_set():
             self.engine_snapshot()
-            icon.title = self._status_label()
-            icon.update_menu()
+            label = self._status_label()
+            try:
+                icon.title = label
+                icon.update_menu()
+            except Exception as error:
+                self._log_icon_failure(label, error)
+            else:
+                self._icon_failure_key = None
             if self._menu_refresh_stop.wait(2.5):
                 break
 
     def open_pandrator(self, _icon=None, _item=None) -> None:
-        self._in_background("Pandrator could not be opened", self._open_pandrator)
+        self._in_background(
+            "Pandrator could not be opened",
+            self._open_pandrator,
+            service="pandrator",
+        )
 
     def _open_pandrator(self) -> None:
         """Start Pandrator if it is installed and stopped, then open it."""
 
-        if not self.client.application().get("installed"):
-            self.open_recovery()
+        idempotency_key = str(uuid.uuid4())
+        application = self._with_reconnect(lambda client: client.application())
+        if not application.get("installed"):
+            self._open_recovery_now()
             return
-        open_desktop_url(self.client.launch())
+        open_desktop_url(
+            self._with_reconnect(
+                lambda client: client.launch(idempotency_key=idempotency_key)
+            )
+        )
 
-    def _in_background(self, failure: str, action: Callable[[], None]) -> None:
-        """Keep the menu answering while Pandrator starts, one request at a time."""
+    def _in_background(
+        self,
+        failure: str,
+        action: Callable[[], None],
+        *,
+        service: str = "tray",
+    ) -> None:
+        """Keep the menu answering while actions run, one at a time per service."""
 
-        if not self._busy.acquire(blocking=False):
-            return
+        with self._busy_guard:
+            if service in self._busy:
+                return
+            self._busy.add(service)
 
         def run() -> None:
             try:
                 action()
             except Exception as error:
-                logging.exception("Desktop tray: %s.", failure)
+                _LOGGER.warning("Desktop tray: %s: %s", failure, error)
                 self.notify(failure, str(error))
                 try:
-                    self.open_recovery()
-                except Exception:
-                    logging.exception("Desktop tray could not open the Manager.")
+                    self._open_recovery_now()
+                except Exception as recovery_error:
+                    _LOGGER.warning(
+                        "Desktop tray could not open the Manager: %s", recovery_error
+                    )
             finally:
-                self._busy.release()
+                with self._busy_guard:
+                    self._busy.discard(service)
 
-        threading.Thread(target=run, name="pandrator-tray-action", daemon=True).start()
+        try:
+            threading.Thread(
+                target=run,
+                name=f"pandrator-tray-action-{service}",
+                daemon=True,
+            ).start()
+        except Exception:
+            with self._busy_guard:
+                self._busy.discard(service)
+            raise
 
     def notify(self, title: str, message: str) -> None:
         # pystray shows notifications itself where its backend can.
@@ -323,21 +498,60 @@ class TrayApplication:
             try:
                 self.icon.notify(message, title)
                 return
-            except Exception:
-                logging.exception("Desktop tray could not show a notification.")
+            except Exception as error:
+                _LOGGER.warning(
+                    "Desktop tray could not show a notification: %s", error
+                )
         notify_desktop(title, message)
 
     def open_recovery(self, _icon=None, _item=None) -> None:
-        open_desktop_url(self.client.recovery_url())
+        self._in_background(
+            "The Manager could not be opened",
+            self._open_recovery_now,
+            service="manager",
+        )
+
+    def _open_recovery_now(self) -> None:
+        idempotency_key = str(uuid.uuid4())
+        open_desktop_url(
+            self._with_reconnect(
+                lambda client: client.recovery_url(
+                    idempotency_key=idempotency_key
+                )
+            )
+        )
 
     def start_pandrator(self, _icon=None, _item=None) -> None:
-        self._in_background("Pandrator could not be started", self._start_pandrator)
+        self._in_background(
+            "Pandrator could not be started",
+            self._start_pandrator,
+            service="pandrator",
+        )
 
     def _start_pandrator(self) -> None:
-        self.client.application("start")
+        idempotency_key = str(uuid.uuid4())
+        self._with_reconnect(
+            lambda client: client.application(
+                "start",
+                idempotency_key=idempotency_key,
+            )
+        )
 
     def stop_pandrator(self, _icon=None, _item=None) -> None:
-        self.client.application("stop")
+        self._in_background(
+            "Pandrator could not be stopped",
+            self._stop_pandrator,
+            service="pandrator-stop",
+        )
+
+    def _stop_pandrator(self) -> None:
+        idempotency_key = str(uuid.uuid4())
+        self._with_reconnect(
+            lambda client: client.application(
+                "stop",
+                idempotency_key=idempotency_key,
+            )
+        )
 
     def quit_tray(self, icon=None, _item=None) -> None:
         self._menu_refresh_stop.set()
@@ -356,7 +570,6 @@ class TrayApplication:
         )
         self.icon.run(setup=self._refresh_pystray_menu)
 
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pandrator-tray")
     parser.add_argument("--workspace", default=str(default_workspace()))
@@ -365,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--remove-autostart", action="store_true")
     args = parser.parse_args(argv)
     layout = WorkspaceLayout.from_value(args.workspace)
+    _configure_tray_logging(layout)
     if args.install_autostart:
         print(configure_tray_autostart(layout, enabled=True))
         return 0
@@ -385,6 +599,11 @@ def main(argv: list[str] | None = None) -> int:
         client = ManagerClient.ensure_running(layout.workspace)
         application = TrayApplication(client)
         if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            only_native = bool(
+                os.environ.get("WAYLAND_DISPLAY")
+                or os.environ.get("XDG_SESSION_TYPE", "").casefold() == "wayland"
+                or not os.environ.get("DISPLAY")
+            )
             try:
                 from .status_notifier import run_status_notifier
 
@@ -397,14 +616,13 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     engine_provider=application.engine_snapshot,
                     engine_action=application.control_engine,
+                    # At login the desktop's tray may come later than this one.
+                    # A small window manager on X11 never has one.
+                    host_wait_seconds=None if only_native else _TRAY_HOST_WAIT_SECONDS,
                 )
                 return 0
             except (ImportError, RuntimeError) as error:
-                if (
-                    os.environ.get("WAYLAND_DISPLAY")
-                    or os.environ.get("XDG_SESSION_TYPE", "").casefold() == "wayland"
-                    or not os.environ.get("DISPLAY")
-                ):
+                if only_native:
                     print(
                         f"Pandrator native tray is unavailable: {error}",
                         file=sys.stderr,

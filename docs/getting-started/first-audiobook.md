@@ -74,7 +74,7 @@ neighboring sentences within its narration budget, preserving paragraphs and
 chapters. **Narration settings** also offers a custom character limit. Existing
 reviewed plans keep their boundaries until explicitly resegmented.
 In **Advanced** view, **Speech plan → Length of new narration blocks** offers
-**Automatic · model default** and **Custom limit**, followed by **Save length**.
+**Automatic · model default** and **Custom limit**, followed by **Save narration settings**.
 See [narration lengths](../reference/narration-segmentation.md) for the model
 defaults and native splitting constraints.
 Read several neighboring segments aloud before generating: a boundary that is
@@ -95,10 +95,11 @@ words; acting directions are optional and require a compatible model.
 
 Open **Generation** to review underlined speaker phrases and delivery
 symbols. Hover or focus a phrase to inspect its resolved voice; select text to
-change its speaker, published voice, or directions. **Preview change** shows
-the compiled voice sequence and unsupported controls before **Apply reviewed
-change**. Protected annotations require an explicit unlock. Existing takes and
-previous direction plans remain in history. See the
+change its speaker, published voice, or directions. **Preview** shows
+the compiled voice sequence and unsupported controls before **Save**. The
+editor unlocks protected annotations when you save; automated edits still need
+explicit authorisation. Existing takes and previous direction plans remain in
+history. See the
 [generation-controls reference](../reference/generation-controls.md) for details.
 
 ## 5. Generate and review takes

@@ -15,6 +15,7 @@ from pandrator.logic.dubbing.text_units import fragment_separator
 
 from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
+from .block_content import BLOCK_END_PLAN_KEYS
 from .database import Database
 from .jobs import JobQueue
 from .model_base import new_id
@@ -937,7 +938,8 @@ class GenerationTopologyService:
             values["optimization_source_hash"] = None
             values["optimization_reviewed"] = False
             values["optimization_model"] = None
-        for pause_key in ("silence_override_ms", "pause_kind"):
+        # The pause belongs to the block's end, so the right part keeps them.
+        for pause_key in BLOCK_END_PLAN_KEYS:
             if pause_key in (segment.speech_plan_json or {}):
                 right_values["speech_plan_json"][pause_key] = segment.speech_plan_json[pause_key]
         right_values["silence_after_ms"] = segment.silence_after_ms
@@ -1105,7 +1107,7 @@ class GenerationTopologyService:
                 "speech_plan_json": {
                     **{
                         key: value for key, value in (right.speech_plan_json or {}).items()
-                        if key in {"silence_override_ms", "pause_kind"}
+                        if key in BLOCK_END_PLAN_KEYS
                     },
                     "version": 1,
                     "status": "manual_topology",

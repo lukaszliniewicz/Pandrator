@@ -350,8 +350,15 @@ def test_project_credential_uses_attached_source_bytes_without_origin_metadata(c
         ),
     )
     assert planned.next_actions
+    assert isinstance(planned.result, dict)
     executed = execute_workflow_plan(
-        runtime, ExecuteWorkflowPlanInput(**planned.next_actions[0].arguments)
+        runtime,
+        ExecuteWorkflowPlanInput(
+            **{
+                **planned.next_actions[0].arguments,
+                "accepted_confirmations": planned.result["required_confirmations"],
+            }
+        ),
     )
     assert executed.work is not None
     via_mcp = _run(case, {"id": executed.work.id})
@@ -499,7 +506,13 @@ def test_existing_mcp_plan_executes_optimizer_under_actual_continuation_lease(ca
     assert isinstance(planned.result, dict)
     native = _completion(case, monkeypatch, people.bob_id, kind="workflow.continue")
     executed = execute_workflow_plan(
-        runtime, ExecuteWorkflowPlanInput(**planned.next_actions[0].arguments)
+        runtime,
+        ExecuteWorkflowPlanInput(
+            **{
+                **planned.next_actions[0].arguments,
+                "accepted_confirmations": planned.result["required_confirmations"],
+            }
+        ),
     )
     assert executed.work is not None
     completed = _run(case, {"id": executed.work.id})

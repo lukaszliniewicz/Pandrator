@@ -60,7 +60,7 @@ selected STT engine. Engine-specific JSON is adapted to
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `stt_engine` | `whisper` | Selects Whisper, Parakeet, or MOSS Transcribe-Diarize. |
+| `stt_engine` | `auto` | Selects the speech-to-text engine: local CrispASR Whisper, Parakeet, MOSS or Qwen3 ASR, or a configured Azure Speech MAI-Transcribe profile. |
 | `stt_model_quantization` | `f16` | Model precision/quantization. Lower precision saves memory and may reduce accuracy. |
 | `stt_compute_backend` | `auto` | Chooses CPU, CUDA, Vulkan, Metal, or automatic selection. |
 | `stt_compute_device` | `0` | Device index when the backend exposes more than one device. |
@@ -150,7 +150,7 @@ Shared settings:
 | --- | --- | --- |
 | `char_limit` | `6000` | Maximum source characters in a semantic batch. |
 | `max_segments_per_batch` | `40` | Maximum actionable cues in a batch. The first reached limit wins; the splitter prefers a sentence or speaker boundary and will not cut an overlap when avoidable. |
-| `llm_concurrent_calls` | `1` | Native execution concurrency. One is quality-first because previous accepted output and evolving glossary can flow forward. Passive dispatch is sequential for now. |
+| `llm_concurrent_calls` | `1` | Native execution concurrency. One is quality-first because previous accepted output and evolving glossary can flow forward. Passive dispatch defaults to one batch at a time and allows 2 to 8 parallel batches on request. |
 | `context` | `true` | Enables boundary continuity context for native LLM work. |
 | `context_before` | `8` | Maximum previous corrected/translated output cues supplied as non-actionable context. |
 | `context_after` | `2` | Maximum following source cues supplied as non-actionable context. |
@@ -297,18 +297,29 @@ materialization completes.
 
 ## 4. From display cues to speech blocks
 
-Speech blocks optimize synthesis, not subtitle display. Pandrator reconstructs
-unfinished same-speaker utterances, splits them at balanced linguistic
-boundaries under the hard engine size limit, then packs nearby complete
-utterances when safe.
+Speech blocks optimize synthesis, not subtitle display. By default
+(`speech_block_generation_mode = "passage"`, shown as **Separate passages**)
+each timed passage is generated as its own block: nothing is packed, and
+`speech_block_merge_threshold` has no effect. The character cap is a maximum,
+not a target; long passages still split at natural boundaries. The older
+combined-block grouping is available as `legacy` (**Legacy grouping**) and then
+packs nearby complete utterances when safe. Unfinished same-speaker utterances
+are reconstructed before splitting in both modes.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| `speech_block_generation_mode` | `passage` | `passage` keeps each timed passage independent; `legacy` enables the historical packing of complete utterances. |
 | `speech_block_min_chars` | `10` | Soft quality target used to avoid tiny fragments where possible. It is not a hard rejection rule. |
 | `speech_block_max_chars` | `220` | Hard maximum text sent to TTS. Long utterances are split using punctuation, conjunctions, whitespace, then a hard fallback. |
-| `speech_block_merge_threshold` | `1500` | Maximum ordinary gap for packing nearby complete utterances, subject to same-speaker and size checks. Speech blocks remain reviewable before synthesis. |
+| `speech_block_merge_threshold` | `1500` | Maximum ordinary gap for packing nearby complete utterances in `legacy` mode only. Speech blocks remain reviewable before synthesis. |
 | `speech_block_continuation_threshold_ms` | `3000` | Maximum gap for reconstructing an unfinished same-speaker sentence before size splitting. |
-| `speech_block_max_internal_gap_ms` | `1800` | Independent hard guard: no speech block may span a larger internal silence, even if the sentence is unfinished. |
+| `speech_block_max_internal_gap_ms` | `4000` | Independent hard guard: no speech block may span a larger internal silence, even if the sentence is unfinished. |
+| `speech_block_regroup_enabled` | `false` | Optional second pass in passage mode. It regenerates timing-compatible adjacent same-voice passages as one group with the same provider and model. First-pass takes stay as the fallback. |
+| `speech_block_regroup_max_mismatch_ms` | `500` | Maximum take-to-span difference for regroup candidates and regenerated groups. |
+| `speech_block_regroup_max_mismatch_percent` | `15` | Maximum take-to-span difference as a percentage of the source span. Both limits must pass. |
+| `speech_block_regroup_max_gap_ms` | `300` | Maximum source gap between adjacent passages in one regroup group. |
+| `speech_block_regroup_max_passages` | `3` | Maximum passages in one regroup group, never more than 8. |
+| `speech_block_regroup_max_boundary_shift_ms` | `500` | Maximum estimated displacement of every internal boundary in a regroup group. |
 | target language | session target | Selects language-aware sentence/conjunction splitting. |
 
 Reviewed display text and reviewed speech text are partitioned as a pair. The
@@ -321,7 +332,7 @@ These three gaps answer different questions and should not be conflated:
 - subtitle `hard_gap_ms` (1500): may a display cue cross this silence? No.
 - LLM `substantial_gap_ms` (2000): should prose normally preserve a rhetorical
   boundary here? Yes, as editorial evidence only.
-- speech-block continuation/internal-gap settings (3000/1800): may unfinished
+- speech-block continuation/internal-gap settings (3000/4000): may unfinished
   speech be reconstructed, and what silence may synthesized audio span?
 
 ## 5. Generation, alignment, and output
@@ -332,7 +343,7 @@ A segment no edit changed is shared by every plan revision that lists it, with
 its takes and selection, so an older revision shows its current selected take.
 Changing a take does not rewrite the subtitle revision. `tts_batch_size` (10)
 is a request/streaming throughput preference negotiated with the service;
-`max_attempts` (5) bounds generation retries. Service-specific sampling and
+`max_attempts` (10) bounds generation retries. Service-specific sampling and
 voice parameters affect sound, not subtitle or speech-block boundaries.
 
 The optional TTS setting `speech_block_early_repair_enabled` defaults to `false`.

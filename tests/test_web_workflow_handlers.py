@@ -3374,6 +3374,8 @@ A single reviewed cue.
 
             def extract_info(self, _url, download):
                 self.download = download
+                captured["logger"].debug("[youtube] fixture: Downloading webpage")
+                captured["logger"].warning("Some formats may be missing")
                 destination = Path(captured["outtmpl"]).parent / "example-video.mp4"
                 captured["destination"] = destination
                 for hook in captured["progress_hooks"]:
@@ -3395,12 +3397,19 @@ A single reviewed cue.
                 return_value="https://example.com/watch?v=fixture",
             ),
             mock.patch("yt_dlp.YoutubeDL", FakeYoutubeDL),
+            self.assertLogs("pandrator.web.workflow_source", "WARNING") as logged,
         ):
             result = self.handlers.download_source_url(
                 {"session_id": self.session.id, "url": "https://example.com/watch?v=fixture"},
                 lambda value, detail=None: progress_updates.append((value, detail)),
                 threading.Event(),
             )
+
+        self.assertEqual(
+            ["yt-dlp: Some formats may be missing"],
+            [record.getMessage() for record in logged.records],
+        )
+        self.assertFalse(captured.get("no_warnings"))
 
         artifact, output = self.artifacts.resolve(result["artifact_id"])
         self.assertEqual(output, captured["destination"].resolve())
@@ -4981,6 +4990,60 @@ A single reviewed cue.
             self.assertFalse(plan_blocks.block_by_id(session, loud_segment_id).marked)
             self.assertTrue(plan_blocks.block_by_id(session, segment_ids[0]).marked)
             self.assertEqual("warning", session.get(Artifact, artifact.id).metadata_json["audio_verification"]["status"])
+
+    def test_a_cleared_mark_stays_off_when_another_block_is_regenerated(self):
+        revision_id, segment_ids = self.handlers._store_generation_plan(
+            self.session.id,
+            [{"text": f"Sentence number {index}."} for index in range(8)],
+            settings={},
+        )
+        with self.database.session() as session:
+            run = GenerationRun(
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                status="queued",
+                settings_snapshot_json={
+                    "text": {"llm_tts_optimization": False},
+                    "tts": {"service": "XTTS"},
+                    "audio": {"audio_verification_mode": "signal"},
+                },
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+        clean = Sine(220).to_audio_segment(duration=950).apply_gain(-18) + AudioSegment.silent(duration=50)
+        loud = clean.apply_gain(7)
+        generated = [clean] * 7 + [loud]
+        with mock.patch("pandrator.logic.tts_handler.text_to_audio", side_effect=generated):
+            self.handlers.run_generation(
+                {"generation_run_id": run_id, "operation": "generate"},
+                self.progress,
+                threading.Event(),
+            )
+        with self.database.session() as session:
+            self.assertTrue(plan_blocks.block_by_id(session, segment_ids[-1]).marked)
+            plan_blocks.block_by_id(session, segment_ids[-1]).marked = False
+            root = session.get(GenerationRun, run_id)
+            child = GenerationRun(
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                sequence_number=2,
+                operation="regenerate",
+                source_generation_run_id=run_id,
+                output_generation_run_id=run_id,
+                settings_snapshot_json=dict(root.settings_snapshot_json),
+            )
+            session.add(child)
+            session.flush()
+            child_id = child.id
+        with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=clean):
+            self.handlers.run_generation(
+                {"generation_run_id": child_id, "operation": "regenerate", "segment_ids": [segment_ids[0]]},
+                self.progress,
+                threading.Event(),
+            )
+        with self.database.session() as session:
+            self.assertFalse(plan_blocks.block_by_id(session, segment_ids[-1]).marked)
 
     def test_targeted_generation_appends_a_new_take_without_overwriting_the_old_one(self):
         revision_id, segment_ids = self.handlers._store_generation_plan(

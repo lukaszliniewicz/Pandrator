@@ -18,6 +18,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.correction_splits import split_boundaries
+from pandrator.logic.dubbing.languages import (
+    TranslationLanguageConflict,
+    require_distinct_translation_languages,
+)
 from pandrator.logic.dubbing.llm_correction import (
     apply_correction_operations,
     build_correction_task_instructions,
@@ -987,6 +991,15 @@ class DispatchRunService:
                 "Translation dispatch requires a nonblank target language.",
                 422,
             )
+        if kind == "translation":
+            try:
+                require_distinct_translation_languages(
+                    selected_source_language, selected_target_language
+                )
+            except TranslationLanguageConflict as error:
+                raise DispatchError(
+                    "validation_error", str(error), 422
+                ) from error
         from pandrator.logic.dubbing.source_passage_settings import (
             SOURCE_PASSAGE_POLICY_VERSION,
             normalize_source_passage_settings,
@@ -1921,6 +1934,7 @@ class DispatchRunService:
         source_groups = [[index] for index in expected_numbers]
         returned_speakers: Sequence[str | None]
         try:
+            no_remove_subtitles = bool(settings.get("no_remove_subtitles"))
             if logical_mode and result is not None:
                 translations, glossary, returned_speakers, source_groups = (
                     parse_translation_passage_items_details(
@@ -1928,6 +1942,7 @@ class DispatchRunService:
                         block=block,
                         known_speakers=known,
                         glossary=dict(result.get("glossary_updates") or {}),
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
             elif logical_mode:
@@ -1936,6 +1951,7 @@ class DispatchRunService:
                         str(response_text or ""),
                         block=block,
                         known_speakers=known,
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
             elif result is not None:
@@ -1945,6 +1961,7 @@ class DispatchRunService:
                         expected_numbers=expected_numbers,
                         known_speakers=known,
                         glossary=dict(result.get("glossary_updates") or {}),
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
             else:
@@ -1953,6 +1970,7 @@ class DispatchRunService:
                         str(response_text or ""),
                         expected_numbers=expected_numbers,
                         known_speakers=known,
+                        no_remove_subtitles=no_remove_subtitles,
                     )
                 )
         except (TypeError, ValueError) as error:
@@ -2958,6 +2976,10 @@ class DispatchRunService:
         run.error_code = None
         run.error_message = None
         run.updated_at = utcnow()
+        if run.kind == "translation" or run.output_role == "translation":
+            from .outcome_plans import remember_completed_translation_for_generation
+
+            remember_completed_translation_for_generation(session, run.session_id)
 
     def _materialize(self, session: Session, run: DispatchRun) -> None:
         # Compatibility for internal callers that own their transaction.

@@ -165,6 +165,13 @@ def dispatch_settings_fingerprint(
     return fingerprint
 
 
+def _research_limit(settings: dict[str, Any], key: str, default: int) -> int:
+    value = settings.get(key)
+    if value is None or value == "":
+        value = default
+    return max(0, int(value))
+
+
 def _research_fingerprint(settings: dict[str, Any]) -> dict[str, Any]:
     if not bool(settings.get("web_research_enabled", False)):
         # Keep pre-feature artifact fingerprints reusable when research is off.
@@ -183,8 +190,8 @@ def _research_fingerprint(settings: dict[str, Any]) -> dict[str, Any]:
         "mode": str(settings.get("web_research_mode") or "global").strip().lower(),
         "context_fraction": context_fraction,
         "language": str(settings.get("web_research_language") or "").strip().lower(),
-        "max_searches": max(0, int(settings.get("web_research_max_searches") or 3)),
-        "max_extractions": max(0, int(settings.get("web_research_max_extractions") or 2)),
+        "max_searches": _research_limit(settings, "web_research_max_searches", 3),
+        "max_extractions": _research_limit(settings, "web_research_max_extractions", 2),
         "preferred_domains": str(settings.get("web_research_preferred_domains") or "").strip(),
         "blocked_domains": str(settings.get("web_research_blocked_domains") or "").strip(),
     }
