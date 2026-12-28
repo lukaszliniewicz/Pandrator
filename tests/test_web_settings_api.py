@@ -1060,21 +1060,6 @@ class SettingsApiTests(unittest.TestCase):
             statuses,
         )
 
-    def test_tts_catalogue_credential_batch_matches_standalone_statuses(self):
-        catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
-        payload, _revision = catalogue_service.snapshot()
-        for service in payload["services"]:
-            standalone = dict(service)
-            standalone.pop("credential_configured", None)
-            standalone.pop("credential_source", None)
-            catalogue_service._decorate_credentials(standalone)
-            self.assertEqual(
-                service["credential_configured"],
-                standalone["credential_configured"],
-            )
-            self.assertEqual(
-                service["credential_source"], standalone["credential_source"]
-            )
 
     def test_tts_catalogue_batches_credential_selects(self):
         catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
@@ -1525,7 +1510,7 @@ class SettingsApiTests(unittest.TestCase):
             "health",
             side_effect=AssertionError("Legacy fallback was probed"),
         ):
-            catalogue._refresh(services)
+            catalogue._refresh(services, resolved_api_keys=["ignored"])
         self.assertFalse(services[0]["online"])
         self.assertFalse(services[0]["available"])
         self.assertEqual(

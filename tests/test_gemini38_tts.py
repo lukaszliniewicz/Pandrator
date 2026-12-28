@@ -126,7 +126,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
         provider, style=style, model=model, selected_model=prefix + model
     )
     snapshot = deepcopy(original)
-    sdk_calls: list[bool] = []
     calls: list[str] = []
     expected_url = GEMINI_URL if provider == "gemini" else vertex_url(model)
     output = wav_bytes()
@@ -176,10 +175,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
             }
         ).encode()
 
-    def sdk(*args: object, **kwargs: object) -> requests.Response:
-        sdk_calls.append(True)
-        raise AssertionError("3.8 must use its documented native contract")
-
     def token(service: dict[str, object]) -> tuple[str, str]:
         assert service["vertex_location"] == "global"
         return "fixture-token", "project/fixture"
@@ -199,7 +194,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
         }
         return response
 
-    monkeypatch.setattr(tts_handler, "_request_litellm_audio", sdk)
     monkeypatch.setattr(tts_handler, "_vertex_access_token", token)
     monkeypatch.setattr(tts_handler.requests, "post", post)
     if provider == "gemini":
@@ -207,7 +201,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
     else:
         returned = tts_handler._request_vertex_ai_audio(TEXT, original)
     assert calls == [expected_url]
-    assert sdk_calls == []
     assert original == snapshot
     if status == 200:
         assert returned.content == output

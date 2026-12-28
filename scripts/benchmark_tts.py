@@ -543,19 +543,16 @@ def start_backend(svc: dict):
 
 def check_connection(service: str) -> bool:
     """Return True if the server for *service* is responding."""
-    if service == "XTTS":
-        return tts_handler.check_xtts_connection()
-    elif service == "VoxCPM":
-        return tts_handler.check_voxcpm_connection()
-    elif service == "FishS2":
-        return tts_handler.check_fishs2_connection()
-    elif service == "Chatterbox":
-        return tts_handler.check_chatterbox_connection()
-    elif service == "Voxtral":
-        return tts_handler.check_voxtral_connection()
-    elif service == "Kokoro":
-        return tts_handler.check_kokoro_connection()
-    return False
+    from pandrator.web.tts_providers import TtsProviderRegistry
+
+    config = tts_handler.get_service_config({}, service)
+    if config is None:
+        return False
+    registry = TtsProviderRegistry()
+    try:
+        return registry.health(config).available
+    finally:
+        registry.close()
 
 
 def wait_until_online(svc: dict, process, timeout: int = 120) -> bool:

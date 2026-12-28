@@ -254,8 +254,8 @@ def register_service_routes(
         return response
 
     def catalogue_response(service_id=None, *, refresh=False):
+        from .tts_catalogue_projection import TTS_CATALOGUE_VIEWS
         from .tts_providers import (
-            TTS_CATALOGUE_VIEWS,
             TtsCatalogueModelNotFoundError,
             TtsCatalogueServiceNotFoundError,
         )
@@ -327,7 +327,7 @@ def register_service_routes(
                     payload = summary_tts_payload(payload)
             else:
                 payload, revision = tts_catalogue.service_detail(
-                    service_id, models=models, allow_refresh_fallback=False, **options
+                    service_id, models=models, **options
                 )
             return finish_catalogue(payload, revision, access, fence)
         except TtsCatalogueServiceNotFoundError as error:

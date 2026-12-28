@@ -1,6 +1,5 @@
 """Sparse provider lookups preserve full-lookup values and ownership."""
 
-import json
 from copy import deepcopy
 from typing import Any, cast
 
@@ -937,44 +936,6 @@ def test_cold_selected_service_lookup_matches_full_selection_for_native_custom_a
     custom_expected = next(row for row in custom_profiles if row.get("is_custom"))
     assert catalogue.get_service_config(custom, "Fixture-Custom-Provider") == custom_expected
     assert catalogue.get_service_config(native, "missing-service") is None
-
-
-@pytest.mark.parametrize(
-    ("explicit_api_base", "expected_host"),
-    [
-        ("http://explicit.invalid", "explicit.invalid"),
-        ("", "legacy.invalid"),
-    ],
-)
-def test_cold_selected_legacy_and_explicit_config_precedence_matches_full_list(
-    explicit_api_base: str, expected_host: str,
-):
-    service_name = "Fixture Legacy"
-    service_id = catalogue._normalize_service_id(service_name)
-    settings = {
-        "provider_configs": [{
-            "id": service_id,
-            "name": service_name,
-            "api_base": explicit_api_base,
-            "models": ["explicit-model"],
-            "default_model": "explicit-model",
-            "adapter": "openai_compatible",
-        }],
-        "openai_audio_endpoints_json": json.dumps([{
-            "name": service_name,
-            "base_url": "http://legacy.invalid",
-            "models": ["legacy-model"],
-            "default_model": "legacy-model",
-        }]),
-    }
-    full_profiles = catalogue.get_service_configs(settings)
-    expected = next(row for row in full_profiles if row.get("id") == service_id)
-
-    selected = catalogue.get_service_config(settings, service_name)
-
-    assert selected == expected
-    assert selected is not None
-    assert expected_host in str(selected["api_base"])
 
 
 def test_selected_service_construction_never_reads_or_writes_full_cache_key():

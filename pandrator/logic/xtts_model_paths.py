@@ -9,6 +9,13 @@ import sys
 import unicodedata
 from pathlib import Path, PureWindowsPath
 
+XTTS_MODEL_BUNDLE_FILENAMES = (
+    "config.json",
+    "model.pth",
+    "speakers_xtts.pth",
+    "vocab.json",
+)
+
 _XTTS_MODEL_DISCOVERY_IGNORE_PARTS = {".downloads", "__pycache__"}
 _XTTS_WINDOWS_RESERVED_PARTS = {
     "con",

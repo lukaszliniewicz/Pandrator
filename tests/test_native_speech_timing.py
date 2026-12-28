@@ -179,14 +179,8 @@ def test_overlapping_native_words_are_rejected_but_touching_is_valid():
     assert timing["words"][0]["end_ms"] == timing["words"][1]["start_ms"] == 20
 
 
-def test_optional_hook_uses_concrete_type_and_old_provider_path():
+def test_optional_timing_uses_the_provider_timed_interface_for_an_old_adapter():
     audio = AudioSegment.silent(duration=10)
-    provider = Mock()
-    provider.synthesize.return_value = audio
-    result = synthesize_with_optional_timing(provider, "Hello", {})
-    assert result.audio is audio and result.speech_timing is None
-    provider.synthesize.assert_called_once()
-    provider.synthesize_with_timing.assert_not_called()
 
     class OldAdapter:
         service_id = "fixture"
@@ -197,7 +191,9 @@ def test_optional_hook_uses_concrete_type_and_old_provider_path():
 
     registry = TtsProviderRegistry()
     registry.register(OldAdapter())
-    result = registry.synthesize_with_timing("Hello", {"service_id": "fixture"})
+    result = synthesize_with_optional_timing(
+        registry, "Hello", {"service_id": "fixture"}
+    )
     assert result.audio is audio and result.speech_timing is None
     registry.close()
 

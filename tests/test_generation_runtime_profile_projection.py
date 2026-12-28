@@ -31,7 +31,6 @@ def _profile(*, adapter: str = "audio_cpp") -> dict[str, Any]:
         "secret_ref": "",
         "profile_id": "fixture-custom-audio",
         "auth_mode": "none",
-        "direct_http": True,
         "credential_required": False,
         "speech_path": "/v1/audio/speech",
         "models": ["fixture-model-a", "fixture-model-b"],

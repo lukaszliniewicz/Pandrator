@@ -445,8 +445,6 @@ AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 # Stable alias for callers that describe this as a registry.
-AUDIO_CPP_PARAMETER_REGISTRY = AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY
-
 # v0.9.2's generated inventory uses these names, while saved v0.9.1 settings
 # may still contain the names on the left. Keep the aliases scoped to the
 # families whose upstream option contracts established them.
@@ -897,23 +895,12 @@ def validate_model_options(
     return result
 
 
-def validate_audio_cpp_model_options(
-    family: str,
-    options: Mapping[str, Any],
-    *,
-    model_id: str | None = None,
-) -> dict[str, Any]:
-    """Compatibility-named entry point for request builders and identity code."""
-
-    return validate_model_options(family, options, model_id=model_id)
 
 
 __all__ = [
-    "AUDIO_CPP_PARAMETER_REGISTRY",
     "AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY",
     "FISH_AUDIO_TTS_TEXT_CHUNK_SIZE_DEFAULT",
     "request_parameters_for_family",
     "request_parameters_for_model",
-    "validate_audio_cpp_model_options",
     "validate_model_options",
 ]

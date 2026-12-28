@@ -17,6 +17,7 @@ from urllib.parse import quote
 from sqlalchemy.orm import Session
 
 from pandrator.logic import google_tts_catalogue_http, tts_handler
+from pandrator.logic.google_tts_catalogue_http import GOOGLE_VOICE_DESIGN_MODELS
 from pandrator.logic.google_voice_scope import google_voice_scope as google_voice_scope
 from pandrator.runtime import DataPaths
 
@@ -46,10 +47,7 @@ if TYPE_CHECKING:
 
 _GEMINI_VOICE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/voices"
 _VERTEX_VOICE_ENDPOINT = "https://aiplatform.googleapis.com/v1beta1/projects/"
-_SUPPORTED_MODELS = (
-    "gemini-3.8-flash-tts",
-    "gemini-3.8-flash-lite-tts",
-)
+_SUPPORTED_MODELS = GOOGLE_VOICE_DESIGN_MODELS
 _MAX_SAMPLE_BASE64_BYTES = 32 * 1024 * 1024
 _MAX_SAMPLE_BYTES = 16 * 1024 * 1024
 _MIN_SAMPLE_RATE = 8_000

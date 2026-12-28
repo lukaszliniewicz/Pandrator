@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import date, datetime, timezone
@@ -37,13 +37,9 @@ from .credentials import (
     credential_backend,
     credential_reference_input,
     database_reference,
-    provider_credential_status,
     redact_inline_secrets,
     redact_secret_text,
-    resolve_provider_credential,
     resolve_provider_credentials,
-    resolve_secret_reference,
-    tts_credential_key,
     tts_service_credential_key,
 )
 from .database import Database
@@ -69,7 +65,6 @@ from .tts_catalogue_projection import (
     MAX_TTS_DETAIL_MODEL_IDS,
     MAX_TTS_SERVICE_FILTER_IDS,
     TTS_CATALOGUE_VIEWS,
-    TtsCatalogueModelNotFoundError,
     TtsCatalogueServiceNotFoundError,
     _audio_cpp_static_model_catalog,
     _decorate_model_language_support,
@@ -401,7 +396,7 @@ class TtsCatalogueService:
         self,
         service: dict[str, Any],
         *,
-        resolved_credential: ResolvedCredential | None = None,
+        resolved_credential: ResolvedCredential,
         allow_adc_network: bool = False,
         allow_host_adc: bool = True,
         before_io: Callable[[], None] | None = None,
@@ -411,23 +406,12 @@ class TtsCatalogueService:
             service.get("credential_required")
             or str(service.get("kind") or "").casefold() == "commercial"
         )
-        if resolved_credential is None:
-            service.update(
-                provider_credential_status(
-                    self.database,
-                    self.paths,
-                    service_id,
-                    secret_reference,
-                    fallback_environment_variable=key_env,
-                )
-            )
-        else:
-            service.update(
-                {
-                    "credential_configured": resolved_credential.configured,
-                    "credential_source": resolved_credential.source,
-                }
-            )
+        service.update(
+            {
+                "credential_configured": resolved_credential.configured,
+                "credential_source": resolved_credential.source,
+            }
+        )
         service["credential_backend"] = credential_backend(secret_reference)
         service["credential_reference"] = credential_reference_input(secret_reference)
         if (
@@ -491,15 +475,6 @@ class TtsCatalogueService:
         else:
             service["credential_origin"] = "unknown"
 
-    def _resolved_api_key(self, service: dict[str, Any]) -> str:
-        service_id, key_env, secret_reference = self._credential_details(service)
-        credential = resolve_secret_reference(
-            self.database,
-            self.paths,
-            secret_reference or database_reference(tts_credential_key(service_id)),
-            fallback_environment_variable=key_env,
-        )
-        return credential.resolved_value()
 
     def _merge_remembered_google_voices(
         self,
@@ -616,7 +591,7 @@ class TtsCatalogueService:
         self,
         services: list[dict[str, Any]],
         *,
-        resolved_api_keys: Sequence[str] | Mapping[str, str] | None = None,
+        resolved_api_keys: Sequence[str],
         discovery_keys: Sequence[str | None] = (),
         before_io: Callable[[], None] | None = None,
         allow_host_adc: bool = True,
@@ -657,15 +632,9 @@ class TtsCatalogueService:
             if not state.online:
                 continue
 
-            if resolved_api_keys is None:
-                api_key = self._resolved_api_key(service)
-            elif isinstance(resolved_api_keys, Mapping):
-                service_id = normalize_service_id(service.get("id") or service.get("name"))
-                api_key = str(resolved_api_keys.get(service_id, "") or "")
-            else:
-                api_key = (
-                    str(resolved_api_keys[index] or "") if index < len(resolved_api_keys) else ""
-                )
+            api_key = (
+                str(resolved_api_keys[index] or "") if index < len(resolved_api_keys) else ""
+            )
             if (
                 normalize_service_id(service.get("id") or service.get("name")) == "vertex_ai"
                 and not allow_host_adc
@@ -996,7 +965,6 @@ class TtsCatalogueService:
         approved_only: bool = False,
         allow_host_adc: bool = True,
         before_io: Callable[[], None] | None = None,
-        allow_refresh_fallback: bool = True,
     ) -> tuple[dict[str, Any], int]:
         """Return the full catalogue entry for one selected service.
 
@@ -1056,33 +1024,7 @@ class TtsCatalogueService:
                 before_io()
             return payload, revision
         if selected_models is not None:
-            try:
-                service = _filter_service_models(service, selected_models, service_id=normalized)
-            except TtsCatalogueModelNotFoundError:
-                if normalized != "audio_cpp" or refresh or not allow_refresh_fallback:
-                    raise
-                # Saved native inventories can predate a model selected by a run.
-                # Discover once, retaining the normal strict model validation.
-                (
-                    services,
-                    _manager,
-                    _connection_value,
-                    revision,
-                    default_value,
-                    default_revision,
-                    _resolved_credentials,
-                ) = self._build_services(
-                    refresh=True,
-                    selected=[normalized],
-                    compact=False,
-                    workspace_id=workspace_id,
-                    settings_snapshot=settings_snapshot,
-                    allow_host_adc=allow_host_adc,
-                    before_io=before_io,
-                )
-                service = _filter_service_models(
-                    services[0], selected_models, service_id=normalized
-                )
+            service = _filter_service_models(service, selected_models, service_id=normalized)
         payload: dict[str, Any] = {
             "view": "detail",
             "revision": revision,
@@ -1476,28 +1418,6 @@ class TtsCatalogueService:
                 last_used=lambda: last_used_models(session, scope_id),
             ).model
 
-    def discovery_api_key(self, service_id: str | None, *, workspace_id: str | None = None) -> str:
-        if not service_id:
-            return ""
-        connection_value, _, default_value, _ = self._settings(workspace_id=workspace_id)
-        service = tts_handler.get_service_config(
-            {**default_value, **connection_value},
-            service_id,
-        )
-        if service is None:
-            return ""
-        normalized = normalize_service_id(service.get("id") or service_id)
-        resolved = resolve_provider_credential(
-            self.database,
-            self.paths,
-            normalized,
-            service.get("secret_ref") or database_reference(tts_service_credential_key(normalized)),
-            fallback_environment_variable=str(
-                service.get("api_key_env") or TTS_SERVICE_ENVS.get(normalized, "")
-            ),
-            workspace_id=workspace_id,
-        )
-        return resolved.resolved_value()
 
     def preview_settings(
         self,

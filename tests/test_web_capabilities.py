@@ -246,7 +246,7 @@ class SttRoutingCapabilityTests(unittest.TestCase):
                 mock.patch.object(capabilities, "crispasr_install_preferences", return_value={"configured": True, "engine": "parakeet", "quantization": "q4_k"}),
                 mock.patch.object(qwen_asr, "capabilities", return_value={"cached_assets": {}, "word_timing": "native_or_canary"}),
                 mock.patch.object(qwen_alignment, "capabilities", return_value={"id": "qwen3-forced-aligner", "available": False}),
-                mock.patch.object(audio_cpp_assets, "availability", return_value={"models": {"htdemucs": {"available": True}}}),
+                mock.patch.object(audio_cpp_assets, "availability", return_value={"runtime": {"available": True, "executable": "fake", "reason": ""}}),
             ):
                 return capabilities.probe_stable_capabilities(paths)["stt"]
 
@@ -262,7 +262,7 @@ class SttRoutingCapabilityTests(unittest.TestCase):
         self.assertNotIn("installed", policy)
         self.assertFalse(policy["recognition_failure_fallback"])
         self.assertTrue(all(not model["installed"] for model in stt["models"].values()))
-        self.assertIn("htdemucs", stt["audio_cpp_tools"]["models"])
+        self.assertTrue(stt["audio_cpp_tools"]["runtime"]["available"])
         self.assertFalse(self._stt(installed=False)["policies"]["auto"]["available"])
 
     def test_recognizer_and_aligner_support_are_distinct_operations(self):

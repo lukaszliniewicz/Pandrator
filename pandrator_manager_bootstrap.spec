@@ -42,7 +42,6 @@ a = Analysis(
     datas=[
         (str(provider_policy), "pandrator_manager"),
         (str(manager_package / "audio_cpp_inventory.json"), "pandrator_manager"),
-        (str(manager_package / "audio_cpp_curation.json"), "pandrator_manager"),
         (str(manager_package / "audio_cpp_model_metadata.json"), "pandrator_manager"),
         (str(manager_package / "model_measurements.json"), "pandrator_manager"),
         (str(manager_package / "mecab-BSD.txt"), "pandrator_manager"),
