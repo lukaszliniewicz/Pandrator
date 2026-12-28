@@ -81,7 +81,7 @@ class WorkspaceLayoutTests(unittest.TestCase):
     def test_xtts_builtin_is_pinned_to_lifecycle_wrapper_revision(self):
         xtts = next(item for item in BUILTIN_COMPONENTS if item.id == "xtts")
         self.assertEqual(
-            "9d9421080b7db528215d6e63867b95956d36af90",
+            "cbac060809581168dabfe99a947dc438556dc1f3",
             xtts.source_revision,
         )
 

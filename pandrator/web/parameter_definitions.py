@@ -12,7 +12,7 @@ from typing import Any
 
 from pandrator.logic.book_settings import BOOK_CHOICES, BOOK_LIMITS
 
-from .settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS
+from .settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS, output_builtin_defaults
 
 DOCUMENTED_SECTIONS = SETTING_SECTIONS
 WORKFLOW_SECTIONS = {
@@ -1227,7 +1227,10 @@ def describe_parameters(
                 ).casefold()
                 if query_lower not in searchable:
                     continue
-            matches.append(deepcopy(item))
+            item = deepcopy(item)
+            if section == "output":
+                item["default"] = output_builtin_defaults(requested_workflow)[name]
+            matches.append(item)
     return {
         "schema_version": 1,
         "items": matches[:limit],

@@ -1101,6 +1101,7 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
   page
 }) => {
   const kokoro = component('kokoro', 'Kokoro', 'tts.kokoro');
+  kokoro.definition.compute_variants = ['cpu', 'cuda'];
   kokoro.inspection.installed_revision =
     'abcdef1234567890abcdef1234567890abcdef12';
   kokoro.desired = {
@@ -1155,15 +1156,24 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
       await fulfillJson(route, { current: {}, items: [] });
     } else if (path === '/api/v1/manager/plans') {
       planRequests.push(request.postDataJSON() as Record<string, unknown>);
+      const { desired } = planRequests.at(-1)!;
       await fulfillJson(route, {
         id: 'batch-plan',
         digest: 'batch-digest',
         kind: 'update',
+        desired,
         tasks: [],
         warnings: [],
         confirmations: [],
         estimated_download_bytes: 0,
         estimated_disk_bytes: 0
+      });
+    } else if (path.startsWith('/api/v1/manager/operations')) {
+      await fulfillJson(route, {
+        id: 'batch',
+        kind: 'update',
+        state: 'succeeded',
+        progress: 1
       });
     } else {
       await fulfillJson(route, {});
@@ -1179,6 +1189,12 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
       '[title="Installed revision abcdef1234567890abcdef1234567890abcdef12"]'
     )
   ).toBeVisible();
+
+  // Chosen for one of them, and not applied.
+  const device = card.getByRole('combobox', {
+    name: "Use this computer's"
+  });
+  await device.selectOption('cuda');
 
   const batchButton = page.getByRole('button', {
     name: 'Review updates (2)'
@@ -1207,6 +1223,13 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
   expect(
     Object.keys(planRequests[0].desired as Record<string, unknown>)
   ).toEqual(['kokoro', 'fish_speech']);
+
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Update 2 engines' }).click();
+  await expect(dialog).toHaveCount(0);
+  // The update kept what the engine ran on, so the choice still waits.
+  await expect(batchButton).toBeEnabled();
+  await expect(device).toHaveValue('cuda');
 });
 
 test('Manager keeps the version chosen for a model that is unchecked', async ({

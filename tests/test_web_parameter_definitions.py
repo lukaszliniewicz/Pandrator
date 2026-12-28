@@ -98,6 +98,14 @@ def test_each_filter_and_intersection_restricts_results():
     )
 
 
+def test_the_default_is_that_of_the_kind_of_project():
+    def output_format(**filters):
+        return _items(sections=["output"], names=["format"], **filters)[0]["default"]
+
+    assert output_format(workflow_kind="audiobook") == "m4b"
+    assert output_format(workflow_kind="voiceover") == output_format() == "wav"
+
+
 def test_duplicate_names_are_returned_once_per_section():
     items = _items(names=["language"])
     assert [(item["section"], item["name"]) for item in items] == [

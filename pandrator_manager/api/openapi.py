@@ -199,6 +199,7 @@ def build_openapi(*, session_cookie: str) -> dict:
             "200": {"description": "Success"},
             "400": {"description": "Invalid request"},
             "401": {"description": "Authentication required"},
+            "409": {"description": "The computer refused the change"},
         },
     }
     paths["/v1/session"]["delete"] = {

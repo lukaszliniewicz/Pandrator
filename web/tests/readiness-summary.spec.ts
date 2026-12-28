@@ -162,7 +162,13 @@ test('a failed first load says so instead of showing an empty library', async ({
   await expect(again.first()).toBeVisible();
   await expect(page.getByText('No projects yet')).toHaveCount(0);
   failing = false;
+  const loaded = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/events/snapshot') && response.ok()
+  );
   await again.first().click();
+  await loaded;
+  await expect(again).toHaveCount(0);
   await expect(page.getByText(/could not be loaded/)).toHaveCount(0);
 });
 
@@ -211,6 +217,30 @@ test('Transcribe says before the upload that nothing can transcribe', async ({
   await check
     .getByRole('button', { name: /Use Azure Speech \(your recording is sent/ })
     .click();
+  await expect(start).toBeEnabled();
+});
+
+test('nothing is uploaded before the check has answered, or because it failed', async ({
+  page
+}) => {
+  await signIn(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/v1/transcription-readiness*', async (route) => {
+    await held;
+    await route.fulfill({ status: 500, json: { error: { message: 'Busy.' } } });
+  });
+  await page.goto('/transcribe');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'talk.wav',
+    mimeType: 'audio/wav',
+    buffer: Buffer.from('RIFF')
+  });
+  const start = page.getByRole('button', { name: 'Transcribe', exact: true });
+  await expect(page.getByText(/Checking which languages/)).toHaveCount(0);
+  await expect(start).toBeDisabled();
+  // The start itself is checked too, so a check that failed holds nothing up.
+  answer();
   await expect(start).toBeEnabled();
 });
 

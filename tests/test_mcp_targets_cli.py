@@ -515,7 +515,7 @@ class TargetCliTests(unittest.TestCase):
                 "--replace",
             )
             self.assertEqual(2, result)
-            self.assertIn("target logout", error)
+            self.assertRegex(error, r"target --config \S+ logout")
             unchanged = TargetStore(path).load(missing_ok=False)[0]
             self.assertEqual(before, unchanged)
 

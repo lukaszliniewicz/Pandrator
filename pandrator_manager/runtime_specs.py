@@ -567,6 +567,8 @@ def component_runtime_spec(
             label="XTTS v2",
             port=8020,
             arguments=("--backend", compute),
+            # Without it XTTS listens on every network this computer is in.
+            environment={"XTTS_HOST": "127.0.0.1"},
         )
     if component_id == "audio_cpp":
         executable = root / ("audiocpp_server.exe" if os.name == "nt" else "audiocpp_server")

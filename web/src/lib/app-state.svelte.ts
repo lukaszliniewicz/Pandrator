@@ -92,12 +92,13 @@ class AppState {
   connection = $state<'open' | 'away' | 'starting' | 'updated'>('open');
   private loadedVersion = '';
   private updated = false;
+  /** Files of this page are gone from the server: only loading it again helps. */
+  private outdated = false;
   private catchUp = false;
   private readonly watch = new ConnectionWatch({
-    ask: askServer,
+    ask: () => this.lookAtServer(),
     report: (state) => {
-      this.connection =
-        state !== 'ready' ? state : this.updated ? 'updated' : 'open';
+      this.connection = state !== 'ready' ? state : this.openState();
     },
     recover: () => this.reopenEvents()
   });
@@ -542,11 +543,25 @@ class AppState {
     invalidationBus.publish(batch);
   }
 
+  /** Asks whether Pandrator answers, and notices when it is another version. */
+  private async lookAtServer() {
+    const { state, version } = await askServer();
+    if (version && this.loadedVersion && version !== this.loadedVersion)
+      this.pageIsOutdated();
+    return state;
+  }
+
+  private openState() {
+    return this.updated || this.outdated ? 'updated' : 'open';
+  }
+
   private markEventsHealthy() {
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
     this.unhealthyTimer = undefined;
+    // The browser opened the stream again by itself: an update may lie between.
+    if (this.watch.watching && !this.catchUp) void this.lookAtServer();
     this.watch.stop();
-    this.connection = this.updated ? 'updated' : 'open';
+    this.connection = this.openState();
     this.eventsHealthy = true;
     if (this.catchUp) {
       // Views that wait for events were told nothing during the gap.
@@ -572,7 +587,7 @@ class AppState {
 
   /** The server has newer files than the ones this page was opened with. */
   pageIsOutdated() {
-    this.updated = true;
+    this.outdated = true;
     if (this.connection === 'open') this.connection = 'updated';
   }
 

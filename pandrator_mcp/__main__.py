@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 import uuid
 from pathlib import Path
@@ -702,14 +703,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if args.replace and existing is not None:
                     logout_commands: list[str] = []
+                    logout = "pandrator-mcp target "
+                    if args.config != default_configuration_path():
+                        logout += f"--config {shlex.quote(str(args.config))} "
+                    logout += f"logout {args.name} "
                     if existing.application_credential is not None:
                         logout_commands.append(
-                            f"pandrator-mcp target logout {args.name} --yes"
+                            f"{logout}--yes"
                         )
                     if existing.manager_recovery_credential is not None:
                         logout_commands.append(
-                            f"pandrator-mcp target logout {args.name} "
-                            "--manager-recovery --yes"
+                            f"{logout}--manager-recovery --yes"
                         )
                     if logout_commands:
                         raise ValueError(

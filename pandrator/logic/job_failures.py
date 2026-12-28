@@ -19,6 +19,8 @@ _MAX_CHAIN = 20
 _REASON_LINES = 6
 _FFMPEG_PROGRAMS = frozenset({"ffmpeg", "ffprobe"})
 _SPEECH_SERVICE = re.compile(r"Speech generation failed \((?P<service>[^,/)]+)")
+# A service that answered with an error may quote somebody else's failed connection.
+_SPEECH_ANSWERED = re.compile(r"Speech generation failed \([^)]*\bHTTP \d{3}\b")
 _CONNECTION_POOL = re.compile(
     r"HTTPS?ConnectionPool\(host='(?P<host>[^']+)', port=(?P<port>\d+)\)"
 )
@@ -94,7 +96,7 @@ def _chain(error: BaseException) -> Iterator[BaseException]:
 
 def _unreachable(text: str) -> JobFailure | None:
     pool = _CONNECTION_POOL.search(text)
-    if pool is None or not _NO_ANSWER.search(text):
+    if pool is None or not _NO_ANSWER.search(text) or _SPEECH_ANSWERED.match(text):
         return None
     host, port = pool["host"], int(pool["port"])
     speech = _SPEECH_SERVICE.match(text)
