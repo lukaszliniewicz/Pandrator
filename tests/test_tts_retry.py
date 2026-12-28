@@ -848,3 +848,44 @@ def test_shared_gate_wait_is_cancellation_responsive():
 def test_audio_cpp_error_messages_are_sorted_by_what_to_do(kind, messages):
     for message in messages:
         assert classify_audio_cpp_error(message) == kind, message
+
+
+def test_rate_limit_reset_in_milliseconds_is_read_as_seconds():
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    reset_ms = int((now.timestamp() + 30) * 1000)
+    error = provider_error({"X-RateLimit-Reset": str(reset_ms)})
+    delay = retry_utils.retry_after_seconds(error, now=now)
+    assert delay == pytest.approx(30.0, abs=0.01)
+
+
+def test_rate_limit_reset_in_seconds_remains_epoch_seconds():
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    error = provider_error({"X-RateLimit-Reset": str(int(now.timestamp() + 30))})
+    assert retry_utils.retry_after_seconds(error, now=now) == pytest.approx(
+        30.0, abs=0.01
+    )
+
+
+def test_shared_gate_caps_a_huge_published_cooldown():
+    clock = FakeClock()
+    waits: list[float] = []
+
+    def waiter(delay, _event=None):
+        waits.append(delay)
+        clock.advance(delay)
+        return True
+
+    gate = TtsRetryGate(clock=clock, waiter=waiter)
+    key = make_retry_scope_key(
+        provider="provider", endpoint="https://provider.invalid", model="model"
+    )
+    gate.publish_429(key, 10**12)
+    admission = gate.wait_for_admission(key)
+    assert admission is not None
+    assert waits == [3600.0]
+
+
+def test_retry_delay_caps_provider_guidance_by_default():
+    assert retry_utils.retry_delay_seconds(
+        1, retry_after=10**6, maximum_delay=90.0, jitter_ratio=0.0
+    ) == 300.0

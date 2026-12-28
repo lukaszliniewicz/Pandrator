@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import io
+import json
 import threading
+import time
 import unittest
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 
-from pandrator.logic import tts_handler
+from pandrator.logic import elevenlabs_v4_audio, tts_handler
 from pandrator.logic.google_tts_audio import TtsNoAudioError, decode_google_wav_response
 from pandrator.logic.tts_retry import (
     NO_AUDIO_MAX_ATTEMPTS,
@@ -20,6 +27,7 @@ from pandrator.web.models import GenerationRun
 from pandrator.web.tts_provider_contracts import TtsBatchResult, TtsProviderError
 from pandrator.web.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
+from tests.test_elevenlabs_v4 import FakeConnection, _frame, _install_fake_connect
 from tests.test_google_tts_audio import ENDPOINT, response
 from tests.test_tts_retry import audio_response, provider_error, silero_settings
 
@@ -378,3 +386,391 @@ def test_exhausted_retry_budget_is_not_mistaken_for_a_refusal():
     assert tts_failure_reason(exhausted) == "timeout"
 
 
+
+
+class _FakeSpeechServer:
+    """A local HTTP server that answers speech requests from a list."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.requests: list[dict] = []
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                owner.requests.append({"path": self.path, "body": body})
+                answer = owner.answers.pop(0) if owner.answers else (
+                    500,
+                    {"Content-Type": "application/json"},
+                    b'{"detail":"no synthetic answer left"}',
+                )
+                if callable(answer):
+                    answer = answer()
+                status, headers, payload = answer
+                self.send_response(status)
+                for key, value in headers.items():
+                    if key.lower() != "content-length":
+                        self.send_header(key, value)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                self.wfile.flush()
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_args):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=2)
+
+
+def _wav_audio() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(b"\x00\x00" * 160)
+    return buffer.getvalue()
+
+
+def test_removed_custom_connection_is_a_configuration_fault_before_any_attempt():
+    waited = Mock()
+    settings = {
+        "service": "Custom",
+        "openai_audio_endpoint": "removed",
+        "provider_configs": [
+            {
+                "id": "remaining",
+                "name": "Remaining",
+                "provider": "openai",
+                "api_base": "https://remaining.invalid/v1",
+            }
+        ],
+    }
+    with (
+        patch.object(tts_handler, "wait_for_retry", waited),
+        patch.object(tts_handler, "_validate_openai_compatible_endpoint") as validate,
+        pytest.raises(tts_handler.TtsConfigurationError) as raised,
+    ):
+        tts_handler.text_to_audio("Hello.", settings, max_attempts=10)
+
+    assert "removed" in str(raised.value)
+    assert "not defined" in str(raised.value)
+    waited.assert_not_called()
+    validate.assert_not_called()
+
+
+def test_missing_vertex_credentials_stop_after_one_attempt(monkeypatch):
+    import google.auth
+    from google.auth.exceptions import DefaultCredentialsError
+
+    def missing(**_kwargs):
+        raise DefaultCredentialsError("synthetic missing ADC")
+
+    monkeypatch.setattr(google.auth, "default", missing)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    waited = Mock()
+    with (
+        patch.object(tts_handler, "wait_for_retry", waited),
+        pytest.raises(tts_handler.TtsGenerationError) as raised,
+    ):
+        tts_handler.text_to_audio(
+            "Hello.", {"service": tts_handler.VERTEX_SERVICE}, max_attempts=10
+        )
+    assert not raised.value.retryable
+    assert "after 1 attempt(s)" in str(raised.value)
+    assert "credentials" in str(raised.value)
+    waited.assert_not_called()
+
+
+def test_fake_server_401_stops_after_one_attempt_and_keeps_provider_reason():
+    with _FakeSpeechServer([
+        (
+            401,
+            {"Content-Type": "application/json"},
+            b'{"detail":"Invalid API key for this speech service."}',
+        )
+    ]) as server:
+        waited = Mock()
+        with (
+            patch.object(tts_handler, "wait_for_retry", waited),
+            pytest.raises(tts_handler.TtsGenerationError) as raised,
+        ):
+            tts_handler.text_to_audio(
+                "Hello.",
+                silero_settings(),
+                silero_base_url=server.url,
+                max_attempts=5,
+            )
+    assert len(server.requests) == 1
+    waited.assert_not_called()
+    assert not raised.value.retryable
+    assert "HTTP 401" in str(raised.value)
+    assert "Invalid API key for this speech service." in str(raised.value)
+    assert "after 1 attempt(s)" in str(raised.value)
+
+
+def test_fake_server_429_reset_in_milliseconds_waits_seconds_and_recovers():
+    reset_ms = int((time.time() + 30) * 1000)
+    with _FakeSpeechServer([
+        (
+            429,
+            {"Content-Type": "application/json", "X-RateLimit-Reset": str(reset_ms)},
+            b'{"detail":"slow down"}',
+        ),
+        (200, {"Content-Type": "audio/wav"}, _wav_audio()),
+    ]) as server:
+        delays: list[float] = []
+
+        def wait(delay, _event=None):
+            delays.append(float(delay))
+            return True
+
+        with (
+            patch.object(tts_handler, "wait_for_retry", side_effect=wait),
+            patch.object(tts_handler, "_decode_audio_response", return_value=object()),
+        ):
+            result = tts_handler.text_to_audio(
+                "Hello.",
+                silero_settings(),
+                silero_base_url=server.url,
+                max_attempts=3,
+            )
+    assert result is not None
+    assert len(server.requests) == 2
+    assert len(delays) == 1
+    assert 25.0 <= delays[0] <= 35.0
+
+
+def test_fake_server_reset_in_milliseconds_beyond_budget_stops_and_names_limit():
+    reset_ms = int((time.time() + 3600) * 1000)
+    with _FakeSpeechServer([
+        (
+            429,
+            {"Content-Type": "application/json", "X-RateLimit-Reset": str(reset_ms)},
+            b'{"detail":"rate limited"}',
+        )
+    ]) as server:
+        waited = Mock()
+        with (
+            patch.object(tts_handler, "wait_for_retry", waited),
+            pytest.raises(tts_handler.TtsGenerationError) as raised,
+        ):
+            tts_handler.text_to_audio(
+                "Hello.",
+                silero_settings(retry_timeout_seconds=10),
+                silero_base_url=server.url,
+                max_attempts=3,
+            )
+    assert len(server.requests) == 1
+    waited.assert_not_called()
+    message = str(raised.value)
+    assert "rate limit" in message
+    assert "HTTP 429" in message
+    assert "Retry-After" in message
+    assert "ends at" in message
+
+
+def test_fake_server_empty_audio_gets_three_tries_and_names_no_audio():
+    with _FakeSpeechServer([
+        (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
+        (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
+        (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
+    ]) as server:
+        delays: list[float] = []
+        with (
+            patch.object(
+                tts_handler,
+                "wait_for_retry",
+                side_effect=lambda delay, _event=None: delays.append(delay) or True,
+            ),
+            pytest.raises(tts_handler.TtsGenerationError) as raised,
+        ):
+            tts_handler.text_to_audio(
+                "Hello.",
+                silero_settings(),
+                silero_base_url=server.url,
+                max_attempts=5,
+            )
+    assert len(server.requests) == NO_AUDIO_MAX_ATTEMPTS
+    assert len(delays) == NO_AUDIO_MAX_ATTEMPTS - 1
+    assert raised.value.reason == "no_audio"
+    assert not raised.value.retryable
+    assert "empty response instead of audio" in str(raised.value)
+    assert f"after {NO_AUDIO_MAX_ATTEMPTS} attempt(s)" in str(raised.value)
+
+
+def _elevenlabs_turbo_settings(output_format: str = "pcm_24000"):
+    return {
+        "service": tts_handler.ELEVENLABS_SERVICE,
+        "elevenlabs_model": elevenlabs_v4_audio.ELEVENLABS_V4_TURBO_MODEL,
+        "speaker": "voice-id",
+        "language": "en-US",
+        "elevenlabs_output_format": output_format,
+        "provider_configs": [
+            {
+                "id": "elevenlabs",
+                "api_key": "test-secret-key",
+                "api_base": "https://eleven.example.test",
+            }
+        ],
+    }
+
+
+def test_turbo_dropped_before_text_is_retried(monkeypatch):
+    pcm = b"\x00\x00\xff\x7f" * 10
+    connection = FakeConnection(
+        [_frame(audio=base64.b64encode(pcm).decode(), is_final=True)]
+    )
+    connects = 0
+
+    def connect(*_args, **_kwargs):
+        nonlocal connects
+        connects += 1
+        if connects == 1:
+            raise ConnectionResetError("dropped before the text")
+        return connection
+
+    _install_fake_connect(monkeypatch, connect)
+    delays: list[float] = []
+    with patch.object(
+        tts_handler,
+        "wait_for_retry",
+        side_effect=lambda delay, _event=None: delays.append(delay) or True,
+    ):
+        audio = tts_handler.text_to_audio(
+            "Hello there.",
+            _elevenlabs_turbo_settings(),
+            max_attempts=5,
+        )
+    assert connects == 2
+    assert len(delays) == 1
+    assert audio is not None and audio.raw_data == pcm
+    assert connection.sent[1] == {
+        "inputs": [{"text": "Hello there.", "voice_id": "voice-id"}],
+        "flush": True,
+    }
+
+
+def test_turbo_dropped_after_text_is_not_retried(monkeypatch):
+    connection = FakeConnection([ConnectionResetError("dropped after the text")])
+    connects = 0
+
+    def connect(*_args, **_kwargs):
+        nonlocal connects
+        connects += 1
+        return connection
+
+    _install_fake_connect(monkeypatch, connect)
+    waited = Mock()
+    with (
+        patch.object(tts_handler, "wait_for_retry", waited),
+        pytest.raises(tts_handler.TtsGenerationError) as raised,
+    ):
+        tts_handler.text_to_audio(
+            "Hello there.",
+            _elevenlabs_turbo_settings(),
+            max_attempts=5,
+        )
+    assert connects == 1
+    waited.assert_not_called()
+    assert not raised.value.retryable
+    assert "transport failed" in str(raised.value)
+    assert connection.sent[-1]["close_socket"] is True
+
+
+def test_elevenlabs_pcm_audio_decodes_by_its_output_format_without_ffmpeg():
+    pcm = b"\x00\x00\xff\x7f" * 200
+    settings = {
+        "service": tts_handler.ELEVENLABS_SERVICE,
+        "elevenlabs_model": "eleven_multilingual_v2",
+        "speaker": "voice-id",
+        "language": "en",
+        "elevenlabs_output_format": "pcm_24000",
+        "provider_configs": [
+            {"id": "elevenlabs", "api_key": "secret", "api_base": "https://eleven.example.test"}
+        ],
+    }
+    def raw_response(*_args, **_kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = pcm
+        response.headers["Content-Type"] = "audio/pcm"
+        return response
+
+    with patch.object(
+        tts_handler._native_speech_http,
+        "post_native_speech",
+        side_effect=raw_response,
+    ), patch("pydub.audio_segment.AudioSegment.from_file") as from_file:
+        from_file.side_effect = AssertionError("raw PCM must not use ffmpeg")
+        audio = tts_handler.text_to_audio("Hello.", settings, max_attempts=1)
+    assert audio is not None
+    assert audio.raw_data == pcm
+    assert audio.frame_rate == 24000
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            {"detail": [{"loc": ["body", "voice"], "msg": "Voice 'missing' was not found."}]},
+            "Voice 'missing' was not found.",
+        ),
+        (
+            {"detail": {"code": "voice_missing", "message": "Voice 'gone' is unavailable."}},
+            "Voice 'gone' is unavailable.",
+        ),
+    ],
+)
+def test_structured_provider_error_detail_is_shown(payload, expected):
+    response = Mock(
+        status_code=422,
+        headers={"Content-Type": "application/json"},
+        text=json.dumps(payload),
+    )
+    response.json.return_value = payload
+    response.raise_for_status.side_effect = requests.exceptions.HTTPError(
+        "422 Client Error", response=response
+    )
+    with (
+        patch("pandrator.logic.tts_handler.requests.post", return_value=response) as post,
+        pytest.raises(tts_handler.TtsGenerationError) as raised,
+    ):
+        tts_handler.text_to_audio(
+            "Hello.",
+            silero_settings(),
+            silero_base_url="https://silero.invalid",
+            max_attempts=3,
+        )
+    assert post.call_count == 1
+    assert expected in str(raised.value)
+
+
+def test_timed_elevenlabs_decode_uses_normalised_mp3_hint():
+    from pandrator.logic import tts_handler as handler
+
+    audio = Mock()
+    with patch.object(handler.AudioSegment, "from_file", return_value=audio) as from_file:
+        assert (
+            handler._decode_audio_bytes(b"mp3-bytes", format_hint="mp3_44100_128")
+            is audio
+        )
+    assert from_file.call_args.kwargs["format"] == "mp3"
+    assert from_file.call_count == 1
+    with pytest.raises(RuntimeError, match="empty response"):
+        handler._decode_audio_bytes(b"", format_hint="pcm_24000")
