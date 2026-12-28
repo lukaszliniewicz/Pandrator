@@ -180,6 +180,36 @@ class TTSHandlerTests(unittest.TestCase):
             )
         )
 
+    def test_custom_connection_usage_is_priced_through_adapt_runtime_settings(self):
+        from pandrator.web.settings_policy import adapt_runtime_settings
+
+        runtime = adapt_runtime_settings(
+            "tts",
+            {
+                "service": "my-connection",
+                "model": "custom-model",
+                "provider_configs": [
+                    {
+                        "id": "my-connection",
+                        "name": "My connection",
+                        "api_base": "https://paid.invalid/v1",
+                        "models": ["custom-model"],
+                        "default_model": "custom-model",
+                        "pricing": {
+                            "custom-model": {
+                                "input_cost_per_million_characters": 2.0
+                            }
+                        },
+                    }
+                ],
+            },
+        )
+        self.assertEqual(runtime["service"], tts_handler.OPENAI_COMPAT_SERVICE)
+        self.assertEqual(runtime["openai_audio_endpoint"], "my-connection")
+        usage = tts_handler.estimate_tts_usage("A" * 500, 1_000, runtime)
+        assert usage is not None
+        self.assertAlmostEqual(usage["cost_usd"], 500 * 2.0 / 1_000_000)
+
     def test_azure_openai_profile_uses_api_key_header_and_manual_deployment_directly(
         self,
     ):

@@ -27,15 +27,12 @@ from pandrator.web.models import (
     Artifact,
     Job,
     SoundVariant,
-    TrainingRun,
     Voice,
     VoiceSample,
     WorkspaceSetting,
 )
 from pandrator.web.projects.models import Project
-from pandrator.web.schemas import TrainingCreateRequest
 from pandrator.web.sound_service import SoundService
-from pandrator.web.training_lifecycle import TrainingService
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -195,30 +192,6 @@ def _assert_job_response(
         assert body["payload_json"] == job.payload_json
         assert body["result_json"] == job.result_json
         return dict(job.payload_json)
-
-
-def test_training_admission_uses_training_run_workspace(library_case, host_execution_actor):
-    case = library_case
-    source = _register_audio(case, role="training_source")
-    training = TrainingService(case.database, case.paths, JobQueue(case.database))
-    run, job = training.start(
-        TrainingCreateRequest(
-            model_name="job-library-fixture",
-            source_artifact_id=source.id,
-            settings={"epochs": 1},
-        ),
-        workspace_id=case.workspace_id,
-    )
-
-    assert run.workspace_id == case.workspace_id
-    with case.database.session() as session:
-        saved_run = session.get(TrainingRun, run.id)
-        saved_job = session.get(Job, job.id)
-        assert saved_run is not None and saved_job is not None
-        assert saved_job.workspace_id == saved_run.workspace_id
-        assert saved_job.project_id is None
-        assert saved_job.payload_json["training_id"] == saved_run.id
-        assert saved_job.payload_json["workspace_id"] == saved_run.workspace_id
 
 
 def test_google_design_job_uses_created_voice_workspace(library_case, monkeypatch):

@@ -1970,38 +1970,6 @@ def build_openapi_document() -> dict:
                     "responses": {"202": {"description": "Queued"}},
                 }
             },
-            "/api/v1/training": {
-                "get": {
-                    "operationId": "listTrainingRuns",
-                    "responses": {"200": {"description": "Training runs"}},
-                },
-                "post": {
-                    "operationId": "createTrainingRun",
-                    "requestBody": {
-                        "required": True,
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TrainingCreateRequest"
-                                }
-                            }
-                        },
-                    },
-                    "responses": {"202": {"description": "Queued"}},
-                },
-            },
-            "/api/v1/training/{trainingId}/cancel": {
-                "post": {
-                    "operationId": "cancelTrainingRun",
-                    "responses": {"202": {"description": "Cancellation requested"}},
-                }
-            },
-            "/api/v1/training/{trainingId}/retry": {
-                "post": {
-                    "operationId": "retryTrainingRun",
-                    "responses": {"202": {"description": "Retry queued"}},
-                }
-            },
             "/api/v1/jobs/{jobId}": {
                 "get": {
                     "operationId": "getJob",
@@ -4565,10 +4533,6 @@ def build_openapi_document() -> dict:
         ("/api/v1/rvc/models", "post"): ("app.read", "app.write"),
         ("/api/v1/services/tts/xtts/models", "post"): ("app.write",),
         ("/api/v1/services/tts/xtts/models/{modelId}", "delete"): ("app.write",),
-        ("/api/v1/training", "get"): ("app.read",),
-        ("/api/v1/training", "post"): ("app.read", "app.run"),
-        ("/api/v1/training/{trainingId}/retry", "post"): ("app.read", "app.run"),
-        ("/api/v1/training/{trainingId}/cancel", "post"): ("app.read", "app.cancel"),
     }
     for path, path_item in paths.items():
         for method, definition in path_item.items():
@@ -4598,8 +4562,7 @@ def build_openapi_document() -> dict:
             )
 
     for path in (
-        "/api/v1/rvc/models", "/api/v1/rvc/convert", "/api/v1/training",
-        "/api/v1/training/{trainingId}/retry", "/api/v1/training/{trainingId}/cancel",
+        "/api/v1/rvc/models", "/api/v1/rvc/convert",
     ):
         for method, definition in paths[path].items():
             if method in {"get", "post"}:

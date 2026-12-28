@@ -50,24 +50,35 @@ def normalize_endpoint_base_url(raw_url: str) -> str:
 def _url_for_path(base_url: str, path: str) -> str:
     normalized_path = f"/{str(path or '').lstrip('/')}"
     parsed = urlparse(base_url)
+    prefix = parsed.path.rstrip("/")
     origin = urlunparse(parsed._replace(path="", params="", query="", fragment="")).rstrip("/")
-    return urljoin(f"{origin}/", normalized_path.lstrip("/"))
+    return urljoin(f"{origin}/", f"{prefix}{normalized_path}".lstrip("/"))
+
+
+def _base_path_url(base_url: str) -> str:
+    parsed = urlparse(base_url)
+    path = parsed.path.rstrip("/")
+    if path.lower().endswith("/v1"):
+        path = path[:-3]
+    return urlunparse(parsed._replace(path=path, params="", query="", fragment="")).rstrip("/")
+
+
+def _prefixed_path(prefix_path: str, path: str) -> str:
+    normalized = f"/{str(path or '').lstrip('/')}"
+    if not prefix_path:
+        return normalized
+    if normalized == prefix_path or normalized.startswith(f"{prefix_path}/"):
+        return normalized
+    return f"{prefix_path}{normalized}"
 
 
 def _openapi_candidate_urls(base_url: str) -> list[str]:
-    parsed = urlparse(base_url)
-    parent_path = parsed.path.rstrip("/")
-    if parent_path.lower().endswith("/v1"):
-        parent_path = parent_path[:-3]
-    parent = urlunparse(parsed._replace(path=parent_path or "", params="", query="", fragment="")).rstrip("/")
-
-    candidates = [
-        _url_for_path(base_url, "/openapi.json"),
-        _url_for_path(base_url, "/v1/openapi.json"),
-    ]
-    if parent and parent != base_url:
-        candidates.append(_url_for_path(parent, "/openapi.json"))
-    return _dedupe(candidates)
+    return _dedupe(
+        [
+            _url_for_path(base_url, "/openapi.json"),
+            _url_for_path(base_url, "/v1/openapi.json"),
+        ]
+    )
 
 
 def _dedupe(values: list[str]) -> list[str]:
@@ -415,7 +426,9 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
     warnings: list[str] = []
     openapi: dict[str, Any] | None = None
     openapi_url = ""
-    for candidate_url in _openapi_candidate_urls(normalized_base_url):
+    base_url = _base_path_url(normalized_base_url)
+    prefix_path = urlparse(base_url).path.rstrip("/")
+    for candidate_url in _openapi_candidate_urls(base_url):
         result = _safe_get(candidate_url, api_key)
         if result.get("status") == 200 and isinstance(result.get("payload"), dict):
             payload = result["payload"]
@@ -438,7 +451,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
         all_probe_paths.extend(COMMON_SPEECH_PATHS)
 
     probe_urls = [
-        _url_for_path(normalized_base_url, path)
+        _url_for_path(base_url, path)
         for path in _dedupe(all_probe_paths)
     ]
     probe_results = _probe_urls(probe_urls, api_key)
@@ -449,7 +462,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
     voices_path = str(analysis.get("voices_path") or "") if analysis else ""
 
     for path in _dedupe(list(COMMON_MODEL_PATHS) + ([models_path] if models_path else [])):
-        result = probe_results.get(_url_for_path(normalized_base_url, path), {})
+        result = probe_results.get(_url_for_path(base_url, path), {})
         discovered = _extract_catalog(result.get("payload"), "models")
         if discovered:
             models = _dedupe(models + discovered)
@@ -458,7 +471,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
             break
 
     for path in _dedupe(list(COMMON_VOICE_PATHS) + ([voices_path] if voices_path else [])):
-        result = probe_results.get(_url_for_path(normalized_base_url, path), {})
+        result = probe_results.get(_url_for_path(base_url, path), {})
         discovered = _extract_catalog(result.get("payload"), "voices")
         if discovered:
             voices = _dedupe(voices + discovered)
@@ -487,11 +500,13 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
         request_defaults: dict[str, Any] = {}
         score = 0
         for path in COMMON_SPEECH_PATHS:
-            result = probe_results.get(_url_for_path(normalized_base_url, path), {})
+            result = probe_results.get(_url_for_path(base_url, path), {})
             status = int(result.get("status") or 0)
             content_type = str(result.get("content_type") or "")
-            route_evidence = status in {400, 405, 415, 422} or (
-                status == 200 and ("json" in content_type or "audio" in content_type)
+            route_evidence = (
+                status in {400, 405, 415, 422}
+                or (status == 404 and bool(models or voices))
+                or (status == 200 and ("json" in content_type or "audio" in content_type))
             )
             if not route_evidence:
                 continue
@@ -537,9 +552,9 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
         "name": _suggested_name(normalized_base_url, openapi, adapter),
         "provider": provider,
         "adapter": adapter,
-        "speech_path": speech_path,
-        "models_path": models_path,
-        "voices_path": voices_path,
+        "speech_path": _prefixed_path(prefix_path, speech_path),
+        "models_path": _prefixed_path(prefix_path, models_path) if models_path else "",
+        "voices_path": _prefixed_path(prefix_path, voices_path) if voices_path else "",
         "request_fields": request_fields,
         "request_defaults": request_defaults,
         "models": models,

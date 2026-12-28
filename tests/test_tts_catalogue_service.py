@@ -4,6 +4,7 @@ import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -86,6 +87,42 @@ def test_settings_fallback_preserves_revisions_without_writing(
         providers.close()
         catalogue.manager_bridge.session.close()
         database.dispose()
+
+
+def test_refreshing_all_services_is_not_capped_at_twenty(monkeypatch):
+    from pandrator.logic import tts_handler
+
+    services = [
+        {
+            "id": f"fixture-service-{index}",
+            "name": f"Fixture service {index}",
+            "kind": "local",
+            "api_base": "http://fixture.invalid/v1",
+        }
+        for index in range(21)
+    ]
+    monkeypatch.setattr(
+        tts_handler, "get_service_configs", lambda _settings: deepcopy(services)
+    )
+    providers = Mock()
+    catalogue = TtsCatalogueService(Mock(), Mock(), providers)
+    try:
+        catalogue.manager_bridge.descriptor_path = None
+        monkeypatch.setattr(
+            catalogue.manager_bridge,
+            "inventory",
+            lambda: {"components": [], "services": []},
+        )
+        found, _manager = catalogue._base_services(
+            {},
+            {},
+            selected=None,
+            refresh=True,
+            before_io=lambda: None,
+        )
+        assert len(found) == 21
+    finally:
+        catalogue.manager_bridge.close()
 
 
 def test_catalogue_owner_imports_without_runtime_provider_facade():

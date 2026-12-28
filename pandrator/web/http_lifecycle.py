@@ -432,10 +432,7 @@ class ApiGuards:
         if method == "POST" and path in {
             "/api/v1/rvc/models",
             "/api/v1/services/tts/xtts/models",
-            "/api/v1/training",
         }:
-            return True
-        if method == "POST" and path.startswith("/api/v1/training/") and path.endswith("/retry"):
             return True
         return method == "DELETE" and path.startswith(
             "/api/v1/services/tts/xtts/models/"
@@ -504,7 +501,7 @@ class ApiGuards:
             return "app.run"
         if (
             path.endswith("/cancel")
-            or endpoint in {"job_cancel", "work_cancel", "training_cancel"}
+            or endpoint in {"job_cancel", "work_cancel"}
         ):
             return "app.cancel"
         if endpoint == "job_video_tail_decision":
@@ -528,7 +525,6 @@ class ApiGuards:
             "/agent-runs",
             "/preview",
             "/transcribe",
-            "/training",
             "/rvc/convert",
             "/sources/url",
             "/pdf/apply",

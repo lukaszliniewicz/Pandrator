@@ -581,11 +581,6 @@ export const voiceApi = {
 export const toolApi = {
   upload: artifactApi.upload,
   artifacts: () => artifactApi.list(),
-  training: <T>() =>
-    typedApiJson<'/api/v1/training', 'get', ItemPage<T>>(
-      '/api/v1/training',
-      'get'
-    ),
   addRvcModel: (body: ApiSchema<'RvcModelUploadRequest'>) =>
     typedApiJson<'/api/v1/rvc/models', 'post', JobRecord>(
       '/api/v1/rvc/models',
@@ -597,26 +592,6 @@ export const toolApi = {
       '/api/v1/rvc/convert',
       'post',
       { body }
-    ),
-  createTraining: <T>(body: ApiSchema<'TrainingCreateRequest'>) =>
-    typedApiJson<'/api/v1/training', 'post', T>('/api/v1/training', 'post', {
-      body
-    }),
-  cancelTraining: (trainingId: string) =>
-    typedApiJson<'/api/v1/training/{trainingId}/cancel', 'post', JobRecord>(
-      '/api/v1/training/{trainingId}/cancel',
-      'post',
-      {
-        path: { trainingId }
-      }
-    ),
-  retryTraining: <T>(trainingId: string) =>
-    typedApiJson<'/api/v1/training/{trainingId}/retry', 'post', T>(
-      '/api/v1/training/{trainingId}/retry',
-      'post',
-      {
-        path: { trainingId }
-      }
     )
 };
 

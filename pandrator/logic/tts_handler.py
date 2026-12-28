@@ -737,7 +737,15 @@ def estimate_tts_usage(
     service_name = str(_read_setting(tts_settings, "service", "") or "")
     service = get_service_config(tts_settings, service_name)
     if service is None:
-        return None
+        endpoint, _error = resolve_openai_audio_endpoint(tts_settings)
+        if endpoint is None:
+            return None
+        endpoint_name = str(endpoint.get("name") or "").strip()
+        service = (
+            get_service_config(tts_settings, endpoint_name)
+            if endpoint_name
+            else None
+        ) or endpoint
     configured_pricing = _read_setting(tts_settings, "pricing", None)
     pricing = (
         configured_pricing
@@ -1876,12 +1884,38 @@ def get_elevenlabs_voice_catalog(
 
 
 def _resolve_service_api_key(
-    tts_settings: dict | None, service_id: str, default_env: str
+    tts_settings: dict | None,
+    service_id: str,
+    default_env: str,
+    *,
+    placeholder: bool = True,
 ) -> str:
     service = get_service_config(tts_settings or {}, service_id)
-    return (
-        _resolve_tts_api_key(service, default_env=default_env)
-        or XTTS_OPENAI_PLACEHOLDER_API_KEY
+    resolved = _resolve_tts_api_key(service, default_env=default_env)
+    if resolved or not placeholder:
+        return resolved
+    return XTTS_OPENAI_PLACEHOLDER_API_KEY
+
+
+def _resolve_xtts_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(tts_settings, "xtts", "XTTS_API_KEY")
+
+
+def _resolve_magpie_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "magpie", "MAGPIE_API_KEY", placeholder=False
+    )
+
+
+def _resolve_silero_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "silero", "SILERO_API_KEY", placeholder=False
+    )
+
+
+def _resolve_chatterbox_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "chatterbox", "CHATTERBOX_API_KEY"
     )
 
 
@@ -2058,6 +2092,7 @@ def _request_magpie_audio(
         or "Magpie-Multilingual.EN-US.Aria"
     )
     normalized_base_url = _normalize_base_url(magpie_base_url, MAGPIE_API_BASE_URL)
+    api_key = _resolve_magpie_api_key(tts_settings)
     from .speech_performance import compile_for_provider
 
     compiled = compile_for_provider(text, tts_settings, {"id": "magpie"})
@@ -2075,12 +2110,18 @@ def _request_magpie_audio(
         "response_format": "wav",
     }
 
-    return _native_speech_http.post_speech_candidates(
-        _openai_audio_speech_urls(normalized_base_url),
-        request_options=lambda: {
+    def request_options() -> _native_speech_http.SpeechCandidatePostOptions:
+        options: _native_speech_http.SpeechCandidatePostOptions = {
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-        },
+        }
+        if api_key:
+            options["headers"] = _openai_auth_headers(api_key)
+        return options
+
+    return _native_speech_http.post_speech_candidates(
+        _openai_audio_speech_urls(normalized_base_url),
+        request_options=request_options,
         should_try_next=lambda status: _should_try_next_openai_candidate(status),
         no_endpoint_message=(
             f"No Magpie speech endpoint could be resolved for '{normalized_base_url}'."
@@ -2192,18 +2233,27 @@ def upload_xtts_speaker_voice(
     base_url: str = XTTS_API_BASE_URL,
     *,
     voice_id: str | None = None,
+    api_key: str = "",
     before_io: Callable[[], None] | None = None,
+    allow_environment_credentials: bool = True,
 ) -> str:
     """Uploads voice to XTTS and returns uploaded voice identifier."""
     before_io_options: dict[str, Any] = (
         {"before_io": before_io} if before_io is not None else {}
     )
+    resolved_api_key = str(api_key or "").strip()
+    if not resolved_api_key:
+        resolved_api_key = (
+            _resolve_xtts_api_key()
+            if allow_environment_credentials
+            else XTTS_OPENAI_PLACEHOLDER_API_KEY
+        )
     return _upload_speaker_voice_openai_compatible(
         wav_file_path,
         base_url=base_url,
         fallback_base_url=XTTS_API_BASE_URL,
         service_name="XTTS",
-        api_key=XTTS_OPENAI_PLACEHOLDER_API_KEY,
+        api_key=resolved_api_key,
         upload_purpose=XTTS_UPLOAD_FILE_PURPOSE,
         voice_id=voice_id,
         **before_io_options,
@@ -2286,18 +2336,27 @@ def upload_chatterbox_speaker_voice(
     *,
     prompt_text: str | None = None,
     voice_id: str | None = None,
+    api_key: str = "",
     before_io: Callable[[], None] | None = None,
+    allow_environment_credentials: bool = True,
 ) -> str:
     """Uploads voice to Chatterbox and returns uploaded voice identifier."""
     before_io_options: dict[str, Any] = (
         {"before_io": before_io} if before_io is not None else {}
     )
+    resolved_api_key = str(api_key or "").strip()
+    if not resolved_api_key:
+        resolved_api_key = (
+            _resolve_chatterbox_api_key()
+            if allow_environment_credentials
+            else XTTS_OPENAI_PLACEHOLDER_API_KEY
+        )
     return _upload_speaker_voice_openai_compatible(
         wav_file_path,
         base_url=base_url,
         fallback_base_url=CHATTERBOX_API_BASE_URL,
         service_name="Chatterbox",
-        api_key=XTTS_OPENAI_PLACEHOLDER_API_KEY,
+        api_key=resolved_api_key,
         upload_purpose="user_data",
         prompt_text=prompt_text,
         voice_id=voice_id,
@@ -2384,7 +2443,8 @@ def upload_speaker_voice(
             base_url=base_url,
             prompt_text=prompt_text,
             voice_id=voice_id,
-            **before_io_options,
+            api_key=api_key,
+            **provider_options,
         )
 
     if normalized_service in {
@@ -2407,7 +2467,8 @@ def upload_speaker_voice(
         wav_file_path,
         base_url=base_url,
         voice_id=voice_id,
-        **before_io_options,
+        api_key=api_key,
+        **provider_options,
     )
 
 
@@ -2467,7 +2528,13 @@ def delete_speaker_voice(
     else:
         fallback_base_url = XTTS_API_BASE_URL
         service_name = "XTTS"
-        resolved_key = str(api_key or "").strip() or XTTS_OPENAI_PLACEHOLDER_API_KEY
+        resolved_key = str(api_key or "").strip()
+        if not resolved_key:
+            resolved_key = (
+                _resolve_xtts_api_key()
+                if allow_environment_credentials
+                else XTTS_OPENAI_PLACEHOLDER_API_KEY
+            )
 
     before_io_options: dict[str, Any] = (
         {"before_io": before_io} if before_io is not None else {}
@@ -2590,6 +2657,7 @@ def _request_xtts_audio(
 
     normalized_base_url = _normalize_base_url(xtts_base_url, XTTS_API_BASE_URL)
     payload = _build_xtts_openai_payload(text, tts_settings)
+    api_key = _resolve_xtts_api_key(tts_settings)
     prepared_only = model_inference_uses_prepared_endpoint()
     speech_urls = _openai_audio_speech_urls(normalized_base_url)
     if prepared_only:
@@ -2601,7 +2669,7 @@ def _request_xtts_audio(
         else:
             require_model_acquisition()
         options: _native_speech_http.SpeechCandidatePostOptions = {
-            "headers": _openai_auth_headers(),
+            "headers": _openai_auth_headers(api_key),
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         }
@@ -3513,7 +3581,9 @@ def _request_chatterbox_audio(
     return _native_speech_http.post_speech_candidates(
         _openai_audio_speech_urls(normalized_base_url),
         request_options=lambda: {
-            "headers": _openai_auth_headers(XTTS_OPENAI_PLACEHOLDER_API_KEY),
+            "headers": _openai_auth_headers(
+                _resolve_chatterbox_api_key(tts_settings)
+            ),
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         },
@@ -4176,12 +4246,23 @@ def text_to_audio(
                         tts_settings.get("silero_stress_mode") or "auto"
                     ),
                 }
-                response = _native_speech_http.post_prepared_speech(
-                    lambda: f"{normalized_silero_base_url}/v1/audio/speech",
-                    request_options=lambda data=data: {
+                silero_api_key = _resolve_silero_api_key(tts_settings)
+
+                def silero_request_options(
+                    data: Mapping[str, _native_speech_http.JsonValue] = data,
+                    api_key: str = silero_api_key,
+                ) -> _native_speech_http.SpeechCandidatePostOptions:
+                    options: _native_speech_http.SpeechCandidatePostOptions = {
                         "json": data,
                         "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-                    },
+                    }
+                    if api_key:
+                        options["headers"] = _openai_auth_headers(api_key)
+                    return options
+
+                response = _native_speech_http.post_prepared_speech(
+                    lambda: f"{normalized_silero_base_url}/v1/audio/speech",
+                    request_options=silero_request_options,
                 )
             else:
                 raise ValueError(f"Unsupported TTS service: {service}")

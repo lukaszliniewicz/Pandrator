@@ -319,8 +319,6 @@ class JobQueue:
             entities.add("output")
         if kind.startswith(("voice.", "tts.preview")):
             entities.add("voices")
-        if kind.startswith("training."):
-            entities.add("training")
         return sorted(entities)
 
     def _event(

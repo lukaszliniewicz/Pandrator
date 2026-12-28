@@ -192,7 +192,9 @@ def test_native_model_detail_preserves_persisted_metadata(tmp_path, voice):
                     value_json={
                         "provider_configs": [
                             {
-                                "id": "audio_cpp",
+                                "id": "native-custom",
+                                "api_base": "http://native.invalid:8060",
+                                "adapter": "openai_compatible",
                                 "models": [model],
                                 "default_model": model,
                                 "model_catalog": [{"id": model}],
@@ -209,14 +211,14 @@ def test_native_model_detail_preserves_persisted_metadata(tmp_path, voice):
             client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).status_code
             == 200
         )
-        full = client.get("/api/v1/services/tts/audio_cpp")
-        detail = client.get("/api/v1/services/tts/audio_cpp", query_string={"model": model})
+        full = client.get("/api/v1/services/tts/native-custom")
+        detail = client.get("/api/v1/services/tts/native-custom", query_string={"model": model})
         assert full.status_code == detail.status_code == 200
         assert full.get_json()["service"]["voice_metadata"] == metadata
         assert detail.get_json()["service"]["voice_metadata"] == metadata
         assert detail.get_json()["service"]["voice_catalogues"] == {model: [voice, "shared:voice"]}
         for phantom in ("custom", "shared"):
-            response = client.get("/api/v1/services/tts/audio_cpp", query_string={"model": phantom})
+            response = client.get("/api/v1/services/tts/native-custom", query_string={"model": phantom})
             assert response.status_code == 404
             assert response.get_json()["error"]["code"] == "tts_model_not_found"
     finally:

@@ -4674,54 +4674,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/training": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listTrainingRuns"];
-        put?: never;
-        post: operations["createTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training/{trainingId}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["cancelTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training/{trainingId}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["retryTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/transcription-readiness": {
         parameters: {
             query?: never;
@@ -11875,27 +11827,6 @@ export interface components {
             /** Scopes */
             scopes: ("app.read" | "app.write" | "app.run" | "app.cancel" | "app.workspaces.enroll" | "app.credentials.read" | "app.credentials.write" | "manager.read" | "manager.runtime" | "manager.mutate" | "app.admin")[];
         };
-        /** TrainingCreateRequest */
-        TrainingCreateRequest: {
-            /** Model Name */
-            model_name: string;
-            /** Settings */
-            settings?: {
-                [key: string]: unknown;
-            };
-            /** Source Artifact Id */
-            source_artifact_id: string;
-            /**
-             * Source Text Artifact Id
-             * @default null
-             */
-            source_text_artifact_id?: string | null;
-            /**
-             * Voice Id
-             * @default null
-             */
-            voice_id?: string | null;
-        };
         /** TraitEvidence */
         TraitEvidence: {
             /**
@@ -12480,7 +12411,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "needs_reference" | "needs_link" | "needs_transcript" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
+            status: "needs_reference" | "needs_link" | "needs_transcript" | "too_long" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
             /** Supported Languages */
             supported_languages: string[];
             /**
@@ -26775,114 +26706,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApplicationIdentityDocument"];
                 };
-            };
-        };
-    };
-    listTrainingRuns: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Training runs */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    createTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TrainingCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Queued */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    cancelTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                trainingId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Cancellation requested */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    retryTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                trainingId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Retry queued */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

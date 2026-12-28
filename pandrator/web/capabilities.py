@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -10,12 +11,12 @@ import subprocess
 import sys
 import threading
 from copy import deepcopy
-from datetime import timedelta
+from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import psutil
-from sqlalchemy import delete, select
 
 from pandrator.logic.dubbing.crispasr import (
     MODELS,
@@ -28,8 +29,7 @@ from pandrator.logic.graphics_card import probe_gpu
 from pandrator.logic.language_capabilities import support_record
 from pandrator.runtime import DataPaths
 
-from .database import Database
-from .models import CapabilitySnapshot, utcnow
+logger = logging.getLogger(__name__)
 
 
 def _memory_bytes() -> int | None:
@@ -396,14 +396,12 @@ def contextualize_capabilities(stable: dict[str, Any], *, local_mode: bool) -> d
 
 
 class CapabilityService:
-    """Persist stable capability probes and serve warm reads without subprocesses."""
+    """Keep stable capability probes in memory and serve stale reads while refreshing."""
 
     DEFAULT_TTL_SECONDS = 300
-    SNAPSHOTS_TO_RETAIN = 3
 
     def __init__(
         self,
-        database: Database,
         paths: DataPaths,
         *,
         ttl_seconds: int | None = None,
@@ -417,56 +415,81 @@ class CapabilityService:
             self.ttl_seconds = max(0, int(configured_ttl))
         except (TypeError, ValueError):
             self.ttl_seconds = self.DEFAULT_TTL_SECONDS
-        self.database = database
         self.paths = paths
+        self._state_lock = threading.Lock()
         self._probe_lock = threading.Lock()
+        self._snapshot: dict[str, Any] | None = None
+        self._generated_at: float | None = None
+        self._generated_iso: str | None = None
+        self._refreshing = False
+        self._refresh_thread: threading.Thread | None = None
 
-    def _latest(self) -> CapabilitySnapshot | None:
-        cutoff = utcnow() - timedelta(seconds=self.ttl_seconds)
-        with self.database.session() as session:
-            snapshot = session.scalar(
-                select(CapabilitySnapshot)
-                .where(CapabilitySnapshot.created_at >= cutoff)
-                .order_by(CapabilitySnapshot.created_at.desc(), CapabilitySnapshot.id.desc())
-                .limit(1)
-            )
-            if snapshot is not None:
-                session.expunge(snapshot)
-            return snapshot
+    def _is_fresh(self, generated_at: float | None) -> bool:
+        return generated_at is not None and monotonic() - generated_at < self.ttl_seconds
 
-    def _store(self, stable: dict[str, Any]) -> CapabilitySnapshot:
-        with self.database.session() as session:
-            snapshot = CapabilitySnapshot(payload_json=stable)
-            session.add(snapshot)
-            session.flush()
-            retained_ids = list(
-                session.scalars(
-                    select(CapabilitySnapshot.id)
-                    .order_by(CapabilitySnapshot.created_at.desc(), CapabilitySnapshot.id.desc())
-                    .limit(self.SNAPSHOTS_TO_RETAIN)
-                ).all()
-            )
-            if retained_ids:
-                session.execute(
-                    delete(CapabilitySnapshot).where(CapabilitySnapshot.id.not_in(retained_ids))
-                )
-            session.expunge(snapshot)
-            return snapshot
+    def _probe_and_store(self) -> dict[str, Any]:
+        with self._probe_lock:
+            stable = probe_stable_capabilities(self.paths)
+            with self._state_lock:
+                self._snapshot = stable
+                self._generated_at = monotonic()
+                self._generated_iso = datetime.now(UTC).isoformat()
+            return stable
+
+    def _background_refresh(self) -> None:
+        try:
+            self._probe_and_store()
+        except Exception:
+            logger.warning("Background capability refresh failed.", exc_info=True)
+        finally:
+            with self._state_lock:
+                self._refreshing = False
+
+    def _refresh_in_background(self) -> None:
+        with self._state_lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+        thread = threading.Thread(
+            target=self._background_refresh,
+            name="pandrator-capabilities-refresh",
+            daemon=True,
+        )
+        with self._state_lock:
+            self._refresh_thread = thread
+        try:
+            thread.start()
+        except RuntimeError:
+            with self._state_lock:
+                self._refreshing = False
+            raise
 
     def get(self, *, local_mode: bool, force: bool = False) -> dict[str, Any]:
-        snapshot = None if force else self._latest()
-        cache_hit = snapshot is not None
-        if snapshot is None:
-            with self._probe_lock:
-                snapshot = None if force else self._latest()
-                cache_hit = snapshot is not None
-                if snapshot is None:
-                    snapshot = self._store(probe_stable_capabilities(self.paths))
-                    cache_hit = False
-        payload = contextualize_capabilities(snapshot.payload_json, local_mode=local_mode)
+        if force:
+            snapshot = self._probe_and_store()
+            with self._state_lock:
+                generated_at = self._generated_iso
+            cache_hit = False
+        else:
+            with self._state_lock:
+                snapshot = self._snapshot
+                generated = self._generated_at
+                generated_at = self._generated_iso
+            if snapshot is not None and self._is_fresh(generated):
+                cache_hit = True
+            elif snapshot is not None:
+                self._refresh_in_background()
+                cache_hit = True
+            else:
+                snapshot = self._probe_and_store()
+                with self._state_lock:
+                    generated_at = self._generated_iso
+                cache_hit = False
+        assert snapshot is not None
+        payload = contextualize_capabilities(snapshot, local_mode=local_mode)
         payload["_meta"] = {
             "cache_hit": cache_hit,
-            "generated_at": snapshot.created_at.isoformat(),
+            "generated_at": generated_at,
             "ttl_seconds": self.ttl_seconds,
         }
         return payload

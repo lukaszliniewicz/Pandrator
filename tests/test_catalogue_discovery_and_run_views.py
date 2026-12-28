@@ -480,22 +480,67 @@ def test_installed_models_are_known_without_a_refresh(app_case, monkeypatch):
     assert refused is not None and "not advertised" in str(refused)
 
 
-def test_a_kept_discovery_still_wins_and_installed_models_follow_it(app_case, monkeypatch):
-    client, _headers, services = app_case
-    catalogue = managed_audio_cpp(services, monkeypatch, INSTALLED, default=INSTALLED[0])
+def test_installed_models_decide_what_is_offered_after_a_refresh(app_case, monkeypatch):
+    client, headers, services = app_case
+    installed = [INSTALLED[0]]
+    catalogue = managed_audio_cpp(services, monkeypatch, installed, default=INSTALLED[0])
     clock = [100.0]
     monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
     monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
     monkeypatch.setattr(
         tts_handler,
         "get_audio_cpp_model_catalog",
-        Mock(return_value=[{"id": BREEZE, "task": "vdes", "loaded": False}]),
+        Mock(
+            return_value=[
+                {"id": BREEZE, "task": "vdes", "loaded": False},
+                {"id": INSTALLED[1], "task": "tts", "loaded": True},
+            ]
+        ),
     )
     monkeypatch.setattr(tts_handler, "get_audio_cpp_voice_catalog", lambda *_a, **_k: [])
 
-    catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
+    refreshed, _ = catalogue.snapshot(
+        refresh=True, service_ids=["audio_cpp"], include_profiles=False
+    )
+    service = refreshed["services"][0]
+    assert service["models"] == [INSTALLED[0]]
+    assert BREEZE not in service["models"]
+
     kept, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
-    assert kept["services"][0]["models"] == [BREEZE]
+    kept_service = kept["services"][0]
+    assert kept_service["models"] == [INSTALLED[0]]
+    assert BREEZE not in kept_service["models"]
+
+    installed.append(INSTALLED[1])
+    full_service = catalogue.snapshot(
+        service_ids=["audio_cpp"], include_profiles=False
+    )[0]["services"][0]
+    live_row = next(
+        item for item in full_service["model_catalog"] if item["id"] == INSTALLED[1]
+    )
+    assert live_row.get("loaded") is True
+    page = client.get(
+        "/api/v1/services/tts",
+        query_string={"view": "compact", "service_id": "audio_cpp"},
+        headers=headers,
+    ).get_json()
+    page_service = next(item for item in page["services"] if item["id"] == "audio_cpp")
+    assert set(page_service["models"]) == set(INSTALLED)
+    assert BREEZE not in page_service["models"]
+    assert configure_through_app(client, INSTALLED[1]) is None
+    refused = configure_through_app(client, BREEZE)
+    assert refused is not None and "not advertised" in str(refused)
+
+    monkeypatch.setattr(
+        tts_handler,
+        "get_audio_cpp_model_catalog",
+        Mock(return_value=[{"id": BREEZE, "task": "vdes", "loaded": False}]),
+    )
+    shorter, _ = catalogue.snapshot(
+        refresh=True, service_ids=["audio_cpp"], include_profiles=False
+    )
+    assert set(shorter["services"][0]["models"]) == set(INSTALLED)
+    assert BREEZE not in shorter["services"][0]["models"]
 
     clock[0] += 400.0
     assert configure_through_app(client, INSTALLED[1]) is None

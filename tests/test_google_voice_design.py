@@ -1049,14 +1049,14 @@ def test_worker_persists_known_http_rejections_without_provider_details_or_retry
         rejected_post,
     )
 
-    for index, (status, error_code, warning) in enumerate(cases):
+    for index, (status, _error_code, warning) in enumerate(cases):
         voice_id, payload = _new_queued_voice(
             database,
             service_id="gemini",
             model=MODELS[0],
             job_id=f"job-rejected-{status}-{index}",
             scope=scope,
-            name=f"Rejected voice {status}",
+            name="Rejected voice",
         )
         current_status[:] = [status]
         with pytest.raises(RuntimeError) as raised:
@@ -1067,22 +1067,70 @@ def test_worker_persists_known_http_rejections_without_provider_details_or_retry
         assert "fixture-private-google-key" not in str(raised.value)
         assert "fixture-secret-token" not in str(raised.value)
         with database.session() as session:
-            voice = session.get(Voice, voice_id)
-            assert voice is not None
-            design = voice.metadata_json["google_voice_design"]
-            assert design["state"] == "rejected"
-            assert design["warning"] == warning
-            assert design["error_code"] == error_code
-            assert design["http_status"] == status
-            assert "fixture-provider-response-body" not in str(design)
-            assert "fixture-private-google-key" not in str(design)
-            assert "fixture-secret-token" not in str(design)
-
-        with pytest.raises(ValueError, match="already in progress|unresolved outcome"):
-            design_google_voice(context, payload, lambda *_args: None, threading.Event())
+            assert session.get(Voice, voice_id) is None
+            assert session.scalar(
+                select(Voice.id).where(Voice.name == "Rejected voice")
+            ) is None
         assert len(calls) == index + 1
 
     assert calls == [status for status, _error_code, _warning in cases]
+
+
+@execution_actor_scope(HostActor("pandrator-cli"))
+def test_worker_removes_voice_when_cancelled_before_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database, paths, context, _config, _key_env, _credential = _worker_stack(
+        tmp_path, monkeypatch, "gemini"
+    )
+    service, credential = configured_google_design_service(database, paths, "gemini")
+    scope = google_voice_scope("gemini", service, credential)
+    voice_id, payload = _new_queued_voice(
+        database,
+        service_id="gemini",
+        model=MODELS[0],
+        job_id="job-cancelled-before-dispatch",
+        scope=scope,
+        name="Cancelled voice",
+    )
+    cancel_event = threading.Event()
+    cancel_event.set()
+    assert (
+        design_google_voice(context, payload, lambda *_args: None, cancel_event)
+        == {}
+    )
+    with database.session() as session:
+        assert session.get(Voice, voice_id) is None
+
+    second_id, second_payload = _new_queued_voice(
+        database,
+        service_id="gemini",
+        model=MODELS[0],
+        job_id="job-cancelled-in-request",
+        scope=scope,
+        name="Cancelled voice",
+    )
+    second_cancel = threading.Event()
+
+    def cancel_before_dispatch(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        before_io = _kwargs.get("before_io")
+        if callable(before_io):
+            second_cancel.set()
+            before_io()
+        raise AssertionError("provider request must not be dispatched")
+
+    monkeypatch.setattr(
+        google_voice_design.google_tts_catalogue_http,
+        "create_google_voice",
+        cancel_before_dispatch,
+    )
+    with pytest.raises(ValueError, match="cancelled before dispatch"):
+        design_google_voice(
+            context, second_payload, lambda *_args: None, second_cancel
+        )
+    with database.session() as session:
+        assert session.get(Voice, second_id) is None
     context.tts_providers.close()
     database.dispose()
 
@@ -1157,25 +1205,13 @@ def test_worker_persists_http_429_rejection_without_identity_or_retry(
     assert request_session.post_calls and len(request_session.post_calls) == 1
     assert request_session.close_calls == 1
     with database.session() as session:
-        voice = session.get(Voice, voice_id)
-        assert voice is not None
-        design = voice.metadata_json["google_voice_design"]
-        assert design["state"] == "rejected"
-        assert design["warning"] == QUOTA_WARNING
-        assert design["error_code"] == "quota_or_rate_limited"
-        assert design["http_status"] == 429
-        assert "provider_voice_id" not in design
-        assert "preview_artifact_id" not in design
-        assert voice.metadata_json.get("providers", {}) == {}
+        assert session.get(Voice, voice_id) is None
         assert session.scalar(
             select(Artifact.id).where(Artifact.role == "tts_voice_preview")
         ) is None
         assert session.scalar(
             select(VoiceSample.id).where(VoiceSample.voice_id == voice_id)
         ) is None
-
-    with pytest.raises(ValueError, match="already in progress|unresolved outcome"):
-        design_google_voice(context, payload, lambda *_args: None, threading.Event())
     assert len(request_session.post_calls) == 1
     context.tts_providers.close()
     database.dispose()
