@@ -827,10 +827,9 @@ def tts_catalog(
             )
         else:
             compact = application.tts_catalog(**scope, view="compact")
+            raw_services = compact.get("services") if isinstance(compact, dict) else None
             compact_services = (
-                compact.get("services")
-                if isinstance(compact, dict) and isinstance(compact.get("services"), list)
-                else []
+                raw_services if isinstance(raw_services, list) else []
             )
             detail_services: list[dict[str, Any]] = []
             for item in compact_services:
@@ -1085,11 +1084,8 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
             session_id=arguments.session_id,
             view="compact",
         )
-        compact_services = (
-            compact.get("services")
-            if isinstance(compact, dict) and isinstance(compact.get("services"), list)
-            else []
-        )
+        raw_services = compact.get("services") if isinstance(compact, dict) else None
+        compact_services = raw_services if isinstance(raw_services, list) else []
         compact_item = next(
             (
                 item
