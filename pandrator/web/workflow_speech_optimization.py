@@ -19,6 +19,8 @@ from . import plan_blocks
 from .models import (
     Artifact,
     ArtifactEdge,
+    Document,
+    DocumentRevision,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -321,10 +323,16 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
         )
         if revision_id:
             with context.database.session() as session:
+                # Only the speakers and times, and only of this project's own text.
                 source_segments = list(
-                    session.scalars(
-                        select(Segment)
-                        .where(Segment.revision_id == revision_id)
+                    session.execute(
+                        select(Segment.speaker, Segment.start_ms, Segment.end_ms)
+                        .join(DocumentRevision, DocumentRevision.id == Segment.revision_id)
+                        .join(Document, Document.id == DocumentRevision.document_id)
+                        .where(
+                            Segment.revision_id == revision_id,
+                            Document.session_id == session_id,
+                        )
                         .order_by(Segment.ordinal)
                     ).all()
                 )
