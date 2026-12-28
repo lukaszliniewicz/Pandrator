@@ -19,6 +19,8 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.desktop import HOST_TEMP_MARKER
+from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import install_stable_launcher
@@ -192,6 +194,40 @@ class ManagerUninstallTests(unittest.TestCase):
         pending = self.application.store.get_operation(operation.id)
         self.assertEqual(pending.state, OperationState.HANDOFF_PENDING)
         return operation
+
+    def test_the_helper_does_not_work_in_a_folder_it_moves_away(self):
+        # A packaged helper is unpacked in its temporary folder. In that of the
+        # Manager, inside "state", Windows refuses to move "state" away.
+        operation = self._pending_operation(self._plan())
+        own = self.layout.state / "temp" / "process-manager"
+        variables = platform_temp_variables()
+        environment = {
+            **dict.fromkeys(variables, str(own)),
+            HOST_TEMP_MARKER: json.dumps(dict.fromkeys(variables, "/persons/own")),
+        }
+        process = mock.Mock(pid=4)
+        process.poll.return_value = None
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(subprocess, "Popen", return_value=process) as start,
+        ):
+            uninstall_module.UninstallHandoffCoordinator(
+                self.layout, shutdown_callback=mock.Mock()
+            )(
+                None,
+                {
+                    "handoff_descriptor": str(
+                        uninstall_module.uninstall_control_root(self.layout)
+                        / f"{operation.id}.pending.json"
+                    )
+                },
+            )
+            ManagerClient.start_daemon(self.layout.workspace)
+        self.assertEqual(2, start.call_count)
+        for call in start.call_args_list:
+            for variable in variables:
+                self.assertEqual("/persons/own", call.kwargs["env"][variable])
 
     def test_uninstall_task_overrides_and_fresh_handoff_bindings_survive_rollback(self):
         inspected: list[Path] = []

@@ -426,10 +426,13 @@ class ManagerClient:
                 action="daemon",
                 workspace=layout.workspace,
             )
-        environment, temporary_folder = packaged_process_environment(
-            layout,
-            host_process_environment(),
-        )
+        environment, temporary_folder = host_process_environment(), None
+        if not uninstall_pending and not pending:
+            # Not for a helper: it moves or clears folders of the installation.
+            environment, temporary_folder = packaged_process_environment(
+                layout,
+                environment,
+            )
         try:
             process = subprocess.Popen(
                 command,
