@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_run_history import build_generation_run_history
@@ -31,7 +32,6 @@ from pandrator.web.models import (
 from pandrator.web.repair_batches import (
     GUARD_KEY,
     REGROUP_REASON,
-    REPAIR_REASON,
     UNDO_REGROUP_REASON,
     UNDO_REPAIR_REASON,
     capture_repair_base,
@@ -120,7 +120,7 @@ class RegroupHistoryProjectionTests(unittest.TestCase):
                        source_generation_run_id=early.id, marker=root.id)
         revisions = {
             early.plan_revision_id: _revision(
-                early, source=root.id, reason=REPAIR_REASON),
+                early, source=root.id, reason=EARLY_REPAIR_REASON),
             regroup.plan_revision_id: _revision(regroup, source=root.id),
         }
         histories = build_generation_run_history([root, early, regroup], revisions)
@@ -467,7 +467,7 @@ def test_legacy_timing_repair_batch_labels_unchanged(regroup_workspace):
             GenerationSegment.plan_revision_id == w['base_id']).order_by(
                 GenerationSegment.ordinal)))
         operation = {'action': 'split', 'segment_id': rows[0].id, 'cursor': 5,
-                     'text_layer': 'display', 'reason': REPAIR_REASON,
+                     'text_layer': 'display', 'reason': EARLY_REPAIR_REASON,
                      'source_generation_run_id': w['run_id'],
                      'repair_status': 'applied', GUARD_KEY: snapshot}
         result = w['generation'].revise_topology_in_session(
@@ -477,7 +477,7 @@ def test_legacy_timing_repair_batch_labels_unchanged(regroup_workspace):
         record_accepted_repair(session, result['plan_revision_id'])
 
     summary = regroup_batch(w)
-    assert summary['reason'] == REPAIR_REASON
+    assert summary['reason'] == EARLY_REPAIR_REASON
     history = w['client'].get(w['url'] + '/history').get_json()
     entry = next(item for item in history['items'] if item.get('repair_batch'))
     assert 'timing repair' in entry['summary']

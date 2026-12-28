@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from contextlib import nullcontext
 from copy import deepcopy
-from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -38,11 +36,11 @@ from .models import (
 from .multilingual_setup import canonical_language
 from .output_settings_snapshot import build_output_settings_snapshot
 from .settings_policy import stable_hash
+from .source_management import ACTIVE_JOB
 from .speech_plan_workspace import speech_plan_status
 from .translation_projects import _checkpoint, _selected_checkpoint, _source_edit
 from .voice_setup import get_voice_setup
 
-_ACTIVE_JOBS = frozenset({"queued", "running", "retrying"})
 _ACTIVE_DISPATCH = frozenset({"ready", "running", "finalizing"})
 _TTS_FIELDS = (
     "service",
@@ -54,10 +52,6 @@ _TTS_FIELDS = (
     "silero_model",
     "elevenlabs_model",
 )
-
-
-def _service(services: Any, name: str) -> Any:
-    return services[name] if isinstance(services, Mapping) else getattr(services, name)
 
 
 def _identity(artifact: Artifact | None, revision: DocumentRevision | None = None) -> dict:
@@ -144,7 +138,7 @@ def _stage_state(stage: dict | None) -> dict:
 def _job_fields(job: Job | None) -> dict:
     return {
         "job_id": job.id if job else None,
-        "active_job_id": job.id if job and job.status in _ACTIVE_JOBS else None,
+        "active_job_id": job.id if job and job.status in ACTIVE_JOB else None,
         "job_status": job.status if job else None,
         "progress": job.progress if job else None,
         "progress_detail": job.progress_detail if job else None,
@@ -180,7 +174,7 @@ def _source_status(db, services, project: dict, artifacts: list[Artifact], revis
     try:
         _, language = _checkpoint(
             db,
-            _service(services, "paths"),
+            services.paths,
             source_id,
             project["checkpoint_artifact_id"],
             expected_hash=project["source_content_hash"],
@@ -267,7 +261,7 @@ def _export_state(
     )
     result["generation_run_id"] = None if subtitles else generation_run_id
     try:
-        captured = _service(services, "workflows").resolve_stage(session_id, "export", settings)
+        captured = services.workflows.resolve_stage(session_id, "export", settings)
         expected = build_output_settings_snapshot(
             captured.payload.get("settings"), captured.payload.get("resolved_settings_snapshot")
         )
@@ -306,11 +300,11 @@ def _export_state(
         )
     ]
     job = next(
-        (j for j in relevant_jobs if j.status in _ACTIVE_JOBS),
+        (j for j in relevant_jobs if j.status in ACTIVE_JOB),
         relevant_jobs[0] if relevant_jobs else None,
     )
     result.update(_job_fields(job))
-    if job and job.status in _ACTIVE_JOBS:
+    if job and job.status in ACTIVE_JOB:
         result.update(status="running", reasons=[])
     elif job and job.status in {"failed", "interrupted"} and result["status"] != "completed":
         result.update(
@@ -332,8 +326,8 @@ def enrich_project_payload(
     if len(branches) > 100:
         raise ValueError("This project exceeds the supported branch limit.")
     ids = [project["source_session_id"], *(b["session_id"] for b in branches)]
-    database = _service(services, "database")
-    settings_service = _service(services, "workspace_settings")
+    database = services.database
+    settings_service = services.workspace_settings
     with (nullcontext(session) if session is not None else database.snapshot_session()) as db:
         artifacts = list(
             db.scalars(
@@ -444,7 +438,7 @@ def enrich_project_payload(
             matches = canonical_language(target) == canonical_language(branch["target_language"])
             branch["target_language_matches_settings"] = matches
             branch["effective_target_language"] = target
-            workflow = _service(services, "workflows").snapshot(sid)
+            workflow = services.workflows.snapshot(sid)
             stages = {s["key"]: s for s in workflow["stages"]}
             translation = _stage_state(stages.get("translate"))
             translated = next(
@@ -528,16 +522,7 @@ def enrich_project_payload(
             generation = _state("not_requested")
             run = None
             if wants_voice:
-                speech_services = (
-                    SimpleNamespace(
-                        database=database,
-                        workflows=_service(services, "workflows"),
-                        workspace_settings=settings_service,
-                    )
-                    if isinstance(services, Mapping)
-                    else services
-                )
-                plan = speech_plan_status(speech_services, sid, summary=True)
+                plan = speech_plan_status(services, sid, summary=True)
                 selected = next(
                     (p for p in plan["items"] if p["id"] == plan["selected_revision_id"]), None
                 )
@@ -740,4 +725,4 @@ def enrich_project_payload(
                 "warnings": [item for item in (route_warning, model_warning) if item],
                 **({"tts_route": tts_route} if tts_route else {}),
             }
-    return _service(services, "redactor").redact_value(result)
+    return services.redactor.redact_value(result)

@@ -280,7 +280,7 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
             ),
         )
         no_stale_mix_audio_work.setattr(
-            "pandrator.web.sound_mix_snapshot._verify_input_files",
+            "pandrator.web.sound_mix_snapshot.verify_prepared_files",
             lambda *_args, **_kwargs: pytest.fail(
                 "stale render request hashed audio inputs"
             ),

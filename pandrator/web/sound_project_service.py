@@ -13,7 +13,7 @@ from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .artifacts import ArtifactService
 from .database import Database
-from .models import GenerationPlan, GenerationPlanRevision, GenerationSegment
+from .models import GenerationSegment
 from .sound_project_commands import (
     assert_revision,
     latest_cues,
@@ -23,8 +23,8 @@ from .sound_project_commands import (
     write_version,
 )
 from .sound_project_models import ProjectSoundPlan
-from .sound_project_queries import MAX_CUES, cue_rows, cue_summary, current_header, plan_header
-from .sound_project_revisions import clone_sound_plan, placed_cues, rebase_sound_plan
+from .sound_project_queries import cue_rows, cue_summary, current_header, plan_header
+from .sound_project_revisions import placed_cues
 from .sound_project_schemas import SoundCueCreate, SoundCueUpdate, SoundPlanRestore
 
 
@@ -193,74 +193,6 @@ class ProjectSoundService:
         plan = write_version(session, session_id, old, active, cues)
         return {**plan_header(session_id, plan, active), "restored_from_plan_id": source.id}
 
-    def snapshot_in_session(
-        self, session: Session, session_id: str, *, revision: int | None = None
-    ) -> dict[str, Any]:
-        require_current_session_access(session, session_id, ProjectAction.READ)
-        _record, latest, active = current_header(session, session_id)
-        if revision is None:
-            plan = latest
-        elif type(revision) is not int or revision < 1:
-            raise ValueError("revision must be a positive integer.")
-        else:
-            plan = session.scalar(
-                select(ProjectSoundPlan).where(
-                    ProjectSoundPlan.session_id == session_id, ProjectSoundPlan.revision == revision
-                )
-            )
-            if plan is None:
-                raise KeyError(revision)
-        header = plan_header(session_id, plan, active)
-        if plan is None:
-            return {**header, "cues": []}
-        rows = cue_rows(session, plan.id, limit=MAX_CUES + 1)
-        if len(rows) > MAX_CUES:
-            raise ValueError("Sound plan exceeds the renderer cue limit.")
-        cues = []
-        for cue, variant, item, artifact in rows:
-            summary = cue_summary((cue, variant, item, artifact))
-            summary["provenance"] = deepcopy(variant.provenance_json or {})
-            summary["artifact_path"] = (
-                str(self.artifacts.paths.managed_path(artifact.relative_path))
-                if artifact is not None
-                else None
-            )
-            cues.append(summary)
-        return {**header, "cues": cues}
-
-    def rebase_in_session(
-        self,
-        session: Session,
-        session_id: str,
-        new_speech_plan_revision_id: str,
-        boundary_mapping: dict[tuple[str, str], str | None],
-    ) -> dict[str, Any] | None:
-        require_current_session_access(session, session_id, ProjectAction.EDIT)
-        return rebase_sound_plan(
-            session,
-            session_id,
-            new_speech_plan_revision_id,
-            boundary_mapping,
-        )
-
-    def clone_in_session(
-        self,
-        session: Session,
-        source_id: str,
-        target_id: str,
-        source_segment_map: dict[str, str],
-        carry_media_assets: bool = True,
-    ) -> dict[str, Any]:
-        require_current_session_access(session, source_id, ProjectAction.READ)
-        require_current_session_access(session, target_id, ProjectAction.EDIT)
-        return clone_sound_plan(
-            session,
-            source_id,
-            target_id,
-            source_segment_map,
-            carry_media_assets,
-        )
-
     @staticmethod
     def _public_anchor(value: dict[str, Any]):
         from .sound_project_schemas import SoundAnchor
@@ -277,36 +209,6 @@ class ProjectSoundService:
         from .sound_project_schemas import SoundPlayback
 
         return SoundPlayback.model_validate(value)
-
-    @staticmethod
-    def _require_segment(session: Session, segment_id: str, revision_id: str) -> None:
-        if (
-            session.scalar(
-                select(GenerationSegment.id).where(
-                    GenerationSegment.id == segment_id,
-                    GenerationSegment.plan_revision_id == revision_id,
-                )
-            )
-            is None
-        ):
-            raise ValueError("Mapped segment does not belong to the new speech revision.")
-
-    @staticmethod
-    def _require_session_speech_revision(
-        session: Session, session_id: str, revision_id: str
-    ) -> None:
-        if (
-            session.scalar(
-                select(GenerationPlanRevision.id)
-                .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-                .where(
-                    GenerationPlanRevision.id == revision_id,
-                    GenerationPlan.session_id == session_id,
-                )
-            )
-            is None
-        ):
-            raise ValueError("Speech revision does not belong to this project.")
 
     @staticmethod
     def _summary_in_session(session: Session, plan_id: str, logical_id: str) -> dict[str, Any]:

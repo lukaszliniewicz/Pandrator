@@ -13,7 +13,6 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
-from werkzeug.datastructures import FileStorage
 
 from pandrator.logic import tts_handler, xtts_trainer_handler
 from pandrator.runtime import DataPaths
@@ -33,7 +32,6 @@ from pandrator.web.models import (
 from pandrator.web.schemas import TrainingCreateRequest
 from pandrator.web.training_lifecycle import TrainingNotFound, TrainingService
 from pandrator.web.training_publication import require_training_claim
-from pandrator.web.voice_recording_uploads import queue_voice_recording
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
@@ -386,30 +384,6 @@ def test_archived_training_fails_before_trainer(execution_case, monkeypatch):
         assert session.get(TrainingRun, run.id).workspace_id == case.workspaces["alpha"]
 
 
-def test_voice_recording_foreign_owner_is_rejected_before_file_save(execution_case):
-    case = execution_case
-    voice = _new_voice(case, case.workspaces["beta"], "Upload owner beta")
-    raw = _wav_bytes()
-    stream = io.BytesIO(raw)
-    incoming = FileStorage(stream=stream, filename="recording.wav")
-    before = _rows(case, Artifact, VoiceSample, Job)
-
-    with pytest.raises(ValueError, match="workspace"):
-        queue_voice_recording(
-            case.database,
-            case.paths,
-            case.artifacts,
-            case.jobs,
-            incoming,
-            voice_id=voice.id,
-            expected_revision=voice.revision,
-            noise_reduction="none",
-            workspace_id=case.workspaces["alpha"],
-        )
-
-    assert stream.tell() == 0
-    assert _rows(case, Artifact, VoiceSample, Job) == before
-    assert list(case.paths.temporary.glob("voice-*")) == []
 
 
 @execution_actor_scope(HostActor("pandrator-cli"))

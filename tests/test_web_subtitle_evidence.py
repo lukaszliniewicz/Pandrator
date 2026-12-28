@@ -1359,7 +1359,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
     def test_evidence_route_catalog_reports_language_and_safe_readiness(self):
         from pandrator.web import subtitle_evidence
 
-        catalog = subtitle_evidence.evidence_route_catalog(None, language="xx")
+        catalog = subtitle_evidence.evidence_route_catalog(language="xx")
         self.assertEqual(8, len(catalog))
         self.assertTrue(all(item["ready"] is None for item in catalog))
         self.assertEqual(
@@ -1422,7 +1422,6 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
             ),
         ):
             discovered = subtitle_evidence.evidence_route_catalog(
-                None,
                 database=object(),
                 paths=object(),
             )
@@ -1430,7 +1429,6 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                 {"id": "azure_mai_transcribe_2_5", "credential_configured": True}
             ]
             configured = subtitle_evidence.evidence_route_catalog(
-                None,
                 language="jv",
                 database=object(),
                 paths=object(),

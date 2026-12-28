@@ -672,14 +672,10 @@ def test_absent_performance_has_one_header_and_zero_bodies(design):
         for sql in statements)
 
 
-def test_format14_keeps_frozen_shape_and_rejects_new_family_before_staging():
+def test_older_snapshot_version_is_refused_with_preview_refresh():
     state = {"schema_version": 14, "binding_fields": {}, "unsupported_counts": {},
         "destination_connections": [], "rows": {family: [] for family in copy_publication._FIELDS
             if family != "performance_plans"}}
-    snapshot = snapshot_for(state)
-    original = snapshot.state_json, snapshot.fingerprint
-    copy_publication._decode(snapshot)
-    assert (snapshot.state_json, snapshot.fingerprint) == original
-    forged = {**state, "rows": {**state["rows"], "performance_plans": []}}
-    with pytest.raises(ProjectCopyError):
-        copy_publication._decode(snapshot_for(forged))
+    with pytest.raises(ProjectCopyError) as failure:
+        copy_publication._decode(snapshot_for(state))
+    assert failure.value.code == "copy_preview_stale"

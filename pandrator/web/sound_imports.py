@@ -17,7 +17,6 @@ from .audio_imports import (
     prepare_audio_import,
     publish_audio_import_in_session,
 )
-from .database import Database
 from .models import SoundVariant
 from .sound_library_queries import candidate_summary
 
@@ -79,51 +78,9 @@ def import_in_session(
     }
 
 
-def import_audio(
-    database: Database,
-    paths: DataPaths,
-    artifacts: ArtifactService,
-    path: Path,
-    display_name: str,
-    *,
-    db_session: Session | None = None,
-    workspace_id: str | None = None,
-) -> dict:
-    if db_session is not None:
-        workspace_id = require_sound_library_workspace(
-            db_session, ProjectAction.EDIT, workspace_id=workspace_id
-        ).id
-    else:
-        with database.snapshot_session() as session:
-            workspace_id = require_sound_library_workspace(
-                session, ProjectAction.EDIT, workspace_id=workspace_id
-            ).id
-    prepared = prepare_import(paths, artifacts, path, display_name)
-    try:
-        if db_session is not None:
-            return import_in_session(
-                db_session,
-                paths,
-                artifacts,
-                prepared,
-                workspace_id=workspace_id,
-            )
-        with database.immediate_session() as session:
-            return import_in_session(
-                session,
-                paths,
-                artifacts,
-                prepared,
-                workspace_id=workspace_id,
-            )
-    finally:
-        cleanup_prepared_import(prepared)
-
-
 __all__ = [
     "PreparedSoundImport",
     "cleanup_prepared_import",
-    "import_audio",
     "import_in_session",
     "prepare_import",
 ]

@@ -161,27 +161,6 @@ def _job_run_metrics(job: Job) -> dict[str, Any]:
     }
 
 
-def _attached_source_artifacts(
-    db_session, session_id: str, *, current_only: bool = True
-) -> list[Artifact]:
-    if not current_only:
-        return list(
-            db_session.scalars(
-                select(Artifact)
-                .join(SourceAsset, SourceAsset.artifact_id == Artifact.id)
-                .join(SessionSource, SessionSource.source_asset_id == SourceAsset.id)
-                .where(SessionSource.session_id == session_id)
-                .order_by(
-                    SessionSource.is_current.desc(),
-                    SessionSource.updated_at.desc(),
-                    Artifact.created_at.desc(),
-                )
-            ).all()
-        )
-    source = resolve_primary_source(db_session, session_id)
-    return [source.artifact] if source.artifact else []
-
-
 def _attached_source_artifact_ids(db_session, session_id: str) -> set[str]:
     """All library artifacts attached to a session, including non-current ones."""
 
@@ -885,7 +864,6 @@ class WorkflowService:
                     workflow_kind=workflow_kind, settings=settings, source=source
                 )
             ),
-            primary_source_type=lambda: PrimarySourceResolution,
             resolved_stage_type=lambda: ResolvedWorkflowStage,
         )
         return resolve_workflow_stage_in_session(
@@ -1006,14 +984,6 @@ class WorkflowService:
                     session, resolved.job_kind, resolved.payload, session_id=session_id,
                     resource_keys=list(resolved.resource_keys),
                 )
-
-    def decide_video_tail(self, job_id: str, action: str) -> Job:
-        """Trusted internal decision; HTTP callers use the required-context entry."""
-        with self.database.immediate_session() as session:
-            previous = session.get(Job, job_id)
-            if previous is None:
-                raise KeyError(job_id)
-            return self._decide_video_tail_in_session(session, previous, action)
 
     def decide_video_tail_for_user(self, context: AccessContext, job_id: str, action: str) -> Job:
         """Recheck RUN in the actual writer before state or continuation replay."""

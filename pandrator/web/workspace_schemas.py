@@ -15,7 +15,6 @@ class _Request(BaseModel):
 class InstallationModeResponse(BaseModel):
     mode: Literal["solo", "collaboration"]
     revision: int
-    collaboration_available: bool
     collaboration_enabled: bool
 
 

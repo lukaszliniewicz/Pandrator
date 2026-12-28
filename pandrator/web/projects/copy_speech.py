@@ -590,13 +590,6 @@ def freeze_segment_reference(
     return frozen
 
 
-def validate_tts_copy_graph(
-    rows: Mapping[str, Any], *, allow_null_inputs: bool = False
-) -> None:
-    """Validate the legacy tts-only graph."""
-    _validate_copy_graph(rows, include_cast=False, allow_null_inputs=allow_null_inputs)
-
-
 def validate_speech_copy_graph(
     rows: Mapping[str, Any], *, allow_null_inputs: bool = False,
     allow_segment_references: bool = False,

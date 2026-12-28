@@ -73,7 +73,6 @@ def no_network(monkeypatch):
 
 def _prepare_job_case(copy_case, monkeypatch):
     case = copy_case
-    monkeypatch.setattr(installation_mode, "COLLABORATION_AVAILABLE", True)
     case.services.auth.initialize_owner("disposable project copy job password")
     enabled = case.client.post(
         "/api/v1/admin/installation/collaboration",

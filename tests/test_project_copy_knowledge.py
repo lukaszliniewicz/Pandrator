@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import socket
-import zlib
 from dataclasses import replace
 from typing import Any
 
@@ -23,7 +21,7 @@ from pandrator.web.projects.copy_contracts import (
     public_copy_job_result,
 )
 from pandrator.web.projects.copy_publication import copy_identity
-from tests.project_copy_test_support import prepare_legacy_copy_state, preview_with_connections
+from tests.project_copy_test_support import preview_with_connections
 from tests.test_project_copy_jobs import _admit, _job, _worker
 from tests.test_project_copy_jobs import job_case as _job_case
 from tests.test_project_copy_publication import _capture as _capture_publication
@@ -499,26 +497,18 @@ def test_caller_rollback_removes_published_ledger_and_graph(publication_case):
         assert session.get(m.KnowledgeLedger, source_ledger_id) is not None
 
 
-def test_pre_attribution_snapshot_stays_readable(publication_case):
-    # Version 15 and older froze no attribution_json key on their revision
-    # rows; they must still decode, with the attribution read as null.
+def test_older_snapshot_version_requires_a_fresh_copy_preview(publication_case):
     case = publication_case
     state = json.loads(case.snapshot.state_json)
     state["schema_version"] = 15
-    revisions = state["rows"]["document_revisions"]
-    assert revisions
-    for row in revisions:
-        row.pop("attribution_json")
     legacy = _set_snapshot_state(case.snapshot, state)
     digest, encoded = copy_jobs._encode_snapshot(legacy)
-    decoded = copy_jobs._decode_snapshot(encoded, digest)
-    working_rows, _by_id, _all_ids = copy_publication._decode(decoded)
-    assert working_rows["document_revisions"]
-    assert all(
-        row["attribution_json"] is None
-        for row in working_rows["document_revisions"]
-    )
-    assert decoded.state_json == legacy.state_json
+    with pytest.raises(ProjectCopyError) as failure:
+        copy_jobs._decode_snapshot(encoded, digest)
+    assert failure.value.code == "copy_preview_stale"
+    with pytest.raises(ProjectCopyError) as failure:
+        copy_publication._decode(legacy)
+    assert failure.value.code == "copy_preview_stale"
 
 
 def test_current_version_requires_the_attribution_key(publication_case):
@@ -566,184 +556,10 @@ def test_current_snapshot_round_trips_attribution(publication_case):
     assert round_tripped["attribution_json"] == attribution
 
 
-def test_schema1_frozen_copy_keeps_exact_fingerprint_and_ignores_new_source_ledgers(
-    publication_case,
-):
-    case = publication_case
-    state = json.loads(case.snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION
-    state["schema_version"] = 1
-    prepare_legacy_copy_state(state)
-    state["rows"].pop("performance_plans")
-    state["rows"].pop("project_speech_references")
-    state["rows"].pop("knowledge_ledgers")
-    state["rows"].pop("subtitle_evidence")
-    state["rows"].pop("media_edit_plans")
-    state["rows"].pop("media_edit_plan_revisions")
-    legacy = _set_snapshot_state(case.snapshot, state)
-    digest, encoded = copy_jobs._encode_snapshot(legacy)
-    decoded = copy_jobs._decode_snapshot(encoded, digest)
-    outer = json.loads(zlib.decompress(base64.b64decode(encoded)))
-    frozen_fingerprint = decoded.fingerprint
-
-    assert outer["schema_version"] == 1
-    assert decoded.state_json == legacy.state_json
-    assert decoded.fingerprint == legacy.fingerprint == frozen_fingerprint
-    working_rows, _by_id, _all_ids = copy_publication._decode(decoded)
-    assert working_rows["knowledge_ledgers"] == []
-    assert working_rows["subtitle_evidence"] == []
-    assert working_rows["media_edit_plans"] == []
-    assert working_rows["media_edit_plan_revisions"] == []
-    assert decoded.state_json == legacy.state_json
-
-    new_source_ledger = _insert_ledger(
-        case,
-        case.source.id,
-        "research",
-        payload={"evidence": [], "warnings": [], "summary": "added after freeze"},
-    )
-    new_source_evidence = new_id()
-    with case.database.immediate_session() as session:
-        session.add(
-            m.SubtitleEvidence(
-                id=new_source_evidence,
-                session_id=case.branches[0]["session_id"],
-                source_artifact_id=case.current.id,
-                source_revision_id=case.revisions[0][1],
-                cue_id=1,
-                start_ms=100,
-                end_ms=950,
-                clip_start_ms=0,
-                clip_end_ms=1000,
-                reason="added after freeze",
-                status="queued",
-            )
-        )
-    staged = _stage(case, decoded)
-    with case.database.immediate_session() as session:
-        result = _publish(session, case, decoded, staged)
-
-    assert result.fingerprint == frozen_fingerprint
-    with case.database.snapshot_session() as session:
-        copied_sessions = set(
-            session.scalars(
-                select(m.SessionRecord.id).where(m.SessionRecord.project_id == result.project_id)
-            )
-        )
-        assert session.get(m.KnowledgeLedger, new_source_ledger) is not None
-        assert session.get(m.SubtitleEvidence, new_source_evidence) is not None
-        assert not list(
-            session.scalars(
-                select(m.KnowledgeLedger.id).where(
-                    m.KnowledgeLedger.session_id.in_(copied_sessions)
-                )
-            )
-        )
-        assert not list(
-            session.scalars(
-                select(m.SubtitleEvidence.id).where(
-                    m.SubtitleEvidence.session_id.in_(copied_sessions)
-                )
-            )
-        )
 
 
-def test_schema2_frozen_copy_keeps_exact_fingerprint_and_ignores_later_evidence(
-    publication_case,
-):
-    case = publication_case
-    state = json.loads(case.snapshot.state_json)
-    state["schema_version"] = 2
-    prepare_legacy_copy_state(state)
-    state["rows"].pop("performance_plans")
-    state["rows"].pop("project_speech_references")
-    state["rows"].pop("subtitle_evidence")
-    state["rows"].pop("media_edit_plans")
-    state["rows"].pop("media_edit_plan_revisions")
-    legacy = _set_snapshot_state(case.snapshot, state)
-    digest, encoded = copy_jobs._encode_snapshot(legacy)
-    decoded = copy_jobs._decode_snapshot(encoded, digest)
-    working_rows, _by_id, _all_ids = copy_publication._decode(decoded)
-
-    assert len(json.loads(decoded.state_json)["rows"]) == 18
-    assert decoded.state_json == legacy.state_json
-    assert decoded.fingerprint == legacy.fingerprint
-    assert working_rows["subtitle_evidence"] == []
-
-    later_evidence_id = new_id()
-    with case.database.immediate_session() as session:
-        session.add(
-            m.SubtitleEvidence(
-                id=later_evidence_id,
-                session_id=case.branches[0]["session_id"],
-                source_artifact_id=case.current.id,
-                source_revision_id=case.revisions[0][1],
-                cue_id=1,
-                start_ms=100,
-                end_ms=950,
-                clip_start_ms=0,
-                clip_end_ms=1000,
-                reason="later evidence is outside the frozen bytes",
-                status="completed",
-            )
-        )
-    staged = _stage(case, decoded)
-    with case.database.immediate_session() as session:
-        result = _publish(session, case, decoded, staged)
-
-    with case.database.snapshot_session() as session:
-        copied_sessions = set(
-            session.scalars(
-                select(m.SessionRecord.id).where(m.SessionRecord.project_id == result.project_id)
-            )
-        )
-        assert session.get(m.SubtitleEvidence, later_evidence_id) is not None
-        assert not list(
-            session.scalars(
-                select(m.SubtitleEvidence.id).where(
-                    m.SubtitleEvidence.session_id.in_(copied_sessions)
-                )
-            )
-        )
 
 
-def test_schema3_frozen_copy_ignores_later_media_edit_plan(publication_case):
-    case = publication_case
-    state = json.loads(case.snapshot.state_json)
-    state["schema_version"] = 3
-    prepare_legacy_copy_state(state)
-    state["rows"].pop("performance_plans")
-    state["rows"].pop("project_speech_references")
-    state["rows"].pop("media_edit_plans")
-    state["rows"].pop("media_edit_plan_revisions")
-    legacy = _set_snapshot_state(case.snapshot, state)
-    digest, encoded = copy_jobs._encode_snapshot(legacy)
-    decoded = copy_jobs._decode_snapshot(encoded, digest)
-    working_rows, _by_id, _all_ids = copy_publication._decode(decoded)
-
-    assert len(json.loads(decoded.state_json)["rows"]) == 19
-    assert decoded.state_json == legacy.state_json
-    assert decoded.fingerprint == legacy.fingerprint
-    assert working_rows["media_edit_plans"] == []
-    assert working_rows["media_edit_plan_revisions"] == []
-
-    with case.database.immediate_session() as session:
-        session.add(m.MediaEditPlan(session_id=case.source.id))
-    staged = _stage(case, decoded)
-    with case.database.immediate_session() as session:
-        result = _publish(session, case, decoded, staged)
-
-    with case.database.snapshot_session() as session:
-        copied_sessions = set(
-            session.scalars(
-                select(m.SessionRecord.id).where(m.SessionRecord.project_id == result.project_id)
-            )
-        )
-        assert not list(
-            session.scalars(
-                select(m.MediaEditPlan.id).where(m.MediaEditPlan.session_id.in_(copied_sessions))
-            )
-        )
 
 
 def test_durable_codec_rejects_unsupported_or_boolean_state_versions(publication_case):
@@ -762,25 +578,3 @@ def test_durable_codec_rejects_unsupported_or_boolean_state_versions(publication
         assert failure.value.code == "copy_input_invalid"
 
 
-def test_schema2_requires_the_exact_family_key_set_before_publication(publication_case):
-    case = publication_case
-    _insert_ledger(case, case.source.id, "research")
-    snapshot, _staged = _refresh_publication_case(case)
-    for mutation in ("missing", "extra"):
-        state = json.loads(snapshot.state_json)
-        state["schema_version"] = 2
-        prepare_legacy_copy_state(state)
-        state["rows"].pop("project_speech_references")
-        state["rows"].pop("subtitle_evidence")
-        state["rows"].pop("media_edit_plans")
-        state["rows"].pop("media_edit_plan_revisions")
-        if mutation == "missing":
-            state["rows"].pop("knowledge_ledgers")
-        else:
-            state["rows"]["unrecognized"] = []
-        forged = _set_snapshot_state(snapshot, state)
-        staged = _stage(case, forged)
-
-        failure = _publish_failure(case, forged, staged)
-
-        assert failure.code == "copy_graph_invalid"

@@ -17,13 +17,13 @@ from pandrator.web import performance_plans as plans
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.speech_annotation_records import record_markup
-from pandrator.web.speech_plan_preview import preview_speech_segment
-from pandrator.web.speech_plan_workspace import (
-    freeze_speech_snapshot,
+from pandrator.web.generation_performance_snapshot import (
     frozen_semantic_contexts,
     segment_performance_settings,
 )
+from pandrator.web.speech_annotation_records import record_markup
+from pandrator.web.speech_plan_preview import preview_speech_segment
+from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from pandrator_mcp.schemas.performance import CreatePerformancePlanInput
 
 
@@ -134,6 +134,16 @@ def adopt(case, plan):
     )
     assert response.status_code == 200, response.get_json()
     return get(case, plan)
+
+
+def test_a_manual_draft_can_be_claimed_by_an_assistant(case):
+    """Its batches wait there from the start; without them nothing is left to do."""
+    plan = create(case, mode="manual")
+    claimed = case["post"]("/" + plan["id"] + "/claim")
+    assert claimed.status_code == 200, claimed.get_json()
+    claimed = claimed.get_json()
+    assert claimed["batch"] is not None, claimed
+    assert len(claimed["batch"]["items"]) == get(case, plan)["total"]
 
 
 def test_manual_plan_adoption_and_immutable_copy(case):

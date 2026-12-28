@@ -32,8 +32,6 @@ ANNOTATION_MODES = frozenset({"off", "dialogue", "speakers"})
 MAX_BATCH_UNITS = 8
 MAX_CONFIGURED_BATCH_UNITS = 64
 MAX_BATCH_TEXT_CHARS = 24_000
-_assert_structural_only = assert_structural_annotation
-
 SPEECH_STRUCTURE_SYSTEM_PROMPT = """You are a constrained speech-structure annotation component.
 Annotate the supplied speech units without rewriting their text. Preserve every
 character, whitespace character, and unit boundary exactly. Return JSON only:

@@ -21,6 +21,7 @@ from flask import jsonify, request
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
+from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON
 from pandrator.web import models as m
 from pandrator.web.access.contracts import ProjectAction
 from pandrator.web.access.route_resources import (
@@ -39,7 +40,6 @@ from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.http_lifecycle import ApiGuards
 from pandrator.web.projects.models import Project, ProjectMembership
 from pandrator.web.public_link_http import _SESSION_RULES
-from pandrator.web.repair_batches import REPAIR_REASON
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_collaboration_authentication import PASSWORD, new_account
 from tests.web_test_support import prepare_web_test_data_root
@@ -175,7 +175,7 @@ def _rows(world: World, record, subject: str) -> tuple[dict[str, str], dict[str,
         plan_id = session.get_one(m.GenerationPlanRevision, revision_id).plan_id
         add(m.GenerationPlanRevision(
             plan_id=plan_id, revision_number=2, content_hash="repair", parent_revision_id=revision_id,
-            operation_json={"reason": REPAIR_REASON, "source_generation_run_id": run},
+            operation_json={"reason": EARLY_REPAIR_REASON, "source_generation_run_id": run},
         ))
         job = add(m.Job(
             kind="noop", payload_json={}, session_id=record.id,
