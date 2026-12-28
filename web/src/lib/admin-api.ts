@@ -1,4 +1,4 @@
-import { apiJson, typedApiJson, type ApiSchema } from './api';
+import { apiJson, apiResponse, typedApiJson, type ApiSchema } from './api';
 import type {
   ItemPage,
   JobRecord,
@@ -6,7 +6,8 @@ import type {
   RvcModelCatalogue,
   SttCatalogue,
   TtsCatalogue,
-  TtsDiscovery
+  TtsDiscovery,
+  TtsService
 } from './api-models';
 import { artifactApi, jobApi } from './domain-api';
 import {
@@ -334,6 +335,17 @@ export const managerApi = {
     })
 };
 
+type SpeechSampleRequest = ApiSchema<'TtsEndpointDiscoveryRequest'> &
+  Pick<
+    TtsService,
+    'speech_path' | 'adapter' | 'provider' | 'request_defaults'
+  > & {
+    request_fields?: Record<string, unknown>;
+    model: string;
+    voice: string;
+    text: string;
+  };
+
 export const speechServiceApi = {
   catalogue: (refresh = false, scope?: SpeechCatalogueScope) =>
     fetchTtsCatalogue<TtsCatalogue>(refresh, scope),
@@ -357,6 +369,21 @@ export const speechServiceApi = {
       'post',
       { body, query: speechScopeQuery({ workspaceId }) }
     ),
+  /** Speech from a service that is not saved yet. */
+  discoverySample: async (
+    body: SpeechSampleRequest,
+    workspaceId?: string
+  ): Promise<Blob> =>
+    (
+      await apiResponse(
+        `/api/v1/services/tts/discover/sample?${speechScopeQuery({ workspaceId })}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        }
+      )
+    ).blob(),
   preview: (
     serviceId: string,
     body: ApiSchema<'TtsVoicePreviewRequest'>,

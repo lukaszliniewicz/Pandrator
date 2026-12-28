@@ -1201,9 +1201,11 @@ export type TtsService = {
   direct_http?: boolean;
   vertex_project?: string;
   vertex_location?: string;
-  online?: boolean;
-  available?: boolean;
-  availability_reason?: string;
+  /** Empty until the service has been asked. */
+  online?: boolean | null;
+  available?: boolean | null;
+  availability_reason?: string | null;
+  health_checked_at?: string | null;
   models?: string[];
   model_catalog?: TtsModel[];
   default_model?: string;
@@ -1313,6 +1315,8 @@ export type TtsDiscovery = Partial<TtsService> & {
   languages?: string[];
   message?: string;
   confidence?: string;
+  /** It lists models or voices, but how it is asked for speech is a guess. */
+  route_assumed?: boolean;
   error?: string;
 };
 

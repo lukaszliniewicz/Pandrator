@@ -4,7 +4,6 @@
     Bot,
     CheckCircle2,
     ChevronDown,
-    CircleAlert,
     Pencil,
     Play,
     Plus,
@@ -19,7 +18,10 @@
   import CredentialStorageFields, {
     type CredentialBackendProfile
   } from './CredentialStorageFields.svelte';
+  import DialogError from './DialogError.svelte';
+  import { FormActions } from './form-actions.svelte';
   import { modalFocus } from './modal-focus';
+  import { sharedKeyNote } from './shared-keys';
 
   type CredentialBackend = 'database' | 'environment' | 'keyring' | 'file';
   type InputModality = 'text' | 'image' | 'audio' | 'video' | 'pdf';
@@ -92,9 +94,12 @@
   let profiles = $state<ProviderProfile[]>([]);
   let credentialBackends = $state<CredentialBackendProfile[]>([]);
   let models = $state<Record<string, Model[]>>({});
-  let error = $state('');
+  let loaded = $state(false);
+  let loadError = $state('');
   let notice = $state('');
-  let loading = $state(false);
+  const page = new FormActions(reread);
+  // One dialog is open at a time, and says itself what went wrong in it.
+  const form = new FormActions(reread);
   let tourOpen = $state(false);
   let expandedProviders = $state<Record<string, boolean>>({});
 
@@ -184,16 +189,10 @@
     }
   ];
 
-  function report(caught: unknown) {
-    error = errorMessage(caught);
-    notice = '';
-  }
-
   async function load() {
     if (!active) return;
     const generation = ++loadGeneration;
     const scope = workspaceId;
-    loading = true;
     try {
       const providerResult = await providerApi.list<Provider>(scope);
       if (!active || generation !== loadGeneration) return;
@@ -222,12 +221,31 @@
         (providerResult.credential_backends ?? ['database']).includes(item.id)
       );
       models = Object.fromEntries(entries);
-      error = '';
+      loadError = '';
+      loaded = true;
     } catch (caught) {
-      if (active && generation === loadGeneration) report(caught);
-    } finally {
-      if (active && generation === loadGeneration) loading = false;
+      if (active && generation === loadGeneration)
+        loadError = errorMessage(caught);
     }
+  }
+  async function reread() {
+    await load();
+    if (loadError) throw new Error(loadError);
+  }
+
+  function onPage(name: string, work: () => Promise<unknown>) {
+    notice = '';
+    return page.run(name, work);
+  }
+  // Closed first, then read again: what was saved is not in doubt by then.
+  function inDialog(work: () => Promise<string>, close: () => void) {
+    return form.run('save', async () => {
+      notice = '';
+      const done = await work();
+      close();
+      notice = done;
+      await load();
+    });
   }
 
   function applyProfile(profileId: string) {
@@ -340,6 +358,7 @@
         ? 'custom-openai'
         : (profiles[0]?.id ?? '')
     );
+    form.error = '';
     providerModal = true;
   }
 
@@ -369,25 +388,21 @@
     removeProviderApiKey = false;
     providerEnabled = provider.enabled;
     setStructuredOptions(provider.options_json ?? {});
+    form.error = '';
     providerModal = true;
   }
 
-  async function saveProvider() {
-    if (!providerLabel.trim()) {
-      error = 'A display name is required.';
-      return;
-    }
-    if (!providerKey.trim()) {
-      error = 'A LiteLLM provider adapter is required.';
-      return;
-    }
+  async function putProvider(): Promise<string> {
+    const label = providerLabel.trim();
+    if (!label) throw new Error('Give the connection a name.');
+    if (!providerKey.trim()) throw new Error('Choose a LiteLLM provider.');
     if (isVertexProvider && providerApiKey.trim()) {
       try {
         readVertexProjectFromCredentials();
       } catch {
-        error =
-          'Vertex credentials must be a complete, valid Google service-account JSON key.';
-        return;
+        throw new Error(
+          'Vertex credentials must be a complete, valid Google service-account JSON key.'
+        );
       }
     }
     const options: Record<string, unknown> = {
@@ -407,43 +422,35 @@
         };
     const common = {
       provider_key: providerKey.trim(),
-      label: providerLabel.trim(),
+      label,
       enabled: providerEnabled,
       base_url: providerUrl.trim() || null,
       options
     };
-    try {
-      if (editingProvider) {
-        const updated = await providerApi.update<Provider>(
-          editingProvider.id,
-          editingProvider.revision,
-          { ...common, ...credential },
-          workspaceId
-        );
-        notice =
-          updated.previous_credential_retained &&
-          providerCredentialBackend !== providerExistingCredentialBackend
-            ? `Updated ${providerLabel.trim()}. The previous credential was retained.`
-            : `Updated ${providerLabel.trim()}.`;
-      } else {
-        const created = await providerApi.create<Provider>(
-          {
-            ...common,
-            ...(removeProviderApiKey ? {} : credential)
-          },
-          workspaceId
-        );
-        expandedProviders[created.id] = true;
-        notice = `Added ${providerLabel.trim()}. Models remain inactive until you activate one.`;
-      }
-      providerModal = false;
-      await load();
-    } catch (caught) {
-      report(caught);
+    if (editingProvider) {
+      const updated = await providerApi.update<Provider>(
+        editingProvider.id,
+        editingProvider.revision,
+        { ...common, ...credential },
+        workspaceId
+      );
+      return updated.previous_credential_retained &&
+        providerCredentialBackend !== providerExistingCredentialBackend
+        ? `Updated ${label}. The previous key was kept.`
+        : `Updated ${label}.`;
     }
+    const created = await providerApi.create<Provider>(
+      { ...common, ...(removeProviderApiKey ? {} : credential) },
+      workspaceId
+    );
+    expandedProviders[created.id] = true;
+    return `Added ${label}. Its models stay inactive until you activate one.`;
   }
+  const saveProvider = () =>
+    inDialog(putProvider, () => (providerModal = false));
 
   function openSettings(model: Model) {
+    form.error = '';
     edit = model;
     temperature = model.default_temperature ?? null;
     reasoning = model.default_reasoning_effort ?? '';
@@ -480,234 +487,225 @@
     );
   }
 
-  async function saveModel() {
-    if (!edit) return;
-    try {
-      const saved = await providerApi.updateModel<Model>(
-        edit.provider_id,
-        edit.id,
-        edit.revision,
-        {
-          default_temperature: temperature,
-          default_reasoning_effort: reasoning.trim() || null,
-          input_cost_per_million: inputCost,
-          cached_input_cost_per_million: cachedCost,
-          output_cost_per_million: outputCost,
-          context_window_tokens: Math.max(
-            4096,
-            Number(contextWindow) || 262144
-          ),
-          max_output_tokens: maxOutputTokens,
-          input_modalities: inputModalities,
-          output_modalities: outputModalities
-        },
-        workspaceId
-      );
-      takeSaved(saved);
-      edit = null;
-      notice = 'Model defaults saved.';
-      await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
-
-  async function makeDefault(model: Model) {
-    try {
-      await providerApi.updateModel<Model>(
-        model.provider_id,
-        model.id,
-        model.revision,
-        { is_default: true },
-        workspaceId
-      );
-      notice = `${model.model_id} is now the default for ${workspaceName}.`;
-      await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
+  const saveModel = () =>
+    inDialog(
+      async () => {
+        if (!edit) return '';
+        const saved = await providerApi.updateModel<Model>(
+          edit.provider_id,
+          edit.id,
+          edit.revision,
+          {
+            default_temperature: temperature,
+            default_reasoning_effort: reasoning.trim() || null,
+            input_cost_per_million: inputCost,
+            cached_input_cost_per_million: cachedCost,
+            output_cost_per_million: outputCost,
+            context_window_tokens: Math.max(
+              4096,
+              Number(contextWindow) || 262144
+            ),
+            max_output_tokens: maxOutputTokens,
+            input_modalities: inputModalities,
+            output_modalities: outputModalities
+          },
+          workspaceId
+        );
+        takeSaved(saved);
+        return 'Model defaults saved.';
+      },
+      () => (edit = null)
+    );
 
   const suggestedEnvironment = $derived(
-    profiles
-      .find((item) => item.id === providerProfileId)
-      ?.secret_ref?.startsWith('env:')
-      ? profiles
-          .find((item) => item.id === providerProfileId)!
-          .secret_ref.slice(4)
+    selectedProviderProfile?.secret_ref?.startsWith('env:')
+      ? selectedProviderProfile.secret_ref.slice(4)
       : ''
   );
 
-  async function setActive(model: Model, active: boolean) {
-    try {
+  const change = (
+    model: Model,
+    values: { is_default?: boolean; is_active?: boolean },
+    done: string
+  ) =>
+    onPage(`model:${model.id}`, async () => {
       await providerApi.updateModel<Model>(
         model.provider_id,
         model.id,
         model.revision,
-        { is_active: active },
+        values,
         workspaceId
       );
-      notice = `${model.model_id} is now ${active ? 'available' : 'hidden'} in workflow selectors.`;
+      notice = done;
       await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
+    });
+  const makeDefault = (model: Model) =>
+    change(
+      model,
+      { is_default: true },
+      `${model.model_id} is now the default for ${workspaceName}.`
+    );
+  const setActive = (model: Model, on: boolean) =>
+    change(
+      model,
+      { is_active: on },
+      `${model.model_id} is now ${on ? 'available' : 'hidden'} in workflow selectors.`
+    );
 
-  async function createModel(providerId: string) {
-    if (!modelId.trim()) {
-      error = 'A canonical model ID is required.';
-      return;
-    }
-    try {
-      await providerApi.createModel<Model>(
-        providerId,
-        {
-          model_id: modelId.trim(),
-          is_active: false,
-          is_default: false
-        },
-        workspaceId
-      );
-      modelId = '';
-      addModelProvider = null;
-      notice =
-        'Model added as inactive. Activate it when you are ready to use it.';
-      await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
+  const createModel = (providerId: string) =>
+    inDialog(
+      async () => {
+        if (!modelId.trim())
+          throw new Error('Enter the ID under which the service knows it.');
+        await providerApi.createModel<Model>(
+          providerId,
+          { model_id: modelId.trim(), is_active: false, is_default: false },
+          workspaceId
+        );
+        return 'Model added as inactive. Activate it when you are ready to use it.';
+      },
+      () => (addModelProvider = null)
+    );
+
+  // Another model can take over as the default only if there is one.
+  const replacements = $derived(
+    allModels.filter(
+      (item) =>
+        item.is_active &&
+        (deletingModel
+          ? item.id !== deletingModel.id
+          : item.provider_id !== deletingProvider?.id)
+    )
+  );
+  const removesDefault = $derived(
+    deletingModel
+      ? deletingModel.is_default
+      : (models[deletingProvider?.id ?? ''] ?? []).some(
+          (item) => item.is_default
+        )
+  );
 
   function requestModelDelete(model: Model) {
+    form.error = '';
     deletingModel = model;
-    replacementModelRecordId = model.is_default
-      ? (allModels.find((item) => item.is_active && item.id !== model.id)?.id ??
-        '')
+    replacementModelRecordId = removesDefault
+      ? (replacements[0]?.id ?? '')
       : '';
   }
 
-  async function removeModel() {
-    if (!deletingModel) return;
-    try {
-      await providerApi.removeModel(
-        deletingModel.provider_id,
-        deletingModel.id,
-        replacementModelRecordId || null,
-        workspaceId
-      );
-      deletingModel = null;
-      notice = 'Model removed.';
-      await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
+  const removeModel = () =>
+    inDialog(
+      async () => {
+        if (!deletingModel) return '';
+        await providerApi.removeModel(
+          deletingModel.provider_id,
+          deletingModel.id,
+          replacementModelRecordId || null,
+          workspaceId
+        );
+        return `${deletingModel.model_id} was removed.`;
+      },
+      () => (deletingModel = null)
+    );
 
   function requestProviderDelete(provider: Provider) {
+    form.error = '';
     deletingProvider = provider;
-    const ownsDefault = (models[provider.id] ?? []).some(
-      (item) => item.is_default
-    );
-    replacementModelRecordId = ownsDefault
-      ? (allModels.find(
-          (item) => item.is_active && item.provider_id !== provider.id
-        )?.id ?? '')
+    replacementModelRecordId = removesDefault
+      ? (replacements[0]?.id ?? '')
       : '';
   }
 
-  async function removeProvider() {
-    if (!deletingProvider) return;
-    try {
-      await providerApi.remove(
-        deletingProvider.id,
-        replacementModelRecordId || null,
-        workspaceId
+  const removeProvider = () =>
+    inDialog(
+      async () => {
+        if (!deletingProvider) return '';
+        await providerApi.remove(
+          deletingProvider.id,
+          replacementModelRecordId || null,
+          workspaceId
+        );
+        return `${deletingProvider.label} was removed.`;
+      },
+      () => (deletingProvider = null)
+    );
+
+  async function discover(providerId: string): Promise<string> {
+    const result = await providerApi.refreshModels<{
+      added: string[];
+      detected: string[];
+      source: 'endpoint' | 'provider_catalog' | 'preserved';
+      endpoint?: string;
+      warning?: string;
+    }>(providerId, workspaceId);
+    if (result.warning) return result.warning;
+    if (result.added.length)
+      return `${result.added.length} new model${result.added.length === 1 ? '' : 's'} from ${result.source === 'endpoint' ? 'its address' : "the provider's catalogue"}.`;
+    return result.detected.length
+      ? 'No new models.'
+      : 'It listed no models; the ones you have were kept.';
+  }
+  const refresh = (provider: Provider) =>
+    onPage(`discover:${provider.id}`, async () => {
+      notice = `${provider.label}: ${await discover(provider.id)}`;
+      await load();
+    });
+
+  // One after the other would hide each answer behind the next one's.
+  const refreshAll = () =>
+    onPage('all', async () => {
+      const asked = providers.filter((item) => item.enabled);
+      const answers = await Promise.allSettled(
+        asked.map((provider) => discover(provider.id))
       );
-      deletingProvider = null;
-      notice = 'Provider removed.';
+      const say = (index: number, text: string) =>
+        `${asked[index].label}: ${text}`;
+      notice = answers
+        .flatMap((answer, index) =>
+          answer.status === 'fulfilled' ? [say(index, answer.value)] : []
+        )
+        .join('\n');
       await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
+      const failed = answers.flatMap((answer, index) =>
+        answer.status === 'rejected'
+          ? [say(index, errorMessage(answer.reason))]
+          : []
+      );
+      if (failed.length) throw new Error(failed.join('\n'));
+    });
 
-  async function refresh(providerId: string) {
-    try {
-      const result = await providerApi.refreshModels<{
-        added: string[];
-        detected: string[];
-        source: 'endpoint' | 'provider_catalog' | 'preserved';
-        endpoint?: string;
-        warning?: string;
-      }>(providerId, workspaceId);
-      if (result.warning) {
-        notice = result.warning;
-      } else if (result.added.length) {
-        const origin =
-          result.source === 'endpoint'
-            ? 'the configured endpoint'
-            : 'the provider catalogue';
-        notice = `Discovered ${result.added.length} new model${result.added.length === 1 ? '' : 's'} from ${origin}.`;
-      } else if (result.detected.length) {
-        notice = `The ${result.source === 'endpoint' ? 'endpoint' : 'provider'} catalogue is already up to date.`;
-      } else {
-        notice = 'No models were returned; existing models were preserved.';
-      }
-      await load();
-    } catch (caught) {
-      report(caught);
-    }
-  }
-
-  async function refreshAll() {
-    for (const provider of providers.filter((item) => item.enabled))
-      await refresh(provider.id);
-  }
-
-  async function testProvider(providerId: string) {
-    const selected =
-      models[providerId]?.find((item) => item.is_active && item.is_default) ??
-      models[providerId]?.find((item) => item.is_active);
-    if (!selected) {
-      error = 'Activate a model before testing this provider.';
-      return;
-    }
-    try {
+  const testProvider = (provider: Provider) =>
+    onPage(`test:${provider.id}`, async () => {
+      const usable = (models[provider.id] ?? []).filter(
+        (item) => item.is_active
+      );
+      const selected = usable.find((item) => item.is_default) ?? usable[0];
+      if (!selected)
+        throw new Error('Activate a model before you test this connection.');
       const result = await providerApi.test<{ model: string }>(
-        providerId,
-        {
-          model_id: selected.model_id
-        },
+        provider.id,
+        { model_id: selected.model_id },
         workspaceId
       );
-      error = '';
-      notice = `Connection succeeded with ${result.model}.`;
-    } catch (caught) {
-      report(caught);
-    }
-  }
+      notice = `${provider.label} answered with ${result.model}.`;
+    });
 
   onMount(load);
 </script>
 
-{#if !canManage}
+{#if !loaded}
+  <p class={loadError ? '' : 'muted'} role="status">
+    {loadError || 'Loading language model connections…'}
+  </p>
+{:else if !canManage}
   <section class="mx-auto max-w-6xl" aria-label="Approved LLM providers">
     <h2 class="text-2xl font-semibold">LLM connections and models</h2>
     <p class="muted mt-2 text-sm">
       Models available to {workspaceName}. Workspace managers manage these
       connections.
     </p>
-    {#if error}<p
-        role="alert"
-        class="mt-4 rounded-xl border border-[var(--line)] p-3 text-sm"
-      >
-        {error}
-      </p>{/if}
-    {#if loading}<p class="muted mt-5" role="status">
-        Loading available models…
-      </p>
-    {:else if !error && !providers.length}<p class="muted mt-5">
+    <DialogError message={loadError} />
+    {#if !providers.length}<p class="muted mt-5">
         No approved LLM connections are available in this workspace.
       </p>
     {:else}<div class="mt-5 grid gap-4 md:grid-cols-2">
@@ -742,26 +740,32 @@
           >Tour</button
         ><button
           onclick={refreshAll}
-          disabled={!providers.length || loading}
+          disabled={!providers.length || page.busy()}
+          aria-busy={page.busy('all')}
           class="btn btn-secondary"
-          ><RefreshCw size={16} /> Refresh catalogues</button
+          ><RefreshCw size={16} />
+          {page.busy('all')
+            ? 'Asking all of them…'
+            : 'Refresh catalogues'}</button
         ><button onclick={openNewProvider} class="btn btn-primary"
           ><Plus size={17} /> Add provider</button
         >
       </div>
     </header>
 
-    {#if error}<div
+    {#if page.error || loadError}<p
         role="alert"
-        class="mb-4 flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+        class="mb-4 whitespace-pre-line rounded-xl border border-[var(--line)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]"
       >
-        <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span>
-      </div>{/if}
+        {page.error || loadError}
+      </p>{/if}
     {#if notice}<div
         role="status"
         class="mb-4 flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] px-4 py-3 text-sm"
       >
-        <CheckCircle2 size={16} />{notice}
+        <CheckCircle2 class="shrink-0" size={16} /><span
+          class="whitespace-pre-line">{notice}</span
+        >
       </div>{/if}
 
     <div class="space-y-5">
@@ -811,22 +815,30 @@
             >
             <div class="provider-actions flex flex-wrap gap-2">
               <button
-                onclick={() => testProvider(provider.id)}
+                onclick={() => testProvider(provider)}
                 disabled={!provider.enabled ||
+                  page.busy() ||
                   !models[provider.id]?.some((item) => item.is_active)}
+                aria-busy={page.busy(`test:${provider.id}`)}
                 class="btn btn-sm btn-secondary"
                 title={`Test ${provider.label}`}
                 aria-label={`Test ${provider.label}`}
-                ><Play size={14} /><span class="action-label">Test</span
+                ><Play size={14} /><span class="action-label"
+                  >{page.busy(`test:${provider.id}`)
+                    ? 'Testing…'
+                    : 'Test'}</span
                 ></button
               ><button
-                onclick={() => refresh(provider.id)}
-                disabled={!provider.enabled}
+                onclick={() => refresh(provider)}
+                disabled={!provider.enabled || page.busy()}
+                aria-busy={page.busy(`discover:${provider.id}`)}
                 class="btn btn-sm btn-secondary"
                 title={`Discover models for ${provider.label}`}
                 aria-label={`Discover models for ${provider.label}`}
                 ><RefreshCw size={14} /><span class="action-label"
-                  >Discover</span
+                  >{page.busy(`discover:${provider.id}`)
+                    ? 'Asking…'
+                    : 'Discover'}</span
                 ></button
               ><button
                 onclick={() => openProvider(provider)}
@@ -837,6 +849,7 @@
                 ></button
               ><button
                 onclick={() => {
+                  form.error = '';
                   addModelProvider = provider.id;
                   modelId = '';
                 }}
@@ -891,11 +904,13 @@
                   <div class="flex flex-wrap gap-2">
                     <button
                       onclick={() => setActive(model, !model.is_active)}
-                      disabled={model.is_default}
+                      disabled={model.is_default || page.busy()}
+                      aria-busy={page.busy(`model:${model.id}`)}
                       class="btn btn-sm btn-secondary"
                       >{model.is_active ? 'Deactivate' : 'Activate'}</button
                     >{#if !model.is_default}<button
                         onclick={() => makeDefault(model)}
+                        disabled={page.busy()}
                         class="btn btn-sm btn-secondary">Make default</button
                       >{/if}<button
                       onclick={() => openSettings(model)}
@@ -935,7 +950,11 @@
   {#if providerModal}
     <div class="fixed inset-0 z-50 grid place-items-center bg-black/40 p-5">
       <div
-        use:modalFocus={{ onclose: () => (providerModal = false) }}
+        use:modalFocus={{
+          onclose: () => {
+            if (!form.busy()) providerModal = false;
+          }
+        }}
         class="surface max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
@@ -1019,6 +1038,14 @@
                   }
                 }
               }}
+              note={sharedKeyNote(
+                providerKey,
+                providerUrl,
+                Boolean(providerMetadata.is_custom) ||
+                  ['custom-openai', 'lm-studio', 'ollama'].includes(
+                    providerProfileId
+                  )
+              )}
             />
           </div>
           {#if editingProvider?.credential_configured || editingProvider?.secret_ref}<label
@@ -1113,17 +1140,26 @@
             >
           </details>
         </div>
+        <DialogError message={form.error} />
         <footer class="mt-6 flex justify-end gap-2">
           <button
             onclick={() => (providerModal = false)}
+            disabled={form.busy()}
             class="btn btn-secondary">Cancel</button
-          ><button onclick={saveProvider} class="btn btn-primary"
-            >{editingProvider &&
-            providerCredentialBackend !== providerExistingCredentialBackend
-              ? 'Verify move and save'
-              : editingProvider
-                ? 'Save provider'
-                : 'Create provider'}</button
+          ><button
+            onclick={saveProvider}
+            disabled={form.busy()}
+            aria-busy={form.busy()}
+            class="btn btn-primary"
+            >{form.busy()
+              ? 'Saving…'
+              : editingProvider &&
+                  providerCredentialBackend !==
+                    providerExistingCredentialBackend
+                ? 'Verify move and save'
+                : editingProvider
+                  ? 'Save provider'
+                  : 'Create provider'}</button
           >
         </footer>
       </div>
@@ -1134,7 +1170,11 @@
       class="fixed inset-0 z-50 grid place-items-center bg-black/35 p-5"
     >
       <div
-        use:modalFocus={{ onclose: () => (addModelProvider = null) }}
+        use:modalFocus={{
+          onclose: () => {
+            if (!form.busy()) addModelProvider = null;
+          }
+        }}
         class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
@@ -1148,13 +1188,18 @@
             class="field"
           /></label
         >
+        <DialogError message={form.error} />
         <div class="mt-5 flex justify-end gap-2">
           <button
             onclick={() => (addModelProvider = null)}
+            disabled={form.busy()}
             class="btn btn-secondary">Cancel</button
           ><button
             onclick={() => createModel(addModelProvider!)}
-            class="btn btn-primary">Add model</button
+            disabled={form.busy()}
+            aria-busy={form.busy()}
+            class="btn btn-primary"
+            >{form.busy() ? 'Adding…' : 'Add model'}</button
           >
         </div>
       </div>
@@ -1164,7 +1209,11 @@
       class="fixed inset-0 z-50 grid place-items-center bg-black/35 p-5"
     >
       <div
-        use:modalFocus={{ onclose: () => (edit = null) }}
+        use:modalFocus={{
+          onclose: () => {
+            if (!form.busy()) edit = null;
+          }
+        }}
         class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
@@ -1313,97 +1362,84 @@
             </div>
           </fieldset>
         </div>
-        <button onclick={saveModel} class="btn btn-primary mt-6 w-full"
-          >Save model defaults</button
+        <DialogError message={form.error} />
+        <button
+          onclick={saveModel}
+          disabled={form.busy()}
+          aria-busy={form.busy()}
+          class="btn btn-primary mt-6 w-full"
+          >{form.busy() ? 'Saving…' : 'Save model defaults'}</button
         >
       </div>
     </div>{/if}
 
-  {#if deletingModel}<div
-      class="fixed inset-0 z-50 grid place-items-center bg-black/35 p-5"
-    >
+  {#snippet removal(
+    id: string,
+    title: string,
+    description: string,
+    action: string,
+    remove: () => unknown,
+    close: () => void
+  )}<div class="fixed inset-0 z-50 grid place-items-center bg-black/35 p-5">
       <div
-        use:modalFocus={{ onclose: () => (deletingModel = null) }}
+        use:modalFocus={{
+          onclose: () => {
+            if (!form.busy()) close();
+          }
+        }}
         class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="remove-model-title"
+        aria-labelledby={id}
       >
-        <h2 id="remove-model-title" class="text-xl font-semibold">
-          Remove {deletingModel.model_id}?
-        </h2>
-        {#if deletingModel.is_default}<label
+        <h2 {id} class="text-xl font-semibold">{title}</h2>
+        <p class="muted mt-3 text-sm">{description}</p>
+        {#if removesDefault && replacements.length}<label
             class="mt-5 block text-sm font-semibold"
-            >Replacement default model<select
+            >New default model<select
               bind:value={replacementModelRecordId}
               class="field"
-              ><option value="">Choose a replacement</option
-              >{#each allModels.filter((item) => item.is_active && item.id !== deletingModel?.id) as model}<option
-                  value={model.id}
+              >{#each replacements as model}<option value={model.id}
                   >{providers.find((item) => item.id === model.provider_id)
                     ?.label} · {model.model_id}</option
                 >{/each}</select
             ></label
-          >{:else}<p class="muted mt-3 text-sm">
-            Its settings are removed; completed run snapshots remain unchanged.
+          >{:else if removesDefault}<p class="mt-3 text-sm">
+            It is the default, and no other model is active. Projects have no
+            language model until you choose one.
           </p>{/if}
+        <DialogError message={form.error} />
         <div class="mt-6 flex justify-end gap-2">
           <button
-            onclick={() => (deletingModel = null)}
+            onclick={close}
+            disabled={form.busy()}
             class="btn btn-secondary">Cancel</button
           ><button
-            onclick={removeModel}
-            disabled={deletingModel.is_default && !replacementModelRecordId}
-            class="btn btn-primary">Remove model</button
+            onclick={remove}
+            disabled={form.busy()}
+            aria-busy={form.busy()}
+            class="btn btn-primary">{form.busy() ? 'Removing…' : action}</button
           >
         </div>
       </div>
-    </div>{/if}
+    </div>{/snippet}
 
-  {#if deletingProvider}<div
-      class="fixed inset-0 z-50 grid place-items-center bg-black/35 p-5"
-    >
-      <div
-        use:modalFocus={{ onclose: () => (deletingProvider = null) }}
-        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="remove-provider-title"
-      >
-        <h2 id="remove-provider-title" class="text-xl font-semibold">
-          Remove {deletingProvider.label}?
-        </h2>
-        <p class="muted mt-3 text-sm">
-          The provider and its model records will be removed. Completed run
-          snapshots remain unchanged.
-        </p>
-        {#if (models[deletingProvider.id] ?? []).some((item) => item.is_default)}<label
-            class="mt-5 block text-sm font-semibold"
-            >Replacement default model<select
-              bind:value={replacementModelRecordId}
-              class="field"
-              ><option value="">Choose a replacement</option
-              >{#each allModels.filter((item) => item.is_active && item.provider_id !== deletingProvider?.id) as model}<option
-                  value={model.id}
-                  >{providers.find((item) => item.id === model.provider_id)
-                    ?.label} · {model.model_id}</option
-                >{/each}</select
-            ></label
-          >{/if}
-        <div class="mt-6 flex justify-end gap-2">
-          <button
-            onclick={() => (deletingProvider = null)}
-            class="btn btn-secondary">Cancel</button
-          ><button
-            onclick={removeProvider}
-            disabled={(models[deletingProvider.id] ?? []).some(
-              (item) => item.is_default
-            ) && !replacementModelRecordId}
-            class="btn btn-primary">Remove provider</button
-          >
-        </div>
-      </div>
-    </div>{/if}
+  {#if deletingModel}{@render removal(
+      'remove-model-title',
+      `Remove ${deletingModel.model_id}?`,
+      'Its settings are removed. Work already done with it stays.',
+      'Remove model',
+      removeModel,
+      () => (deletingModel = null)
+    )}{/if}
+  {#if deletingProvider}{@render removal(
+      'remove-provider-title',
+      `Remove ${deletingProvider.label}?`,
+      'Its models go too, and its key if Pandrator keeps it and nothing else uses it. Work already done with it stays.',
+      'Remove provider',
+      removeProvider,
+      () => (deletingProvider = null)
+    )}{/if}
 
   <GuidedTour tourId="models" steps={tourSteps} bind:open={tourOpen} />
 {/if}

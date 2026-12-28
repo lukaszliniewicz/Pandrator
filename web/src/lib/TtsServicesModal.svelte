@@ -1,8 +1,24 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
+  import { appState } from './app-state.svelte';
   import ServiceManager from './ServiceManager.svelte';
   import { modalFocus } from './modal-focus';
-  let { onclose }: { onclose: () => void } = $props();
+
+  let {
+    workspaceId,
+    onclose
+  }: {
+    /** The project's own workspace: its services are the ones to change. */
+    workspaceId?: string;
+    onclose: () => void;
+  } = $props();
+
+  const team = $derived(
+    appState.collaborationEnabled ? workspaceId : undefined
+  );
+  const teamName = $derived(
+    appState.workspaces.find((item) => item.id === team)?.name
+  );
 </script>
 
 <div
@@ -20,17 +36,17 @@
     <header
       class="flex items-center justify-between border-b border-[var(--line)] px-6 py-4"
     >
-      <div>
-        <h2 id="tts-services-modal-title" class="mt-1 text-xl font-semibold">
-          TTS connections and defaults
-        </h2>
-      </div>
+      <h2 id="tts-services-modal-title" class="text-xl font-semibold">
+        Speech services{teamName ? ` of ${teamName}` : ''}
+      </h2>
       <button
         onclick={onclose}
         class="btn btn-icon btn-secondary"
-        aria-label="Close TTS services"><X size={18} /></button
+        aria-label="Close speech services"><X size={18} /></button
       >
     </header>
-    <div class="modal-scroll min-h-0 flex-1 p-5 sm:p-7"><ServiceManager /></div>
+    <div class="modal-scroll min-h-0 flex-1 p-5 sm:p-7">
+      <ServiceManager workspaceId={team} workspaceName={teamName} />
+    </div>
   </div>
 </div>
