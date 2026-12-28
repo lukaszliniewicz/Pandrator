@@ -21,7 +21,7 @@ from .errors import PandratorMcpError
 from .guide_registry import GuideRegistry
 from .network_policy import TargetMode
 from .settings import McpSettings
-from .targets import LocalSourceRoot, TargetProfile, TargetRegistry
+from .targets import LocalSourceRoot, TargetProfile, TargetRegistry, TargetStore
 
 MANAGED_TARGET_NAME = "managed-local"
 
@@ -40,16 +40,11 @@ class McpRuntime:
 
         if self.profile is None:
             return None
-        try:
-            from .targets import TargetStore
-
-            profiles = TargetStore(self.settings.configuration_path).load(missing_ok=True)
-            return next(
-                (item for item in profiles if item.name == self.profile.name),
-                self.profile,
-            )
-        except (OSError, ValueError):
-            return self.profile
+        profiles = TargetStore(self.settings.configuration_path).load(missing_ok=True)
+        return next(
+            (item for item in profiles if item.name == self.profile.name),
+            self.profile,
+        )
 
     def require_application(self) -> ApplicationClient:
         if self.startup_error is not None:
@@ -139,8 +134,6 @@ def build_managed_runtime(
 
     selected_workspace = Path(workspace).expanduser().resolve(strict=False)
     selected_configuration = Path(configuration_path).expanduser().resolve(strict=False)
-    from .targets import TargetStore
-
     store = TargetStore(selected_configuration)
     profiles = store.load(missing_ok=True)
     existing = next(

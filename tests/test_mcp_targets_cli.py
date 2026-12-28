@@ -7,13 +7,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pandrator_mcp.__main__ import main
+from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.credentials import (
     CredentialReference,
     CredentialResolver,
     SecretValue,
 )
 from pandrator_mcp.errors import TargetResolutionError
+from pandrator_mcp.guide_registry import GuideRegistry
 from pandrator_mcp.network_policy import TargetMode
+from pandrator_mcp.settings import McpSettings
 from pandrator_mcp.targets import (
     LocalSourceRoot,
     TargetIdentityExpectation,
@@ -388,6 +391,238 @@ class TargetCliTests(unittest.TestCase):
 
             self.assertEqual(2, result)
             self.assertIn("Revoke it before changing", error)
+
+    def test_add_resolves_a_relative_workspace_and_an_older_file_still_loads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = str(Path(directory) / "targets.json")
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                config,
+                "add",
+                "rel",
+                "--mode",
+                "local",
+                "--workspace",
+                "some/rel",
+            )
+            self.assertEqual(0, result, error)
+            stored = TargetStore(config).load(missing_ok=False)[0]
+            self.assertTrue(Path(str(stored.workspace)).is_absolute())
+            self.assertEqual(
+                str((Path.cwd() / "some" / "rel").resolve()),
+                stored.workspace,
+            )
+            # Up to 0.9.12 the folder was stored as typed. Such a file must load,
+            # or every other target in it would be lost too.
+            payload = json.loads(Path(config).read_text(encoding="utf-8"))
+            payload["targets"][0]["workspace"] = "some/rel"
+            Path(config).write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(
+                "some/rel", TargetStore(config).load(missing_ok=False)[0].workspace
+            )
+
+    def test_logout_of_environment_credential_forgets_reference_and_names_variable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "targets.json"
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "add",
+                "team",
+                "--mode",
+                "external",
+                "--origin",
+                "https://pandrator.example",
+                "--credential-backend",
+                "environment",
+                "--credential-reference",
+                "PANDRATOR_TOKEN",
+            )
+            self.assertEqual(0, result, error)
+            result, output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "logout",
+                "team",
+                "--yes",
+            )
+            self.assertEqual(0, result, error)
+            updated = TargetStore(path).load(missing_ok=False)[0]
+            self.assertIsNone(updated.application_credential)
+            self.assertIn("PANDRATOR_TOKEN", output)
+            self.assertIn("remains", output)
+
+    def test_replace_refuses_a_credential_then_carries_folders_and_client_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            path = base / "targets.json"
+            origin = "https://pandrator.example"
+            recovery = "https://recovery.pandrator.example"
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "add",
+                "team",
+                "--mode",
+                "external",
+                "--origin",
+                origin,
+                "--recovery-origin",
+                recovery,
+                "--credential-backend",
+                "environment",
+                "--credential-reference",
+                "PANDRATOR_TOKEN",
+            )
+            self.assertEqual(0, result, error)
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "source-root-add",
+                "team",
+                "downloads",
+                str(base / "Downloads"),
+            )
+            self.assertEqual(0, result, error)
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "output-root-set",
+                "team",
+                str(base / "outputs"),
+            )
+            self.assertEqual(0, result, error)
+            before = TargetStore(path).load(missing_ok=False)[0]
+
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "add",
+                "team",
+                "--mode",
+                "external",
+                "--origin",
+                origin,
+                "--recovery-origin",
+                recovery,
+                "--replace",
+            )
+            self.assertEqual(2, result)
+            self.assertIn("target logout", error)
+            unchanged = TargetStore(path).load(missing_ok=False)[0]
+            self.assertEqual(before, unchanged)
+
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "logout",
+                "team",
+                "--yes",
+            )
+            self.assertEqual(0, result, error)
+            result, _output, error = self.invoke(
+                "target",
+                "--config",
+                str(path),
+                "add",
+                "team",
+                "--mode",
+                "external",
+                "--origin",
+                origin,
+                "--recovery-origin",
+                recovery,
+                "--replace",
+            )
+            self.assertEqual(0, result, error)
+            after = TargetStore(path).load(missing_ok=False)[0]
+            self.assertEqual(before.automation_client_id, after.automation_client_id)
+            self.assertEqual(
+                before.manager_automation_client_id,
+                after.manager_automation_client_id,
+            )
+            self.assertEqual(before.local_source_roots, after.local_source_roots)
+            self.assertEqual(before.local_output_root, after.local_output_root)
+
+    def test_command_failures_are_packaged_as_json_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, output, error = self.invoke(
+                "managed-host-config",
+                "codex",
+                "--workspace",
+                directory,
+                "--include-credential",
+            )
+            self.assertEqual(2, result)
+            self.assertEqual("", output)
+            self.assertNotIn("Traceback", error)
+            payload = json.loads(error)
+            self.assertEqual("runtime_error", payload["error"]["code"])
+            self.assertIn("could not be read", payload["error"]["message"])
+
+            with patch(
+                "pandrator_mcp.__main__.TargetStore.put",
+                side_effect=PermissionError("denied"),
+            ):
+                result, output, error = self.invoke(
+                    "target",
+                    "--config",
+                    str(Path(directory) / "targets.json"),
+                    "add",
+                    "local",
+                    "--mode",
+                    "local",
+                    "--workspace",
+                    directory,
+                )
+            self.assertEqual(2, result)
+            self.assertEqual("", output)
+            payload = json.loads(error)
+            self.assertEqual("os_error", payload["error"]["code"])
+
+    def test_current_profile_reloads_and_does_not_hide_a_broken_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "targets.json"
+            store = TargetStore(path)
+            store.put(
+                TargetProfile(
+                    name="local",
+                    mode=TargetMode.LOCAL_MANAGED,
+                    workspace=str(Path(directory)),
+                )
+            )
+            profile = store.load(missing_ok=False)[0]
+            runtime = McpRuntime(
+                settings=McpSettings(
+                    target_name="local",
+                    configuration_path=path,
+                ),
+                guides=GuideRegistry(),
+                application=None,
+                manager=None,  # type: ignore[arg-type]
+                profile=profile,
+            )
+            store.configure_local_paths(
+                "local",
+                output_root=str(Path(directory) / "outputs"),
+            )
+            reloaded = runtime.current_profile()
+            self.assertIsNotNone(reloaded)
+            self.assertEqual(
+                str((Path(directory) / "outputs").resolve()),
+                reloaded.local_output_root,  # type: ignore[union-attr]
+            )
+            path.write_text("{broken", encoding="utf-8")
+            with self.assertRaises(TargetResolutionError):
+                runtime.current_profile()
 
 
 if __name__ == "__main__":

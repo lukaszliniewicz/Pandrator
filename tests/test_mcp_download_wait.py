@@ -67,7 +67,11 @@ def setup(tmp_path: Path, monkeypatch):
         workspace=str(tmp_path),
         local_output_root=str(tmp_path / "out"),
     )
-    runtime = SimpleNamespace(profile=profile, require_application=lambda: application)
+    runtime = SimpleNamespace(
+        profile=profile,
+        current_profile=lambda: profile,
+        require_application=lambda: application,
+    )
     yield runtime, application
     application.release.set()
 
