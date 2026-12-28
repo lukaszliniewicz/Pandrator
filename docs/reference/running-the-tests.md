@@ -17,9 +17,16 @@ request. For a change in `web/`, run `npm ci`, `npm run quality`,
 
 ## What a pull request runs
 
-`.github/workflows/web-preview.yml` runs all Python tests on Windows and Linux
-and the browser tests in Chromium and Firefox. It also builds the wheels, but
-the tests run on an installation from the source tree, not from those wheels.
+`.github/workflows/tests.yml` runs all Python tests on Windows and Linux and
+the browser tests on Linux in Chromium and Firefox. On Windows it runs the
+browser tests that work with the real server and with files
+(`npm run test:e2e:server`), in Chromium. It also builds the wheel, installs it
+apart from the source tree and starts it once. Started by hand, the workflow
+runs every browser test on both systems; do that before a minor release.
+
+A pull request into a release branch runs only the quick checks: style, types,
+the web app's own checks and, when they are touched, the Manager's tests.
+
 The Python tests are split into parts of about equal length by
 `scripts/test_shards.py`. A new test file needs no entry anywhere.
 
@@ -38,6 +45,6 @@ The parts are formed from `scripts/test_durations.json`. When one part takes
 much longer than the others, renew the file from a full run:
 
 ```bash
-gh run download <run> --pattern "pandrator-web-preview-junit-*" --dir results
+gh run download <run> --pattern "junit-*" --dir results
 pixi run python scripts/test_shards.py record results
 ```
