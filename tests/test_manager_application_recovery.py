@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,7 @@ from pandrator_manager.context import CancellationToken
 from pandrator_manager.models import (
     ComponentDefinition,
     DesiredComponentState,
+    HealthProbeSpec,
     HealthState,
     ManagedProcessSpec,
     OperationKind,
@@ -41,6 +44,38 @@ from pandrator_manager.supervisor import ProcessSupervisor
 
 class _StartupCut(BaseException):
     pass
+
+
+FIXTURE_APPLICATION = """
+import sys, time
+from pathlib import Path
+env, full = Path('environment'), Path(sys.argv[1])
+if full.exists():
+    if full.read_text().strip() == 'bump-db':
+        import sqlite3
+        database = Path('../../../data/pandrator.sqlite3')
+        database.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(database)
+        connection.execute(
+            'create table if not exists alembic_version '
+            '(version_num varchar(32) not null)'
+        )
+        connection.execute('delete from alembic_version')
+        connection.execute("insert into alembic_version values ('new')")
+        connection.commit()
+        connection.close()
+    if not env.exists():
+        env.write_text('DAMAGED')
+if env.exists() and env.read_text() == 'DAMAGED':
+    sys.exit(1)
+env.write_text('good')
+import socket
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', int(sys.argv[2])))
+s.listen()
+time.sleep(60)
+"""
 
 
 class _InterruptedHandler(FilesystemTaskHandler):
@@ -74,6 +109,8 @@ class ApplicationRecoveryTests(unittest.TestCase):
             (MarkerComponentDriver(),),
         )
         self.include_mcp = False
+        self.fixture_application = False
+        self.fixture_ports: tuple[int, int] | None = None
         self.supervisors: list[ProcessSupervisor] = []
         self.processes: list[subprocess.Popen] = []
         self.addCleanup(self._cleanup)
@@ -120,7 +157,51 @@ class ApplicationRecoveryTests(unittest.TestCase):
         self.supervisors.append(supervisor)
         return supervisor
 
+    @staticmethod
+    def _free_port() -> int:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def _fixture_specs(self, application):
+        active = active_component_path(application.context.layout, "pandrator")
+        assert active is not None
+        if self.fixture_ports is None:
+            self.fixture_ports = (self._free_port(), self._free_port())
+        api_port, worker_port = self.fixture_ports
+
+        def spec(service_id, port, dependencies=()):
+            return ManagedProcessSpec(
+                service_id=service_id,
+                component_id="pandrator",
+                label=service_id,
+                executable=sys.executable,
+                arguments=(
+                    "-c",
+                    FIXTURE_APPLICATION,
+                    str(self.base / "disk-full"),
+                    str(port),
+                ),
+                cwd=str(active),
+                dependencies=dependencies,
+                startup_timeout_seconds=5,
+                shutdown_timeout_seconds=1,
+                required=True,
+                readiness=HealthProbeSpec(
+                    kind="tcp",
+                    host="127.0.0.1",
+                    port=port,
+                ),
+            )
+
+        return (
+            spec(PANDRATOR_API_SERVICE, api_port),
+            spec(PANDRATOR_WORKER_SERVICE, worker_port, (PANDRATOR_API_SERVICE,)),
+        )
+
     def _specs(self, application):
+        if self.fixture_application:
+            return self._fixture_specs(application)
         active = active_component_path(application.context.layout, "pandrator")
         assert active is not None
 
@@ -523,6 +604,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         self.assertFalse(self._start_record(self.application, operation.id).result["started"])
         self.assertTrue(all(process.poll() is None for process in self.original_processes))
         self.assertEqual(self.application.store.configuration_revision(), 2)
+        self.assertIn("failed_start", self.application.store.get_operation(operation.id).recovery)
 
     def test_factory_failure_during_recovery_rolls_back_previous_checkpoint(self):
         operation = self._interrupt_update()
@@ -687,3 +769,141 @@ class ApplicationRecoveryTests(unittest.TestCase):
             self.assertIsNotNone(parsed)
         stop.assert_not_called()
         self.assertTrue(all(process.poll() is None for process in self.replacements))
+
+    def test_first_install_whose_start_fails_reports_it_and_offers_retry(self):
+        self.fixture_application = True
+        (self.base / "disk-full").touch()
+        operation = self._submit(OperationKind.INSTALL)
+        self._engine(self.application, self.supervisor)._execute(operation.id)
+
+        record = self.application.store.get_operation(operation.id)
+        self.assertEqual(OperationState.SUCCEEDED, record.state)
+        self.assertEqual(1.0, record.progress)
+        failed = record.recovery.get("failed_start")
+        self.assertIsInstance(failed, dict)
+        self.assertTrue(failed.get("retry"))
+        self.assertTrue(failed.get("message") or failed.get("explanation"))
+        slot = active_component_path(self.application.context.layout, "pandrator")
+        self.assertIsNotNone(slot)
+        assert slot is not None
+        self.assertEqual("DAMAGED", (slot / "environment").read_text())
+        started = self._start_record(self.application, operation.id).result
+        self.assertFalse(started["started"])
+        self.assertTrue(
+            all(process.poll() is not None for process in self._capture(self.supervisor))
+        )
+        retry = self.application.retry_plan(operation.id)
+        self.assertEqual(["pandrator:start"], [task.id for task in retry.tasks])
+        self.assertEqual("start_application", retry.tasks[0].kind)
+
+    def test_cut_off_environment_is_repaired_and_starts(self):
+        self.fixture_application = True
+        full = self.base / "disk-full"
+        full.touch()
+        install = self._submit(OperationKind.INSTALL)
+        self._engine(self.application, self.supervisor)._execute(install.id)
+        damaged_slot = active_component_path(self.application.context.layout, "pandrator")
+        assert damaged_slot is not None
+        self.assertEqual("DAMAGED", (damaged_slot / "environment").read_text())
+
+        full.unlink()
+        repair = self._submit(OperationKind.REPAIR)
+        self._engine(self.application, self.supervisor)._execute(repair.id)
+        self.assertEqual(
+            self.application.store.get_operation(repair.id).state,
+            OperationState.SUCCEEDED,
+        )
+        repaired_slot = active_component_path(self.application.context.layout, "pandrator")
+        assert repaired_slot is not None
+        self.assertNotEqual(damaged_slot, repaired_slot)
+        self.assertEqual("good", (repaired_slot / "environment").read_text())
+        self.assertEqual("DAMAGED", (damaged_slot / "environment").read_text())
+        self.assertTrue(self._start_record(self.application, repair.id).result["started"])
+        services = {service.id: service for service in self.supervisor.snapshot()}
+        self.assertIsNotNone(services[PANDRATOR_API_SERVICE].process)
+        self.assertIsNotNone(services[PANDRATOR_WORKER_SERVICE].process)
+
+        (repaired_slot / "environment").unlink()
+        second = self._submit(OperationKind.REPAIR)
+        self._engine(self.application, self.supervisor)._execute(second.id)
+        self.assertEqual(
+            self.application.store.get_operation(second.id).state,
+            OperationState.SUCCEEDED,
+        )
+        third_slot = active_component_path(self.application.context.layout, "pandrator")
+        assert third_slot is not None
+        self.assertNotEqual(repaired_slot, third_slot)
+        self.assertEqual("good", (third_slot / "environment").read_text())
+        self.assertTrue(self._start_record(self.application, second.id).result["started"])
+
+    def test_update_whose_start_fails_leaves_the_old_version_running(self):
+        self.fixture_application = True
+        installed = self._submit(OperationKind.INSTALL)
+        self._engine(self.application, self.supervisor)._execute(installed.id)
+        self.assertEqual(
+            self.application.store.get_operation(installed.id).state,
+            OperationState.SUCCEEDED,
+        )
+        original_slot = active_component_path(self.application.context.layout, "pandrator")
+        assert original_slot is not None
+        self.assertEqual("good", (original_slot / "environment").read_text())
+        original_processes = self._capture(self.supervisor)
+        revision = self.application.store.configuration_revision()
+
+        self._commit("two")
+        (self.base / "disk-full").touch()
+        update = self._submit(OperationKind.UPDATE)
+        self._engine(self.application, self.supervisor)._execute(update.id)
+
+        record = self.application.store.get_operation(update.id)
+        self.assertEqual(OperationState.FAILED, record.state)
+        self.assertEqual(
+            original_slot,
+            active_component_path(self.application.context.layout, "pandrator"),
+        )
+        self.assertEqual(revision, self.application.store.configuration_revision())
+        self.assertEqual({original_slot}, set(original_slot.parent.iterdir()))
+        self.assertTrue(all(process.poll() is not None for process in original_processes))
+        services = {service.id: service for service in self.supervisor.snapshot()}
+        for service_id in (PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE):
+            self.assertIsNotNone(services[service_id].process)
+            spec = self.supervisor.spec(service_id)
+            assert spec is not None
+            self.assertEqual(str(original_slot), spec.cwd)
+
+    def test_update_whose_start_fails_after_a_database_change_does_not_go_back(self):
+        self.fixture_application = True
+        layout = self.application.context.layout
+        database = layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(database) as connection:
+            connection.execute(
+                "create table alembic_version (version_num varchar(32) not null)"
+            )
+            connection.execute("insert into alembic_version values ('old')")
+        installed = self._submit(OperationKind.INSTALL)
+        self._engine(self.application, self.supervisor)._execute(installed.id)
+        self.assertEqual(
+            self.application.store.get_operation(installed.id).state,
+            OperationState.SUCCEEDED,
+        )
+        original_slot = active_component_path(layout, "pandrator")
+        assert original_slot is not None
+
+        self._commit("two")
+        (self.base / "disk-full").write_text("bump-db")
+        update = self._submit(OperationKind.UPDATE)
+        self._engine(self.application, self.supervisor)._execute(update.id)
+
+        record = self.application.store.get_operation(update.id)
+        self.assertEqual(OperationState.SUCCEEDED, record.state)
+        self.assertIn("failed_start", record.recovery)
+        new_slot = active_component_path(layout, "pandrator")
+        assert new_slot is not None
+        self.assertNotEqual(original_slot, new_slot)
+        self.assertTrue(original_slot.is_dir())
+        with sqlite3.connect(database) as connection:
+            revision = connection.execute(
+                "select version_num from alembic_version"
+            ).fetchone()[0]
+        self.assertEqual("new", revision)

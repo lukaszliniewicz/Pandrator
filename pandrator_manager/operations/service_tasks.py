@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..components.slots import active_component_path
-from ..errors import CancellationRequested
+from ..errors import CancellationRequested, ManagerError
+from ..failures import explain
 from ..models import HealthState, ManagedProcessSpec, TaskSpec, TaskState
 from ..network import load_network_configuration
 from ..runtime_specs import (
@@ -38,6 +42,30 @@ class _ServiceValidationJournal:
     target_spec: ManagedProcessSpec
     previous_spec: ManagedProcessSpec | None
     kept_running: bool
+
+
+def _application_database_revision(layout) -> str | None:
+    """The Pandrator database revision its schema migrations reached, if any."""
+
+    database = layout.data / "pandrator.sqlite3"
+    if not database.is_file():
+        return None
+    try:
+        with closing(
+            sqlite3.connect(
+                f"{database.resolve(strict=True).as_uri()}?mode=ro",
+                uri=True,
+                timeout=1,
+            )
+        ) as connection:
+            row = connection.execute(
+                "SELECT version_num FROM alembic_version LIMIT 1"
+            ).fetchone()
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    if row is None or row[0] is None:
+        return None
+    return str(row[0])
 
 
 def _first_start(
@@ -307,11 +335,30 @@ class ServiceTasks(ComponentSourceTasks):
         execution: OperationTaskContext,
         error: Exception,
     ) -> dict:
+        explained = explain(error, folder=execution.context.layout.root)
+        payload: dict[str, object] = {
+            "code": (
+                error.code
+                if isinstance(error, ManagerError)
+                else type(error).__name__.lower()
+            ),
+            "message": str(error)[:2000],
+            "retry": True,
+        }
+        if explained is not None:
+            payload["explanation"] = explained.explanation
+            payload["retry"] = explained.retry
+        operation = execution.operation
+        operation.recovery = {**operation.recovery, "failed_start": payload}
+        operation.updated_at = datetime.fromtimestamp(
+            execution.context.clock.time(), timezone.utc
+        )
+        execution.store.update_operation(operation)
         execution.context.event_sink.emit(
             "application.autostart_failed",
             {"error": str(error)},
             component_id="pandrator",
-            operation_id=execution.operation.id,
+            operation_id=operation.id,
         )
         return {"started": False, "error": str(error)}
 
@@ -330,6 +377,21 @@ class ServiceTasks(ComponentSourceTasks):
                 "started": False,
                 "error": "The process supervisor is unavailable.",
             }
+        previous_pointer = execution.prior_results.get("pandrator:activate", {}).get(
+            "previous_pointer"
+        )
+        previous_path = None
+        if previous_pointer is not None:
+            if (
+                not isinstance(previous_pointer, dict)
+                or not isinstance(previous_pointer.get("path"), str)
+                or not previous_pointer["path"]
+            ):
+                raise RuntimeError(
+                    "The application startup journal is invalid or does not match this operation task."
+                )
+            previous_path = Path(previous_pointer["path"])
+        database_revision = _application_database_revision(execution.context.layout)
         preferences: dict[str, str] = {}
         crispasr = execution.plan.desired.get("crispasr")
         if crispasr is not None and crispasr.present:
@@ -372,20 +434,6 @@ class ServiceTasks(ComponentSourceTasks):
                         was_running=bool(snapshot is not None and snapshot.process is not None),
                         desired_running=bool(snapshot is not None and snapshot.desired_running),
                     )
-                previous_pointer = execution.prior_results.get("pandrator:activate", {}).get(
-                    "previous_pointer"
-                )
-                previous_path = None
-                if previous_pointer is not None:
-                    if (
-                        not isinstance(previous_pointer, dict)
-                        or not isinstance(previous_pointer.get("path"), str)
-                        or not previous_pointer["path"]
-                    ):
-                        raise RuntimeError(
-                            "The application startup journal is invalid or does not match this operation task."
-                        )
-                    previous_path = Path(previous_pointer["path"])
                 journal = save_application_start_journal(
                     execution, task, _ApplicationStartJournal(previous, target, previous_path)
                 )
@@ -439,6 +487,12 @@ class ServiceTasks(ComponentSourceTasks):
                     except Exception:
                         pass
                 if isinstance(error, CancellationRequested):
+                    raise
+                if (
+                    journal.previous_active_path is not None
+                    and _application_database_revision(execution.context.layout)
+                    == database_revision
+                ):
                     raise
                 return self._application_autostart_failed(execution, error)
         execution.context.event_sink.emit(

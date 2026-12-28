@@ -2041,6 +2041,17 @@ function leftOutMessage(operation) {
     .join(" ");
 }
 
+/** A start that failed while the operation itself was kept; null otherwise. */
+function failedStart(operation) {
+  const failed = operation?.recovery?.failed_start;
+  return failed && typeof failed === "object" ? failed : null;
+}
+
+function failedStartMessage(operation) {
+  const failed = failedStart(operation);
+  return failed?.explanation || failed?.message || "Pandrator did not start.";
+}
+
 function joinNames(names) {
   return names.length > 1
     ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
@@ -2072,7 +2083,13 @@ function renderActivity() {
   const operations = snapshot.operations.map((operation) => ({
     label: `${stateLabel(operation.kind)} · ${stateLabel(operation.state)} · ${Math.round(operation.progress * 100)}%`,
     created_at: operation.created_at,
-    error: operation.error_message || leftOutMessage(operation),
+    error: [
+      operation.error_message,
+      leftOutMessage(operation),
+      failedStart(operation) ? failedStartMessage(operation) : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
   }));
   const combined = [...events, ...operations]
     .sort(
@@ -2175,13 +2192,38 @@ function focusActiveOperation() {
 }
 
 function failedTask() {
-  return [...failedOperationTasks]
-    .reverse()
-    .find((task) => task.error && Object.keys(task.error).length);
+  return (
+    [...failedOperationTasks]
+      .reverse()
+      .find((task) => task.error && Object.keys(task.error).length) ||
+    [...failedOperationTasks]
+      .reverse()
+      .find(
+        (task) =>
+          task.task?.kind === "start_application" &&
+          task.result &&
+          task.result.started === false,
+      )
+  );
 }
 
 /** What the failure panel says about a failed operation. */
 function failureOf(operation) {
+  const startFailure = failedStart(operation);
+  if (startFailure) {
+    return {
+      title:
+        operation.kind === "install"
+          ? "Pandrator was installed but did not start"
+          : "Pandrator did not start",
+      message: failedStartMessage(operation),
+      original: [startFailure.message, leftOutMessage(operation)]
+        .filter(Boolean)
+        .join("\n"),
+      code: startFailure.code || "",
+      retry: startFailure.retry !== false,
+    };
+  }
   if (wentOnWithout(operation)) {
     const leftOut = operation.recovery.left_out;
     const names = Object.keys(leftOut).map(
@@ -2245,7 +2287,8 @@ async function updateFailureContext() {
     latest &&
     (["failed", "recovery_required"].includes(latest.state) ||
       (latest.state === "cancelled" && latest.recovery?.failure?.retry) ||
-      wentOnWithout(latest))
+      wentOnWithout(latest) ||
+      Boolean(failedStart(latest)))
       ? latest
       : null;
   if (!selected) {
