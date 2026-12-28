@@ -639,34 +639,25 @@ def test_speech_key_default_environment_variables_do_not_follow_a_custom_address
             "api_key_env": "AZURE_SPEECH_KEY",
         }
     ) == ""
-    assert tts._resolve_service_api_key(
-        {
-            "provider_configs": [
-                {
-                    "id": "voxcpm",
-                    "api_base": "https://elsewhere.invalid",
-                    "api_key": "",
-                    "api_key_env": "VOXCPM_API_KEY",
-                }
-            ]
-        },
-        "voxcpm",
-        "VOXCPM_API_KEY",
-    ) == tts.XTTS_OPENAI_PLACEHOLDER_API_KEY
-    assert tts._resolve_service_api_key(
-        {
-            "provider_configs": [
-                {
-                    "id": "voxcpm",
-                    "api_base": "https://elsewhere.invalid",
-                    "api_key": "",
-                    "api_key_env": "NAMED_FOR_ENDPOINT",
-                }
-            ]
-        },
-        "voxcpm",
-        "VOXCPM_API_KEY",
-    ) == "sk-named"
+    # A virtual machine that anybody can rent is not the speech service.
+    for address, expected in (
+        ("https://name.westeurope.cloudapp.azure.com", ""),
+        ("https://name.cognitiveservices.azure.com", "sk-azure-host"),
+        ("https://eastus.tts.speech.microsoft.com", "sk-azure-host"),
+    ):
+        azure = {"provider": "azure", "base_url": address, "api_key_env": "AZURE_SPEECH_KEY"}
+        assert tts._resolve_azure_speech_api_key(azure) == expected
+    # A speech server of one's own keeps its variable wherever it runs.
+    for variable, expected in (("", "sk-vox-host"), ("NAMED_FOR_ENDPOINT", "sk-named")):
+        server = {
+            "id": "voxcpm",
+            "api_base": "http://192.168.1.20:8020",
+            "api_key_env": variable,
+        }
+        assert tts._resolve_voxcpm_api_key({"provider_configs": [server]}) == expected
+    # A variable that was cleared for a team workspace is not guessed again.
+    cleared = {**endpoint, "base_url": "https://api.openai.com/v1", "api_key_env": ""}
+    assert tts._configured_endpoint_auth_headers(cleared) == {}
     assert tts._resolve_openai_audio_api_key(
         {
             **endpoint,

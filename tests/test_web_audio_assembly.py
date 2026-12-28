@@ -124,6 +124,15 @@ class AudioCompositionTests(unittest.TestCase):
                         red, green, blue = embedded.getpixel((4, 4))[:3]
                         self.assertGreater(min(red, green, blue), 235)
 
+    def test_a_sixteen_bit_cover_keeps_its_greys(self):
+        from pandrator.logic.audio_processor import _optimize_image
+
+        with tempfile.TemporaryDirectory() as directory:
+            cover = Path(directory) / "grey16.png"
+            Image.new("I;16", (8, 8), color=32768).save(cover)
+            with Image.open(io.BytesIO(_optimize_image(str(cover)))) as embedded:
+                self.assertAlmostEqual(128, embedded.convert("L").getpixel((4, 4)), delta=2)
+
     def test_supported_tagged_containers_receive_metadata_and_cover(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

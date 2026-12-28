@@ -136,6 +136,9 @@ def save_output(
 def _optimize_image(image_path: str, target_format: str = 'JPEG', max_size: tuple = (500, 500)) -> bytes:
     """Optimizes an image for embedding."""
     with Image.open(image_path) as img:
+        if img.mode.startswith('I'):
+            # Pillow cuts 16-bit greys off at 255 instead of scaling them.
+            img = img.convert('I').point(lambda grey: grey / 256).convert('L')
         if img.mode != 'RGB':
             if img.mode in {'RGBA', 'LA'} or (img.mode == 'P' and 'transparency' in img.info):
                 rgba = img.convert('RGBA')
