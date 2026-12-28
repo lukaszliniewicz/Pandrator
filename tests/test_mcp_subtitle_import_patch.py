@@ -187,6 +187,10 @@ def test_short_webvtt_times_are_read_completely(subtitle_app):
             "WEBVTT\n\n00:01.000 --> 00:02.000\none\n\n"
             "00:03.000 --> 00:04.000\ntwo\n00:05.000 --> 00:06.000\nno empty line before\n"
         ),
+        (
+            "WEBVTT\n\n00:01.000 --> 00:02.000\none\n\n"
+            "its second line\n2\n00:03.000 --> 00:04.000\ntwo\n"
+        ),
     ],
 )
 def test_a_caption_that_cannot_be_read_is_refused_by_number(subtitle_app, content):
@@ -384,3 +388,13 @@ def test_a_document_of_5000_captions_imports_and_patches(subtitle_app):
     assert preview[1]["result"]["cues"][0]["text"] == (
         "This caption has one word corrected."
     )
+
+
+def test_a_first_caption_right_after_the_header_is_not_dropped():
+    from pandrator_mcp.errors import PandratorMcpError
+    from pandrator_mcp.tools.sessions import _parse_exact_captions
+
+    with pytest.raises(PandratorMcpError, match="between WEBVTT and the first caption"):
+        _parse_exact_captions("WEBVTT\n00:01.000 --> 00:02.000\none\n")
+    header = "WEBVTT - film\nKind: captions\nLanguage: en\n\n"
+    assert len(_parse_exact_captions(header + "intro\n00:01.000 --> 00:02.000\none\n")) == 1

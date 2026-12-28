@@ -274,6 +274,17 @@ def test_speech_optimization_of_the_settings_survives_the_finished_translation(d
             )
             assert failed is False, payload
             inputs = payload["result"]
+            # The settings still decide: nobody chose for this project alone.
+            with execution_actor_scope(HostActor("pandrator-cli")):
+                for revision, enabled in ((1, False), (2, True)):
+                    settings.update(
+                        session_id, "text", revision, {"llm_tts_document_optimization": enabled}
+                    )
+                    outcome = dub_app.extension["services"].outcome_plans.get(session_id)
+                    assert outcome["value"]["transformations"][
+                        "llm_tts_document_optimization"
+                    ] is enabled
+                    assert outcome["value"]["inputs"]["generation"] == "translation"
             failed, payload = _parse(
                 await client.call_tool(
                     "pandrator_plan_workflow",

@@ -1308,6 +1308,12 @@ def _parse_exact_captions(
         lines = block.strip("\n").split("\n")
         first = lines[0].split(maxsplit=1)
         if webvtt and first and first[0] in {"WEBVTT", "NOTE", "STYLE", "REGION"}:
+            if first[0] == "WEBVTT" and any(map(_CAPTION_TIMING.match, lines)):
+                raise PandratorMcpError(
+                    "validation_error",
+                    "Put an empty line between WEBVTT and the first caption, and import "
+                    "the file again.",
+                )
             continue
         if not block.strip():
             continue
@@ -1319,6 +1325,13 @@ def _parse_exact_captions(
                 "validation_error",
                 f"Caption {number} has no readable timing line. Look for an empty line "
                 f"inside caption {max(1, number - 1)}, or a mistyped time.",
+            )
+        if timing > 1:
+            # One line may stand before the times: the number or name of the caption.
+            raise PandratorMcpError(
+                "validation_error",
+                f"Caption {number} has text before its timing line. Look for an empty "
+                f"line inside caption {max(1, number - 1)}.",
             )
         parts = [int(value or 0) for value in match.groups()]
         start_ms, end_ms = (

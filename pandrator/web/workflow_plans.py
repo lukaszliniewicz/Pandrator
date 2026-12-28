@@ -1675,6 +1675,16 @@ class WorkflowExecutionPlanService:
             translation_id = translation.id if translation is not None else None
             target_language = record.target_language
             source_language = record.source_language
+            # Older optimised texts did not copy the language of what they were made from.
+            made_from = (
+                db_session.get(Artifact, str(metadata["source_artifact_id"]))
+                if artifact_role == "tts_optimized"
+                and metadata.get("source_artifact_id")
+                and not metadata.get("language")
+                else None
+            )
+            if made_from is not None:
+                metadata["language"] = (made_from.metadata_json or {}).get("language")
             outcome = db_session.get(OutcomePlan, session_id)
             chosen = resolve_workflow_inputs(
                 record, outcome.value_json if outcome is not None else None
