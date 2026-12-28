@@ -863,7 +863,7 @@ def test_subtitle_export_needs_translation_but_no_audio_and_uses_plural_receipts
     assert canceled["status"] == "completed"
 
 
-@pytest.mark.parametrize("wrong", ["role", "settings", "source", "missing"])
+@pytest.mark.parametrize("wrong", ["role", "settings", "missing"])
 def test_export_cannot_claim_wrong_or_missing_artifact_completion(case, wrong):
     branch = case.branches[0]
     translated = artifact(case, branch)
@@ -874,7 +874,7 @@ def test_export_cannot_claim_wrong_or_missing_artifact_completion(case, wrong):
         case,
         branch,
         role="translation" if wrong == "role" else "export_subtitle_translation",
-        parent_id=branch["source_checkpoint_artifact_id"] if wrong == "source" else translated.id,
+        parent_id=translated.id,
         settings={} if wrong == "settings" else settings,
     )
     if wrong == "missing":
@@ -885,6 +885,219 @@ def test_export_cannot_claim_wrong_or_missing_artifact_completion(case, wrong):
     )
     assert result["children"][0]["state"] == "failed"
     assert "result" not in result["children"][0]
+
+
+def _add_project_branches(case, languages):
+    from pandrator.web.translation_projects import create_branches_in_session
+
+    directories: list[Path] = []
+    try:
+        with case.database.immediate_session() as db:
+            result = create_branches_in_session(
+                db,
+                case.project["id"],
+                case.project["revision"],
+                [{"target_language": language} for language in languages],
+                session_forks=case.services.session_forks,
+                paths=case.services.paths,
+                created_directories=directories,
+            )
+    except Exception:
+        for directory in directories:
+            import shutil
+
+            shutil.rmtree(directory, ignore_errors=True)
+        raise
+    case.project = result["project"]
+    case.branches = case.project["branches"]
+    return case.project
+
+
+def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_language(case):
+    _add_project_branches(case, ["es", "it"])
+    assert len(case.branches) == 5
+    started = execute(case, preview(case))
+    failed_index = 2
+    for index, child in enumerate(started["children"]):
+        if index == failed_index:
+            with case.database.immediate_session() as db:
+                db.get(m.Job, child["job_id"]).status = "failed"
+            continue
+        produced = artifact(case, case.branches[index])
+        finish_job(case, child["job_id"], {"artifact_id": produced.id})
+    for index, branch in enumerate(case.branches):
+        if index != failed_index:
+            artifact(case, branch)
+    state = case.operations.get(
+        started["id"], principal=case.principal, target_identity=case.target
+    )
+    assert state["status"] == "partial"
+    assert [child["state"] for child in state["children"]] == [
+        "completed",
+        "completed",
+        "failed",
+        "completed",
+        "completed",
+    ]
+    retried = case.operations.retry_preview(
+        started["id"],
+        principal=case.principal,
+        target_identity=case.target,
+        expected_project_revision=case.project["revision"],
+        idempotency_key="retry-after-edits",
+    )
+    assert retried["existing_count"] == 4
+    assert retried["eligible_count"] == 1
+    assert [child["state"] for child in retried["children"]] == [
+        "existing",
+        "existing",
+        "pending",
+        "existing",
+        "existing",
+    ]
+
+
+def test_superseded_agent_run_does_not_block_the_next_translation(case):
+    branch = case.branches[0]
+    dispatch = create_dispatch(case, branch)
+    with case.database.immediate_session() as db:
+        run = db.get(m.DispatchRun, dispatch["id"])
+        run.completed_batch_count = 1
+        run.status = "superseded"
+    operation = preview(case, branches=[branch])
+    assert operation["eligible_count"] == 1
+    assert operation["children"][0]["state"] == "pending"
+    assert "preview" in operation["children"][0]
+
+
+def test_cancelled_agent_run_ends_the_operation(case):
+    branch = case.branches[0]
+    started = execute(case, preview(case, branches=[branch]))
+    dispatch = create_dispatch(case, branch)
+    finish_job(case, started["children"][0]["job_id"], {"dispatch_run_id": dispatch["id"]})
+    with case.database.immediate_session() as db:
+        db.get(m.DispatchRun, dispatch["id"]).status = "cancelled"
+    state = case.operations.get(
+        started["id"], principal=case.principal, target_identity=case.target
+    )
+    assert state["status"] == "canceled"
+    assert state["children"][0]["state"] == "canceled"
+
+
+def test_subtitle_export_for_a_mixed_voiceover_reads_as_completed(case):
+    from pandrator.web.jobs import Worker
+
+    branch = case.branches[0]
+    _voiceover_branch(case, branch)
+    translation = artifact(case, branch)
+    artifact(case, branch, role="assembled_audio")
+    operation = preview(
+        case, "export", branches=[branch], export_kind="subtitles", key="mixed-voiceover-export"
+    )
+    assert operation["eligible_count"] == 1
+    started = execute(case, operation)
+    worker = Worker(
+        case.services.jobs,
+        "mixed-voiceover-export-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    while worker.run_once():
+        pass
+    with case.database.session() as db:
+        job = db.get(m.Job, started["children"][0]["job_id"])
+        assert job.status == "succeeded", job.error_message
+        assert (
+            db.get(m.Artifact, translation.id).state == "current"
+        )
+        exported = db.get(
+            m.Artifact, (job.result_json or {}).get("artifact_ids", [None])[0]
+        )
+        assert exported is not None and exported.role.startswith("export_subtitle_")
+    result = case.operations.get(
+        started["id"], principal=case.principal, target_identity=case.target
+    )
+    assert result["status"] == "completed"
+    assert result["children"][0]["state"] == "completed"
+    assert result["children"][0]["result"]["artifact_ids"] == [exported.id]
+
+
+def test_worker_refuses_an_export_after_its_pinned_source_is_replaced(case):
+    from pandrator.web.jobs import Worker
+
+    branch = case.branches[0]
+    translation = artifact(case, branch)
+    operation = preview(
+        case, "export", branches=[branch], export_kind="subtitles", key="replaced-source-export"
+    )
+    started = execute(case, operation)
+    with case.database.immediate_session() as db:
+        db.get(m.Artifact, translation.id).content_hash = "replaced-after-preview"
+    worker = Worker(
+        case.services.jobs,
+        "replaced-source-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    while worker.run_once():
+        pass
+    with case.database.session() as db:
+        job = db.get(m.Job, started["children"][0]["job_id"])
+        assert job.status == "failed"
+        assert "captured by this export changed" in str(job.error_message)
+
+
+def test_finished_export_receipt_does_not_walk_its_ancestry(case):
+    from sqlalchemy import event
+
+    from pandrator.web.jobs import Worker
+
+    branch = case.branches[0]
+    artifact(case, branch)
+    operation = preview(
+        case, "export", branches=[branch], export_kind="subtitles", key="constant-query-export"
+    )
+    started = execute(case, operation)
+    worker = Worker(
+        case.services.jobs,
+        "constant-query-export-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    while worker.run_once():
+        pass
+    with case.database.session() as db:
+        job = db.get(m.Job, started["children"][0]["job_id"])
+        assert job.status == "succeeded", job.error_message
+        exported_id = job.result_json["artifact_ids"][0]
+
+    def count_selects():
+        statements = []
+
+        def listener(_connection, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(case.database.engine, "before_cursor_execute", listener)
+        try:
+            case.operations.get(
+                started["id"], principal=case.principal, target_identity=case.target
+            )
+        finally:
+            event.remove(case.database.engine, "before_cursor_execute", listener)
+        return len(statements)
+
+    shallow = count_selects()
+    extra_ancestors = []
+    for index in range(30):
+        extra_ancestors.append(
+            artifact(case, branch, role=f"generation_take_{index}").id
+        )
+    with case.database.immediate_session() as db:
+        for index, parent_id in enumerate(extra_ancestors):
+            child_id = (
+                extra_ancestors[index + 1] if index + 1 < len(extra_ancestors) else exported_id
+            )
+            db.add(m.ArtifactEdge(parent_artifact_id=parent_id, child_artifact_id=child_id))
+    deep = count_selects()
+    assert deep == shallow
 
 
 def create_dispatch(case, branch):

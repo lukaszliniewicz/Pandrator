@@ -15,6 +15,7 @@ from .access.translation_project_policy import require_translation_project_acces
 from .accounts.execution_actor import UserActor, actor_from_principal, execution_actor_scope
 from .artifacts import sha256_file
 from .auth import Principal
+from .dispatch import TERMINAL_DISPATCH_RUN_STATUSES
 from .generation_scheduling import generation_resource_keys
 from .idempotency import IdempotencyConflict
 from .multilingual_setup import canonical_language
@@ -59,6 +60,13 @@ class ProjectOperationError(RevisionConflict):
 class OperationCancelled(ProjectOperationError):
     def __init__(self):
         super().__init__("operation_canceled", "The project operation was canceled.")
+
+
+# A finished or terminated dispatch run no longer owns a partial translation.
+# A failed run stays resumable and must still be answered before a new one.
+_DISPATCH_RUNS_NOT_RESUMED = tuple(
+    sorted(TERMINAL_DISPATCH_RUN_STATUSES - {"failed"})
+)
 
 
 def _aware(value: datetime) -> datetime:
@@ -167,7 +175,7 @@ class TranslationProjectOperationService:
             .where(
                 m.DispatchRun.session_id == session_id,
                 m.DispatchRun.kind == "translation",
-                m.DispatchRun.status != "completed",
+                m.DispatchRun.status.not_in(_DISPATCH_RUNS_NOT_RESUMED),
                 (m.DispatchRun.completed_batch_count > 0)
                 | m.DispatchRun.status.in_(("ready", "running", "finalizing")),
             )
@@ -1510,8 +1518,22 @@ class TranslationProjectOperationService:
                 run_id=dispatch.id,
                 manual_resume_required=dispatch.status != "completed",
             )
+            if dispatch.status == "failed":
+                child["state"] = "failed"
+                return child
+            if (
+                dispatch.status in _DISPATCH_RUNS_NOT_RESUMED
+                and dispatch.status != "completed"
+            ):
+                child["state"] = (
+                    "canceled" if dispatch.status == "cancelled" else "failed"
+                )
+                child["manual_resume_required"] = False
+                if dispatch.status == "superseded":
+                    child["reason"] = "The translation agent run was superseded."
+                return child
             if dispatch.status != "completed":
-                child["state"] = "failed" if dispatch.status == "failed" else "awaiting_agent"
+                child["state"] = "awaiting_agent"
                 return child
             result = {"artifact_id": dispatch.result_artifact_id}
         state = run.status if run else job.status
@@ -1551,7 +1573,11 @@ class TranslationProjectOperationService:
                 language = (artifact.metadata_json or {}).get("language")
                 source_id = (artifact.metadata_json or {}).get("source_artifact_id")
                 guard = operation.preview_json["captures"][child["branch_id"]]["guard"]
-                matches = matches and artifact.role == "translation" and artifact.state == "current"
+                matches = (
+                    matches
+                    and artifact.role == "translation"
+                    and artifact.state in {"current", "stale"}
+                )
                 try:
                     language_matches = bool(language) and canonical_language(
                         str(language)
@@ -1604,25 +1630,6 @@ class TranslationProjectOperationService:
             }
         payload = ((plan.plan_json or {}).get("_execution") or {}).get("payload") or {}
         settings = payload.get("settings") or {}
-        roots = {
-            str(value)
-            for value in (
-                capture["plan"]["source"].get("artifact_id"),
-                payload.get("source_artifact_id"),
-                (payload.get("export_contract") or {}).get("source_artifact_id"),
-            )
-            if value
-        }
-        generation_run_id = settings.get("generation_run_id")
-        if generation_run_id:
-            roots.update(
-                db.scalars(
-                    select(m.OutputAssembly.artifact_id).where(
-                        m.OutputAssembly.session_id == child["session_id"],
-                        m.OutputAssembly.generation_run_id == generation_run_id,
-                    )
-                )
-            )
         artifact_ids = result.get("artifact_ids") or (
             [result["artifact_id"]] if result.get("artifact_id") else []
         )
@@ -1647,7 +1654,7 @@ class TranslationProjectOperationService:
             if (
                 artifact is None
                 or artifact.session_id != child["session_id"]
-                or artifact.state != "current"
+                or artifact.state not in {"current", "stale"}
                 or not artifact.role.startswith("export")
                 or not artifact.content_hash
                 or artifact.settings_hash != stable_hash(settings)
@@ -1661,23 +1668,10 @@ class TranslationProjectOperationService:
                 exists = self.services.paths.managed_path(artifact.relative_path).is_file()
             except ValueError:
                 exists = False
-            pending, ancestors = [artifact.id], set()
-            while pending and len(ancestors) < 1000:
-                current = pending.pop()
-                if current in ancestors:
-                    continue
-                ancestors.add(current)
-                pending.extend(
-                    db.scalars(
-                        select(m.ArtifactEdge.parent_artifact_id).where(
-                            m.ArtifactEdge.child_artifact_id == current,
-                        )
-                    )
-                )
-            if not exists or not roots.intersection(ancestors):
+            if not exists:
                 return {
                     "state": "failed",
-                    "reason": "An export artifact is missing or does not descend from its captured input.",
+                    "reason": "The export artifact is missing.",
                 }
             outputs.append(
                 {
