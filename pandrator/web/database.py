@@ -24,7 +24,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import DatabaseError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from pandrator.runtime import startup_status
@@ -366,7 +366,7 @@ DATABASE_DAMAGED_MESSAGE = (
     "The Pandrator database is damaged. Restore a backup of your data folder before "
     "trying again; what was saved is kept."
 )
-_DATABASE_ERROR = DatabaseProblem(DATABASE_ERROR_CODE, DATABASE_ERROR_MESSAGE, 503)
+_DATABASE_ERROR = DatabaseProblem(DATABASE_ERROR_CODE, DATABASE_ERROR_MESSAGE, 500)
 _DATABASE_DISK_FULL = DatabaseProblem(
     DATABASE_DISK_FULL_CODE, DATABASE_DISK_FULL_MESSAGE, 507
 )
@@ -409,6 +409,9 @@ def database_problem(error: BaseException) -> DatabaseProblem | None:
         isinstance(item, OSError) and item.errno == errno.ENOSPC for item in chain
     ):
         return _DATABASE_DISK_FULL
+    if not isinstance(error, SQLAlchemyError):
+        # A missing file stays a missing file, whatever was handled before it.
+        return None
     sqlite_error = next(
         (item for item in chain if isinstance(item, sqlite3.Error)), None
     )
@@ -434,12 +437,7 @@ def database_problem(error: BaseException) -> DatabaseProblem | None:
             or "file is not a database" in message
         ):
             return _DATABASE_DAMAGED
-        return _DATABASE_ERROR
-    if isinstance(error, DatabaseError):
-        return _DATABASE_ERROR
-    if isinstance(error, SQLAlchemyError):
-        return _DATABASE_ERROR
-    return None
+    return _DATABASE_ERROR
 
 
 @contextmanager

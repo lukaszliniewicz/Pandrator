@@ -18,7 +18,6 @@ from typing import Any, ClassVar, TypeGuard, TypeVar
 
 from flask import g, has_request_context
 from sqlalchemy import and_, case, delete, false, func, or_, select, update
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -39,14 +38,7 @@ from .accounts.execution_actor import (
 from .accounts.job_authorization import require_execution_actor_in_session
 from .accounts.model_acquisition import model_acquisition_for_actor
 from .credentials import SecretRedactor
-from .database import (
-    DATABASE_ERROR_CODE,
-    DATABASE_ERROR_MESSAGE,
-    Database,
-    database_problem,
-    is_sqlite_busy,
-    write_scope,
-)
+from .database import Database, database_problem, is_sqlite_busy, write_scope
 from .generation_progress import job_progress_state
 from .job_execution import current_job_lease
 from .job_identity import job_creation_ownership
@@ -2955,9 +2947,6 @@ class Worker:
                 if database_issue is not None:
                     failure_code = database_issue.code
                     failure_message = database_issue.message
-                elif isinstance(error, SQLAlchemyError):
-                    failure_code = DATABASE_ERROR_CODE
-                    failure_message = DATABASE_ERROR_MESSAGE
                 else:
                     failure_code = getattr(error, "code", None)
                     if not isinstance(failure_code, str) or not failure_code:

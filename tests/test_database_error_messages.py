@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
 
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.database import (
     DATABASE_DISK_FULL_CODE,
     DATABASE_DISK_FULL_MESSAGE,
+    DATABASE_ERROR_CODE,
     Database,
+    database_problem,
 )
 from pandrator.web.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
@@ -109,3 +113,17 @@ def test_a_full_disk_in_a_request_returns_507_and_hides_the_books_text(
     finally:
         database.engine.dispose()
         database.dispose()
+
+
+def test_a_missing_file_is_not_called_a_database_error():
+    try:
+        try:
+            raise sqlite3.OperationalError("database is locked")
+        except sqlite3.OperationalError:
+            raise FileNotFoundError("chapter.wav") from None
+    except FileNotFoundError as error:
+        assert database_problem(error) is None
+    other = OperationalError("SELECT 1", {}, sqlite3.OperationalError("no such table: x"))
+    problem = database_problem(other)
+    assert problem is not None
+    assert (problem.code, problem.status) == (DATABASE_ERROR_CODE, 500)

@@ -968,9 +968,10 @@ class ApiGuards:
             if problem is None:
                 return _unexpected_error(error)
             app.logger.error(
-                "Database error %s timestamp=%s request_id=%s method=%s route=%s",
+                "Database error %s timestamp=%s request_id=%s method=%s route=%s\n%s",
                 problem.code,
                 *_request_log_context(),
+                self.services.redactor.redact(traceback.format_exc()),
             )
             return self.error_response(problem.code, problem.message, problem.status)
 
