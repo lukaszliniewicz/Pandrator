@@ -119,6 +119,8 @@ def _self_check() -> dict:
     needed = (
         "index.html",
         "app.js",
+        "choices.js",
+        "dom.js",
         "models.js",
         "model-groups.js",
         "request.js",
