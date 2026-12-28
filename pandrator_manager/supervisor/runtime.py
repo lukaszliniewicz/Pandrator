@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import secrets
@@ -15,17 +14,15 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from http.client import HTTPException
 from pathlib import Path
 from typing import BinaryIO
-from urllib.error import HTTPError, URLError
 
 import psutil
 
 from ..components.audiocpp_server_options import sync_server_options
 from ..context import CancellationSignal, DirectStartSignal, ManagerContext
+from ..control_files import detached_process_options
 from ..errors import CancellationRequested
-from ..local_http import local_urlopen
 from ..models import (
     HealthResult,
     HealthState,
@@ -42,6 +39,7 @@ from ..processes.identity import (
 from ..processes.runner import CommandRunner
 from ..state import ManagerStore
 from ..state.store import SERVICE_RESTARTED
+from .health import probe_health
 
 # A live process that does not answer in time is slow, not dead: a busy disk or
 # swapped-out memory can stall it for longer than several probes. It is
@@ -66,17 +64,6 @@ WRITTEN_SAMPLE_SECONDS = 10.0
 STARTUP_LIMIT_FACTOR = 6
 # From this much on, a start is reported as an installation.
 INSTALLING_REPORT_BYTES = 20_000_000
-
-
-def _failure_kind(error: BaseException) -> str:
-    """Name a failed probe: no answer in time, nobody listening, or a wrong answer."""
-
-    if isinstance(error, HTTPError):
-        return "invalid"
-    reason = error.reason if isinstance(error, URLError) else error
-    if isinstance(reason, TimeoutError):
-        return "timeout"
-    return "refused" if isinstance(reason, OSError) else "invalid"
 
 
 class _WrittenBytes:
@@ -270,12 +257,6 @@ class ProcessSupervisor:
             return previous
 
     def _validate_graph(self) -> None:
-        for spec in self._specs.values():
-            unknown = set(spec.dependencies).difference(self._specs)
-            if unknown:
-                # Registration can be incremental; only reject unknown
-                # dependencies once all earlier specs should exist.
-                continue
         visiting: set[str] = set()
         visited: set[str] = set()
 
@@ -408,98 +389,6 @@ class ProcessSupervisor:
             pass
         os.replace(path, backup)
 
-    @staticmethod
-    def _popen_options() -> dict:
-        if os.name == "nt":
-            return {
-                "creationflags": (
-                    subprocess.CREATE_NEW_PROCESS_GROUP
-                    | subprocess.CREATE_NO_WINDOW
-                )
-            }
-        return {"start_new_session": True}
-
-    def _health(self, spec: ManagedProcessSpec) -> HealthResult:
-        probe = spec.readiness
-        if probe.kind == "none":
-            return HealthResult(
-                state=HealthState.HEALTHY,
-                service_id=spec.service_id,
-            )
-        if probe.kind == "tcp":
-            # HealthProbeSpec validates the target for each probe kind.
-            assert probe.port is not None
-            try:
-                with socket.create_connection(
-                    (probe.host, int(probe.port)),
-                    timeout=probe.timeout_seconds,
-                ):
-                    pass
-            except OSError as error:
-                return HealthResult(
-                    state=HealthState.UNHEALTHY,
-                    service_id=spec.service_id,
-                    details={"failure": _failure_kind(error)},
-                )
-            return HealthResult(state=HealthState.HEALTHY, service_id=spec.service_id)
-
-        assert probe.url is not None
-        try:
-            with local_urlopen(probe.url, timeout=probe.timeout_seconds) as response:
-                if not 200 <= int(response.status) < 300:
-                    raise ValueError("Health endpoint did not return success.")
-                payload = json.loads(response.read().decode("utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("Health payload must be a JSON object.")
-            if (
-                probe.expected_service
-                and payload.get("service") != probe.expected_service
-            ):
-                raise ValueError("Health payload identifies another service.")
-            protocol = payload.get("protocol_version") or payload.get("api_version")
-            if probe.expected_protocol and protocol != probe.expected_protocol:
-                raise ValueError("Health payload reports an incompatible protocol.")
-            mismatches = {
-                key: {"expected": expected, "actual": payload.get(key)}
-                for key, expected in probe.expected_json.items()
-                if payload.get(key) != expected
-            }
-            if mismatches:
-                raise ValueError(
-                    "Health payload does not match the expected contract: "
-                    + ", ".join(sorted(mismatches))
-                )
-            return HealthResult(
-                state=HealthState.HEALTHY,
-                service_id=spec.service_id,
-                protocol_version=str(protocol) if protocol is not None else None,
-                details={
-                    key: payload[key]
-                    for key in (
-                        "status",
-                        "service",
-                        "version",
-                        "protocol_version",
-                        *probe.expected_json,
-                    )
-                    if key in payload
-                },
-            )
-        except (
-            URLError,
-            OSError,
-            HTTPException,
-            ValueError,
-            TypeError,
-            json.JSONDecodeError,
-        ) as error:
-            return HealthResult(
-                state=HealthState.UNHEALTHY,
-                service_id=spec.service_id,
-                message=str(error),
-                details={"failure": _failure_kind(error)},
-            )
-
     def _service_snapshot(
         self,
         runtime: _RuntimeProcess,
@@ -622,7 +511,7 @@ class ProcessSupervisor:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 shell=False,
-                **self._popen_options(),
+                **detached_process_options(),
             )
             child = psutil.Process(process.pid)
             identity = capture_identity(
@@ -690,7 +579,7 @@ class ProcessSupervisor:
             exit_code = process.poll()
             if exit_code is not None:
                 break
-            health = self._health(spec)
+            health = probe_health(spec)
             if cancellation is not None and cancellation.requested:
                 break  # It came while the service was being asked.
             if health.state == HealthState.HEALTHY:
@@ -747,7 +636,7 @@ class ProcessSupervisor:
             self.validate_complete()
             if service_id in self._runtime:
                 runtime = self._runtime[service_id]
-                health = self._health(runtime.spec)
+                health = probe_health(runtime.spec)
                 return self._service_snapshot(runtime, health)
             try:
                 spec = self._specs[service_id]
@@ -979,10 +868,6 @@ class ProcessSupervisor:
             self.stop(service_id)
             return self.start(service_id, cancellation=cancellation)
 
-    def start_all(self) -> list[ManagedService]:
-        self.validate_complete()
-        return [self.start(service_id) for service_id in self._topological_order()]
-
     def restore_desired(
         self, *, cancellation: CancellationSignal | None = None
     ) -> dict[str, str]:
@@ -1083,7 +968,7 @@ class ProcessSupervisor:
                     health = (
                         runtime.degraded_health.model_copy(deep=True)
                         if runtime.degraded_health is not None
-                        else self._health(spec)
+                        else probe_health(spec)
                     )
                     snapshots.append(self._service_snapshot(runtime, health))
         finally:
@@ -1208,7 +1093,7 @@ class ProcessSupervisor:
                         message="Managed process exited.",
                     )
                     if exited
-                    else self._health(runtime.spec)
+                    else probe_health(runtime.spec)
                 )
                 returned = time.monotonic()
                 runtime.degraded_health = None

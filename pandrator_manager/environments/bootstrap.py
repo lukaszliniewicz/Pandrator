@@ -7,13 +7,13 @@ import json
 import os
 import re
 import shutil
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..artifacts import ArtifactDownloader, ArtifactSpec, SafeExtractor
 from ..context import ManagerContext
+from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested, ManagerError
 from ..processes import CommandRunner, CommandSpec
 
@@ -105,28 +105,6 @@ def pixi_asset_for(system: str, architecture: str) -> PixiAsset:
             },
             409,
         ) from None
-
-
-def _atomic_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-        text=True,
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, sort_keys=True, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def _sha256(path: Path) -> str:

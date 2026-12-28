@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-import pandrator_manager.operations.handlers as handlers_module
+import pandrator_manager.control_files as control_files_module
 import pandrator_manager.operations.uninstall_tasks as uninstall_tasks_module
 import pandrator_manager.uninstall as uninstall_module
 from pandrator_manager import tray_autostart as tray_autostart_module
@@ -227,12 +227,12 @@ class ManagerUninstallTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(
-                        handlers_module,
+                        uninstall_tasks_module,
                         "prepare_uninstall_handoff",
                         side_effect=reject_after_preparation,
                     ) as prepare,
                     mock.patch.object(
-                        handlers_module,
+                        uninstall_tasks_module,
                         "rollback_prepared_uninstall",
                         wraps=native_rollback,
                     ) as rollback,
@@ -714,7 +714,7 @@ class ManagerUninstallTests(unittest.TestCase):
         quarantine.mkdir()
         child = quarantine / "cached-artifact.zip"
         child.write_bytes(b"artifact")
-        original = uninstall_module.shutil.rmtree
+        original = control_files_module.shutil.rmtree
         calls = 0
 
         def flaky(path):
@@ -726,7 +726,7 @@ class ManagerUninstallTests(unittest.TestCase):
             return original(path)
 
         with mock.patch.object(
-            uninstall_module.shutil,
+            control_files_module.shutil,
             "rmtree",
             side_effect=flaky,
         ):
@@ -743,7 +743,7 @@ class ManagerUninstallTests(unittest.TestCase):
         quarantine = Path(self.temporary.name) / "quarantine-lock"
         quarantine.mkdir()
         (quarantine / "cached-artifact.zip").write_bytes(b"artifact")
-        original = uninstall_module.shutil.rmtree
+        original = control_files_module.shutil.rmtree
         calls = 0
 
         def flaky(path):
@@ -757,7 +757,7 @@ class ManagerUninstallTests(unittest.TestCase):
 
         with (
             mock.patch.object(
-                uninstall_module.shutil,
+                control_files_module.shutil,
                 "rmtree",
                 side_effect=flaky,
             ),
@@ -1714,7 +1714,7 @@ class ManagerUninstallTests(unittest.TestCase):
             move(source, destination)
 
         with (
-            mock.patch.object(uninstall_module, "_held_by_another_program", return_value=True),
+            mock.patch.object(control_files_module, "held_by_another_program", return_value=True),
             mock.patch.object(uninstall_module.time, "sleep"),
             mock.patch.object(uninstall_module.os, "replace", side_effect=busy_twice),
         ):

@@ -4,22 +4,16 @@ from __future__ import annotations
 
 import hmac
 import html
-import ipaddress
 import logging
-import sqlite3
-import subprocess
 import threading
 import time
-from collections.abc import Collection, Iterable, Mapping
-from contextlib import closing
-from datetime import datetime, timezone
+from collections.abc import Mapping
 from functools import partial, wraps
 from io import BytesIO
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
-import requests
 from flask import (
     Flask,
     Response,
@@ -30,7 +24,6 @@ from flask import (
     request,
     send_file,
     send_from_directory,
-    stream_with_context,
 )
 from pydantic import ValidationError
 from werkzeug.exceptions import HTTPException
@@ -38,6 +31,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .._version import __version__
 from ..application import ManagerApplication
+from ..application_runtime import ApplicationRuntime
 from ..auth import (
     ManagerAutomationRateLimiter,
     ManagerAutomationService,
@@ -45,28 +39,21 @@ from ..auth import (
     derive_browser_session_keys,
 )
 from ..context import DirectStartSignal
+from ..control_files import is_loopback
 from ..diagnostics import build_diagnostic_bundle
-from ..errors import CancellationRequested, ManagerError, NotFoundError
+from ..errors import ManagerError, NotFoundError
 from ..measurements import header as measurements_header
-from ..models import API_VERSION, HealthState, ManagedProcessSpec, ManagedService
+from ..models import API_VERSION
 from ..network import (
     EndpointExposure,
-    NetworkConfiguration,
-    private_network_candidates,
-    save_network_configuration,
 )
 from ..planning import PlannerValidationError
-from ..processes import CommandRunner, CommandSpec
 from ..runtime_specs import (
     PANDRATOR_API_SERVICE,
     PANDRATOR_MCP_SERVICE,
-    PANDRATOR_SERVICE_START_ORDER,
     PANDRATOR_SERVICE_STOP_ORDER,
     PANDRATOR_WORKER_SERVICES,
-    application_pixi_environment,
-    pandrator_runtime_specs,
 )
-from ..state.store import RESTART_MEMORY, SERVICE_RESTARTED
 from ..supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 from .openapi import build_openapi
 from .schemas import (
@@ -91,16 +78,6 @@ def _scoped_recovery_cookie_name(
     return f"{RECOVERY_COOKIE}_{security_context}"
 
 
-def _is_loopback(value: str | None) -> bool:
-    candidate = str(value or "").split("%", 1)[0]
-    try:
-        address = ipaddress.ip_address(candidate)
-    except ValueError:
-        return False
-    mapped = getattr(address, "ipv4_mapped", None)
-    return bool(address.is_loopback or (mapped and mapped.is_loopback))
-
-
 def _host_name(value: str) -> str:
     try:
         return str(urlsplit(f"//{value}").hostname or "")
@@ -117,43 +94,6 @@ def _tail(path: Path, maximum_bytes: int) -> str:
     except FileNotFoundError:
         return ""
     return payload.decode("utf-8", errors="replace")
-
-
-def _browser_handoff_url(
-    response: requests.Response,
-    browser_base_url: str,
-) -> str:
-    base_url = browser_base_url.rstrip("/")
-    if response.status_code in {404, 405}:
-        # Migrated Pandrator builds predate the manager-authenticated,
-        # single-use handoff. Their owner-password login remains the safe
-        # compatibility path.
-        return f"{base_url}/"
-    if response.status_code != 200:
-        raise ManagerError(
-            "application_launch_failed",
-            "Pandrator is running, but the browser sign-in handoff was "
-            f"rejected (HTTP {response.status_code}).",
-            http_status=409,
-        )
-    try:
-        payload = response.json()
-        if isinstance(payload, dict) and payload.get("login_required") is True:
-            return f"{base_url}/"
-        token = str(payload["token"]).strip()
-    except (KeyError, TypeError, ValueError) as error:
-        raise ManagerError(
-            "application_launch_failed",
-            "Pandrator returned an invalid browser sign-in handoff.",
-            http_status=409,
-        ) from error
-    if not token:
-        raise ManagerError(
-            "application_launch_failed",
-            "Pandrator returned an invalid browser sign-in handoff.",
-            http_status=409,
-        )
-    return f"{base_url}/#bootstrap={token}"
 
 
 def create_api(
@@ -175,12 +115,8 @@ def create_api(
     )
     api.config.update(
         MAX_CONTENT_LENGTH=1024 * 1024,
-        JSON_SORT_KEYS=True,
     )
     selected_manager_exposure = manager_exposure or EndpointExposure(port=0)
-    application_exposure_state = {
-        "value": application_exposure or EndpointExposure(port=8097)
-    }
     if selected_manager_exposure.proxy_hops:
         api.wsgi_app = ProxyFix(
             api.wsgi_app,
@@ -218,7 +154,15 @@ def create_api(
     # they are to end, and the first start of an engine lasts up to half an hour.
     ending_lock = threading.Lock()
     api_shutdown = shutdown_event if shutdown_event is not None else threading.Event()
-    direct_starts: dict[str, DirectStartSignal] = {}
+    application_runtime = ApplicationRuntime(
+        application,
+        supervisor,
+        client_secret=client_secret,
+        manager_exposure=selected_manager_exposure,
+        exposure=application_exposure or EndpointExposure(port=8097),
+        environment=application_environment,
+        shutdown_event=api_shutdown,
+    )
     # Keys of requests to stop something that have no answer yet.
     arrived: set[str] = set()
     arrival_lock = threading.Lock()
@@ -348,22 +292,10 @@ def create_api(
             samesite="Strict",
             path="/",
         )
-        g.recovery_session_cookie_cleared = True
 
     def request_session():
         scoped_session_id = request.cookies.get(session_cookie_name)
-        if scoped_session_id is not None:
-            return (
-                sessions.authenticate(scoped_session_id),
-                False,
-                True,
-            )
-        legacy_session_id = request.cookies.get(RECOVERY_COOKIE)
-        return (
-            sessions.authenticate(legacy_session_id),
-            legacy_session_id is not None,
-            False,
-        )
+        return sessions.authenticate(scoped_session_id), scoped_session_id is not None
 
     @api.after_request
     def security_headers(response):
@@ -393,12 +325,6 @@ def create_api(
             "/v1/diagnostics/bundle",
         } or request.path.startswith("/v1/automation/"):
             response.headers["Cache-Control"] = "no-store"
-        if (
-            getattr(g, "recovery_session_cookie_migration", False)
-            and response.status_code < 400
-            and not getattr(g, "recovery_session_cookie_cleared", False)
-        ):
-            set_session_cookie(response, g.recovery_session)
         principal = getattr(
             g,
             "manager_automation_principal",
@@ -425,39 +351,6 @@ def create_api(
                 },
             )
         return response
-
-    def start_directly(
-        service_id: str, action: str = "start", *, stoppable: bool = True
-    ) -> ManagedService:
-        """Start a service for a request; stopping it or the Manager ends the start.
-
-        A start that is part of a larger change is not ``stoppable``: a stop
-        waits for the change, as it does for everything else.
-        """
-
-        signal = DirectStartSignal(api_shutdown)
-        if stoppable:
-            direct_starts[service_id] = signal
-        try:
-            return getattr(supervisor, action)(service_id, cancellation=signal)
-        except CancellationRequested as error:
-            raise RuntimeError(
-                "It was stopped before it had finished starting."
-            ) from error
-        finally:
-            direct_starts.pop(service_id, None)
-
-    def end_direct_starts(
-        running: Mapping[str, DirectStartSignal], selected: Collection[str]
-    ) -> None:
-        # A component's name means all of its services.
-        components = {
-            service.id: service.component_id
-            for service in application.store.list_services()
-        }
-        for service_id, signal in running.items():
-            if not selected or {service_id, components.get(service_id)} & set(selected):
-                signal.request()
 
     def idempotent(
         handler,
@@ -512,17 +405,23 @@ def create_api(
                 "body": redact(request.get_json(silent=True)),
             }
 
+            record_answer = request.path not in {
+                "/v1/recovery-sessions",
+                "/v1/application/launch",
+            }
+
             def answer():
                 with lock:
-                    replay = application.store.api_idempotency_result(
-                        key,
-                        request_payload,
-                    )
-                    if replay is not None:
-                        payload, status_code = replay
-                        return jsonify(payload), status_code
+                    if record_answer:
+                        replay = application.store.api_idempotency_result(
+                            key,
+                            request_payload,
+                        )
+                        if replay is not None:
+                            payload, status_code = replay
+                            return jsonify(payload), status_code
                     result = make_response(handler(*args, **kwargs))
-                    if result.status_code < 400:
+                    if record_answer and result.status_code < 400:
                         payload = result.get_json(silent=True)
                         if isinstance(payload, dict):
                             application.store.record_api_idempotency(
@@ -542,7 +441,7 @@ def create_api(
                 )
                 if first:
                     arrived.add(key)
-                running = dict(direct_starts)
+                running = dict(application_runtime.direct_starts)
             if not first:
                 return answer()
             try:
@@ -558,7 +457,7 @@ def create_api(
     def enforce_boundary():
         if (
             not selected_manager_exposure.remote_enabled
-            and not _is_loopback(request.remote_addr)
+            and not is_loopback(request.remote_addr)
         ):
             return jsonify(error={"code": "loopback_required"}), 403
         host = _host_name(request.host).lower().rstrip(".")
@@ -599,7 +498,7 @@ def create_api(
         bearer = authorization[7:] if authorization.startswith("Bearer ") else ""
         bearer_valid = (
             bool(bearer)
-            and _is_loopback(request.remote_addr)
+            and is_loopback(request.remote_addr)
             and hmac.compare_digest(bearer, client_secret)
         )
         automation_principal = (
@@ -607,11 +506,7 @@ def create_api(
             if bearer_valid or not bearer
             else automation.authenticate(bearer)
         )
-        (
-            selected_session,
-            using_legacy_cookie,
-            scoped_cookie_present,
-        ) = request_session()
+        selected_session, scoped_cookie_present = request_session()
         requires_csrf = request.method not in {"GET", "HEAD", "OPTIONS"}
         supplied_csrf = request.headers.get("X-CSRF-Token", "")
         if (
@@ -629,11 +524,6 @@ def create_api(
             )
         )
         g.recovery_session = selected_session if session_valid else None
-        g.recovery_session_cookie_migration = (
-            using_legacy_cookie
-            and selected_session is not None
-            and session_valid
-        )
         g.manager_bearer_authenticated = bearer_valid
         g.manager_automation_principal = automation_principal
         if automation_principal is not None:
@@ -1024,33 +914,6 @@ def create_api(
     def status():
         return jsonify(application.status().model_dump(mode="json"))
 
-    def service_entries(services: Iterable[ManagedService]) -> list[dict]:
-        """Serialise services, saying which were last restarted unasked, and why."""
-
-        restarts = application.store.latest_service_events(
-            SERVICE_RESTARTED,
-            since=datetime.now(timezone.utc) - RESTART_MEMORY,
-        )
-        entries = []
-        for service in services:
-            event = restarts.get(service.id)
-            entries.append(
-                {
-                    **service.model_dump(mode="json"),
-                    # Added to the response only: an older Manager could not
-                    # read a stored record with a field it does not know.
-                    "last_unrequested_restart": (
-                        {
-                            "at": event.created_at.isoformat(),
-                            "reason": str(event.payload.get("reason") or ""),
-                        }
-                        if event is not None
-                        else None
-                    ),
-                }
-            )
-        return entries
-
     @api.get("/v1/computer")
     def computer():
         return jsonify(
@@ -1074,7 +937,7 @@ def create_api(
             },
             status=application.status().model_dump(mode="json"),
             components=application.list_components(),
-            services=service_entries(supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)),
+            services=application_runtime.service_entries(supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)),
         )
 
     @api.get("/v1/capabilities")
@@ -1159,7 +1022,7 @@ def create_api(
 
     @api.get("/v1/services")
     def services():
-        return jsonify(items=service_entries(supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)))
+        return jsonify(items=application_runtime.service_entries(supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)))
 
     @api.get("/v1/services/<service_id>")
     def service(service_id: str):
@@ -1176,599 +1039,60 @@ def create_api(
                 "Managed service was not found.",
                 {"service_id": service_id},
             )
-        return jsonify(service_entries([item])[0])
-
-    def application_snapshot() -> dict:
-        component = next(
-            (
-                item
-                for item in application.list_components()
-                if item["definition"]["id"] == "pandrator"
-            ),
-            None,
-        )
-        services = {
-            service.id: service
-            for service in supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
-            if service.id
-            in {
-                PANDRATOR_API_SERVICE,
-                PANDRATOR_MCP_SERVICE,
-                *PANDRATOR_WORKER_SERVICES,
-            }
-        }
-        api_service = services.get(PANDRATOR_API_SERVICE)
-        mcp_service = services.get(PANDRATOR_MCP_SERVICE)
-        worker_services = [services[key] for key in PANDRATOR_WORKER_SERVICES if key in services]
-        state = (
-            str(component["inspection"]["state"])
-            if component is not None
-            else "absent"
-        )
-        installed = state in {"present", "degraded"}
-        api_running = bool(api_service and api_service.process)
-        worker_running = any(service.process is not None for service in worker_services)
-        workers_ready = bool(worker_services) and all(
-            service.process is not None for service in worker_services
-        )
-        mcp_running = bool(mcp_service and mcp_service.process)
-        mcp_healthy = bool(
-            mcp_running
-            and mcp_service
-            and mcp_service.health
-            and mcp_service.health.state.value == "healthy"
-        )
-        healthy = bool(
-            api_running
-            and workers_ready
-            and api_service
-            and api_service.health
-            and api_service.health.state.value == "healthy"
-        )
-        return {
-            "installed": installed,
-            "component_state": state,
-            "running": api_running and worker_running,
-            "worker_running": worker_running,
-            "worker_capacity": {
-                "configured": len(worker_services),
-                "running": sum(service.process is not None for service in worker_services),
-                "ready": workers_ready,
-            },
-            "healthy": healthy,
-            "endpoint": api_service.endpoint if api_service else None,
-            "mcp_available": mcp_service is not None,
-            "mcp_running": mcp_running,
-            "mcp_healthy": mcp_healthy,
-            "mcp_endpoint": (
-                f"{str(mcp_service.endpoint).rstrip('/')}/mcp"
-                if mcp_service and mcp_service.endpoint
-                else None
-            ),
-            "browser_url": application_exposure_state["value"].browser_base_url,
-            "services": service_entries(
-                service
-                for service in (api_service, mcp_service, *worker_services)
-                if service is not None
-            ),
-        }
-
-    def emit_application_event(
-        event_type: str,
-        action: str,
-        *,
-        error: str | None = None,
-    ) -> None:
-        payload = {"action": action}
-        if error:
-            payload["error"] = str(error)
-        application.context.event_sink.emit(
-            event_type,
-            payload,
-            component_id="pandrator",
-        )
-
-    def ensure_application_installed() -> None:
-        current = application_snapshot()
-        if not current["installed"]:
-            raise ManagerError(
-                "application_not_installed",
-                "Install Pandrator before starting it.",
-                http_status=409,
-            )
-        if current["component_state"] == "degraded":
-            raise ManagerError(
-                "application_repair_required",
-                "Pandrator is incomplete. Review a repair before starting it.",
-                http_status=409,
-            )
+        return jsonify(application_runtime.service_entries([item])[0])
 
     def lifecycle_guard(action: str):
-        """Reject direct runtime mutations while durable maintenance runs."""
-
         def decorate(handler):
             @wraps(handler)
             def wrapped(*args, **kwargs):
-                if not application.lifecycle_lock.acquire(blocking=False):
-                    raise ManagerError(
-                        "maintenance_in_progress",
-                        "Manager maintenance is active; retry the runtime action "
-                        "after it completes.",
-                        {"action": action},
-                        409,
-                    )
-                try:
-                    active = application.store.list_operations(
-                        active_only=True,
-                        limit=1,
-                    )
-                    if active:
-                        operation = active[0]
-                        raise ManagerError(
-                            "maintenance_in_progress",
-                            "Manager maintenance is active; retry the runtime "
-                            "action after it completes.",
-                            {
-                                "action": action,
-                                "active_operation_id": operation.id,
-                                "active_operation_state": operation.state.value,
-                            },
-                            409,
-                        )
+                with application_runtime.lifecycle(action):
                     return handler(*args, **kwargs)
-                finally:
-                    application.lifecycle_lock.release()
 
             return wrapped
 
         return decorate
 
-    def application_runtime_specs() -> tuple[ManagedProcessSpec, ...]:
-        return pandrator_runtime_specs(
-            application.context.layout,
-            exposure=application_exposure_state["value"],
-            preferences={
-                **application.pandrator_runtime_environment(),
-                **(application_environment or {}),
-            },
-        )
-
-    def stop_application_launched_from_old_configuration(
-        selected: Collection[str],
-    ) -> list[str]:
-        """Stop Pandrator before a restart if its launch configuration changed.
-
-        Specs are recomposed only while the API and workers are stopped, so
-        restarting them one by one after an update would relaunch the previous
-        slot. When a restart includes the API or a worker and any running
-        Pandrator service no longer matches the current launch (active slot,
-        exposure, preferences), stop all of them, so they come back together
-        on the current one instead of mixing versions over one database.
-        Returns the services it stopped, in start order, for the caller to
-        start again.
-        """
-
-        if not {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}.intersection(
-            selected
-        ):
-            return []
-        running = {
-            service.id
-            for service in supervisor.snapshot()
-            if service.process is not None
-            and service.id in PANDRATOR_SERVICE_STOP_ORDER
-        }
-        current = {spec.service_id: spec for spec in application_runtime_specs()}
-        if all(supervisor.spec(service_id) == current.get(service_id) for service_id in running):
-            return []
-        for service_id in PANDRATOR_SERVICE_STOP_ORDER:
-            if service_id not in running:
-                continue
-            try:
-                supervisor.stop(service_id)
-            except RuntimeError as error:
-                raise ManagerError(
-                    "runtime_action_failed",
-                    str(error) or "The managed service action failed.",
-                    {"service_id": service_id, "action": "stop"},
-                    409,
-                ) from error
-        return [
-            service_id
-            for service_id in reversed(PANDRATOR_SERVICE_STOP_ORDER)
-            if service_id in running
-        ]
-
-    def refresh_application_specs() -> None:
-        application_service_ids = {
-            PANDRATOR_API_SERVICE,
-            PANDRATOR_MCP_SERVICE,
-            *PANDRATOR_WORKER_SERVICES,
-        }
-        active = {
-            service.id
-            for service in supervisor.snapshot()
-            if service.process is not None
-            and service.id in application_service_ids
-        }
-        if active.intersection(
-            {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
-        ):
-            return
-        if PANDRATOR_MCP_SERVICE in active:
-            supervisor.stop(PANDRATOR_MCP_SERVICE)
-        specifications = application_runtime_specs()
-        missing = [
-            specification.executable
-            for specification in specifications
-            if not Path(specification.executable).is_file()
-        ]
-        if missing:
-            raise ManagerError(
-                "application_runtime_missing",
-                "Pandrator's private runtime is missing. Review a Pandrator "
-                "repair to restore it.",
-                {"missing": missing},
-                409,
-            )
-        selected_ids = {specification.service_id for specification in specifications}
-        for service_id in application_service_ids - selected_ids:
-            if supervisor.spec(service_id) is not None:
-                supervisor.unregister(service_id)
-        for specification in specifications:
-            supervisor.replace_spec(specification)
-
-    def start_mcp_if_available(*, stoppable: bool = True) -> str | None:
-        if supervisor.spec(PANDRATOR_MCP_SERVICE) is None:
-            return None
-        try:
-            start_directly(PANDRATOR_MCP_SERVICE, stoppable=stoppable)
-        except Exception as error:
-            logging.exception("Pandrator MCP could not be started")
-            emit_application_event(
-                "application.mcp_start_failed",
-                "start",
-                error=str(error),
-            )
-            return str(error) or "Pandrator MCP could not be started."
-        return None
-
-    @lifecycle_guard("start")
-    def start_application(*, stoppable: bool = True) -> dict:
-        emit_application_event("application.action_requested", "start")
-        try:
-            ensure_application_installed()
-            refresh_application_specs()
-            for service_id in PANDRATOR_WORKER_SERVICES:
-                if supervisor.spec(service_id) is not None:
-                    start_directly(service_id, stoppable=stoppable)
-        except Exception as error:
-            emit_application_event(
-                "application.action_failed",
-                "start",
-                error=str(error),
-            )
-            if isinstance(error, ManagerError):
-                raise
-            raise ManagerError(
-                "application_start_failed",
-                str(error) or "Pandrator could not be started.",
-                http_status=409,
-            ) from error
-        mcp_error = start_mcp_if_available(stoppable=stoppable)
-        emit_application_event("application.started", "start", error=mcp_error)
-        if application_environment is not None:
-            application_environment.pop("PANDRATOR_OWNER_PASSWORD", None)
-        return application_snapshot()
-
-    @lifecycle_guard("stop")
-    def stop_application() -> dict:
-        emit_application_event("application.action_requested", "stop")
-        try:
-            failures: list[str] = []
-            for service_id in PANDRATOR_SERVICE_STOP_ORDER:
-                if supervisor.spec(service_id) is None:
-                    continue
-                try:
-                    supervisor.stop(service_id)
-                except Exception as error:
-                    failures.append(f"{service_id}: {error}")
-            if failures:
-                raise RuntimeError("; ".join(failures))
-        except Exception as error:
-            emit_application_event(
-                "application.action_failed",
-                "stop",
-                error=str(error),
-            )
-            raise ManagerError(
-                "application_stop_failed",
-                str(error) or "Pandrator could not be stopped.",
-                http_status=409,
-            ) from error
-        emit_application_event("application.stopped", "stop")
-        return application_snapshot()
-
-    @lifecycle_guard("launch")
-    def launch_url() -> str:
-        current = application_snapshot()
-        # A slow API is still there to be opened; there is nothing to start.
-        slow = current["worker_capacity"]["ready"] and any(
-            item.get("id") == PANDRATOR_API_SERVICE
-            and (item.get("health") or {}).get("state") == HealthState.DEGRADED
-            for item in current["services"]
-        )
-        if not current["running"] or not (current["healthy"] or slow):
-            current = start_application()
-        endpoint = str(current.get("endpoint") or "").rstrip("/")
-        if not endpoint:
-            raise ManagerError(
-                "application_endpoint_missing",
-                "Pandrator started without a browser endpoint.",
-                http_status=409,
-            )
-        with requests.Session() as session:
-            session.trust_env = False
-            try:
-                response = session.post(
-                    f"{endpoint}/api/v1/auth/manager-browser-bootstrap",
-                    headers={"Authorization": f"Bearer {client_secret}"},
-                    timeout=(3, 10),
-                )
-                if response.status_code in {404, 405}:
-                    # Pandrator versions before 0.7.0 used the scoped
-                    # automation handoff for browser launches as well.
-                    response = session.post(
-                        f"{endpoint}/api/v1/auth/manager-bootstrap",
-                        headers={
-                            "Authorization": f"Bearer {client_secret}"
-                        },
-                        timeout=(3, 10),
-                    )
-            except requests.RequestException as error:
-                emit_application_event(
-                    "application.action_failed",
-                    "open",
-                    error=str(error),
-                )
-                raise ManagerError(
-                    "application_launch_failed",
-                    "Pandrator is running, but the browser sign-in handoff failed.",
-                    http_status=409,
-                ) from error
-        try:
-            selected_url = _browser_handoff_url(
-                response,
-                application_exposure_state["value"].browser_base_url,
-            )
-        except ManagerError as error:
-            emit_application_event(
-                "application.action_failed",
-                "open",
-                error=error.message,
-            )
-            raise
-        emit_application_event("application.launch_ready", "open")
-        return selected_url
-
     @api.get("/v1/application")
     def application_status():
-        return jsonify(application_snapshot())
+        return jsonify(application_runtime.snapshot())
 
     @api.post("/v1/application/start")
     @idempotent
     def application_start():
-        return jsonify(start_application())
+        return jsonify(application_runtime.start())
 
     @api.post("/v1/application/stop")
-    @partial(idempotent, before=lambda running: end_direct_starts(running, PANDRATOR_SERVICE_STOP_ORDER))
+    @partial(
+        idempotent,
+        before=lambda running: application_runtime.end_direct_starts(
+            running,
+            PANDRATOR_SERVICE_STOP_ORDER,
+        ),
+    )
     def application_stop():
-        return jsonify(stop_application())
+        return jsonify(application_runtime.stop())
 
     @api.post("/v1/application/restart")
     @idempotent
-    @lifecycle_guard("restart")
     def application_restart():
-        emit_application_event("application.action_requested", "restart")
-        try:
-            ensure_application_installed()
-            failures: list[str] = []
-            for service_id in PANDRATOR_SERVICE_STOP_ORDER:
-                if supervisor.spec(service_id) is not None:
-                    try:
-                        supervisor.stop(service_id)
-                    except Exception as error:
-                        failures.append(f"{service_id}: {error}")
-            if failures:
-                raise RuntimeError("; ".join(failures))
-            refresh_application_specs()
-            for service_id in PANDRATOR_WORKER_SERVICES:
-                if supervisor.spec(service_id) is not None:
-                    start_directly(service_id)
-        except Exception as error:
-            emit_application_event(
-                "application.action_failed",
-                "restart",
-                error=str(error),
-            )
-            if isinstance(error, ManagerError):
-                raise
-            raise ManagerError(
-                "application_restart_failed",
-                str(error) or "Pandrator could not be restarted.",
-                http_status=409,
-            ) from error
-        mcp_error = start_mcp_if_available()
-        emit_application_event("application.restarted", "restart", error=mcp_error)
-        return jsonify(application_snapshot())
+        return jsonify(application_runtime.restart())
 
     @api.post("/v1/application/launch")
     @idempotent
     def application_launch():
-        selected_url = launch_url()
+        selected_url = application_runtime.launch_url()
         return jsonify(
-            application=application_snapshot(),
+            application=application_runtime.snapshot(),
             launch_url=selected_url,
         )
 
-    def owner_authentication_initialized() -> bool:
-        database = application.context.layout.data / "pandrator.sqlite3"
-        if not database.is_file():
-            return False
-        try:
-            with closing(
-                sqlite3.connect(
-                    f"{database.resolve(strict=True).as_uri()}?mode=ro",
-                    uri=True,
-                    timeout=2,
-                )
-            ) as connection:
-                table = connection.execute(
-                    "SELECT 1 FROM sqlite_master "
-                    "WHERE type='table' AND name='owner_account'"
-                ).fetchone()
-                if table is None:
-                    return False
-                row = connection.execute(
-                    "SELECT COUNT(*) FROM owner_account"
-                ).fetchone()
-                return bool(row and int(row[0]) > 0)
-        except (OSError, sqlite3.Error, ValueError):
-            return False
-
-    def network_snapshot() -> dict:
-        manager_payload = selected_manager_exposure.model_dump(mode="json")
-        application_payload = application_exposure_state["value"].model_dump(
-            mode="json"
-        )
-        return {
-            "manager": {
-                **manager_payload,
-                "browser_url": (
-                    selected_manager_exposure.browser_base_url
-                    if selected_manager_exposure.remote_enabled
-                    else request.host_url.rstrip("/")
-                ),
-                "remote_enabled": selected_manager_exposure.remote_enabled,
-            },
-            "application": {
-                **application_payload,
-                "browser_url": application_exposure_state[
-                    "value"
-                ].browser_base_url,
-                "private_network_candidates": private_network_candidates(
-                    application_exposure_state["value"].port or 8097
-                ),
-                "remote_enabled": application_exposure_state[
-                    "value"
-                ].remote_enabled,
-                "owner_authentication_initialized": (
-                    owner_authentication_initialized()
-                ),
-            },
-        }
-
-    def initialize_owner_password(password: str, *, replace: bool) -> None:
-        specifications = pandrator_runtime_specs(
-            application.context.layout,
-            exposure=application_exposure_state["value"],
-            preferences=application.pandrator_runtime_environment(),
-        )
-        api_spec = next(
-            specification
-            for specification in specifications
-            if specification.service_id == "pandrator.api"
-        )
-        try:
-            command_index = api_spec.arguments.index("serve")
-        except ValueError as error:
-            raise ManagerError(
-                "application_runtime_invalid",
-                "Pandrator's private runtime does not expose its authentication "
-                "command.",
-                http_status=409,
-            ) from error
-        arguments = (
-            *api_spec.arguments[:command_index],
-            "auth",
-            "init",
-            *(("--replace",) if replace else ()),
-        )
-        try:
-            CommandRunner(
-                base_environment=application.context.environment
-            ).run(
-                CommandSpec(
-                    argv=(api_spec.executable, *arguments),
-                    cwd=Path(api_spec.cwd) if api_spec.cwd else None,
-                    env={
-                        **application_pixi_environment(application.context.layout),
-                        "PANDRATOR_OWNER_PASSWORD": password,
-                    },
-                    timeout_seconds=5 * 60,
-                    label="initialize Pandrator owner authentication",
-                )
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise ManagerError(
-                "owner_authentication_failed",
-                "Pandrator owner authentication could not be initialized.",
-                http_status=409,
-            ) from error
-
-    def running_application_services() -> list[str]:
-        """The Pandrator services running now, API and workers and MCP, in start order."""
-
-        running = {
-            service.id
-            for service in supervisor.snapshot()
-            if service.process is not None
-        }
-        return [
-            service_id
-            for service_id in PANDRATOR_SERVICE_START_ORDER
-            if service_id in running
-        ]
-
-    def start_again(service_ids: list[str]) -> None:
-        """Start again the services a network change stopped, or say which failed.
-
-        A service brings along what it needs, as with every other start. MCP
-        is optional when Pandrator starts, but not here: it was running.
-        """
-
-        for service_id in service_ids:
-            try:
-                if service_id == PANDRATOR_MCP_SERVICE:
-                    problem = start_mcp_if_available(stoppable=False)
-                    if problem:
-                        raise RuntimeError(problem)
-                else:
-                    start_directly(service_id, stoppable=False)
-            except Exception as error:
-                raise ManagerError(
-                    "application_start_failed",
-                    str(error) or "Pandrator could not be started.",
-                    {"service_id": service_id},
-                    409,
-                ) from error
-        if application_environment is not None:
-            application_environment.pop("PANDRATOR_OWNER_PASSWORD", None)
-
-    def network_change_state(*, was_running: bool, restarted: bool) -> str:
-        """Say in the answer in which state a failed network change left Pandrator."""
-
-        if not was_running:
-            return "Pandrator is not running."
-        if restarted:
-            return "Pandrator is running again with the previous network access."
-        if running_application_services():
-            return "Pandrator is only partly running now."
-        return "Pandrator is not running now."
-
     @api.get("/v1/network")
     def network_status():
-        return jsonify(network_snapshot())
+        return jsonify(
+            application_runtime.network_snapshot(
+                request_host_url=request.host_url.rstrip("/")
+            )
+        )
 
     @api.put("/v1/network/application")
     @idempotent
@@ -1776,168 +1100,21 @@ def create_api(
         payload = ApplicationNetworkRequest.model_validate(
             request.get_json(silent=False) or {}
         )
-        exposure = payload.exposure
-        if exposure.port == 0:
-            raise ManagerError(
-                "application_port_required",
-                "Pandrator requires a fixed application port.",
-                http_status=422,
-            )
-        application_installed = bool(application_snapshot()["installed"])
-        if exposure.remote_enabled and not application_installed:
-            raise ManagerError(
-                "application_not_installed",
-                "Install Pandrator before enabling access from other devices.",
-                http_status=409,
-            )
         password = (
             payload.owner_password.get_secret_value()
             if payload.owner_password is not None
             else ""
         )
-        initialized = owner_authentication_initialized()
-        if exposure.remote_enabled and not initialized and not password:
-            raise ManagerError(
-                "owner_password_required",
-                "Choose an owner password before exposing Pandrator to other "
-                "devices.",
-                http_status=422,
-            )
-        if (
-            password
-            and not request.is_secure
-            and not _is_loopback(request.remote_addr)
-        ):
-            raise ManagerError(
-                "secure_transport_required",
-                "Set the owner password locally or through HTTPS; it must not "
-                "be sent over plain remote HTTP.",
-                http_status=409,
-            )
-        if exposure == application_exposure_state["value"] and not password:
-            return jsonify(network_snapshot())
-        # Any running service, not only a complete API with its workers: the
-        # API alone still listens on the old address.
-        running_before = running_application_services()
-        was_running = bool(running_before)
-        if was_running and not payload.restart_if_running:
-            raise ManagerError(
-                "application_stop_required",
-                "Stop Pandrator before changing its network access.",
-                http_status=409,
-            )
-        if was_running:
-            stop_application()
-        previous = application_exposure_state["value"]
-        application_exposure_state["value"] = exposure
-        try:
-            if password:
-                initialize_owner_password(
-                    password,
-                    replace=payload.replace_owner_password or initialized,
-                )
-            save_network_configuration(
-                application.context.layout,
-                NetworkConfiguration(
-                    manager=selected_manager_exposure,
-                    application=exposure,
-                ),
-            )
-            if application_installed:
-                refresh_application_specs()
-            if was_running:
-                # The owner's password may have changed by now.
-                start_again(running_before)
-        except Exception as original:
-            if was_running:
-                # Whatever the failed start left running goes first: specs are
-                # only recomposed while nothing is running.
-                try:
-                    stop_application()
-                except Exception as error:
-                    logging.exception(
-                        "Could not stop Pandrator after a failed network change"
-                    )
-                    if PANDRATOR_API_SERVICE in running_application_services():
-                        # It listens on the new address. Settings that said
-                        # otherwise would hide who can reach it.
-                        raise ManagerError(
-                            "network_change_incomplete",
-                            "Pandrator did not start completely with the new network "
-                            "access, and could not be stopped. It still uses the new "
-                            "access. Stop it, then choose the access you want.",
-                            {"mode": exposure.mode.value},
-                            409,
-                        ) from error
-            application_exposure_state["value"] = previous
-            try:
-                save_network_configuration(
-                    application.context.layout,
-                    NetworkConfiguration(
-                        manager=selected_manager_exposure,
-                        application=previous,
-                    ),
-                )
-            except Exception:
-                logging.exception(
-                    "Could not restore the previous network configuration"
-                )
-            specs_restored = True
-            if application_installed:
-                try:
-                    # A worker that did not end keeps its own. It listens
-                    # nowhere, and must not leave the API on the new address.
-                    still_running = running_application_services()
-                    for specification in application_runtime_specs():
-                        if specification.service_id not in still_running:
-                            supervisor.replace_spec(specification)
-                except Exception:
-                    specs_restored = False
-                    logging.exception(
-                        "Could not restore the previous Pandrator network spec"
-                    )
-            restarted = False
-            if was_running and specs_restored:
-                # Start what was running again, on the access it had before.
-                try:
-                    start_again(running_before)
-                    restarted = True
-                except Exception:
-                    logging.exception(
-                        "Could not start Pandrator again after a failed network change"
-                    )
-            state = network_change_state(
-                was_running=was_running,
-                restarted=restarted,
-            )
-            if isinstance(original, ManagerError):
-                code = original.code
-                details = dict(original.details) if original.details else None
-                status = original.http_status
-                message = original.message
-            else:
-                logging.exception("Pandrator network change failed")
-                code = "internal_error"
-                details = None
-                status = 500
-                message = "The manager could not complete the request."
-            if not message.rstrip().endswith("."):
-                message = f"{message}."
-            raise ManagerError(
-                code,
-                f"{message} {state}",
-                details,
-                status,
-            ) from original
-        application.context.event_sink.emit(
-            "application.network_updated",
-            {
-                "mode": exposure.mode.value,
-                "browser_url": exposure.browser_base_url,
-            },
-            component_id="pandrator",
+        result = application_runtime.update_network(
+            payload.exposure,
+            owner_password=password,
+            replace_owner_password=payload.replace_owner_password,
+            restart_if_running=payload.restart_if_running,
+            secure_transport=request.is_secure,
+            remote_addr=request.remote_addr,
+            request_host_url=request.host_url.rstrip("/"),
         )
-        return jsonify(network_snapshot())
+        return jsonify(result)
 
     @api.post("/v1/plans")
     @idempotent
@@ -2092,56 +1269,6 @@ def create_api(
         )
         return jsonify(status="cancellation_requested", operation_id=operation_id)
 
-    @api.get("/v1/events")
-    def events():
-        after = request.args.get("after")
-        if after is None:
-            after = request.headers.get("Last-Event-ID", "0")
-        try:
-            cursor = max(0, int(after))
-        except ValueError:
-            return jsonify(error={"code": "invalid_cursor"}), 400
-        first, _last = application.store.event_bounds()
-        if first is not None and cursor and cursor < first - 1:
-            return (
-                jsonify(
-                    error={
-                        "code": "event_cursor_expired",
-                        "snapshot_required": True,
-                        "first_available_cursor": first,
-                    }
-                ),
-                409,
-            )
-
-        def stream():
-            current = cursor
-            heartbeat = time.monotonic()
-            while not api_shutdown.is_set():
-                rows = application.store.events_after(current, limit=100)
-                if rows:
-                    for event in rows:
-                        current = event.cursor
-                        yield (
-                            f"id: {event.cursor}\n"
-                            f"event: {event.event_type}\n"
-                            f"data: {event.model_dump_json()}\n\n"
-                        )
-                    heartbeat = time.monotonic()
-                elif time.monotonic() - heartbeat >= 15:
-                    yield ": heartbeat\n\n"
-                    heartbeat = time.monotonic()
-                api_shutdown.wait(0.5)
-
-        return Response(
-            stream_with_context(stream()),
-            content_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-store",
-                "X-Accel-Buffering": "no",
-            },
-        )
-
     @api.get("/v1/activity")
     def activity():
         try:
@@ -2224,12 +1351,12 @@ def create_api(
             # after activation so the generic runtime API, CLI, and MCP paths
             # use the active slot's locked Pixi environment just like the
             # guided application-start endpoint does.
-            ensure_application_installed()
+            application_runtime.ensure_application_installed()
             if action == "restart":
-                stopped = stop_application_launched_from_old_configuration(
+                stopped = application_runtime.stop_launched_from_old_configuration(
                     selected
                 )
-            refresh_application_specs()
+            application_runtime.refresh_specs()
         results = []
         def relaunchable(service_id: str) -> bool:
             # After a restart's refresh, a Pandrator service the current
@@ -2270,7 +1397,7 @@ def create_api(
                 service = (
                     supervisor.stop(service_id)
                     if service_action == "stop"
-                    else start_directly(service_id, service_action)
+                    else application_runtime.start_directly(service_id, service_action)
                 )
             except KeyError:
                 application.context.event_sink.emit(
@@ -2328,7 +1455,7 @@ def create_api(
                 component_id=service.component_id,
                 service_id=service_id,
             )
-        return jsonify(items=service_entries(results))
+        return jsonify(items=application_runtime.service_entries(results))
 
     @api.post("/v1/runtime/start")
     @idempotent
@@ -2347,7 +1474,7 @@ def create_api(
         }
         # One unknown name refuses the whole request, so it must end nothing.
         if set(selected) <= known:
-            end_direct_starts(running, selected)
+            application_runtime.end_direct_starts(running, selected)
 
     @api.post("/v1/runtime/stop")
     @partial(idempotent, before=end_requested_starts)
@@ -2386,7 +1513,7 @@ def create_api(
         payload = RecoveryExchangeRequest.model_validate(
             request.get_json(silent=False) or {}
         )
-        previous_session, _using_legacy, _scoped = request_session()
+        previous_session, _scoped = request_session()
         session = sessions.exchange(
             payload.token,
             remember=payload.remember,

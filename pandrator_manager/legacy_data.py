@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .context import WorkspaceLayout
+from .control_files import is_link_or_junction
 from .errors import ManagerError
 
 LEGACY_DATA_PATHS: tuple[tuple[str, str], ...] = (
@@ -95,13 +96,6 @@ class LegacyDataInventory:
         }
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or bool(
-        junction is not None and junction()
-    )
-
-
 def _metadata_fingerprint(
     digest: "hashlib._Hash",
     path: Path,
@@ -138,7 +132,7 @@ def _inspect_tree(
     path: Path,
     excluded: frozenset[str] = frozenset(),
 ) -> tuple[int, int, str]:
-    if _is_link_or_junction(path):
+    if is_link_or_junction(path):
         raise ManagerError(
             "unsafe_legacy_data",
             "Legacy data reconciliation refuses symbolic links and junctions.",
@@ -160,7 +154,7 @@ def _inspect_tree(
         current = Path(directory)
         for name in (*names, *filenames):
             selected = current / name
-            if _is_link_or_junction(selected):
+            if is_link_or_junction(selected):
                 raise ManagerError(
                     "unsafe_legacy_data",
                     "Legacy data reconciliation refuses symbolic links and junctions.",
@@ -463,7 +457,7 @@ def reconcile_legacy_data(
     try:
         for item in selected.items:
             for source, relative in _item_files(item):
-                if _is_link_or_junction(source):
+                if is_link_or_junction(source):
                     raise ManagerError(
                         "unsafe_legacy_data",
                         "Legacy data reconciliation refuses symbolic links and junctions.",

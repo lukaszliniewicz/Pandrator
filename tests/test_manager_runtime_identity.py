@@ -183,7 +183,7 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
                 return_value=installed_component,
             ) as list_components,
             mock.patch(
-                "pandrator_manager.api.app.pandrator_runtime_specs",
+                "pandrator_manager.application_runtime.pandrator_runtime_specs",
                 return_value=[],
             ) as runtime_specs,
             mock.patch.multiple(

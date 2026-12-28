@@ -15,15 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ._version import __version__
 from .context import WorkspaceLayout
+from .control_files import atomic_write
 from .desktop import open_desktop_url
 from .errors import ManagerError
 from .launcher_runtime import (
@@ -31,12 +30,6 @@ from .launcher_runtime import (
     LAUNCHER_SCHEMA_VERSION,
     MAXIMUM_LAUNCHER_BYTES,
     LauncherRuntime,
-    _atomic_json,
-    _is_link_or_junction,
-    _protect_executable,
-    _require_real_directory,
-    _require_regular_file,
-    _sha256,
     current_runtime_executable,
     external_cleanup_runtime,
     install_stable_launcher,
@@ -62,12 +55,6 @@ __all__ = [
     'LauncherRuntime',
     'LauncherWorkspaceResolution',
     'MAXIMUM_LAUNCHER_BYTES',
-    '_atomic_json',
-    '_is_link_or_junction',
-    '_protect_executable',
-    '_require_real_directory',
-    '_require_regular_file',
-    '_sha256',
     'current_runtime_executable',
     'deployment_endpoint',
     'external_cleanup_runtime',
@@ -107,41 +94,9 @@ def _emit_launcher_result(
     serialized = json.dumps(payload, sort_keys=True)
     if result_file is not None:
         selected = Path(result_file).expanduser().resolve(strict=False)
-        selected.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{selected.name}.",
-            suffix=".tmp",
-            dir=selected.parent,
-            text=True,
-        )
-        temporary = Path(temporary_name)
-        try:
-            with os.fdopen(
-                descriptor,
-                "w",
-                encoding="utf-8",
-                newline="\n",
-            ) as handle:
-                handle.write(serialized)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, selected)
-        finally:
-            temporary.unlink(missing_ok=True)
+        atomic_write(selected, serialized + "\n")
     if sys.stdout is not None:
         print(serialized)
-
-
-def _process_options() -> dict:
-    if os.name == "nt":
-        return {
-            "creationflags": (
-                subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW
-            )
-        }
-    return {"start_new_session": True}
 
 
 def _self_check() -> dict:
