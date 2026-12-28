@@ -15,7 +15,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -2017,20 +2017,59 @@ class OptionalDesktopIntegrationTests(unittest.TestCase):
         )
 
     def test_autostart_files_are_per_user_explicit_and_shell_payload_is_bounded(self):
+        class _Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        class _Registry(ModuleType):
+            HKEY_CURRENT_USER = 1
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+            REG_DWORD = 4
+
+            def __init__(self):
+                super().__init__("winreg")
+                self.values = {}
+
+            def CreateKeyEx(self, *_args):
+                return _Key()
+
+            def SetValueEx(self, _key, name, _reserved, _kind, value):
+                self.values[name] = value
+
+            def DeleteValue(self, _key, name):
+                self.values.pop(name, None)
+
+            def OpenKey(self, *_args):
+                return _Key()
+
+            def QueryValueEx(self, _key, name):
+                if name not in self.values:
+                    raise FileNotFoundError(name)
+                return self.values[name], 1
+
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(Path(directory) / "workspace")
             integrations = Path(directory) / "integrations"
-            windows = WindowsAutostart(
-                application.context.layout,
-                startup_directory=integrations / "startup",
-            )
-            windows_status = windows.install()
-            content = Path(windows_status.path).read_text(encoding="utf-8")
-            self.assertIn("pandrator_manager.cli", content)
-            self.assertIn("start-manager", content)
-            self.assertIn(str(application.context.layout.workspace), content)
-            self.assertNotIn("Users:", content)
-            self.assertFalse(windows.remove().installed)
+            registry = _Registry()
+            with mock.patch.dict(sys.modules, {"winreg": registry}):
+                windows = WindowsAutostart(
+                    application.context.layout,
+                    startup_directory=integrations / "startup",
+                )
+                windows_status = windows.install()
+                command = next(iter(registry.values.values()))
+                self.assertIn("pandrator_manager.cli", command)
+                self.assertIn("start-manager", command)
+                self.assertIn(str(application.context.layout.workspace), command)
+                self.assertNotIn("Users:", command)
+                self.assertTrue(windows_status.path.startswith("HKCU\\"))
+                self.assertFalse(integrations.exists())
+                self.assertFalse(windows.remove().installed)
+            self.assertEqual({}, registry.values)
 
             linux = LinuxSystemdAutostart(
                 application.context.layout,
@@ -2042,7 +2081,10 @@ class OptionalDesktopIntegrationTests(unittest.TestCase):
             self.assertIn("ExecStart=", unit)
             self.assertIn("pandrator_manager.cli", unit)
             self.assertIn("start-manager", unit)
-            self.assertIn("Restart=on-failure", unit)
+            self.assertIn("Type=oneshot", unit)
+            self.assertIn("RemainAfterExit=yes", unit)
+            self.assertIn("KillMode=process", unit)
+            self.assertNotIn("Restart=", unit)
             self.assertNotIn("WantedBy=multi-user.target", unit)
 
     def test_linux_tray_autostart_targets_the_stable_launcher_command(self):

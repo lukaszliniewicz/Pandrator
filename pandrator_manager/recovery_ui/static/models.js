@@ -3,22 +3,25 @@
 // from web/src/lib/model-chooser.ts through model-groups.js.
 
 import {
-  byId,
   bytes,
-  clear,
-  controlsFor,
   installedModels,
-  makeButton,
   renderGuidedSetup,
-  selectable,
   selectionChanged,
   showMessage,
-  text,
   updateComponentCard,
   updateSelectionSummary,
 } from "./app.js";
+import { choicesFor, choose, componentById, selectable } from "./choices.js";
+import {
+  arrange,
+  byId,
+  clear,
+  makeButton,
+  redraw,
+  setText,
+  text,
+} from "./dom.js";
 import { runtimeState, snapshot } from "./store.js";
-
 
 const modelFilters = {
   purpose: "voices",
@@ -36,7 +39,7 @@ let showEveryRow = false;
 let modelListReady = false;
 
 export function audioComponent() {
-  return snapshot.components.find((item) => item.definition.id === "audio_cpp");
+  return componentById("audio_cpp");
 }
 
 function chooserRows() {
@@ -44,7 +47,10 @@ function chooserRows() {
   // The catalogue changes with the Manager only, but every poll brings a copy.
   const key = `${snapshot.status?.manager_version}:${models.length}`;
   if (modelRowsCache.key !== key)
-    modelRowsCache = { key, rows: globalThis.PandratorModelGroups.modelRows(models) };
+    modelRowsCache = {
+      key,
+      rows: globalThis.PandratorModelGroups.modelRows(models),
+    };
   return modelRowsCache.rows;
 }
 
@@ -85,7 +91,7 @@ function stillLooking() {
 function worksOnProcessor() {
   const component = audioComponent();
   if (!component) return false;
-  const chosen = controlsFor(component).compute;
+  const chosen = choicesFor(component).compute;
   const choice = (component.compute_choices || []).find(
     (item) => item.value === chosen,
   );
@@ -142,7 +148,7 @@ function renderComputerLine() {
   if (computer?.processor_threads)
     parts.push(`${computer.processor_threads} processor threads`);
   if (computer?.free_bytes) parts.push(`${bytes(computer.free_bytes)} free`);
-  line.textContent = parts.join(" · ");
+  setText(line, parts.join(" · "));
   const unknown = Boolean(
     chosen === null && computer && card && !card.memory_bytes,
   );
@@ -164,16 +170,17 @@ function chooseComputer(value) {
 export function setModelSelected(modelId, selected) {
   const component = audioComponent();
   if (!component || runtimeState.activeOperation) return;
-  const state = controlsFor(component);
   const row = rowOf(modelId);
   const versions = new Set((row?.versions || []).map((item) => item.id));
   versions.add(modelId);
   // A row stands for all versions of its model, of which one is selected.
-  const others = (state.options.models || []).filter((id) => !versions.has(id));
-  state.options.models = selected ? [...others, modelId] : others;
+  const others = choicesFor(component).options.models.filter(
+    (id) => !versions.has(id),
+  );
+  const models = selected ? [...others, modelId] : others;
+  choose(component, { models });
   runtimeState.setupGoal = "manual";
-  if (selectable(component))
-    selectionChanged(component, state.options.models.length > 0);
+  if (selectable(component)) selectionChanged(component, models.length > 0);
   else {
     updateComponentCard(component);
     updateSelectionSummary();
@@ -313,7 +320,7 @@ function buildModelDetails(row, nodes) {
 
 function updateModelRow(nodes, { row, version, verdict }) {
   const component = audioComponent();
-  const selected = new Set(controlsFor(component).options.models || []);
+  const selected = new Set(choicesFor(component).options.models || []);
   const installed = new Set(installedModels(component));
   const chosen =
     row.versions.find((item) => selected.has(item.id)) ||
@@ -327,23 +334,29 @@ function updateModelRow(nodes, { row, version, verdict }) {
   nodes.checkbox.disabled = Boolean(runtimeState.activeOperation);
   const present = row.versions.some((item) => installed.has(item.id));
   const wanted = row.versions.some((item) => selected.has(item.id));
-  nodes.mark.textContent = present
-    ? wanted
-      ? "Installed"
-      : "Will be removed"
-    : wanted
-      ? "Selected"
-      : "";
+  setText(
+    nodes.mark,
+    present
+      ? wanted
+        ? "Installed"
+        : "Will be removed"
+      : wanted
+        ? "Selected"
+        : "",
+  );
   nodes.mark.classList.toggle("removal", present && !wanted);
   nodes.node.classList.toggle("selected", wanted);
   nodes.fit.className = `model-fit ${fit.level}`;
-  nodes.fitText.textContent = fit.text;
-  nodes.fitDetail.textContent = fit.detail;
-  nodes.caution.textContent = globalThis.PandratorModelGroups.cautionFor(
-    chosen.measured,
-    modelFilters.language,
+  setText(nodes.fitText, fit.text);
+  setText(nodes.fitDetail, fit.detail);
+  setText(
+    nodes.caution,
+    globalThis.PandratorModelGroups.cautionFor(
+      chosen.measured,
+      modelFilters.language,
+    ),
   );
-  nodes.size.textContent = chosen.bytes ? bytes(chosen.bytes) : "";
+  setText(nodes.size, chosen.bytes ? bytes(chosen.bytes) : "");
   if (nodes.versionSelect) {
     row.versions.forEach((item, index) => {
       const option = nodes.versionSelect.options[index];
@@ -352,7 +365,7 @@ function updateModelRow(nodes, { row, version, verdict }) {
     });
     nodes.versionSelect.value = chosen.id;
   }
-  if (nodes.packageId) nodes.packageId.textContent = chosen.id;
+  if (nodes.packageId) setText(nodes.packageId, chosen.id);
 }
 
 /** The filters as the end of a sentence: " for cloning a voice in Polish". */
@@ -375,18 +388,15 @@ function describeFilters() {
 
 function renderModelCount(result) {
   const count = byId("model-count");
-  clear(count);
   const { slow, card } = result.hidden;
   const asked = describeFilters();
   const total = result.rows.length;
-  count.append(
-    document.createTextNode(
-      total
-        ? `${total} ${total === 1 ? "model" : "models"}${asked}. `
-        : `No model${asked} suits this computer. `,
-    ),
-  );
-  if (slow || card) {
+  const sentence = total
+    ? `${total} ${total === 1 ? "model" : "models"}${asked}. `
+    : `No model${asked} suits this computer. `;
+  redraw(count, [sentence, slow, card], () => {
+    count.append(document.createTextNode(sentence));
+    if (!slow && !card) return;
     const hidden = [
       slow ? `${slow} that would be slow here` : "",
       card ? `${card} that ${card === 1 ? "needs" : "need"} a larger card` : "",
@@ -404,7 +414,7 @@ function renderModelCount(result) {
         "text-button",
       ),
     );
-  }
+  });
 }
 
 function fillLanguages() {
@@ -461,10 +471,9 @@ export function renderModelList() {
   prepareModelList();
   fillLanguages();
   renderComputerLine();
-  const state = controlsFor(component);
   const keep = new Set([
     ...installedModels(component),
-    ...(state.options.models || []),
+    ...(choicesFor(component).options.models || []),
   ]);
   const result = globalThis.PandratorModelGroups.chooseModels(
     chooserRows(),
@@ -488,16 +497,11 @@ export function renderModelList() {
     }
     return nodes.node;
   });
-  // Moving a node takes the focus from it, so only a changed order is applied.
-  if (
-    ordered.length !== list.children.length ||
-    ordered.some((node, index) => list.children[index] !== node)
-  )
-    list.replaceChildren(...ordered);
+  arrange(list, ordered);
   const rest = result.rows.length - shown.length;
   const more = byId("model-show-all");
   more.classList.toggle("hidden", !rest);
-  more.textContent = `Show ${rest} more`;
+  setText(more, `Show ${rest} more`);
 }
 
 /** The list opens for what the person said they want to do. */

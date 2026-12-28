@@ -48,6 +48,7 @@ from .control_files import (
 from .control_files import (
     atomic_json as _atomic_json,
 )
+from .desktop_entry import remove_desktop_entry
 from .errors import ManagerError
 from .failures import explain_uninstall
 from .file_lock import FileLock, is_locked
@@ -1077,10 +1078,16 @@ def _run_uninstall_handoff(
             configure_tray_autostart(layout, enabled=False)
             cleanup_error = None
             try:
+                remove_desktop_entry(layout)
+            except Exception as error:
+                cleanup_error = str(error)
+            try:
                 if quarantine.exists():
                     _remove_quarantine(quarantine)
             except Exception as error:
-                cleanup_error = str(error)
+                cleanup_error = "; ".join(
+                    value for value in (cleanup_error, str(error)) if value
+                )
             helper_error = _retire_cleanup_runtime(layout, payload)
             if helper_error:
                 cleanup_error = "; ".join(
@@ -1155,10 +1162,16 @@ def _run_uninstall_handoff(
         configure_tray_autostart(layout, enabled=False)
         cleanup_error = None
         try:
+            remove_desktop_entry(layout)
+        except Exception as error:
+            cleanup_error = str(error)
+        try:
             if quarantine.exists():
                 _remove_quarantine(quarantine)
         except Exception as error:
-            cleanup_error = str(error)
+            cleanup_error = "; ".join(
+                value for value in (cleanup_error, str(error)) if value
+            )
         helper_error = _retire_cleanup_runtime(layout, payload)
         if helper_error:
             cleanup_error = "; ".join(

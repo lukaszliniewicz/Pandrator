@@ -16,6 +16,7 @@ import psutil
 
 from pandrator_manager import __version__, daemon, launcher_runtime, tray_lifecycle
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
+from pandrator_manager.client import ManagerClient
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.file_lock import FileLock
@@ -39,7 +40,9 @@ from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.releases import handoff as handoff_module
 from pandrator_manager.tray_lifecycle import tray_process_running
 from pandrator_manager.workspace_selection import (
+    WINDOWS_FOLDER_PROMPT,
     WorkspaceSelectionUnavailable,
+    _desktop_command,
     _select_windows_directory,
     default_workspace,
     launcher_settings_path,
@@ -48,6 +51,79 @@ from pandrator_manager.workspace_selection import (
     remember_workspace,
     select_workspace_directory,
 )
+
+_MODULE_ENV = None
+_MODULE_ENV_TEMP = None
+
+
+def setUpModule() -> None:
+    global _MODULE_ENV, _MODULE_ENV_TEMP
+    _MODULE_ENV_TEMP = tempfile.TemporaryDirectory()
+    root = Path(_MODULE_ENV_TEMP.name)
+    for name in ("home", "config", "data", "runtime", "appdata", "localappdata"):
+        (root / name).mkdir()
+    _MODULE_ENV = mock.patch.dict(
+        os.environ,
+        {
+            "HOME": str(root / "home"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_RUNTIME_DIR": str(root / "runtime"),
+            "APPDATA": str(root / "appdata"),
+            "LOCALAPPDATA": str(root / "localappdata"),
+        },
+    )
+    _MODULE_ENV.start()
+
+
+def tearDownModule() -> None:
+    if _MODULE_ENV is not None:
+        _MODULE_ENV.stop()
+    if _MODULE_ENV_TEMP is not None:
+        _MODULE_ENV_TEMP.cleanup()
+
+
+def test_the_packaged_program_starts_the_assistants_server(tmp_path):
+    # `mcp-config` prints this command for the installed launcher.
+    arguments = ["--workspace", str(tmp_path), "mcp-stdio"]
+    with mock.patch("pandrator_manager.cli.main", return_value=7) as command:
+        assert main(arguments) == 7
+    command.assert_called_once_with(arguments)
+
+
+@unittest.skipUnless(os.name == "nt", "a program without a console is a Windows matter")
+def test_the_assistants_messages_pass_through_a_program_without_a_console(tmp_path):
+    server = tmp_path / "server.py"
+    server.write_text(
+        "import sys\nprint('heard ' + sys.stdin.readline().strip(), flush=True)\n",
+        encoding="utf-8",
+    )
+    script = tmp_path / "manager.py"
+    script.write_text(
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "from unittest import mock\n"
+        "from pandrator_manager import cli\n"
+        "from pandrator_manager.context import WorkspaceLayout\n"
+        "real = subprocess.Popen\n"
+        f"start = lambda command, **options: real([{sys.executable!r}, {str(server)!r}], **options)\n"
+        "with mock.patch.object(cli, '_mcp_stdio_unavailable', return_value=None), "
+        f"mock.patch.object(cli, 'application_root', return_value=Path({str(tmp_path)!r})), "
+        "mock.patch.object(cli.subprocess, 'Popen', start):\n"
+        f"    sys.exit(cli._run_mcp_stdio(WorkspaceLayout.from_value({str(tmp_path)!r})))\n",
+        encoding="utf-8",
+    )
+    windowed = Path(sys.executable).with_name("pythonw.exe")
+    assert windowed.is_file()
+    answer = subprocess.run(
+        [str(windowed), str(script)],
+        input=b"hello\n",
+        capture_output=True,
+        timeout=60,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])},
+        check=False,
+    )
+    assert answer.stdout.strip() == b"heard hello", answer.stderr
 
 
 class StableLauncherTests(unittest.TestCase):
@@ -146,6 +222,18 @@ class StableLauncherTests(unittest.TestCase):
         # The next install finds it no longer running and removes it.
         install_stable_launcher(self.layout, source=self.source)
         self.assertFalse(aside.exists())
+
+    def test_an_older_launcher_does_not_replace_the_recorded_newer_one(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.40"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, older version")
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.36"):
+            kept = install_stable_launcher(self.layout, source=self.source)
+        self.assertEqual(first, kept)
+        self.assertEqual(
+            b"pandrator native bootstrap fixture",
+            stable_launcher_path(self.layout).read_bytes(),
+        )
 
     def test_a_replacement_that_fails_leaves_the_old_launcher_in_place(self):
         first = install_stable_launcher(self.layout, source=self.source)
@@ -369,7 +457,7 @@ class StableLauncherTests(unittest.TestCase):
     def test_help_lists_only_public_launcher_commands(self):
         help_text = _parser().format_help()
 
-        self.assertIn("{setup,start,tray,self-check}", help_text)
+        self.assertIn("{setup,open,start,tray,self-check}", help_text)
         self.assertIn("Install this native launcher", help_text)
         self.assertNotIn("==SUPPRESS==", help_text)
         for internal_command in ("daemon", "handoff", "uninstall", "probe"):
@@ -538,14 +626,50 @@ class StableLauncherTests(unittest.TestCase):
             source=self.source,
         )
         integrations = Path(self.temporary.name) / "integrations"
-        windows = WindowsAutostart(
-            self.layout,
-            startup_directory=integrations / "startup",
-        )
-        windows.install()
-        windows_text = windows.path.read_text(encoding="utf-8")
+
+        class _Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        class _Registry:
+            HKEY_CURRENT_USER = 1
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+            REG_DWORD = 4
+
+            def __init__(self):
+                self.values = {}
+
+            def CreateKeyEx(self, *_args):
+                return _Key()
+
+            def SetValueEx(self, _key, name, _reserved, _kind, value):
+                self.values[name] = value
+
+            def DeleteValue(self, _key, name):
+                self.values.pop(name, None)
+
+            def OpenKey(self, *_args):
+                return _Key()
+
+            def QueryValueEx(self, _key, name):
+                if name not in self.values:
+                    raise FileNotFoundError(name)
+                return self.values[name], 1
+
+        registry = _Registry()
+        with mock.patch.dict(sys.modules, {"winreg": registry}):
+            windows = WindowsAutostart(
+                self.layout,
+                startup_directory=integrations / "startup",
+            )
+            windows.install()
+        windows_text = next(iter(registry.values.values()))
         self.assertIn(str(installed.executable), windows_text)
-        self.assertIn('"start"', windows_text)
+        self.assertIn(" start ", windows_text)
         self.assertNotIn("pandrator_manager.cli", windows_text)
 
         linux = LinuxSystemdAutostart(
@@ -804,16 +928,17 @@ class StableLauncherTests(unittest.TestCase):
             patches[7],
             mock.patch.object(sys, "frozen", False, create=True),
         ):
-            with self.assertRaisesRegex(RuntimeError, "disk full"):
-                main(
-                    [
-                        "setup",
-                        "--workspace",
-                        str(self.layout.workspace),
-                        "--no-open",
-                    ]
-                )
+            result = main(
+                [
+                    "setup",
+                    "--workspace",
+                    str(self.layout.workspace),
+                    "--no-open",
+                ]
+            )
+        self.assertEqual(1, result)
         self.assertEqual(events, ["stop", "install", "launch"])
+        self.assertIn("disk full", (self.layout.logs / "launcher.log").read_text(encoding="utf-8"))
 
     def test_graphical_setup_restarts_the_tray_only_once(self):
         events = []
@@ -1573,6 +1698,77 @@ class WorkspaceSelectionTests(unittest.TestCase):
             raised.exception.code,
         )
 
+    def test_the_folder_question_says_where_the_folder_goes_and_how_much_room(self):
+        with mock.patch(
+            "pandrator_manager.workspace_selection.shutil.which",
+            side_effect=lambda name: "/usr/bin/zenity" if name == "zenity" else None,
+        ):
+            command = _desktop_command(self.home, system="linux")
+        assert command is not None
+        title = next(
+            part for part in command if part.startswith("--title=")
+        )
+        self.assertIn("Pandrator folder is created inside", title)
+        self.assertIn("4 to 5 GB", title)
+        self.assertIn("Pandrator folder will be created inside", WINDOWS_FOLDER_PROMPT)
+        self.assertIn("4 to 5 GB", WINDOWS_FOLDER_PROMPT)
+
+    def test_a_chosen_empty_pandrator_folder_is_taken_as_the_installation(self):
+        inner = self.root / "Pandrator"
+        inner.mkdir()
+        with mock.patch(
+            "pandrator_manager.workspace_selection._select_command_directory",
+            return_value=inner,
+        ):
+            selected = select_workspace_directory(
+                self.root,
+                system="linux",
+                environ={"DISPLAY": ":0"},
+            )
+        self.assertEqual(self.root.resolve(), selected)
+
+    def test_a_chosen_folder_holding_an_installation_is_taken_as_the_installation(self):
+        inner = self.root / "Pandrator"
+        (inner / "state").mkdir(parents=True)
+        (inner / "state" / "manager.sqlite3").write_bytes(b"")
+        with mock.patch(
+            "pandrator_manager.workspace_selection._select_command_directory",
+            return_value=inner,
+        ):
+            selected = select_workspace_directory(
+                self.root,
+                system="linux",
+                environ={"DISPLAY": ":0"},
+            )
+        self.assertEqual(self.root.resolve(), selected)
+
+    def test_another_folder_called_pandrator_is_not_reinterpreted(self):
+        inner = self.root / "Pandrator"
+        inner.mkdir()
+        (inner / "notes.txt").write_text("keep", encoding="utf-8")
+        with mock.patch(
+            "pandrator_manager.workspace_selection._select_command_directory",
+            return_value=inner,
+        ):
+            selected = select_workspace_directory(
+                self.root,
+                system="linux",
+                environ={"DISPLAY": ":0"},
+            )
+        self.assertEqual(inner.resolve(), selected)
+
+    def test_resolution_accepts_an_empty_inner_pandrator_folder(self):
+        parent = self.root / "chosen"
+        inner = parent / "Pandrator"
+        inner.mkdir(parents=True)
+        resolution = resolve_launcher_workspace(
+            inner,
+            command="setup",
+            environ={},
+            home=self.home,
+        )
+        self.assertEqual(parent.resolve(), resolution.workspace)
+
     def test_headless_linux_never_invokes_a_desktop_chooser(self):
         with self.assertRaises(WorkspaceSelectionUnavailable) as raised:
             select_workspace_directory(
@@ -1608,6 +1804,1006 @@ class WorkspaceSelectionTests(unittest.TestCase):
             selected = _select_windows_directory(self.home)
 
         self.assertIsNone(selected)
+
+
+class LauncherStartTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.home = self.root / "home"
+        self.config = self.root / "config"
+        self.data = self.root / "data"
+        self.runtime = self.root / "runtime"
+        for path in (
+            self.home,
+            self.config,
+            self.data,
+            self.runtime,
+            self.root / "appdata",
+            self.root / "localappdata",
+        ):
+            path.mkdir()
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        self.environ = {
+            "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(self.config),
+            "XDG_DATA_HOME": str(self.data),
+            "XDG_RUNTIME_DIR": str(self.runtime),
+            "APPDATA": str(self.root / "appdata"),
+            "LOCALAPPDATA": str(self.root / "localappdata"),
+            "PANDRATOR_WORKSPACE": str(self.workspace),
+        }
+        patch = mock.patch.dict(os.environ, self.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+            self.assertTrue(
+                Path(os.environ[key]).resolve().is_relative_to(self.root),
+                f"{key} is not temporary",
+            )
+        self.layout = WorkspaceLayout.from_value(self.workspace)
+
+    def _response_text(self, *arguments: str) -> tuple[int, str, str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = main(list(arguments))
+        return code, output.getvalue(), errors.getvalue()
+
+    def _open_client(self) -> mock.Mock:
+        client = mock.Mock()
+        client.status.return_value = {"active_operation_id": None}
+        client.application.return_value = {"installed": True}
+        client.launch.return_value = "http://127.0.0.1:8097/app"
+        client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
+        return client
+
+    def test_start_twice_installs_then_opens_pandrator(self):
+        source = self.root / "launcher-source"
+        source.write_bytes(b"current launcher")
+
+        def install(layout, **_kwargs):
+            return install_stable_launcher(layout, source=source)
+
+        installer = mock.Mock(side_effect=install)
+        client = self._open_client()
+        with (
+            mock.patch(
+                "pandrator_manager.launcher.install_stable_launcher", installer
+            ),
+            mock.patch.object(
+                launcher_runtime, "__version__", __version__
+            ),
+            mock.patch(
+                "pandrator_manager.launcher.__version__", __version__
+            ),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch.object(ManagerClient, "stop_older", return_value=None),
+            mock.patch.object(
+                ManagerClient, "ensure_running", return_value=client
+            ) as ensure,
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=True
+            ) as opened,
+        ):
+            first_code, _, first_errors = self._response_text()
+            self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+            self.layout.database.touch()
+            second_code, _, second_errors = self._response_text()
+
+        self.assertEqual(0, first_code, first_errors)
+        self.assertEqual(0, second_code, second_errors)
+        self.assertEqual(2, ensure.call_count)
+        installer.assert_called_once()
+        client.launch.assert_called_once_with()
+        self.assertEqual(
+            "http://127.0.0.1:8097/app",
+            opened.call_args_list[-1].args[0],
+        )
+
+    def test_open_goes_to_the_manager_when_pandrator_is_not_installed(self):
+        self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.database.touch()
+        client = self._open_client()
+        client.application.return_value = {"installed": False}
+        with (
+            mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=True
+            ) as opened,
+        ):
+            code, _, errors = self._response_text(
+                "open", "--workspace", str(self.workspace)
+            )
+        self.assertEqual(0, code, errors)
+        client.launch.assert_not_called()
+        self.assertEqual(
+            "http://127.0.0.1:8098/recovery",
+            opened.call_args_list[0].args[0],
+        )
+
+    def test_open_goes_to_the_manager_while_an_operation_runs(self):
+        self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.database.touch()
+        client = self._open_client()
+        client.status.return_value = {"active_operation_id": "operation-one"}
+        with (
+            mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=True
+            ) as opened,
+        ):
+            code, _, errors = self._response_text(
+                "open", "--workspace", str(self.workspace)
+            )
+        self.assertEqual(0, code, errors)
+        client.launch.assert_not_called()
+        self.assertEqual(
+            "http://127.0.0.1:8098/recovery",
+            opened.call_args_list[0].args[0],
+        )
+
+    def test_open_goes_to_the_manager_when_pandrator_does_not_start(self):
+        self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.database.touch()
+        client = self._open_client()
+        client.launch.side_effect = ManagerError(
+            "application_launch_failed", "Pandrator did not start."
+        )
+        with (
+            mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=True
+            ) as opened,
+        ):
+            code, output, errors = self._response_text(
+                "open", "--workspace", str(self.workspace)
+            )
+        self.assertEqual(0, code, errors)
+        self.assertEqual(
+            "http://127.0.0.1:8098/recovery",
+            opened.call_args_list[0].args[0],
+        )
+        self.assertIn("Pandrator did not start", output)
+
+    def test_an_older_download_hands_over_to_the_installed_launcher(self):
+        source = self.root / "launcher-0.9.40"
+        source.write_bytes(b"newer launcher")
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.40"),
+            mock.patch("pandrator_manager.launcher.__version__", "0.9.40"),
+        ):
+            installed = install_stable_launcher(self.layout, source=source)
+        installed_before = stable_launcher_path(self.layout).read_bytes()
+        with (
+            mock.patch("pandrator_manager.launcher.__version__", "0.9.36"),
+            mock.patch.object(launcher_runtime, "__version__", "0.9.36"),
+            mock.patch.object(
+                ManagerClient,
+                "ensure_running",
+                side_effect=AssertionError("the older copy started a Manager"),
+            ),
+            mock.patch.object(
+                ManagerClient,
+                "stop_older",
+                side_effect=AssertionError("the older copy stopped a Manager"),
+            ),
+            mock.patch(
+                "pandrator_manager.launcher.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0),
+            ) as handover,
+        ):
+            code, output, errors = self._response_text(
+                "setup", "--workspace", str(self.workspace), "--no-open"
+            )
+        self.assertEqual(0, code, errors)
+        self.assertEqual(
+            stable_launcher_path(self.layout).read_bytes(), installed_before
+        )
+        self.assertEqual(
+            [
+                str(installed.executable),
+                "open",
+                "--workspace",
+                str(self.layout.workspace),
+            ],
+            handover.call_args.args[0],
+        )
+        self.assertIn("older copy", errors)
+        self.assertIn("older copy", output)
+        self.assertFalse(self.layout.network_configuration.exists())
+
+    def test_a_same_version_setup_keeps_unnamed_settings_and_applies_options(self):
+        from pandrator_manager.network import (
+            EndpointExposure,
+            NetworkConfiguration,
+            load_network_configuration,
+            save_network_configuration,
+        )
+
+        source = self.root / "launcher-same"
+        source.write_bytes(b"current launcher")
+        with (
+            mock.patch.object(launcher_runtime, "__version__", __version__),
+            mock.patch("pandrator_manager.launcher.__version__", __version__),
+        ):
+            install_stable_launcher(self.layout, source=source)
+        save_network_configuration(
+            self.layout,
+            NetworkConfiguration(
+                manager=EndpointExposure(port=9101),
+                application=EndpointExposure(port=9102),
+            ),
+        )
+        runtime = LauncherRuntime(
+            mode="native_launcher",
+            executable=stable_launcher_path(self.layout),
+            sha256="a" * 64,
+        )
+        client = mock.Mock()
+        client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
+        with (
+            mock.patch("pandrator_manager.launcher.__version__", __version__),
+            mock.patch.object(launcher_runtime, "__version__", __version__),
+            mock.patch(
+                "pandrator_manager.launcher.install_stable_launcher",
+                return_value=runtime,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch.object(
+                ManagerClient, "ensure_running", return_value=client
+            ),
+            mock.patch.object(ManagerClient, "stop_older", return_value=None),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=False
+            ),
+            mock.patch("builtins.print"),
+            mock.patch(
+                "pandrator_manager.autostart.autostart_adapter"
+            ) as autostart_adapter,
+        ):
+            code, _, errors = self._response_text(
+                "setup", "--workspace", str(self.workspace), "--no-open"
+            )
+        self.assertEqual(0, code, errors)
+        preserved = load_network_configuration(self.layout)
+        self.assertEqual(9101, preserved.manager.port)
+        self.assertEqual(9102, preserved.application.port)
+        autostart_adapter.assert_not_called()
+
+        with (
+            mock.patch("pandrator_manager.launcher.__version__", __version__),
+            mock.patch.object(launcher_runtime, "__version__", __version__),
+            mock.patch(
+                "pandrator_manager.launcher.install_stable_launcher",
+                return_value=runtime,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch.object(
+                ManagerClient, "ensure_running", return_value=client
+            ),
+            mock.patch.object(ManagerClient, "stop_older", return_value=None),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=False
+            ),
+            mock.patch("builtins.print"),
+            mock.patch(
+                "pandrator_manager.autostart.autostart_adapter"
+            ) as autostart_adapter,
+        ):
+            code, _, errors = self._response_text(
+                "setup",
+                "--workspace",
+                str(self.workspace),
+                "--no-open",
+                "--manager-port",
+                "9103",
+                "--autostart",
+            )
+        self.assertEqual(0, code, errors)
+        changed = load_network_configuration(self.layout)
+        self.assertEqual(9103, changed.manager.port)
+        self.assertEqual(9102, changed.application.port)
+        autostart_adapter.assert_called_once_with(self.layout)
+
+    def test_a_same_version_setup_repairs_a_missing_or_damaged_launcher(self):
+        source = self.root / "launcher-repair"
+        source.write_bytes(b"repaired launcher")
+        client = mock.Mock()
+        client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
+        for damage in ("missing", "corrupt-file", "corrupt-metadata"):
+            with self.subTest(damage):
+                workspace = self.root / f"repair-{damage}"
+                workspace.mkdir()
+                layout = WorkspaceLayout.from_value(workspace)
+                with (
+                    mock.patch.object(
+                        launcher_runtime, "__version__", __version__
+                    ),
+                    mock.patch(
+                        "pandrator_manager.launcher.__version__", __version__
+                    ),
+                ):
+                    install_stable_launcher(layout, source=source)
+                if damage == "missing":
+                    stable_launcher_path(layout).unlink()
+                elif damage == "corrupt-file":
+                    stable_launcher_path(layout).write_bytes(b"tampered")
+                else:
+                    launcher_metadata_path(layout).write_text(
+                        "{broken", encoding="utf-8"
+                    )
+                try:
+                    invalid = installed_launcher(layout)
+                except ManagerError:
+                    invalid = None
+                self.assertIsNone(invalid)
+                with (
+                    mock.patch("pandrator_manager.launcher.__version__", __version__),
+                    mock.patch.object(
+                        launcher_runtime, "__version__", __version__
+                    ),
+                    mock.patch.object(sys, "frozen", True, create=True),
+                    mock.patch.object(sys, "executable", str(source)),
+                    mock.patch(
+                        "pandrator_manager.tray.desktop_session_available",
+                        return_value=False,
+                    ),
+                    mock.patch.object(
+                        ManagerClient, "ensure_running", return_value=client
+                    ),
+                    mock.patch.object(
+                        ManagerClient, "stop_older", return_value=None
+                    ),
+                    mock.patch(
+                        "pandrator_manager.launcher.open_desktop_url",
+                        return_value=False,
+                    ),
+                    mock.patch("builtins.print"),
+                ):
+                    code, _, errors = self._response_text(
+                        "setup",
+                        "--workspace",
+                        str(workspace),
+                        "--no-open",
+                    )
+                self.assertEqual(0, code, errors)
+                repaired = installed_launcher(layout)
+                self.assertIsNotNone(repaired)
+                self.assertEqual(
+                    source.read_bytes(),
+                    stable_launcher_path(layout).read_bytes(),
+                )
+
+    def test_a_newer_download_takes_over_an_older_running_manager(self):
+        old_source = self.root / "launcher-0.9.42"
+        old_source.write_bytes(b"older launcher")
+        new_source = self.root / "launcher-0.9.43"
+        new_source.write_bytes(b"newer launcher")
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.42"),
+            mock.patch("pandrator_manager.launcher.__version__", "0.9.42"),
+        ):
+            install_stable_launcher(self.layout, source=old_source)
+        self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.database.touch()
+        running = mock.Mock()
+        running.descriptor = mock.Mock(manager_version="0.9.42")
+        running.request.return_value.json.return_value = {"items": []}
+        running._wait_for_shutdown_confirmation.return_value = True
+        client = self._open_client()
+        with (
+            mock.patch("pandrator_manager.launcher.__version__", "0.9.43"),
+            mock.patch.object(launcher_runtime, "__version__", "0.9.43"),
+            mock.patch.object(ManagerClient, "discover", return_value=running),
+            mock.patch.object(
+                ManagerClient, "ensure_running", return_value=client
+            ) as ensure,
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(sys, "executable", str(new_source)),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.launch_tray_background",
+                return_value=(True, ""),
+            ),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=False
+            ),
+            mock.patch("builtins.print"),
+        ):
+            code, _, errors = self._response_text()
+        self.assertEqual(0, code, errors)
+        ensure.assert_called_once()
+        running.stop_manager.assert_called_once_with()
+        self.assertEqual(
+            new_source.read_bytes(),
+            stable_launcher_path(self.layout).read_bytes(),
+        )
+        metadata = json.loads(
+            launcher_metadata_path(self.layout).read_text(encoding="utf-8")
+        )
+        self.assertEqual("0.9.43", metadata["manager_version"])
+
+    def test_an_old_download_steps_aside_for_open_and_default(self):
+        newer_source = self.root / "launcher-newer"
+        newer_source.write_bytes(b"newer launcher")
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.44"),
+            mock.patch("pandrator_manager.launcher.__version__", "0.9.44"),
+        ):
+            installed = install_stable_launcher(self.layout, source=newer_source)
+        self.layout.database.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.database.touch()
+        for arguments in ([], ["open", "--workspace", str(self.workspace)]):
+            with self.subTest(arguments):
+                with (
+                    mock.patch(
+                        "pandrator_manager.launcher.__version__", "0.9.43"
+                    ),
+                    mock.patch.object(
+                        launcher_runtime, "__version__", "0.9.43"
+                    ),
+                    mock.patch.object(
+                        ManagerClient,
+                        "ensure_running",
+                        side_effect=AssertionError("the old copy started a Manager"),
+                    ),
+                    mock.patch(
+                        "pandrator_manager.launcher.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], 0),
+                    ) as handover,
+                ):
+                    code, output, errors = self._response_text(*arguments)
+                self.assertEqual(0, code, errors)
+                self.assertEqual(
+                    [
+                        str(installed.executable),
+                        "open",
+                        "--workspace",
+                        str(self.layout.workspace),
+                    ],
+                    handover.call_args.args[0],
+                )
+                self.assertIn("older copy", errors)
+                self.assertIn("older copy", output)
+
+    def test_setup_clears_a_finished_uninstall_first(self):
+        from pandrator_manager import uninstall as uninstall_module
+
+        uninstall_module._safe_control_root(self.layout, create=True)
+        operation_id = "operation-one"
+        uninstall_module._write_status(
+            uninstall_module.uninstall_status_path(self.layout, operation_id),
+            {"status": "succeeded", "operation_id": operation_id},
+        )
+        client = mock.Mock()
+        client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
+
+        def ensure_running(workspace, **_kwargs):
+            if uninstall_module.uninstall_statuses(self.layout):
+                raise AssertionError("the finished uninstall record is still there")
+            return client
+
+        runtime = LauncherRuntime(
+            mode="native_launcher",
+            executable=self.root / "launcher",
+            sha256="a" * 64,
+        )
+        with (
+            mock.patch(
+                "pandrator_manager.launcher.install_stable_launcher",
+                return_value=runtime,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch.object(
+                ManagerClient, "ensure_running", side_effect=ensure_running
+            ),
+            mock.patch.object(ManagerClient, "stop_older", return_value=None),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=False
+            ),
+        ):
+            code, _, errors = self._response_text(
+                "setup", "--workspace", str(self.workspace), "--no-open"
+            )
+        self.assertEqual(0, code, errors)
+        self.assertFalse(uninstall_module.uninstall_statuses(self.layout))
+
+    def test_ordinary_problems_become_a_short_message_with_the_log_path(self):
+        result_file = self.root / "setup-result.json"
+        code, _, errors = self._response_text(
+            "setup",
+            "--workspace",
+            str(self.workspace),
+            "--remote-setup-url",
+            "http://pandrator.example:8098",
+            "--no-open",
+            "--result-file",
+            str(result_file),
+        )
+        self.assertEqual(1, code)
+        log_path = self.layout.logs / "launcher.log"
+        self.assertTrue(log_path.is_file())
+        self.assertIn(str(log_path), errors)
+        self.assertIn("--allow-insecure-private-network", errors)
+        payload = json.loads(result_file.read_text(encoding="utf-8"))
+        self.assertEqual("failed", payload["status"])
+        self.assertIn(str(log_path), payload["message"])
+        self.assertIn("could not start", payload["message"])
+        self.assertIn("Traceback", log_path.read_text(encoding="utf-8"))
+
+
+class _FakeWinRegKey:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+
+class _FakeWinReg:
+    HKEY_CURRENT_USER = 1
+    KEY_SET_VALUE = 2
+    REG_SZ = 1
+    REG_DWORD = 4
+
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+        self.types: dict[str, int] = {}
+        self.deleted_keys: list[str] = []
+
+    def CreateKeyEx(self, _hive, _sub_key, _reserved, _access):
+        return _FakeWinRegKey()
+
+    def OpenKey(self, _hive, _sub_key):
+        return _FakeWinRegKey()
+
+    def QueryValueEx(self, _key, name):
+        if name not in self.values:
+            raise FileNotFoundError(name)
+        return self.values[name], self.types.get(name, 1)
+
+    def SetValueEx(self, _key, name, _reserved, value_type, value):
+        self.values[name] = value
+        self.types[name] = value_type
+
+    def DeleteValue(self, _key, name):
+        if name not in self.values:
+            raise FileNotFoundError(name)
+        del self.values[name]
+        self.types.pop(name, None)
+
+    def DeleteKey(self, _hive, sub_key):
+        self.deleted_keys.append(sub_key)
+        self.values.clear()
+        self.types.clear()
+
+
+class DesktopEntryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.data = self.root / "data"
+        self.config = self.root / "config"
+        self.data.mkdir()
+        self.config.mkdir()
+        self.environ = {
+            "HOME": str(self.root / "home"),
+            "XDG_DATA_HOME": str(self.data),
+            "XDG_CONFIG_HOME": str(self.config),
+            "PANDRATOR_WORKSPACE": str(self.root / "workspace"),
+        }
+        (self.root / "home").mkdir()
+        patch = mock.patch.dict(os.environ, self.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_linux_entry_and_icon_follow_the_workspace_path(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            linux_desktop_entry_path,
+            linux_icon_path,
+            remove_desktop_entry,
+        )
+
+        workspace = self.root / "Moje książki Łukasz" / "My Work"
+        workspace.mkdir(parents=True)
+        layout = WorkspaceLayout.from_value(workspace)
+        executable = layout.bin / "pandrator-manager-launcher"
+        entry = install_desktop_entry(layout, executable, system="linux")
+        expected_entry = linux_desktop_entry_path(environ=self.environ)
+        expected_icon = linux_icon_path(environ=self.environ)
+        self.assertEqual(expected_entry, entry)
+        self.assertTrue(expected_entry.is_file())
+        self.assertTrue(expected_icon.is_file())
+        text = expected_entry.read_text(encoding="utf-8")
+        self.assertIn("Name=Pandrator", text)
+        self.assertIn(str(executable), text)
+        self.assertIn(f"Icon={expected_icon}", text)
+        remove_desktop_entry(layout, system="linux", environ=self.environ)
+        self.assertFalse(expected_entry.exists())
+        self.assertFalse(expected_icon.exists())
+
+    def test_exec_quoting_keeps_space_quote_and_percent(self):
+        from pandrator_manager.desktop_entry import (
+            desktop_exec_line,
+            linux_desktop_entry_content,
+        )
+
+        line = desktop_exec_line(
+            ("/opt/My Books Łukasz/launcher", 'say "hi"', "100%")
+        )
+        self.assertIn('"/opt/My Books Łukasz/launcher"', line)
+        self.assertIn('"say \\\\"hi\\\\""', line)
+        self.assertIn("100%%", line)
+        content = linux_desktop_entry_content(
+            Path('/home/Łukasz/My "Books" 100%/launcher'),
+            Path("/home/Łukasz/icon.png"),
+        )
+        self.assertIn(
+            'Exec="/home/Łukasz/My \\\\"Books\\\\" 100%%/launcher"',
+            content,
+        )
+
+    def test_the_desktop_entry_loads_in_glib(self):
+        if not Path("/usr/bin/python3").is_file():
+            self.skipTest("no system Python")
+        from pandrator_manager.desktop_entry import desktop_exec_line
+
+        entry = self.root / "pandrator.desktop"
+        entry.write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Pandrator\n"
+            "Exec="
+            + desktop_exec_line(
+                ("/usr/bin/echo", "--workspace", '/home/x/My "Books" 100%')
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        script = (
+            "import gi\n"
+            "gi.require_version('Gio', '2.0')\n"
+            "from gi.repository import Gio\n"
+            "import sys\n"
+            "try:\n"
+            "    info = Gio.DesktopAppInfo.new_from_filename(sys.argv[1])\n"
+            "except TypeError as error:\n"
+            "    print(error, file=sys.stderr)\n"
+            "    raise SystemExit(2)\n"
+            "print(info.get_commandline() if info else '')\n"
+        )
+        completed = subprocess.run(
+            ["/usr/bin/python3", "-c", script, str(entry)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode == 1 and "No module named 'gi'" in completed.stderr:
+            self.skipTest("system Python has no GLib bindings")
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertIn("/usr/bin/echo", completed.stdout)
+        self.assertIn("Books", completed.stdout)
+        self.assertIn("100%%", completed.stdout)
+
+    def test_windows_uninstall_values_and_shortcut_decisions(self):
+        from pandrator_manager.desktop_entry import (
+            windows_shortcut_command,
+            windows_shortcut_script,
+            windows_start_menu_shortcut_path,
+            windows_uninstall_values,
+        )
+
+        workspace = self.root / "Users" / "Łukasz" / "My Work"
+        workspace.mkdir(parents=True)
+        layout = WorkspaceLayout.from_value(workspace)
+        executable = layout.bin / "pandrator-manager-launcher.exe"
+        values = windows_uninstall_values(layout, executable)
+        self.assertEqual("Pandrator", values["DisplayName"])
+        self.assertEqual(__version__, values["DisplayVersion"])
+        self.assertEqual(str(layout.root), values["InstallLocation"])
+        self.assertIn("--open-recovery", values["UninstallString"])
+        self.assertIn(str(layout.root), values["UninstallString"])
+        self.assertIn('"', values["UninstallString"])
+        self.assertEqual(1, values["NoModify"])
+        self.assertEqual(1, values["NoRepair"])
+        shortcut = windows_start_menu_shortcut_path(
+            environ={"APPDATA": str(self.root / "appdata")}
+        )
+        self.assertEqual("Pandrator.lnk", shortcut.name)
+        self.assertIn("Start Menu", str(shortcut))
+        script = windows_shortcut_script(
+            Path(r"C:\Users\O'Brien\Start Menu\Pandrator.lnk"),
+            Path(r"C:\Users\Łukasz\Pandrator\bin\launcher.exe"),
+            temporary_directory=Path(r"C:\Users\Public"),
+        )
+        self.assertIn("Łukasz", script)
+        self.assertIn("O''Brien", script)
+        self.assertIn("WScript.Shell", script)
+        self.assertIn("Shell.Application", script)
+        self.assertIn("GetLink()", script)
+        self.assertIn(".Path = 'C:\\Users\\Łukasz", script)
+        self.assertIn(".Save('C:\\Users\\O''Brien", script)
+        seed_line = next(
+            line for line in script.splitlines() if line.startswith("$seedPath = ")
+        )
+        self.assertTrue(seed_line.isascii())
+        self.assertIn("Pandrator-", seed_line)
+        command = windows_shortcut_command(script)
+        self.assertEqual("-EncodedCommand", command[-2])
+        import base64
+
+        decoded = base64.b64decode(command[-1]).decode("utf-16-le")
+        self.assertEqual(script, decoded)
+
+    def test_windows_entry_is_written_and_removed_in_the_user_hive(self):
+        from pandrator_manager.desktop_entry import (
+            WINDOWS_UNINSTALL_KEY,
+            install_desktop_entry,
+            remove_desktop_entry,
+            windows_start_menu_shortcut_path,
+        )
+
+        layout = WorkspaceLayout.from_value(self.root / "workspace")
+        executable = layout.bin / "pandrator-manager-launcher.exe"
+        appdata = self.root / "appdata"
+        environ = {"APPDATA": str(appdata)}
+        registry = _FakeWinReg()
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch(
+                "pandrator_manager.desktop_entry.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0),
+            ) as run,
+        ):
+            install_desktop_entry(
+                layout,
+                executable,
+                system="windows",
+                environ=environ,
+            )
+        self.assertEqual("Pandrator", registry.values["DisplayName"])
+        self.assertEqual(4, registry.types["NoModify"])
+        self.assertEqual(4, registry.types["NoRepair"])
+        run.assert_called_once()
+        self.assertIn("-EncodedCommand", run.call_args.args[0])
+        shortcut = windows_start_menu_shortcut_path(environ=environ)
+        self.assertIn("Start Menu", str(shortcut))
+        with mock.patch.dict(sys.modules, {"winreg": registry}):
+            remove_desktop_entry(layout, system="windows", environ=environ)
+        self.assertEqual([], list(registry.values))
+        self.assertEqual([WINDOWS_UNINSTALL_KEY], registry.deleted_keys)
+
+    def test_one_installation_does_not_remove_another_installations_entry(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            linux_desktop_entry_path,
+            linux_icon_path,
+            remove_desktop_entry,
+        )
+
+        first = WorkspaceLayout.from_value(self.root / "first")
+        second = WorkspaceLayout.from_value(self.root / "second")
+        executable = first.bin / "pandrator-manager-launcher"
+        install_desktop_entry(first, executable, system="linux")
+        entry = linux_desktop_entry_path(environ=self.environ)
+        icon = linux_icon_path(environ=self.environ)
+        self.assertTrue(entry.is_file())
+        remove_desktop_entry(second, system="linux", environ=self.environ)
+        self.assertTrue(entry.is_file())
+        self.assertTrue(icon.is_file())
+        remove_desktop_entry(first, system="linux", environ=self.environ)
+        self.assertFalse(entry.exists())
+        self.assertFalse(icon.exists())
+
+    def test_a_windows_entry_of_another_installation_is_left_alone(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            remove_desktop_entry,
+            windows_start_menu_shortcut_path,
+        )
+
+        first = WorkspaceLayout.from_value(self.root / "first-win")
+        second = WorkspaceLayout.from_value(self.root / "second-win")
+        executable = first.bin / "pandrator-manager-launcher.exe"
+        appdata = self.root / "appdata"
+        environ = {"APPDATA": str(appdata)}
+        registry = _FakeWinReg()
+        shortcut = windows_start_menu_shortcut_path(environ=environ)
+        shortcut.parent.mkdir(parents=True, exist_ok=True)
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch(
+                "pandrator_manager.desktop_entry.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0),
+            ),
+        ):
+            install_desktop_entry(
+                first,
+                executable,
+                system="windows",
+                environ=environ,
+            )
+            shortcut.write_bytes(b"shortcut")
+            remove_desktop_entry(second, system="windows", environ=environ)
+            self.assertTrue(shortcut.is_file())
+            self.assertEqual(
+                str(first.root), registry.values["InstallLocation"]
+            )
+            remove_desktop_entry(first, system="windows", environ=environ)
+        self.assertFalse(shortcut.exists())
+        self.assertEqual({}, registry.values)
+
+    def test_setup_writes_the_menu_entry_in_an_isolated_folder(self):
+        from pandrator_manager.desktop_entry import (
+            linux_desktop_entry_path,
+            linux_icon_path,
+        )
+
+        workspace = self.root / "Moje książki Łukasz"
+        workspace.mkdir()
+        layout = WorkspaceLayout.from_value(workspace)
+        runtime = LauncherRuntime(
+            mode="native_launcher",
+            executable=layout.bin / "pandrator-manager-launcher",
+            sha256="a" * 64,
+        )
+        client = mock.Mock()
+        client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
+        env = {**os.environ, "PANDRATOR_WORKSPACE": str(workspace)}
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch(
+                "pandrator_manager.launcher.install_stable_launcher",
+                return_value=runtime,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch.object(ManagerClient, "stop_older", return_value=None),
+            mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=False
+            ),
+            mock.patch("builtins.print"),
+        ):
+            code = main(
+                [
+                    "setup",
+                    "--workspace",
+                    str(workspace),
+                    "--no-open",
+                ]
+            )
+        self.assertEqual(0, code)
+        entry = linux_desktop_entry_path(environ=self.environ)
+        icon = linux_icon_path(environ=self.environ)
+        self.assertTrue(entry.is_file())
+        self.assertTrue(icon.is_file())
+        self.assertIn(str(runtime.executable), entry.read_text(encoding="utf-8"))
+
+
+    def test_an_installation_made_by_an_older_manager_keeps_working_and_gains_the_entry(self):
+        from pandrator_manager.desktop_entry import linux_desktop_entry_path
+        from pandrator_manager.state import ManagerStore
+
+        workspace = self.root / "Old Work"
+        workspace.mkdir()
+        layout = WorkspaceLayout.from_value(workspace)
+        old_source = self.root / "launcher-0.9.41"
+        old_source.write_bytes(b"launcher from 0.9.41")
+        new_source = self.root / "launcher-0.9.42"
+        new_source.write_bytes(b"launcher from 0.9.42")
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.41"):
+            old = install_stable_launcher(layout, source=old_source)
+        ManagerStore(layout.database)
+        client = mock.Mock()
+        client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
+        env = {**os.environ, "PANDRATOR_WORKSPACE": str(workspace)}
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch("pandrator_manager.launcher.__version__", "0.9.42"),
+            mock.patch.object(launcher_runtime, "__version__", "0.9.42"),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(sys, "executable", str(new_source)),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch(
+                "pandrator_manager.tray.configure_tray_autostart"
+            ) as tray_autostart,
+            mock.patch.object(ManagerClient, "stop_older", return_value=None),
+            mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+            mock.patch(
+                "pandrator_manager.launcher.open_desktop_url", return_value=False
+            ),
+            mock.patch("builtins.print"),
+        ):
+            code = main(
+                ["setup", "--workspace", str(workspace), "--no-open"]
+            )
+        self.assertEqual(0, code)
+        self.assertEqual(
+            new_source.read_bytes(),
+            stable_launcher_path(layout).read_bytes(),
+        )
+        self.assertNotEqual(old.version, "0.9.42")
+        self.assertTrue(linux_desktop_entry_path(environ=self.environ).is_file())
+        self.assertTrue(layout.database.is_file())
+        tray_autostart.assert_not_called()
+
+
+    def test_refreshing_a_launcher_writes_the_menu_entry_only_once(self):
+        from pandrator_manager.desktop_entry import linux_desktop_entry_path
+
+        workspace = self.root / "refresh-entry"
+        workspace.mkdir()
+        layout = WorkspaceLayout.from_value(workspace)
+        old_source = self.root / "refresh-old"
+        old_source.write_bytes(b"old")
+        new_source = self.root / "refresh-new"
+        new_source.write_bytes(b"new")
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.41"):
+            install_stable_launcher(layout, source=old_source)
+        entry = linux_desktop_entry_path(environ=self.environ)
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.42"),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(sys, "executable", str(new_source)),
+        ):
+            self.assertTrue(daemon._refresh_launcher_and_entry(layout))
+            self.assertTrue(entry.is_file())
+            self.assertEqual(
+                new_source.read_bytes(),
+                stable_launcher_path(layout).read_bytes(),
+            )
+            entry.unlink()
+            self.assertFalse(daemon._refresh_launcher_and_entry(layout))
+            self.assertFalse(entry.exists())
+
+    def test_a_menu_entry_failure_during_refresh_is_only_logged(self):
+        layout = WorkspaceLayout.from_value(self.root / "failure-workspace")
+        layout.workspace.mkdir()
+        refreshed = LauncherRuntime(
+            mode="native_launcher",
+            executable=self.root / "refreshed-launcher",
+            sha256="a" * 64,
+        )
+        with (
+            mock.patch.object(
+                daemon, "refresh_stable_launcher", return_value=refreshed
+            ),
+            mock.patch(
+                "pandrator_manager.desktop_entry.install_desktop_entry",
+                side_effect=RuntimeError("menu entry failed"),
+            ),
+            self.assertLogs("root", level="WARNING") as logs,
+        ):
+            self.assertTrue(daemon._refresh_launcher_and_entry(layout))
+        self.assertTrue(
+            any("menu entry failed" in line for line in logs.output),
+            logs.output,
+        )
 
 
 if __name__ == "__main__":

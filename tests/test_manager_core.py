@@ -69,6 +69,13 @@ from pandrator_manager.runtime_specs import component_runtime_spec
 from pandrator_manager.state import ManagerStore
 
 
+def _installed_workspace(directory: str | Path) -> WorkspaceLayout:
+    layout = WorkspaceLayout.from_value(directory)
+    layout.database.parent.mkdir(parents=True, exist_ok=True)
+    layout.database.touch()
+    return layout
+
+
 class WorkspaceLayoutTests(unittest.TestCase):
     def test_xtts_builtin_is_pinned_to_lifecycle_wrapper_revision(self):
         xtts = next(item for item in BUILTIN_COMPONENTS if item.id == "xtts")
@@ -119,7 +126,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_config_uses_the_private_application_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
+            layout = _installed_workspace(directory)
             runtime = Path(directory) / "runtime-python"
             runtime.touch()
             rendered = "[mcp_servers.pandrator]\nurl = 'http://127.0.0.1:8099/mcp'\n"
@@ -169,8 +176,8 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_paths_wraps_the_managed_target_without_target_plumbing(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
-            layout.mcp_configuration.parent.mkdir(parents=True)
+            layout = _installed_workspace(directory)
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
             layout.mcp_configuration.write_text("{}", encoding="utf-8")
             source = Path(directory) / "Downloads"
             with (
@@ -211,7 +218,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_config_claude_desktop_prints_a_program_without_a_key(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
+            layout = _installed_workspace(directory)
             output = StringIO()
             error = StringIO()
             with (
@@ -255,7 +262,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_config_claude_desktop_uses_the_packaged_stable_launcher(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
+            layout = _installed_workspace(directory)
             launcher = layout.bin / "pandrator-manager-launcher"
             launcher.parent.mkdir(parents=True)
             launcher.write_text("", encoding="utf-8")
@@ -290,7 +297,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
     def test_mcp_config_cursor_and_vscode_request_the_http_entries(self):
         for host in ("cursor", "vscode"):
             with tempfile.TemporaryDirectory() as directory:
-                layout = WorkspaceLayout.from_value(directory)
+                layout = _installed_workspace(directory)
                 rendered = '{"mcpServers": {"pandrator": {}}}\n'
                 completed = subprocess.CompletedProcess(
                     args=(),
@@ -399,8 +406,8 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_paths_list_combines_sources_with_output_readiness(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
-            layout.mcp_configuration.parent.mkdir(parents=True)
+            layout = _installed_workspace(directory)
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
             layout.mcp_configuration.write_text("{}", encoding="utf-8")
             output = StringIO()
             with (
@@ -490,18 +497,19 @@ class ManagerCliOpenTests(unittest.TestCase):
             }
         ]
         client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            mock.patch(
-                "pandrator_manager.cli.ManagerClient.ensure_running",
-                return_value=client,
-            ),
-            mock.patch(
-                "pandrator_manager.cli.open_desktop_url", return_value=True
-            ) as opened,
-            redirect_stdout(StringIO()),
-        ):
-            self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
+        with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=client,
+                ),
+                mock.patch(
+                    "pandrator_manager.cli.open_desktop_url", return_value=True
+                ) as opened,
+                redirect_stdout(StringIO()),
+            ):
+                self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
         return opened.call_args.args[0]
 
     def test_open_goes_to_a_slow_application(self):
@@ -512,6 +520,7 @@ class ManagerCliOpenTests(unittest.TestCase):
 class ManagerCliStoredSettingsTests(unittest.TestCase):
     def _run(self, *arguments: str) -> tuple[_FakeManagerClient, dict]:
         with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
             client = _FakeManagerClient()
             output = StringIO()
             with (
@@ -573,6 +582,7 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
             }
         )
         with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
             output = StringIO()
             with (
                 mock.patch(
@@ -2461,6 +2471,22 @@ class CoreAdapterTests(unittest.TestCase):
             self.assertEqual(bootstrapper.target.read_bytes(), b"new-pixi")
             bootstrapper.rollback(operation_staging)
             self.assertEqual(bootstrapper.target.read_bytes(), b"old-pixi")
+
+
+class NewerManagerStateTests(unittest.TestCase):
+    def test_a_state_database_from_a_newer_manager_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            ManagerStore(database)
+            with closing(sqlite3.connect(database)) as connection:
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (999, 0.0),
+                )
+                connection.commit()
+            with self.assertRaises(RuntimeError) as raised:
+                ManagerStore(database)
+            self.assertIn("made by a newer Manager", str(raised.exception))
 
 
 if __name__ == "__main__":

@@ -1,317 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Route } from '@playwright/test';
-import { resolve } from 'node:path';
-import type { AudioCppModelInfo } from '../src/lib/audio-cpp-catalogue';
-
-type RuntimeService = {
-  id: string;
-  component_id: string;
-  desired_running: boolean;
-  endpoint: string;
-  process: { pid: number } | null;
-  health: {
-    state: string;
-    service_id: string;
-    details?: Record<string, string>;
-  };
-  last_unrequested_restart?: { at: string; reason: string };
-};
-
-type InstallOption = {
-  key: string;
-  label: string;
-  state_field: 'options' | 'quantization';
-  default: string;
-  choices: Array<{
-    value: string;
-    label: string;
-    requires?: Record<string, string[]>;
-  }>;
-};
-
-type ManagerComponent = {
-  definition: {
-    id: string;
-    label: string;
-    description: string;
-    guidance: string;
-    section: string;
-    service_key: string | null;
-    catalogue_role?: 'primary' | 'compatibility';
-    supported_actions: string[];
-    compute_variants: string[];
-    install_options: InstallOption[];
-    capabilities: string[];
-    models: Array<{
-      id: string;
-      label: string;
-      description?: string;
-      license_name?: string | null;
-      license_url?: string | null;
-      usage_note?: string;
-      estimated_download_bytes?: number | null;
-      model_info?: AudioCppModelInfo;
-    }>;
-    languages: string[];
-    estimated_download_bytes: number;
-    estimated_installed_bytes: number;
-    size_provenance: string;
-    size_note: string;
-  };
-  desired: {
-    present: boolean;
-    compute: string;
-    quantization?: string;
-    options: Record<string, unknown>;
-  };
-  inspection: {
-    component_id: string;
-    state: string;
-    installed_version?: string | null;
-    installed_revision?: string | null;
-    installed_model_ids?: string[];
-    problems: string[];
-    evidence: string[];
-    resolved: {
-      compute: string;
-      platform: string;
-      quantization?: string;
-      options: Record<string, unknown>;
-    };
-  };
-  compute_choices: Array<{
-    value: string;
-    label: string;
-    available: boolean;
-    resolved?: string;
-  }>;
-};
-
-const GIB = 1024 ** 3;
-const managerStatic = resolve(
-  process.cwd(),
-  '..',
-  'pandrator_manager',
-  'recovery_ui',
-  'static'
-);
-
-const definition = (
-  id: string,
-  label: string,
-  serviceKey: string | null
-): ManagerComponent['definition'] => ({
-  id,
-  label,
-  description:
-    id === 'pandrator'
-      ? 'The Pandrator browser application.'
-      : 'Fast local text to speech.',
-  guidance: '',
-  section: id === 'pandrator' ? 'core' : 'text_to_speech',
-  service_key: serviceKey,
-  supported_actions: ['install', 'update', 'repair', 'remove', 'start', 'stop'],
-  compute_variants: ['cpu'],
-  install_options: [],
-  capabilities: [],
-  models: [],
-  languages: [],
-  estimated_download_bytes: 0,
-  estimated_installed_bytes: 0,
-  size_provenance: 'unknown',
-  size_note: ''
-});
-
-const component = (
-  id: string,
-  label: string,
-  serviceKey: string | null
-): ManagerComponent => ({
-  definition: definition(id, label, serviceKey),
-  desired: { present: true, compute: 'cpu', options: {} },
-  inspection: {
-    component_id: id,
-    state: 'present',
-    problems: [],
-    evidence: [],
-    resolved: { compute: 'cpu', platform: 'test', options: {} }
-  },
-  compute_choices: [{ value: 'cpu', label: 'CPU', available: true }]
-});
-
-const audioModel = (
-  id: string,
-  label: string,
-  info: {
-    capabilities: string[];
-    languages?: string[];
-    recommended?: string;
-    measured?: Record<string, number | string[]>;
-  }
-): ManagerComponent['definition']['models'][number] => ({
-  id,
-  label,
-  estimated_download_bytes: GIB,
-  model_info: {
-    id,
-    label,
-    category: 'tts',
-    family: id.split('_').slice(0, 2).join('_'),
-    capabilities: info.capabilities,
-    supported_languages: info.languages ?? ['en'],
-    recommended_for: info.recommended ?? '',
-    license: { name: 'Apache-2.0', commercial_use: 'permitted' },
-    measured: info.measured
-  } as AudioCppModelInfo
-});
-
-async function fulfillJson(route: Route, body: unknown) {
-  await route.fulfill({
-    contentType: 'application/json',
-    body: JSON.stringify(body)
-  });
-}
-
-async function installManagerFixture(page: Page) {
-  let service: RuntimeService = {
-    id: 'tts.kokoro',
-    component_id: 'kokoro',
-    desired_running: true,
-    endpoint: 'http://127.0.0.1:8880',
-    process: { pid: 8123 },
-    health: { state: 'healthy', service_id: 'tts.kokoro' }
-  };
-  const runtimeRequests: Array<{
-    action: string;
-    idempotencyKey: string | undefined;
-  }> = [];
-
-  await page.route('**/recovery', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      path: resolve(managerStatic, 'index.html')
-    })
-  );
-  await page.route('**/recovery/styles.css', (route) =>
-    route.fulfill({
-      contentType: 'text/css',
-      path: resolve(managerStatic, 'styles.css')
-    })
-  );
-  for (const script of [
-    'app.js',
-    'model-groups.js',
-    'models.js',
-    'operations.js',
-    'request.js',
-    'store.js'
-  ]) {
-    await page.route(`**/recovery/${script}`, (route) =>
-      route.fulfill({
-        contentType: 'text/javascript',
-        path: resolve(managerStatic, script)
-      })
-    );
-  }
-  await page.route('**/v1/**', async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === '/v1/session') {
-      await fulfillJson(route, {
-        csrf_token: 'manager-test-csrf',
-        session: {
-          remembered: false,
-          expires_at: '2026-07-31T12:00:00Z',
-          absolute_expires_at: '2026-07-31T12:00:00Z'
-        },
-        active_session_count: 1,
-        policy: { remembered_idle_ttl_seconds: 86400 }
-      });
-    } else if (path === '/v1/status') {
-      await fulfillJson(route, {
-        ready: true,
-        manager_version: 'test',
-        configuration_revision: 1,
-        active_operation_id: null
-      });
-    } else if (path === '/v1/application') {
-      await fulfillJson(route, {
-        installed: true,
-        component_state: 'present',
-        running: true,
-        healthy: true
-      });
-    } else if (path === '/v1/network') {
-      await fulfillJson(route, {
-        application: {
-          mode: 'local',
-          bind_host: '127.0.0.1',
-          port: 8097,
-          remote_enabled: false,
-          browser_url: 'http://127.0.0.1:8097',
-          trusted_hosts: [],
-          proxy_hops: 0,
-          private_network_candidates: []
-        },
-        manager: {
-          remote_enabled: false,
-          browser_url: 'http://127.0.0.1:8098'
-        }
-      });
-    } else if (path === '/v1/components') {
-      await fulfillJson(route, {
-        items: [
-          component('pandrator', 'Pandrator', null),
-          component('kokoro', 'Kokoro', 'tts.kokoro')
-        ]
-      });
-    } else if (path === '/v1/computer') {
-      await fulfillJson(route, {
-        computer: {
-          graphics: [
-            { name: 'Test card', memory_bytes: 24 * GIB, integrated: false }
-          ],
-          processor_threads: 8,
-          free_bytes: 100 * GIB
-        },
-        measurements: { graphics_card: 'NVIDIA GeForce RTX 3090' }
-      });
-    } else if (path === '/v1/services') {
-      await fulfillJson(route, { items: [service] });
-    } else if (path === '/v1/operations') {
-      await fulfillJson(route, { items: [] });
-    } else if (path === '/v1/activity') {
-      await fulfillJson(route, { items: [] });
-    } else if (path === '/v1/releases') {
-      await fulfillJson(route, { items: [], current: {} });
-    } else if (path.startsWith('/v1/runtime/')) {
-      const action = path.split('/').at(-1) ?? '';
-      runtimeRequests.push({
-        action,
-        idempotencyKey: request.headers()['idempotency-key']
-      });
-      service =
-        action === 'stop'
-          ? {
-              ...service,
-              desired_running: false,
-              process: null,
-              health: { ...service.health, state: 'stopped' }
-            }
-          : {
-              ...service,
-              desired_running: true,
-              process: { pid: 8456 },
-              health: { ...service.health, state: 'healthy' }
-            };
-      await fulfillJson(route, { items: [service] });
-    } else {
-      await fulfillJson(route, {});
-    }
-  });
-
-  return { runtimeRequests };
-}
+import { expect, test, type Page } from '@playwright/test';
+import {
+  audioModel,
+  component,
+  fulfillJson,
+  GIB,
+  installManagerFixture,
+  type RuntimeService
+} from './helpers/manager-page';
 
 async function signIn(page: Page) {
   await page.goto('/');
@@ -551,19 +247,15 @@ test('audio.cpp needs a model of its own before a plan is offered', async ({
   const ready = (models: string[]) =>
     page.evaluate(async (selectedModels) => {
       const load = (name: string) => import(`/recovery/${name}`);
-      const [app, modelsModule, store] = await Promise.all([
+      const [app, choices] = await Promise.all([
         load('app.js'),
-        load('models.js'),
-        load('store.js')
+        load('choices.js')
       ]);
       for (const id of ['audio_cpp', 'crispasr'])
-        app.controlsFor(
-          store.snapshot.components.find(
-            (item: { definition: { id: string } }) => item.definition.id === id
-          )
-        ).selected = true;
-      app.controlsFor(modelsModule.audioComponent()).options.models =
-        selectedModels;
+        choices.choose(choices.componentById(id), { selected: true });
+      choices.choose(choices.componentById('audio_cpp'), {
+        models: selectedModels
+      });
       return app.pendingSelection().ready;
     }, models);
   expect(await ready([])).toBe(false);
@@ -591,12 +283,12 @@ test('clearing a model clears every version of it', async ({ page }) => {
   await expect(page.locator('#model-rows')).toContainText('KittenTTS 2');
   const left = await page.evaluate(async () => {
     const load = (name: string) => import(`/recovery/${name}`);
-    const [app, modelsModule] = await Promise.all([
-      load('app.js'),
+    const [choices, modelsModule] = await Promise.all([
+      load('choices.js'),
       load('models.js')
     ]);
     modelsModule.setModelSelected('kitten_tts2_q8_0', false);
-    return app.controlsFor(modelsModule.audioComponent()).options.models;
+    return choices.choicesFor(modelsModule.audioComponent()).options.models;
   });
   expect(left).toEqual(['kokoro_82m_q8_0']);
 });
@@ -834,7 +526,7 @@ test('the Manager page goes on when a part of it gets no answer', async ({
   await expect(detail).toHaveText('Downloading Kokoro (70 of 80 MB)');
 
   lost = 'everything';
-  const message = page.locator('#message');
+  const message = page.locator('#connection-problem');
   await expect(message).toHaveText(
     'The Manager is not answering. Trying again every few seconds.'
   );

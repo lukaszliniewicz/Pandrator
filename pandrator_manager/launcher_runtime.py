@@ -239,9 +239,14 @@ def install_stable_launcher(
 
     ``source`` is injectable for packaging tests.  Production callers omit it;
     a source-mode Python interpreter is never copied and mislabeled as a native
-    launcher.
+    launcher.  An installed launcher recorded by a newer Manager is kept.
     """
 
+    recorded = _recorded_version(layout)
+    if recorded is not None and _newer_than(recorded, __version__):
+        installed = installed_launcher(layout, strict=True)
+        assert installed is not None
+        return installed
     runtime = _install_launcher(layout, source, newer_than_recorded=False)
     assert runtime is not None
     return runtime
@@ -415,6 +420,31 @@ def _recorded_version(layout: WorkspaceLayout) -> str | None:
 def _newer_than(version: str, recorded: str) -> bool:
     try:
         return Version(version) > Version(recorded)
+    except InvalidVersion:
+        return False
+
+
+def recorded_launcher_version(layout: WorkspaceLayout) -> str | None:
+    """The Manager version recorded beside the installed launcher, if any."""
+
+    return _recorded_version(layout)
+
+
+def version_is_newer(version: str | None, than: str | None) -> bool:
+    """Whether ``version`` is a later release than ``than``."""
+
+    if not version or not than:
+        return False
+    return _newer_than(version, than)
+
+
+def version_is_same(first: str | None, second: str | None) -> bool:
+    """Whether two recorded release versions name the same release."""
+
+    if not first or not second:
+        return False
+    try:
+        return Version(first) == Version(second)
     except InvalidVersion:
         return False
 

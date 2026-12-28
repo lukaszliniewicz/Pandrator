@@ -88,17 +88,30 @@
         </div>
       </header>
 
-      <div
-        id="message"
-        class="message hidden"
-        role="status"
-        aria-live="polite"
-      ></div>
+      <div class="notices">
+        <p
+          id="connection-problem"
+          class="message error hidden"
+          role="status"
+        ></p>
+        <div id="message-box" class="message hidden">
+          <p id="message" role="status"></p>
+          <button
+            id="dismiss-message"
+            class="icon-button"
+            type="button"
+            aria-label="Close this message"
+          >
+            ×
+          </button>
+        </div>
+      </div>
 
+      <p id="operation-announcement" class="visually-hidden" role="status"></p>
       <section
         id="active-operation"
         class="panel operation-panel hidden"
-        aria-live="polite"
+        aria-labelledby="operation-title"
         tabindex="-1"
       >
         <div class="row">
@@ -177,6 +190,35 @@
             Copy issue summary
           </button>
         </div>
+      </section>
+
+      <section
+        id="speech-check"
+        class="panel speech-check hidden"
+        aria-labelledby="speech-check-title"
+        tabindex="-1"
+      >
+        <div class="row">
+          <div>
+            <h2 id="speech-check-title"></h2>
+            <p id="speech-check-text"></p>
+            <p id="speech-check-detail" class="meta"></p>
+            <p id="speech-check-device" class="problem hidden"></p>
+          </div>
+          <button
+            id="dismiss-speech-check"
+            class="button secondary"
+            type="button"
+          >
+            Close
+          </button>
+        </div>
+        <audio
+          id="speech-check-audio"
+          controls
+          preload="none"
+          aria-labelledby="speech-check-title"
+        ></audio>
       </section>
 
       <nav
@@ -471,7 +513,7 @@
               choose the processor or graphics card, to repair or remove a
               program, or to add transcription and voice conversion.
             </p>
-            <div id="components" class="component-sections" aria-live="polite">
+            <div id="components" class="component-sections">
               <p class="muted">Loading…</p>
             </div>
           </details>
@@ -544,6 +586,20 @@
               </div>
             </section>
           </div>
+        </section>
+
+        <section id="login-panel" class="panel login-panel hidden">
+          <label class="login-choice">
+            <span>
+              <strong>Start Pandrator when I log in</strong>
+              <span class="muted">
+                Its icon appears in the tray, and speech engines that were
+                running start again.
+              </span>
+            </span>
+            <input id="start-at-login" type="checkbox" role="switch" />
+          </label>
+          <p id="start-at-login-error" class="problem hidden" role="alert"></p>
         </section>
 
         <section class="panel network-panel">
@@ -666,6 +722,11 @@
                   Save access settings
                 </button>
               </div>
+              <p
+                id="network-error"
+                class="problem error hidden"
+                role="alert"
+              ></p>
             </div>
           </details>
         </section>
@@ -693,7 +754,11 @@
             </div>
           </div>
 
-          <div id="doctor-summary" class="maintenance-result muted">
+          <div
+            id="doctor-summary"
+            class="maintenance-result muted"
+            aria-live="polite"
+          >
             Not checked since this page was opened.
           </div>
 
@@ -711,7 +776,7 @@
               >
                 Look for an older installation
               </button>
-              <div id="legacy-status" class="meta"></div>
+              <div id="legacy-status" class="meta" aria-live="polite"></div>
             </div>
 
             <details class="maintenance-block advanced-update">
@@ -743,7 +808,12 @@
               >
                 Review this update
               </button>
-              <div id="release-status" class="meta"></div>
+              <p
+                id="release-error"
+                class="problem error hidden"
+                role="alert"
+              ></p>
+              <p id="release-status" class="meta"></p>
             </details>
 
             <details class="maintenance-block danger-zone">
@@ -772,6 +842,11 @@
               >
                 Review uninstall
               </button>
+              <p
+                id="uninstall-error"
+                class="problem error hidden"
+                role="alert"
+              ></p>
             </details>
           </div>
         </section>
@@ -817,11 +892,11 @@
       </div>
     </main>
 
-    <dialog id="trust-browser-dialog">
+    <dialog id="trust-browser-dialog" aria-labelledby="trust-browser-title">
       <form method="dialog" class="dialog-shell">
         <div class="row">
           <div>
-            <h2>Authorize this browser?</h2>
+            <h2 id="trust-browser-title">Authorize this browser?</h2>
           </div>
           <button
             id="close-trust-browser"
@@ -856,7 +931,7 @@
       </form>
     </dialog>
 
-    <dialog id="plan-dialog">
+    <dialog id="plan-dialog" aria-labelledby="plan-title">
       <div class="dialog-shell">
         <div class="row">
           <div>
@@ -893,6 +968,7 @@
             </label>
             <details id="plan-remote-access">
               <summary>Use Pandrator from another device</summary>
+              <p id="plan-access-locked" class="problem hidden"></p>
               <label class="plan-access-option">
                 <input
                   type="radio"
@@ -981,6 +1057,10 @@
               finishes; it is never added to the plan.
             </small>
           </div>
+          <label id="plan-start-at-login-row" class="check-row hidden">
+            <input id="plan-start-at-login" type="checkbox" />
+            Start Pandrator when I log in to this computer
+          </label>
         </section>
         <details id="plan-technical">
           <summary>Technical installation steps</summary>

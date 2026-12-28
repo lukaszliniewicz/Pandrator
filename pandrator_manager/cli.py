@@ -31,7 +31,11 @@ from .components import builtin_registry
 from .components.audiocpp import MODEL_PACKAGES, SUPPORTED_MODEL_IDS
 from .components.builtin import AudioCppComponentDriver
 from .components.slots import active_component_path
-from .context import WorkspaceLayout
+from .context import (
+    WorkspaceLayout,
+    folder_holds_installation,
+    workspace_for_folder_choice,
+)
 from .daemon import run_daemon
 from .desktop import host_process_environment, open_desktop_url
 from .errors import ManagerError
@@ -63,6 +67,12 @@ MCP_CONFIG_HOSTS = (
     "claude-desktop",
     "cursor",
     "vscode",
+)
+
+# Only these commands may create an installation in an empty folder.  All
+# others stop and say that nothing is installed there.
+_INSTALLATION_CREATING_COMMANDS = frozenset(
+    {"setup", "daemon", "start-manager", "install"}
 )
 
 
@@ -518,6 +528,38 @@ def _list_models(args: argparse.Namespace) -> int:
     return 0
 
 
+_READ_ONLY_COMMANDS = frozenset(
+    {
+        "status",
+        "doctor",
+        "list",
+        "legacy",
+        "releases",
+        "operations",
+        "operation",
+        "mcp-config",
+    }
+)
+
+
+def _command_changes_something(args: argparse.Namespace) -> bool:
+    """Whether a command was asked to change something, not only to report."""
+
+    if args.command in _READ_ONLY_COMMANDS:
+        return False
+    if args.command == "mcp-paths":
+        return getattr(args, "mcp_path_command", "") != "list"
+    if args.command == "automation-client":
+        return getattr(args, "automation_client_command", "") != "list"
+    if args.command == "autostart":
+        return args.action != "status"
+    if args.command == "legacy-import":
+        return bool(args.yes)
+    if args.command in {"uninstall", "release-update", "plan", "release-plan"}:
+        return bool(args.yes)
+    return True
+
+
 def _unconfirmed_change(args: argparse.Namespace) -> bool:
     """A command that would change something, run without ``--yes``."""
 
@@ -856,9 +898,12 @@ def _run_mcp_stdio(layout: WorkspaceLayout) -> int:
             command,
             cwd=str(root),
             env=environment,
-            stdin=None,
-            stdout=None,
-            stderr=None,
+            # The packaged Manager has no console. Windows passes the streams on
+            # from such a program only when they are named; otherwise the server
+            # never hears the assistant, which waits for it for ever.
+            stdin=0,
+            stdout=1,
+            stderr=2,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as error:
@@ -1041,6 +1086,22 @@ def main(argv: list[str] | None = None) -> int:
             return _run_mcp_stdio(
                 WorkspaceLayout.from_value(args.workspace)
             )
+        if args.command in _INSTALLATION_CREATING_COMMANDS:
+            args.workspace = str(workspace_for_folder_choice(args.workspace))
+        else:
+            selected_layout = WorkspaceLayout.from_value(args.workspace)
+            if not selected_layout.database.is_file():
+                message = (
+                    "There is no Pandrator installation in "
+                    f"{selected_layout.root}."
+                )
+                if folder_holds_installation(selected_layout.workspace):
+                    message += (
+                        " This folder is itself a Pandrator installation; use "
+                        f"its parent folder {selected_layout.workspace.parent} "
+                        "with --workspace."
+                    )
+                raise ValueError(message)
 
         client = ManagerClient.ensure_running(args.workspace)
         if args.command == "mcp-config":
@@ -1349,6 +1410,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except ProductUninstalled as error:
         _render(error.status, as_json=args.json)
+        if _command_changes_something(args):
+            if not args.json:
+                print(
+                    "Pandrator has been uninstalled from this workspace.",
+                    file=sys.stderr,
+                )
+            return 2
         return 0
     except (
         ManagerError,

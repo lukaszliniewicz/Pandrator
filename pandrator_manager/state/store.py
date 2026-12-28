@@ -144,6 +144,19 @@ class ManagerStore:
             ).fetchone()
         return json.loads(row["value_json"]) if row else default
 
+    def save_setting(self, key: str, value: Any) -> None:
+        now = _timestamp()
+        with self.transaction(write=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json=excluded.value_json,
+                    updated_at=excluded.updated_at
+                """,
+                (key, _json(value), now),
+            )
+
     def bump_configuration_revision(self) -> int:
         now = _timestamp()
         with self.transaction(write=True) as connection:
