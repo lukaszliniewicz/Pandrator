@@ -29,6 +29,7 @@ from pandrator_manager.artifacts.download import ArtifactDownloader, ArtifactSpe
 from pandrator_manager.components import kept_downloads
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 from pandrator_manager.components.slots import active_component_path
+from pandrator_manager.context import CancellationToken
 from pandrator_manager.errors import CancellationRequested
 from pandrator_manager.models import (
     ComputeVariant,
@@ -48,6 +49,9 @@ class _Server:
     def __init__(self, tls: ssl.SSLContext | None = None) -> None:
         self.payload = b"speech" * 4000
         self.requests: list[str] = []
+        self.request_headers: list[dict[str, str]] = []
+        self.support_range = False
+        self.break_after: int | None = None
         self.behave = lambda path: "serve"
         self.release = threading.Event()
         server = self
@@ -55,6 +59,7 @@ class _Server:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 server.requests.append(self.path)
+                server.request_headers.append(dict(self.headers))
                 how = server.behave(self.path)
                 if how == "missing":
                     self.send_error(404)
@@ -62,20 +67,51 @@ class _Server:
                 if how == "broken":
                     self.send_error(503)
                     return
-                self.send_response(200)
                 if how == "compressed":
                     packed = gzip.compress(server.payload)
+                    self.send_response(200)
                     self.send_header("Content-Encoding", "gzip")
                     self.send_header("Content-Length", str(len(packed)))
                     self.end_headers()
                     self.wfile.write(packed)
                     return
-                self.send_header("Content-Length", str(len(server.payload)))
+                payload = server.payload
+                start = 0
+                status = 200
+                range_headers: dict[str, str] = {}
+                range_header = self.headers.get("Range")
+                if (
+                    server.support_range
+                    and range_header
+                    and range_header.startswith("bytes=")
+                ):
+                    requested = range_header.removeprefix("bytes=").split("-", 1)[0]
+                    if requested.isdigit():
+                        start = int(requested)
+                    if start >= len(payload):
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{len(payload)}")
+                        self.end_headers()
+                        return
+                    status = 206
+                    range_headers["Content-Range"] = (
+                        f"bytes {start}-{len(payload) - 1}/{len(payload)}"
+                    )
+                body = payload[start:]
+                self.send_response(status)
+                for name, value in range_headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                if how == "serve":
-                    self.wfile.write(server.payload)
+                if server.break_after is not None and len(body) > server.break_after:
+                    self.wfile.write(body[: server.break_after])
+                    self.wfile.flush()
+                    self.close_connection = True
                     return
-                self.wfile.write(server.payload[:100])
+                if how == "serve":
+                    self.wfile.write(body)
+                    return
+                self.wfile.write(body[:100])
                 self.wfile.flush()
                 if how == "stop":
                     server.release.wait(30)
@@ -160,10 +196,16 @@ def test_a_dropped_connection_and_a_server_error_are_tried_three_times(https, tm
 
 
 def test_the_third_drop_is_the_last(https, tmp_path):
+    server = https[0]
+    import hashlib
+
+    digest = hashlib.sha256(server.payload).hexdigest()
     with pytest.raises(Exception) as raised:
         _fetch(https, tmp_path, ["drop"] * 3)
-    assert len(https[0].requests) == 3
-    assert not list(tmp_path.glob(".program.*"))
+    assert len(server.requests) == 3
+    part = tmp_path / f".program.{digest[:16]}.part"
+    assert part.is_file()
+    assert part.read_bytes() == server.payload[:100]
     from pandrator_manager.failures import explain
 
     failure = explain(raised.value, folder=tmp_path)
@@ -191,6 +233,292 @@ def test_a_wrong_checksum_is_not_tried_again(https, tmp_path):
             tmp_path / "program",
         )
     assert len(server.requests) == 1
+
+
+def _part_for(destination: Path, spec: ArtifactSpec) -> Path:
+    return destination.parent / (
+        f".{destination.name}.{spec.sha256.lower()[:16]}.part"
+    )
+
+
+def test_a_drop_after_a_third_is_continued_three_times(https, tmp_path):
+    server, environment = https
+    server.payload = b"speech again" * 400
+    server.support_range = True
+    attempts = 0
+
+    def behave(_path):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 3:
+            server.break_after = len(server.payload) // 4
+            return "serve"
+        server.break_after = None
+        return "serve"
+
+    server.behave = behave
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    progress = []
+    downloader = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0, 0, 0),
+        on_progress=lambda done, total: progress.append((done, total)),
+    )
+    path = downloader.download(spec, tmp_path / "program")
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 4
+    ranges = [headers.get("Range") for headers in server.request_headers]
+    assert ranges[0] is None
+    assert ranges[1:] == [
+        f"bytes={len(server.payload) // 4}-",
+        f"bytes={2 * len(server.payload) // 4}-",
+        f"bytes={3 * len(server.payload) // 4}-",
+    ]
+    assert all(
+        headers["Accept-Encoding"] == "identity"
+        for headers in server.request_headers
+    )
+    assert progress[-1] == (len(server.payload), len(server.payload))
+    assert not list(tmp_path.glob(".*.part"))
+
+
+def test_a_server_that_ignores_range_starts_the_file_again(https, tmp_path):
+    server, environment = https
+    server.support_range = False
+    server.payload = b"speech without ranges" * 200
+    answers = iter(["drop", "serve"])
+    server.behave = lambda _path: next(answers)
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        filename="program",
+    )
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0, 0),
+    ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 2
+    assert server.request_headers[0].get("Range") is None
+    assert server.request_headers[1].get("Range") == "bytes=100-"
+
+
+def test_changed_content_is_not_stitched_into_the_file(https, tmp_path):
+    server, environment = https
+    old = b"A" * 4000
+    new = b"B" * 4000
+    server.payload = old
+    server.support_range = True
+    requests = 0
+
+    def behave(_path):
+        nonlocal requests
+        requests += 1
+        if requests == 1:
+            server.break_after = 1000
+            return "serve"
+        server.break_after = None
+        server.payload = new
+        return "serve"
+
+    server.behave = behave
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(new).hexdigest(),
+        size_bytes=len(new),
+        filename="program",
+    )
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0, 0),
+    ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == new
+    assert len(server.requests) == 3
+    assert server.request_headers[0].get("Range") is None
+    assert server.request_headers[1].get("Range") == "bytes=1000-"
+    assert server.request_headers[2].get("Range") is None
+
+
+def test_a_wrong_digest_after_going_on_downloads_fresh(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    part = _part_for(destination, spec)
+    part.write_bytes(b"Z" * 1000)
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0, 0),
+    ).download(spec, destination)
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 2
+    assert server.request_headers[0].get("Range") == "bytes=1000-"
+    assert server.request_headers[1].get("Range") is None
+    assert not list(tmp_path.glob(".*.part"))
+
+
+def test_a_cancelled_download_is_continued_by_a_new_instance(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    server.payload = b"cancelled and continued" * 120_000
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    token = CancellationToken()
+
+    def stop_after_one_megabyte(done, _total):
+        if done >= 1024 * 1024:
+            token.request()
+
+    with pytest.raises(CancellationRequested):
+        ArtifactDownloader(
+            environment=environment,
+            cancellation=token,
+            retry_delays=(0,),
+            on_progress=stop_after_one_megabyte,
+        ).download(spec, destination)
+    part = _part_for(destination, spec)
+    assert part.is_file()
+    saved = part.stat().st_size
+    assert saved > 0
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0,),
+    ).download(spec, destination)
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 2
+    assert server.request_headers[1].get("Range") == f"bytes={saved}-"
+    assert not list(tmp_path.glob(".*.part"))
+
+
+def test_two_downloads_of_one_file_at_once_do_not_share_a_part(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    server.payload = b"two at once" * 10000
+    first_seen = threading.Event()
+    second_seen = threading.Event()
+
+    def behave(_path):
+        if not first_seen.is_set():
+            first_seen.set()
+            assert second_seen.wait(10)
+        else:
+            second_seen.set()
+        return "serve"
+
+    server.behave = behave
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    errors: list[BaseException] = []
+    results: list[Path] = []
+
+    def run():
+        try:
+            results.append(
+                ArtifactDownloader(
+                    environment=environment,
+                    retry_delays=(0,),
+                ).download(spec, destination)
+            )
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors
+    assert len(results) == 2
+    assert destination.read_bytes() == server.payload
+    assert len(server.requests) == 2
+    assert not list(tmp_path.glob(".*.part"))
+
+
+def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(
+    https, tmp_path
+):
+    server, environment = https
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    part = _part_for(destination, spec)
+    part.write_bytes(b"x" * (len(server.payload) + 100))
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0,),
+    ).download(spec, destination)
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 1
+    assert server.request_headers[0].get("Range") is None
+    assert not list(tmp_path.glob(".*.part"))
+
+
+def test_a_416_response_starts_the_file_again_once(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    server.payload = b"short file" * 100
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    part = _part_for(destination, spec)
+    part.write_bytes(b"x" * (len(server.payload) + 500))
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0,),
+    ).download(spec, destination)
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 2
+    assert server.request_headers[0].get("Range") == f"bytes={len(server.payload) + 500}-"
+    assert server.request_headers[1].get("Range") is None
+
+
+def test_old_parts_are_removed_when_a_download_in_the_same_folder_starts(
+    https, tmp_path
+):
+    server, environment = https
+    old = tmp_path / ".old.deadbeefdeadbeef.part"
+    recent = tmp_path / ".recent.0123456789abcdef.part"
+    old.write_bytes(b"old")
+    recent.write_bytes(b"recent")
+    aged = time.time() - 15 * 24 * 60 * 60
+    os.utime(old, (aged, aged))
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        filename="program",
+    )
+    ArtifactDownloader(environment=environment, retry_delays=()).download(
+        spec, tmp_path / "program"
+    )
+    assert not old.exists()
+    assert recent.is_file()
 
 
 # Stands in for audio.cpp's model manager: like it, it writes into a hidden
