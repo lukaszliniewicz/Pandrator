@@ -217,6 +217,73 @@ class LocalManagerProxyTests(unittest.TestCase):
                 3, sum(1 for _method, path in calls if path == "inventory")
             )
 
+    def test_inventory_started_before_a_change_is_not_cached_after_it(self):
+        proxy = LocalManagerProxy()
+        inventory_started = threading.Event()
+        release_inventory = threading.Event()
+        calls = []
+        inventory_count = [0]
+        errors = []
+        results = {}
+
+        def request(_session, method, url, **_kwargs):
+            calls.append((method, url.rsplit("/v1/", 1)[-1]))
+            if url.endswith("/v1/inventory"):
+                inventory_count[0] += 1
+                if inventory_count[0] == 1:
+                    inventory_started.set()
+                    if not release_inventory.wait(5):
+                        raise AssertionError("inventory request was never released")
+                    state = "before"
+                else:
+                    state = "after"
+                return FakeManagerResponse(
+                    {
+                        "health": {"state": state},
+                        "status": {},
+                        "components": [],
+                        "services": [],
+                    }
+                )
+            if url.endswith("/v1/plans"):
+                return FakeManagerResponse({"id": "plan"}, status_code=201)
+            raise AssertionError(url)
+
+        def first_inventory():
+            try:
+                results["first"] = proxy.inventory()
+            except BaseException as error:  # noqa: BLE001 - reported by the test
+                errors.append(error)
+
+        with (
+            mock.patch.object(
+                proxy,
+                "discover",
+                return_value=ManagerConnection(
+                    "http://manager.invalid", "fixture", "fixture-secret"
+                ),
+            ),
+            mock.patch.object(requests.Session, "request", new=request),
+        ):
+            thread = threading.Thread(target=first_inventory)
+            thread.start()
+            try:
+                self.assertTrue(inventory_started.wait(5))
+                proxy.request_json("POST", "/v1/plans", body={})
+                release_inventory.set()
+                thread.join(timeout=5)
+            finally:
+                release_inventory.set()
+            self.assertFalse(thread.is_alive())
+            second = proxy.inventory()
+
+        self.assertEqual([], errors)
+        self.assertEqual({"state": "before"}, results["first"]["health"])
+        self.assertEqual({"state": "after"}, second["health"])
+        self.assertEqual(
+            [("GET", "inventory"), ("POST", "plans"), ("GET", "inventory")], calls
+        )
+
     def test_discovery_rejects_non_loopback_descriptor(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)

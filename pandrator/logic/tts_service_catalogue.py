@@ -567,11 +567,14 @@ def strip_stored_tts_service_fields(record: dict[str, object]) -> None:
         record.pop(field, None)
     pricing = record.get("pricing")
     if isinstance(pricing, dict):
-        own_pricing = {
-            model_id: copy.deepcopy(entry)
-            for model_id, entry in pricing.items()
-            if isinstance(entry, dict) and entry.get(TTS_OWN_PRICE_FIELD) is True
-        }
+        provider = str(record.get("provider") or service_id)
+        own_pricing: dict[str, dict[str, object]] = {}
+        for model_id, entry in pricing.items():
+            if not isinstance(entry, dict):
+                continue
+            kept = _kept_tts_price_entry(provider, str(model_id), entry)
+            if kept is not None:
+                own_pricing[model_id] = kept
         if own_pricing:
             record["pricing"] = own_pricing
         else:
@@ -1046,6 +1049,17 @@ def _tts_pricing_matches_release(
     )
 
 
+def _kept_tts_price_entry(
+    provider: str, model_id: str, entry: Mapping[str, object]
+) -> dict[str, object] | None:
+    declared_own = entry.get(TTS_OWN_PRICE_FIELD) is True
+    if not declared_own and _tts_pricing_matches_release(provider, model_id, entry):
+        return None
+    kept: dict[str, object] = copy.deepcopy(dict(entry))
+    kept[TTS_OWN_PRICE_FIELD] = True
+    return kept
+
+
 def _merge_service_config(
     base_record: dict[str, object],
     raw_record: dict,
@@ -1142,13 +1156,9 @@ def _merge_service_config(
             for model_id, override in raw_pricing.items():
                 if not isinstance(override, dict):
                     continue
-                declared_own = override.get(TTS_OWN_PRICE_FIELD) is True
-                if not declared_own and _tts_pricing_matches_release(
-                    provider, str(model_id), override
-                ):
+                entry = _kept_tts_price_entry(provider, str(model_id), override)
+                if entry is None:
                     continue
-                entry = copy.deepcopy(override)
-                entry[TTS_OWN_PRICE_FIELD] = True
                 current_model_pricing = merged_pricing.get(model_id)
                 if isinstance(current_model_pricing, dict):
                     merged_pricing[model_id] = {

@@ -110,6 +110,7 @@ class LocalManagerProxy:
         self._session_retired = False
         self._inventory_lock = Lock()
         self._inventory_cache: tuple[float, dict[str, Any]] | None = None
+        self._inventory_generation = 0
 
     def close(self) -> None:
         with self._session_lock:
@@ -218,6 +219,7 @@ class LocalManagerProxy:
     def _invalidate_inventory_cache(self) -> None:
         with self._inventory_lock:
             self._inventory_cache = None
+            self._inventory_generation += 1
 
     def request_json(
         self,
@@ -328,6 +330,7 @@ class LocalManagerProxy:
             cached = self._inventory_cache
             if cached is not None and monotonic() - cached[0] < self.INVENTORY_TTL_SECONDS:
                 return deepcopy(cached[1])
+            generation = self._inventory_generation
         try:
             payload, _ = self.request_json(
                 "GET",
@@ -362,7 +365,8 @@ class LocalManagerProxy:
             "services": list(payload.get("services") or []),
         }
         with self._inventory_lock:
-            self._inventory_cache = (monotonic(), deepcopy(result))
+            if self._inventory_generation == generation:
+                self._inventory_cache = (monotonic(), deepcopy(result))
         return result
 
     def managed_service(self, service_id: str) -> dict[str, Any]:

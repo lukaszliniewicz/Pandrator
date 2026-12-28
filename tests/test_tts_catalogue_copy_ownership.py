@@ -139,6 +139,70 @@ def test_fresh_request_catalogues_keep_date_derived_pricing_fresh(monkeypatch):
     assert catalogue.get_service_config({}, "gemini", first_cache) == promotional
 
 
+def test_release_price_snapshots_cover_published_launch_and_regular_prices():
+    eleven = catalogue._tts_release_pricing_snapshots("elevenlabs")
+    assert {"input_cost_per_million_characters": 22.0} in [
+        snapshot["eleven_v4"] for snapshot in eleven
+    ]
+    assert {"input_cost_per_million_characters": 80.0} in [
+        snapshot["eleven_v4"] for snapshot in eleven
+    ]
+    gemini = catalogue._tts_release_pricing_snapshots("gemini")
+    assert {
+        "input_cost_per_million_tokens": 0.50,
+        "output_cost_per_million_audio_tokens": 9.0,
+        "audio_tokens_per_second": 25.0,
+    } in [snapshot["gemini-3.8-flash-tts"] for snapshot in gemini]
+    assert {
+        "input_cost_per_million_tokens": 1.0,
+        "output_cost_per_million_audio_tokens": 18.0,
+        "audio_tokens_per_second": 25.0,
+    } in [snapshot["gemini-3.8-flash-tts"] for snapshot in gemini]
+
+
+def test_storing_prices_uses_the_same_rule_as_reading_them():
+    record = {
+        "id": "elevenlabs",
+        "pricing": {
+            "eleven_v4": {"input_cost_per_million_characters": 22.0},
+            "eleven_v3": {"input_cost_per_million_characters": 80.0},
+            "eleven_v4_turbo": {
+                "input_cost_per_million_characters": 40.0,
+                "own_price": True,
+            },
+            "eleven_own_unmarked": {"input_cost_per_million_characters": 5.5},
+            "eleven_own_marked": {
+                "input_cost_per_million_characters": 6.25,
+                "own_price": True,
+            },
+        },
+    }
+    catalogue.strip_stored_tts_service_fields(record)
+    expected = {
+        "eleven_v4_turbo": {
+            "input_cost_per_million_characters": 40.0,
+            "own_price": True,
+        },
+        "eleven_own_unmarked": {
+            "input_cost_per_million_characters": 5.5,
+            "own_price": True,
+        },
+        "eleven_own_marked": {
+            "input_cost_per_million_characters": 6.25,
+            "own_price": True,
+        },
+    }
+    assert record["pricing"] == expected
+    merged = catalogue.get_service_config(
+        {"provider_configs": [{"id": "elevenlabs", "pricing": expected}]},
+        "elevenlabs",
+    )
+    assert merged is not None
+    assert merged["pricing"]["eleven_v4_turbo"] == expected["eleven_v4_turbo"]
+    assert merged["pricing"]["eleven_own_unmarked"] == expected["eleven_own_unmarked"]
+    assert merged["pricing"]["eleven_v4"]["input_cost_per_million_characters"] == 80.0
+
+
 def test_stored_rows_of_018_and_021_heal_to_the_current_catalogue(monkeypatch):
     fresh = {
         service["id"]: service
