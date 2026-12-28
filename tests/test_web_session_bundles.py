@@ -260,4 +260,4 @@ def test_session_export_help_and_output_say_it_carries_files_only(monkeypatch):
         assert args.handler(args) == 0
     result = _json.loads(output.getvalue())
     assert result["contents"] == "files only"
-    assert "files" in result["note"].lower() and "not included" in result["note"].lower()
+    assert "files" in result["note"] and "are not restored by an import" in result["note"]

@@ -2394,6 +2394,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             job = jobs.enqueue_in_session(
                 db_session, "rvc.model.upload", payload.model_dump(),
                 workspace_id=owner.workspace_id,
+                resource_keys=["service:rvc"],
             )
         return jsonify(_job_payload(job)), 202
 

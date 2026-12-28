@@ -269,9 +269,11 @@ _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret)"
     r"\s*[:=]\s*[^\s,;]+"
 )
-# A folder's name may contain spaces: up to the last separator that follows.
+# A folder's name may contain spaces, but does not end with one: what follows a
+# space and begins with a separator is the next path.
 _PATH_TOKEN = re.compile(
-    r"(?<![\w:/])(?:[A-Za-z]:)?[\\/](?:[^\\/'\"`<>|:\r\n]*[\\/])*[^\s'\"`<>|)]*"
+    r"(?<![\w:/])(?:[A-Za-z]:)?[\\/]{1,2}"
+    r"(?:(?:[^\\/'\"`<>|:\r\n]*[^\\/'\"`<>|:\s])?[\\/])*[^\s'\"`<>|)]*"
 )
 
 
