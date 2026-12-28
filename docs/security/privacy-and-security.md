@@ -58,6 +58,14 @@ HTTPS reverse proxy. Configure exact public origins, trusted hosts, and the
 actual proxy-hop count. Restrict any non-loopback listener with host firewall
 or platform network policy.
 
+Local speech and transcription servers (audio.cpp, Kokoro and others) have no
+password of their own. The Manager starts them for this computer only, on
+127.0.0.1, where every program that runs on the computer can reach them. Keep
+that address: do not open their ports in a firewall or a router, and let other
+devices reach them through Pandrator. A server that is not needed can be stopped
+in the Manager under Activity; keep the browser and the speech programs up to
+date.
+
 Plain HTTP is only for an explicitly accepted private-network topology and an
 exact restricted CIDR. It is not appropriate for public Internet access.
 
