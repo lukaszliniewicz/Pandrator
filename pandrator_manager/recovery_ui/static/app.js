@@ -2199,7 +2199,10 @@ async function finishPendingInstall(
           body: JSON.stringify(access),
         });
       } catch (error) {
-        accessWarning = ` It is open to this device only: ${error.message} You can change it under Maintenance.`;
+        accessWarning =
+          error.code === "network_change_incomplete"
+            ? ` ${error.message}`
+            : ` It is open to this device only: ${error.message} You can change it under Maintenance.`;
       }
     }
     const result = await launchApplication();
@@ -2250,6 +2253,7 @@ async function saveAutostart(enabled) {
   const problem = byId("start-at-login-error");
   setNotice(problem, "");
   autostartBusy = true;
+  byId("start-at-login").disabled = true;
   try {
     snapshot.autostart = await requestJson("/v1/autostart", {
       method: "PUT",
@@ -2259,6 +2263,7 @@ async function saveAutostart(enabled) {
     setNotice(problem, error.message);
   } finally {
     autostartBusy = false;
+    byId("start-at-login").disabled = false;
     renderAutostart();
   }
 }
@@ -2298,7 +2303,7 @@ async function refresh() {
         refreshQueued = false;
         const { next, problem } = await readSnapshot();
         replaceSnapshot(next);
-        settleChoices();
+        settleChoices(rowOf);
         setNotice(byId("connection-problem"), problem);
         const wasChanging = Boolean(runtimeState.activeOperation);
         runtimeState.activeOperation =
@@ -2870,7 +2875,7 @@ async function executePlan() {
       pendingPostInstallAccess = changesAccess(postInstallAccess)
         ? postInstallAccess
         : null;
-      if (byId("plan-start-at-login").checked) void saveAutostart(true);
+      if (byId("plan-start-at-login").checked) await saveAutostart(true);
     }
     setText(
       byId("operation-note"),

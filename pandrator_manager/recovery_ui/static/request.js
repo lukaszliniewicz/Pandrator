@@ -90,8 +90,10 @@ export async function requestJson(path, options = {}) {
   let answer = await attempt(path, { ...options, method, headers });
   if (answer.expired && changes) {
     // Another tab has renewed the session. The key makes sure it happens once.
-    const refused = csrf;
-    if ((await resumeSession().catch(() => false)) && csrf !== refused) {
+    // Another request of this page may have done so already.
+    const refused = headers.get("X-CSRF-Token");
+    if (csrf === refused) await resumeSession().catch(() => false);
+    if (csrf && csrf !== refused) {
       headers.set("X-CSRF-Token", csrf);
       answer = await attempt(path, { ...options, method, headers });
     }

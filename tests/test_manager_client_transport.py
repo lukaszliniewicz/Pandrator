@@ -17,7 +17,11 @@ from pandrator_manager import client as client_module
 from pandrator_manager.client import ManagerApiError, ManagerClient, ManagerUnavailable
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.desktop import HOST_TEMP_MARKER, host_process_environment
+from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.models import ConnectionDescriptor
+
+# TMPDIR, or TMP and TEMP on Windows.
+TEMP_VARIABLES = platform_temp_variables()
 
 
 class ResponseSpy(requests.Response):
@@ -261,7 +265,7 @@ def test_ensure_running_does_not_reuse_a_manager_without_its_page(tmp_path):
     ):
         selected = ManagerClient.ensure_running(tmp_path, timeout_seconds=1)
     assert selected is fresh
-    broken.stop_manager.assert_called_once_with()
+    broken._stop_when_idle.assert_called_once_with()
     start.assert_called_once_with(tmp_path)
 
 
@@ -278,8 +282,40 @@ def test_ensure_running_keeps_a_manager_that_is_working_without_its_page(tmp_pat
     ):
         selected = ManagerClient.ensure_running(tmp_path, timeout_seconds=1)
     assert selected is broken
-    broken.stop_manager.assert_not_called()
+    broken._stop_when_idle.assert_not_called()
     start.assert_not_called()
+
+
+def test_ensure_running_keeps_a_manager_that_has_just_begun_something(tmp_path):
+    broken = mock.Mock()
+    broken.status.return_value = {"ready": True}
+    broken.recovery_page_ready.return_value = False
+    broken.request.return_value.json.return_value = {"items": []}
+    broken._stop_when_idle.return_value = False
+    with (
+        mock.patch.object(ManagerClient, "discover", return_value=broken),
+        mock.patch.object(ManagerClient, "start_daemon") as start,
+    ):
+        assert ManagerClient.ensure_running(tmp_path, timeout_seconds=1) is broken
+    start.assert_not_called()
+
+
+def test_only_an_idle_manager_is_stopped_for_its_page():
+    client = ManagerClient.__new__(ManagerClient)
+    with (
+        mock.patch.object(ManagerClient, "stop_manager") as stop,
+        mock.patch.object(
+            ManagerClient, "_wait_for_shutdown_confirmation", return_value=True
+        ) as wait,
+    ):
+        assert client._stop_when_idle() is True
+        stop.assert_called_once_with(only_when_idle=True)
+        wait.reset_mock()
+        stop.side_effect = ManagerApiError(
+            409, {"error": {"code": "maintenance_in_progress", "message": "busy"}}
+        )
+        assert client._stop_when_idle() is False
+        wait.assert_not_called()
 
 
 def test_windows_temp_variables_are_set_and_restored_together(tmp_path):
@@ -368,10 +404,10 @@ def test_unset_tmpdir_is_removed_again_for_host_tools(tmp_path):
             {"PATH": "/bin"},
         )
     assert folder is not None
-    assert environment["TMPDIR"] == str(folder)
-    assert json.loads(environment[HOST_TEMP_MARKER]) == {"TMPDIR": None}
+    assert environment[TEMP_VARIABLES[0]] == str(folder)
+    assert json.loads(environment[HOST_TEMP_MARKER]) == dict.fromkeys(TEMP_VARIABLES)
     restored = host_process_environment(environment)
-    assert "TMPDIR" not in restored
+    assert not set(TEMP_VARIABLES) & set(restored)
 
 
 def test_packaged_start_gets_a_state_temp_folder_and_installation_cwd(tmp_path):
@@ -388,7 +424,7 @@ def test_packaged_start_gets_a_state_temp_folder_and_installation_cwd(tmp_path):
         mock.patch.object(
             client_module,
             "host_process_environment",
-            return_value={"PATH": "/bin", "TMPDIR": "/host/tmp"},
+            return_value={"PATH": "/bin", **dict.fromkeys(TEMP_VARIABLES, "/host/tmp")},
         ),
         mock.patch.object(
             client_module.subprocess,
@@ -401,12 +437,12 @@ def test_packaged_start_gets_a_state_temp_folder_and_installation_cwd(tmp_path):
     kwargs = popen.call_args.kwargs
     assert kwargs["cwd"] == str(layout.root)
     environment = kwargs["env"]
-    folder = Path(environment["TMPDIR"])
+    folder = Path(environment[TEMP_VARIABLES[0]])
     assert folder.is_relative_to(layout.state / "temp")
     assert folder.is_dir()
     assert HOST_TEMP_MARKER in environment
     restored = host_process_environment(environment)
-    assert restored["TMPDIR"] == "/host/tmp"
+    assert restored[TEMP_VARIABLES[0]] == "/host/tmp"
     assert HOST_TEMP_MARKER not in restored
 
 
@@ -415,13 +451,15 @@ def test_temp_folders_of_dead_processes_are_cleared_and_live_ones_stay(tmp_path)
 
     layout = WorkspaceLayout.from_value(tmp_path / "workspace")
     layout.state.mkdir(parents=True)
-    base = {"PATH": os.environ.get("PATH", ""), "TMPDIR": "/host/tmp"}
+    base = {"PATH": os.environ.get("PATH", ""), **dict.fromkeys(TEMP_VARIABLES, "/host/tmp")}
     live = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(60)"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    settled = mock.patch.object(temporary, "_SETTLED_SECONDS", 0)
+    settled.start()
     try:
         with mock.patch.object(sys, "frozen", True, create=True):
             _environment, live_folder = temporary.packaged_process_environment(
@@ -447,8 +485,39 @@ def test_temp_folders_of_dead_processes_are_cleared_and_live_ones_stay(tmp_path)
     finally:
         live.kill()
         live.wait()
+        settled.stop()
+    # A folder this young may belong to a program that is just starting.
+    temporary.cleanup_process_temporaries(layout)
+    assert live_folder.is_dir()
+    os.utime(live_folder, (0, 0))
     temporary.cleanup_process_temporaries(layout)
     assert not live_folder.exists()
+
+
+def test_a_folder_in_use_stays_when_the_starter_ended_without_naming_the_owner(tmp_path):
+    from pandrator_manager.environments import temporary
+
+    layout = WorkspaceLayout.from_value(tmp_path / "workspace")
+    folder = temporary.temporary_root(layout) / "process-orphan"
+    unpacked = folder / "_MEI123"
+    unpacked.mkdir(parents=True)
+    temporary._write_identity(folder, 9999999, 1.0)
+    os.utime(folder, (0, 0))
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", str(unpacked)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        temporary.cleanup_process_temporaries(layout)
+        assert unpacked.is_dir()
+    finally:
+        child.kill()
+        child.wait()
+    os.utime(folder, (0, 0))
+    temporary.cleanup_process_temporaries(layout)
+    assert not folder.exists()
 
 
 def test_packaged_tray_start_gets_a_temp_folder_and_installation_cwd(tmp_path):
@@ -464,7 +533,7 @@ def test_packaged_tray_start_gets_a_temp_folder_and_installation_cwd(tmp_path):
         mock.patch.object(
             tray,
             "host_process_environment",
-            return_value={"PATH": "/bin", "TMPDIR": "/host/tmp"},
+            return_value={"PATH": "/bin", **dict.fromkeys(TEMP_VARIABLES, "/host/tmp")},
         ),
         mock.patch.object(tray.sys, "frozen", True, create=True),
         mock.patch.object(tray.sys, "platform", "linux"),
@@ -474,8 +543,8 @@ def test_packaged_tray_start_gets_a_temp_folder_and_installation_cwd(tmp_path):
         assert tray.launch_tray_background(layout) == (True, "")
     kwargs = launch.call_args.kwargs
     assert kwargs["cwd"] == str(layout.root)
-    folder = Path(kwargs["env"]["TMPDIR"])
+    folder = Path(kwargs["env"][TEMP_VARIABLES[0]])
     assert folder.is_relative_to(temporary_root(layout))
     assert folder.is_dir()
     restored = host_process_environment(kwargs["env"])
-    assert restored["TMPDIR"] == "/host/tmp"
+    assert restored[TEMP_VARIABLES[0]] == "/host/tmp"

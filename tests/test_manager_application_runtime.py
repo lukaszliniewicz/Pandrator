@@ -184,6 +184,25 @@ class ApplicationRuntimeTests(unittest.TestCase):
             {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
         )
 
+    def test_what_runs_can_be_opened_beside_an_installation(self):
+        runtime = self._runtime(self._running_supervisor())
+        with (
+            mock.patch.object(
+                self.application.store, "list_operations", return_value=[mock.Mock()]
+            ),
+            mock.patch.object(runtime_module.requests, "Session") as session,
+        ):
+            answer = session.return_value.__enter__.return_value.post.return_value
+            answer.status_code = 200
+            answer.json.return_value = {"token": "sign-in"}
+            self.assertEqual(
+                "http://127.0.0.1:18097/#bootstrap=sign-in", runtime.launch_url()
+            )
+            stopped = self._runtime(_Supervisor())
+            with self.assertRaises(ManagerError) as refused:
+                stopped.launch_url()
+        self.assertEqual("maintenance_in_progress", refused.exception.code)
+
     def test_failed_start_reports_a_clear_error(self):
         supervisor = _Supervisor(fail_start=RuntimeError("port is taken"))
         runtime = self._runtime(supervisor)

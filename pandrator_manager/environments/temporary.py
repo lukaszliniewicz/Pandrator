@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -14,6 +15,9 @@ import psutil
 from ..context import WorkspaceLayout
 from ..control_files import atomic_write
 from ..desktop import HOST_TEMP_MARKER, host_process_environment
+
+# Longer than a start takes to name the new process as the owner of its folder.
+_SETTLED_SECONDS = 120
 
 
 def temporary_root(layout: WorkspaceLayout) -> Path:
@@ -58,8 +62,12 @@ def _process_alive(pid: int, create_time: float) -> bool:
 
 
 def _folder_in_use(folder: Path) -> bool:
-    """Whether a running process still works in a folder without our record."""
+    """Whether a running process still works in a folder, whatever our record says."""
 
+    # A packaged program that ends normally removes what it has unpacked here,
+    # and to look through every process of a computer takes Windows seconds.
+    if not any(folder.glob("_MEI*")):
+        return False
     needle = str(folder.resolve(strict=False))
     for process in psutil.process_iter():
         try:
@@ -83,7 +91,12 @@ def _folder_in_use(folder: Path) -> bool:
 
 
 def cleanup_process_temporaries(layout: WorkspaceLayout) -> list[Path]:
-    """Remove the temporary folders of processes that no longer live."""
+    """Remove the temporary folders of processes that no longer live.
+
+    A folder is recorded first for the process that starts another one and
+    then for the new one. The starter can end before it writes that down, so
+    neither a young folder nor one that a process works in is removed.
+    """
 
     root = temporary_root(layout)
     if not root.is_dir():
@@ -92,13 +105,16 @@ def cleanup_process_temporaries(layout: WorkspaceLayout) -> list[Path]:
     for child in root.iterdir():
         if child.is_symlink() or not child.is_dir():
             continue
+        try:
+            settled = time.time() - child.stat().st_mtime >= _SETTLED_SECONDS
+        except OSError:
+            continue
         identity = _process_identity(child)
-        alive = (
-            _process_alive(*identity)
-            if identity is not None
-            else _folder_in_use(child)
-        )
-        if alive:
+        if (
+            not settled
+            or (identity is not None and _process_alive(*identity))
+            or _folder_in_use(child)
+        ):
             continue
         try:
             shutil.rmtree(child)

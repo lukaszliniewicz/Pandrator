@@ -858,6 +858,43 @@ class ManagerUninstallTests(unittest.TestCase):
             read_uninstall_status(self.layout, operation_id)
         )
 
+    def test_a_menu_entry_that_could_not_be_removed_is_tried_again(self):
+        operation_id = "menu-left"
+        workspace = Path(self.temporary.name) / "removed"
+        workspace.mkdir()
+        layout = WorkspaceLayout.from_value(workspace)
+        uninstall_module._safe_control_root(layout, create=True)
+        payload = mock.Mock(
+            purge_data=False, export_data=None, cleanup_executable="helper"
+        )
+        quarantine = Path(self.temporary.name) / "nothing.quarantine"
+        remove = mock.Mock(side_effect=PermissionError("menu is read-only"))
+        login = mock.Mock()
+        with (
+            mock.patch.object(uninstall_module, "remove_desktop_entry", remove),
+            mock.patch.object(uninstall_module, "configure_tray_autostart", login),
+            mock.patch.object(
+                uninstall_module, "_retire_cleanup_runtime", return_value=None
+            ),
+        ):
+            finished = uninstall_module._finish_uninstall(
+                layout, payload, operation_id, quarantine
+            )
+            self.assertEqual("succeeded_with_cleanup_residue", finished["status"])
+            self.assertIn("menu is read-only", finished["message"])
+            uninstall_module._write_status(
+                uninstall_module.uninstall_status_path(layout, operation_id),
+                finished,
+            )
+            still = clear_uninstall_status(layout, operation_id)
+            assert still is not None
+            self.assertEqual("succeeded_with_cleanup_residue", still["status"])
+            remove.side_effect = None
+            cleared = clear_uninstall_status(layout, operation_id)
+        assert cleared is not None
+        self.assertEqual("succeeded", cleared["status"])
+        self.assertIsNone(read_uninstall_status(layout, operation_id))
+
     def test_clear_status_preserves_unexpected_residue_journal(self):
         operation_id = "unexpected-residue"
         control = uninstall_module._safe_control_root(
@@ -1061,6 +1098,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertFalse(layout.root.exists())
         self.assertFalse(control.exists())
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_uninstall_removes_the_menu_entry(self):
         from pandrator_manager.desktop_entry import (
             install_desktop_entry,
@@ -1593,7 +1631,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(export.is_file())
         clear_uninstall_status(self.layout, operation.id)
 
-    def test_tray_cleanup_failure_is_journaled_and_resume_retries(self):
+    def test_a_login_entry_that_could_not_be_removed_is_tried_again(self):
         operation = self._pending_operation(self._plan())
         configure_tray = self.tray_configurator
         registration = configure_tray(self.layout, enabled=True)
@@ -1624,20 +1662,22 @@ class ManagerUninstallTests(unittest.TestCase):
                 side_effect=fail_once,
             ),
         ):
-            interrupted = uninstall_module.run_uninstall_handoff(
+            finished = uninstall_module.run_uninstall_handoff(
                 self.layout.workspace,
                 operation.id,
             )
 
-        self.assertEqual(interrupted, 3)
+        # The rest is gone, and nobody has to keep it for the sake of one entry.
+        self.assertEqual(finished, 0)
         self.assertEqual(attempts, 1)
         self.assertTrue(registration.is_file())
-        self.assertEqual(pending_uninstalls(self.layout), (operation.id,))
-        read_uninstall_handoff(self.layout, operation.id)
-        self.assertTrue(uninstall_module._commit_path(self.layout, operation.id).is_file())
+        self.assertEqual(pending_uninstalls(self.layout), ())
+        self.assertFalse(self.layout.database.exists())
         status = read_uninstall_status(self.layout, operation.id)
         assert status is not None
-        self.assertEqual(status["status"], "cleanup_interrupted")
+        self.assertEqual(status["status"], "succeeded_with_cleanup_residue")
+        self.assertTrue(status["integrations_left"])
+        self.assertIsNone(status["cleanup_residue"])
         self.assertEqual(
             (self.layout.data / "user.txt").read_bytes(),
             data_before,
@@ -1654,16 +1694,11 @@ class ManagerUninstallTests(unittest.TestCase):
                 side_effect=fail_once,
             ),
         ):
-            resumed = uninstall_module.run_uninstall_handoff(
-                self.layout.workspace,
-                operation.id,
-            )
+            completed = clear_uninstall_status(self.layout, operation.id)
 
-        self.assertEqual(resumed, 0)
         self.assertEqual(attempts, 2)
         self.assertFalse(registration.exists())
-        self.assertEqual(pending_uninstalls(self.layout), ())
-        completed = read_uninstall_status(self.layout, operation.id)
+        self.assertIsNone(read_uninstall_status(self.layout, operation.id))
         assert completed is not None
         self.assertEqual(completed["status"], "succeeded")
         self.assertEqual(
