@@ -106,6 +106,18 @@ _TEXT_SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret)"
     r"(\s*[:=]\s*)([^\s,;]+)"
 )
+_REDACTION_PLACEHOLDER_VALUES = frozenset(
+    {"sk-placeholder", "lm-studio", "ollama", "none", "test"}
+)
+_REDACTION_MIN_WORD_LENGTH = 4
+_REDACTION_MIN_SUBSTRING_LENGTH = 8
+_KEY_TOKEN_PATTERNS = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{16,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bxai-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{16,}\b"),
+)
 _SCOPED_REDACTION_VALUES: ContextVar[tuple[str, ...]] = ContextVar(
     "pandrator_scoped_redaction_values", default=()
 )
@@ -2161,19 +2173,56 @@ def _secret_references(value: Any) -> set[str]:
     return references
 
 
+def _is_redaction_placeholder(secret_value: str) -> bool:
+    return secret_value.strip().casefold() in _REDACTION_PLACEHOLDER_VALUES
+
+
+def _redacts_inside_text(secret_value: str) -> bool:
+    return (
+        len(secret_value) >= _REDACTION_MIN_SUBSTRING_LENGTH
+        and not _is_redaction_placeholder(secret_value)
+    )
+
+
+def _redacts_as_whole_word(secret_value: str) -> bool:
+    return (
+        _REDACTION_MIN_WORD_LENGTH
+        <= len(secret_value)
+        < _REDACTION_MIN_SUBSTRING_LENGTH
+        and not _is_redaction_placeholder(secret_value)
+    )
+
+
 def redact_secret_text(
     value: object, secret_values: list[str] | tuple[str, ...] = ()
 ) -> str:
     """Remove known values and common inline assignments from diagnostic text."""
 
     text = str(value or "")
-    for secret_value in sorted(
-        {str(item) for item in secret_values if len(str(item)) >= 4},
-        key=len,
-        reverse=True,
-    ):
-        text = text.replace(secret_value, "[REDACTED]")
-    text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", "Bearer [REDACTED]", text)
+    secrets = {str(item) for item in secret_values if item}
+    stripped = text.strip()
+    if stripped and stripped in secrets and not _is_redaction_placeholder(stripped):
+        return "[REDACTED]"
+    for secret_value in sorted(secrets, key=len, reverse=True):
+        if _redacts_inside_text(secret_value):
+            text = text.replace(secret_value, "[REDACTED]")
+        elif _redacts_as_whole_word(secret_value):
+            text = re.sub(
+                rf"(?<!\w){re.escape(secret_value)}(?!\w)",
+                "[REDACTED]",
+                text,
+            )
+    text = re.sub(
+        r"(?i)\b(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})",
+        lambda match: (
+            match.group(0)
+            if match.group(2).strip().casefold() in _REDACTION_PLACEHOLDER_VALUES
+            else f"{match.group(1)}[REDACTED]"
+        ),
+        text,
+    )
+    for pattern in _KEY_TOKEN_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
     text = _TEXT_SECRET_ASSIGNMENT.sub(r"\1\2[REDACTED]", text)
     return text
 
@@ -2264,7 +2313,7 @@ class SecretRedactor:
 
     @staticmethod
     def _ordered(values: Iterable[str]) -> tuple[str, ...]:
-        return tuple(sorted({item for item in values if len(item) >= 4}, key=len, reverse=True))
+        return tuple(sorted({item for item in values if item}, key=len, reverse=True))
 
     def values(self) -> tuple[str, ...]:
         now = time.monotonic()
@@ -2291,9 +2340,7 @@ class SecretRedactor:
     def scoped_values(self, values: Iterable[str]) -> Iterator[None]:
         current_values = _SCOPED_REDACTION_VALUES.get()
         added_values = tuple(
-            value
-            for value in values
-            if isinstance(value, str) and value and len(value) >= 4
+            value for value in values if isinstance(value, str) and value
         )
         token = _SCOPED_REDACTION_VALUES.set((*current_values, *added_values))
         try:

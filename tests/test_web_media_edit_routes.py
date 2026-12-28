@@ -63,6 +63,82 @@ class MediaEditProposalRouteTests(unittest.TestCase):
         self.extension["database"].dispose()
         self.temporary.cleanup()
 
+    def test_propose_job_cancelled_during_model_request_ends_cancelled(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult
+        from pandrator.web.jobs import Worker
+
+        services = self.extension["services"]
+        job = services.jobs.enqueue(
+            "media_edit.propose",
+            {
+                "session_id": self.session.id,
+                "revision": 1,
+                "instructions": "Remove pauses.",
+                "settings": {},
+            },
+            session_id=self.session.id,
+        )
+        revision = {
+            "plan_id": "plan-id",
+            "revision_id": "revision-id",
+            "revision": 1,
+            "keep_ranges": [],
+            "cues": [
+                {
+                    "id": "cue-000001",
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "speaker": "Speaker",
+                    "text": "Keep this.",
+                }
+            ],
+        }
+        hydrated = {
+            "correction_model": "custom:provider/model",
+            "llm_default_model": "custom:provider/model",
+            "llm_provider_configs": [],
+            "request_timeout_seconds": 30,
+        }
+
+        def completion(**kwargs):
+            services.jobs.request_cancel(job.id)
+            cancel = kwargs.get("cancel_event")
+            self.assertIsNotNone(cancel)
+            self.assertTrue(cancel.wait(5))
+            return ChatCompletionResult(
+                content='{"cuts":[]}',
+                model="custom:provider/model",
+                usage={"prompt_tokens": 2, "provider_response_count": 1},
+                cost=0.01,
+                cost_source="fixture",
+            )
+
+        with (
+            patch.object(
+                services.workflow_handlers.media_edit,
+                "revision",
+                return_value=revision,
+            ),
+            patch.object(
+                services.workflow_handlers,
+                "_with_database_llm_settings",
+                return_value=hydrated,
+            ),
+            patch.object(services.workflow_handlers, "_record_usage"),
+            patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=completion,
+            ),
+        ):
+            self.assertTrue(
+                Worker(
+                    services.jobs,
+                    "media-edit-worker",
+                    services.workflow_handlers.handlers(),
+                ).run_once()
+            )
+        self.assertEqual("canceled", services.jobs.get(job.id).status)
+
     def test_model_override_is_job_local_and_hashed(self):
         with patch.object(
             self.extension["media_edit"],

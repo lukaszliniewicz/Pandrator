@@ -19,7 +19,7 @@ def _request_identity(model_name: str, settings: Any) -> tuple[Any, ...]:
     if temperature is not None and temperature > 2.0:
         temperature = None
     try:
-        timeout = max(10, int(getattr(settings, "request_timeout_seconds", 180)))
+        timeout = max(1, int(getattr(settings, "request_timeout_seconds", 180)))
     except (TypeError, ValueError):
         timeout = 180
     return deepcopy(

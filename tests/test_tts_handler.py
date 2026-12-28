@@ -2252,12 +2252,14 @@ class TTSHandlerTests(unittest.TestCase):
         self.assertIn("after 10 attempt(s): something went wrong", str(outcome))
         self.assertTrue(outcome.retryable)
 
-    def test_audio_cpp_that_does_not_answer_still_waits_longer(self):
-        _outcome, requests_made, delays, _unloads = self._speak_audio_cpp(
+    def test_audio_cpp_that_does_not_answer_gets_three_attempts(self):
+        outcome, requests_made, delays, _unloads = self._speak_audio_cpp(
             [tts_handler.requests.exceptions.ConnectionError("refused")] * 10
         )
-        self.assertEqual(10, requests_made)
-        self.assertGreater(max(delays), 30.0)
+        self.assertEqual(3, requests_made)
+        self.assertEqual(2, len(delays))
+        self.assertEqual("unreachable", outcome.reason)
+        self.assertIn("after 3 attempt(s)", str(outcome))
 
     def test_tts_exhausted_transient_errors_preserve_last_provider_explanation(self):
         response = tts_handler.requests.Response()

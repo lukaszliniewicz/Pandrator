@@ -256,6 +256,7 @@ class SpeechOptimizationExecution:
                 plan = output.get("plan")
                 if (
                     isinstance(plan, dict)
+                    and plan.get("status") != "safe_fallback"
                     and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
                     and "proposals" not in plan
                 ):

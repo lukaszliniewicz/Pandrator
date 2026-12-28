@@ -342,7 +342,7 @@ def test_turbo_transport_failure_does_not_fallback_to_http(monkeypatch):
         "post_native_speech",
         lambda *_args, **_kwargs: pytest.fail("Turbo must not fall back to HTTP"),
     )
-    with pytest.raises(ValueError, match="transport failed") as raised:
+    with pytest.raises(RuntimeError, match="transport failed") as raised:
         tts_handler._request_elevenlabs_audio(
             "private source text", _settings(ELEVENLABS_V4_TURBO_MODEL)
         )
@@ -382,7 +382,7 @@ def test_turbo_receive_timeout_is_sanitized_and_does_not_retry(monkeypatch):
         return connection
 
     _install_fake_connect(monkeypatch, connect)
-    with pytest.raises(ValueError, match="timed out") as raised:
+    with pytest.raises(RuntimeError, match="timed out") as raised:
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
             base_url="https://eleven.example.test",
             api_key="secret-key",
@@ -419,7 +419,7 @@ def test_turbo_rejects_malformed_or_incomplete_responses_without_leaking_data(
         return connection
 
     _install_fake_connect(monkeypatch, connect)
-    with pytest.raises(ValueError) as raised:
+    with pytest.raises(RuntimeError) as raised:
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
             base_url="https://eleven.example.test",
             api_key="secret-key",
@@ -444,7 +444,7 @@ def test_turbo_rejects_oversize_output_and_bad_base_urls(monkeypatch: pytest.Mon
 
     _install_fake_connect(monkeypatch, connect)
     monkeypatch.setattr(elevenlabs_v4_audio, "MAX_WEBSOCKET_AUDIO_BYTES", 4)
-    with pytest.raises(ValueError, match="32 MiB"):
+    with pytest.raises(RuntimeError, match="32 MiB"):
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
             base_url="https://eleven.example.test",
             api_key="secret-key",

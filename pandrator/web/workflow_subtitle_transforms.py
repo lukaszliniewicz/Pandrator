@@ -63,13 +63,39 @@ class SubtitleTransformContext:
     _resolve_auxiliary_credential: ResolveAuxiliaryCredentialProtocol
 
 
+def _record_spent_usage(
+    context: SubtitleTransformContext,
+    payload: dict[str, Any],
+    *,
+    session_id: str,
+    stage: str,
+    settings: dict[str, Any],
+    error: BaseException,
+    agent_run_id: str | None = None,
+    artifact_id: str | None = None,
+) -> None:
+    """Persist usage already spent before a failed model request is raised."""
+    result = getattr(error, "result", None)
+    if result is None:
+        return
+    context._record_usage(
+        session_id,
+        stage,
+        settings,
+        result,
+        job_id=str(payload.get("_job_id") or "") or None,
+        agent_run_id=agent_run_id,
+        artifact_id=artifact_id,
+    )
+
+
 def correct(context: SubtitleTransformContext, payload, progress, cancel_event):
     from pandrator.logic.dubbing.llm_correction import correct_srt_file_with_result
 
     from .web_research import evidence_prompt
 
     if cancel_event.is_set():
-        raise RuntimeError("Subtitle correction was canceled.")
+        raise InterruptedError("Subtitle correction was canceled.")
     session_id = str(payload.get("session_id") or "")
     source_artifact, source_path = context._resolve_input(
         str(payload.get("source_artifact_id") or "")
@@ -149,32 +175,44 @@ def correct(context: SubtitleTransformContext, payload, progress, cancel_event):
             )
         processing_start = 0.2 if research_result is not None else 0.05
         progress(processing_start, "Preparing subtitle correction requests")
-        result = correct_srt_file_with_result(
-            session_dir,
-            processing_path,
-            settings,
-            correction_instructions=instructions,
-            cancel_event=cancel_event,
-            speaker_by_subtitle=speaker_by_subtitle,
-            completed_units=agent_run.completed_units,
-            on_unit_completed=lambda key, output: persist_checkpoint(
-                key,
-                output,
-                phase="correction",
-                usage_stage="correction",
-                usage_settings=settings,
-            ),
-            progress_callback=context._scaled_progress_callback(
-                progress,
-                processing_start,
-                0.9,
-            ),
-        )
+        try:
+            result = correct_srt_file_with_result(
+                session_dir,
+                processing_path,
+                settings,
+                correction_instructions=instructions,
+                cancel_event=cancel_event,
+                speaker_by_subtitle=speaker_by_subtitle,
+                completed_units=agent_run.completed_units,
+                on_unit_completed=lambda key, output: persist_checkpoint(
+                    key,
+                    output,
+                    phase="correction",
+                    usage_stage="correction",
+                    usage_settings=settings,
+                ),
+                progress_callback=context._scaled_progress_callback(
+                    progress,
+                    processing_start,
+                    0.9,
+                ),
+            )
+        except Exception as error:
+            _record_spent_usage(
+                context,
+                payload,
+                session_id=session_id,
+                stage="correction",
+                settings=settings,
+                error=error,
+                agent_run_id=agent_run.id,
+            )
+            raise
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle correction was canceled.")
+            raise InterruptedError("Subtitle correction was canceled.")
         progress(0.92, "Correction requests complete; preparing artifact")
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle correction was canceled.")
+            raise InterruptedError("Subtitle correction was canceled.")
         logical_output, display_speakers = context._render_passage_output(
             source_artifact,
             result,
@@ -184,7 +222,7 @@ def correct(context: SubtitleTransformContext, payload, progress, cancel_event):
         )
         settings_fingerprint = context._stage_settings_fingerprint("correct", settings)
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle correction was canceled.")
+            raise InterruptedError("Subtitle correction was canceled.")
         artifact = context.artifacts.register(
             Path(result.output_path),
             kind="srt",
@@ -211,7 +249,7 @@ def correct(context: SubtitleTransformContext, payload, progress, cancel_event):
         )
         progress(0.97, "Registering corrected subtitle document")
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle correction was canceled.")
+            raise InterruptedError("Subtitle correction was canceled.")
         context._store_srt_document(
             session_id,
             artifact,
@@ -223,13 +261,13 @@ def correct(context: SubtitleTransformContext, payload, progress, cancel_event):
             logical_passages=logical_output,
         )
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle correction was canceled.")
+            raise InterruptedError("Subtitle correction was canceled.")
         registration = context.artifacts.prepare_registration(
             Path(result.output_path), settings=settings
         )
         with context.database.session() as session:
             if cancel_event.is_set():
-                raise RuntimeError("Subtitle correction was canceled.")
+                raise InterruptedError("Subtitle correction was canceled.")
             # Promote the native receipt without replacing its metadata.
             artifact = context.artifacts.register_in_session(
                 session,
@@ -242,7 +280,7 @@ def correct(context: SubtitleTransformContext, payload, progress, cancel_event):
                 _prepared=registration,
             )
             if cancel_event.is_set():
-                raise RuntimeError("Subtitle correction was canceled.")
+                raise InterruptedError("Subtitle correction was canceled.")
         run_store.finish(agent_run.id, artifact_id=artifact.id)
     except Exception as error:
         run_store.fail(agent_run.id, error, interrupted=cancel_event.is_set())
@@ -267,7 +305,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     from .web_research import evidence_prompt
 
     if cancel_event.is_set():
-        raise RuntimeError("Subtitle translation was canceled.")
+        raise InterruptedError("Subtitle translation was canceled.")
     session_id = str(payload.get("session_id") or "")
     source_artifact, source_path = context._resolve_input(
         str(payload.get("source_artifact_id") or "")
@@ -418,30 +456,42 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
                 glossary_seed.extend(research_result.glossary)
             processing_start = 0.2 if research_result is not None else 0.05
             progress(processing_start, "Preparing subtitle translation requests")
-            result = translate_srt_file_with_result(
-                session_dir,
-                processing_path,
-                settings,
-                translation_instructions=instructions,
-                glossary=glossary_seed,
-                cancel_event=cancel_event,
-                speaker_by_subtitle=speaker_by_subtitle,
-                completed_units=agent_run.completed_units,
-                on_unit_completed=lambda key, output: persist_checkpoint(
-                    key,
-                    output,
-                    phase="translation",
-                    usage_stage="translation",
-                    usage_settings=settings,
-                ),
-                progress_callback=context._scaled_progress_callback(
-                    progress,
-                    processing_start,
-                    0.9,
-                ),
-            )
+            try:
+                result = translate_srt_file_with_result(
+                    session_dir,
+                    processing_path,
+                    settings,
+                    translation_instructions=instructions,
+                    glossary=glossary_seed,
+                    cancel_event=cancel_event,
+                    speaker_by_subtitle=speaker_by_subtitle,
+                    completed_units=agent_run.completed_units,
+                    on_unit_completed=lambda key, output: persist_checkpoint(
+                        key,
+                        output,
+                        phase="translation",
+                        usage_stage="translation",
+                        usage_settings=settings,
+                    ),
+                    progress_callback=context._scaled_progress_callback(
+                        progress,
+                        processing_start,
+                        0.9,
+                    ),
+                )
+            except Exception as error:
+                _record_spent_usage(
+                    context,
+                    payload,
+                    session_id=session_id,
+                    stage="translation",
+                    settings=settings,
+                    error=error,
+                    agent_run_id=agent_run.id,
+                )
+                raise
             if cancel_event.is_set():
-                raise RuntimeError("Subtitle translation was canceled.")
+                raise InterruptedError("Subtitle translation was canceled.")
             if result.glossary:
                 glossary_store.merge_glossary(
                     session_id,
@@ -461,14 +511,14 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             run_store.fail(agent_run.id, error, interrupted=cancel_event.is_set())
             raise
     if cancel_event.is_set():
-        cancel_error = RuntimeError("Subtitle translation was canceled.")
+        cancel_error = InterruptedError("Subtitle translation was canceled.")
         if run_store is not None and agent_run is not None:
             run_store.fail(agent_run.id, cancel_error, interrupted=True)
         raise cancel_error
     try:
         progress(0.92, "Translation requests complete; preparing artifact")
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle translation was canceled.")
+            raise InterruptedError("Subtitle translation was canceled.")
         logical_output, display_speakers = context._render_passage_output(
             source_artifact,
             result,
@@ -478,7 +528,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
         )
         settings_fingerprint = context._stage_settings_fingerprint("translate", settings)
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle translation was canceled.")
+            raise InterruptedError("Subtitle translation was canceled.")
         artifact = context.artifacts.register(
             Path(result.output_path),
             kind="srt",
@@ -504,7 +554,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
         )
         progress(0.97, "Registering translated subtitle document")
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle translation was canceled.")
+            raise InterruptedError("Subtitle translation was canceled.")
         context._store_srt_document(
             session_id,
             artifact,
@@ -515,13 +565,13 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             logical_passages=logical_output,
         )
         if cancel_event.is_set():
-            raise RuntimeError("Subtitle translation was canceled.")
+            raise InterruptedError("Subtitle translation was canceled.")
         registration = context.artifacts.prepare_registration(
             Path(result.output_path), settings=settings
         )
         with context.database.session() as session:
             if cancel_event.is_set():
-                raise RuntimeError("Subtitle translation was canceled.")
+                raise InterruptedError("Subtitle translation was canceled.")
             # Promote the native receipt without replacing its metadata.
             artifact = context.artifacts.register_in_session(
                 session,
@@ -537,7 +587,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
 
             remember_completed_translation_for_generation(session, session_id)
             if cancel_event.is_set():
-                raise RuntimeError("Subtitle translation was canceled.")
+                raise InterruptedError("Subtitle translation was canceled.")
         if run_store is not None and agent_run is not None:
             run_store.finish(agent_run.id, artifact_id=artifact.id)
         else:

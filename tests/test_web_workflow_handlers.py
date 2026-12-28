@@ -191,6 +191,132 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(model, llm_settings.default_model)
         self.assertEqual(600, llm_settings.request_timeout_seconds)
 
+    def test_media_edit_proposal_records_spent_usage_before_raising_a_refusal(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+        model = "custom:provider-id/gemini-3.7-flash"
+        revision = {
+            "plan_id": "plan-id",
+            "revision_id": "revision-id",
+            "revision": 4,
+            "keep_ranges": [{"id": "keep-1", "start_ms": 0, "end_ms": 500}],
+            "cues": [
+                {
+                    "id": "cue-000001",
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "speaker": "Speaker",
+                    "text": "Keep this.",
+                }
+            ],
+        }
+        hydrated = {
+            "correction_model": model,
+            "llm_default_model": model,
+            "llm_provider_configs": [],
+            "request_timeout_seconds": 600,
+        }
+        partial = ChatCompletionResult(
+            content="",
+            model=model,
+            usage={
+                "prompt_tokens": 5,
+                "completion_tokens": 2,
+                "provider_response_count": 1,
+            },
+            cost=0.04,
+            cost_source="fixture",
+        )
+        refusal = LLMRequestError(
+            "provider unavailable", status_code=503, result=partial
+        )
+        with (
+            mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", return_value=hydrated
+            ),
+            mock.patch.object(self.handlers, "_record_usage") as record_usage,
+            mock.patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=refusal,
+            ),
+        ):
+            with self.assertRaises(LLMRequestError):
+                self.handlers.media_edit_propose(
+                    {
+                        "session_id": self.session.id,
+                        "revision": 4,
+                        "instructions": "Remove only setup chatter.",
+                        "settings": {},
+                    },
+                    self.progress,
+                    threading.Event(),
+                )
+        record_usage.assert_called_once()
+        self.assertEqual("media_edit", record_usage.call_args.args[1])
+        self.assertIs(partial, record_usage.call_args.args[3])
+
+    def test_media_edit_proposal_cancelled_after_answer_raises_interruption(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult
+
+        model = "custom:provider-id/gemini-3.7-flash"
+        revision = {
+            "plan_id": "plan-id",
+            "revision_id": "revision-id",
+            "revision": 4,
+            "keep_ranges": [{"id": "keep-1", "start_ms": 0, "end_ms": 500}],
+            "cues": [
+                {
+                    "id": "cue-000001",
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "speaker": "Speaker",
+                    "text": "Keep this.",
+                }
+            ],
+        }
+        hydrated = {
+            "correction_model": model,
+            "llm_default_model": model,
+            "llm_provider_configs": [],
+            "request_timeout_seconds": 600,
+        }
+        cancel = threading.Event()
+
+        def answer(**_kwargs):
+            cancel.set()
+            return ChatCompletionResult(
+                content='{"cuts":[]}',
+                model=model,
+                usage={"prompt_tokens": 3, "provider_response_count": 1},
+                cost=0.01,
+                cost_source="fixture",
+            )
+
+        with (
+            mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", return_value=hydrated
+            ),
+            mock.patch.object(self.handlers, "_record_usage") as record_usage,
+            mock.patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=answer,
+            ),
+        ):
+            with self.assertRaises(InterruptedError):
+                self.handlers.media_edit_propose(
+                    {
+                        "session_id": self.session.id,
+                        "revision": 4,
+                        "instructions": "Remove only setup chatter.",
+                        "settings": {},
+                    },
+                    self.progress,
+                    cancel,
+                )
+        record_usage.assert_called_once()
+
     def test_clean_source_txt_cancellation_preserves_source_without_publication(self):
         source_path = self.session_dir / "cancel-source.txt"
         source_bytes = b"Original source.\n"

@@ -7,7 +7,7 @@ import random
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 RETRYABLE_HTTP_STATUSES = {408, 409, 425, 429}
 NON_RETRYABLE_EXCEPTION_NAMES = {
@@ -15,9 +15,11 @@ NON_RETRYABLE_EXCEPTION_NAMES = {
     "badrequesterror",
     "contentpolicyviolationerror",
     "contextwindowexceedederror",
+    "defaultcredentialserror",
     "invalidrequesterror",
     "notfounderror",
     "permissiondeniederror",
+    "refresherror",
     "unprocessableentityerror",
 }
 RETRYABLE_EXCEPTION_NAMES = {
@@ -28,6 +30,10 @@ RETRYABLE_EXCEPTION_NAMES = {
     "serviceunavailableerror",
     "timeouterror",
 }
+# A provider may ask which way the request should wait, never for hours.
+MAX_HONOURED_RETRY_AFTER_SECONDS = 300.0
+# Seconds since the epoch stay below this until the year 33658.
+_RATE_LIMIT_RESET_MILLISECONDS_ABOVE = 1_000_000_000_000
 
 
 def _response_from_error(error: BaseException) -> Any | None:
@@ -77,12 +83,41 @@ def retryable_error(error: BaseException) -> bool:
     return True
 
 
+def _error_chain(error: BaseException) -> Iterator[BaseException]:
+    current: BaseException | None = error
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        yield current
+        next_error = getattr(current, "__cause__", None) or getattr(
+            current, "__context__", None
+        )
+        current = next_error if isinstance(next_error, BaseException) else None
+
+
+def is_timeout_error(error: BaseException) -> bool:
+    """Return whether an error or its cause is a timeout."""
+    return any(
+        isinstance(item, TimeoutError) or "timeout" in type(item).__name__.lower()
+        for item in _error_chain(error)
+    )
+
+
 def _headers_from_error(error: BaseException) -> Mapping[str, Any]:
-    response = _response_from_error(error)
-    headers = getattr(response, "headers", None)
-    if isinstance(headers, Mapping):
-        return {str(key).lower(): value for key, value in headers.items()}
-    return {}
+    headers: dict[str, Any] = {}
+    for item in _error_chain(error):
+        # LiteLLM leaves the synthetic response empty and keeps the provider's
+        # own headers here; both places can carry rate-limit guidance.
+        sources = (
+            getattr(getattr(item, "response", None), "headers", None),
+            getattr(item, "litellm_response_headers", None),
+        )
+        for source in sources:
+            if not isinstance(source, Mapping):
+                continue
+            for key, value in source.items():
+                headers.setdefault(str(key).lower(), value)
+    return headers
 
 
 def _retry_after_value(value: Any, *, now: datetime) -> float:
@@ -124,11 +159,43 @@ def retry_after_seconds(error: BaseException, *, now: datetime | None = None) ->
             continue
         if not math.isfinite(reset):
             continue
-        if reset > 1_000_000_000:
+        if reset > _RATE_LIMIT_RESET_MILLISECONDS_ABOVE:
+            # OpenRouter and some compatible gateways send milliseconds.
+            delay = max(delay, reset / 1000.0 - current.timestamp())
+        elif reset > 1_000_000_000:
             delay = max(delay, reset - current.timestamp())
         elif reset > 0:
             delay = max(delay, reset)
     return max(0.0, delay) if math.isfinite(delay) else 0.0
+
+
+def _wait_duration_text(seconds: float) -> str:
+    """A rounded-up, readable duration for the rate-limit sentence."""
+    try:
+        value = max(0.0, float(seconds))
+    except (TypeError, ValueError):
+        value = 0.0
+    if not math.isfinite(value):
+        value = 0.0
+    minutes = max(1, math.ceil(value / 60.0))
+    if minutes >= 120:
+        hours = max(2, math.ceil(value / 3600.0))
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def rate_limit_wait_sentence(
+    wait_seconds: float,
+    allowed_seconds: float,
+    *,
+    subject: str = "rate limit",
+) -> str:
+    """Say when a provider's rate limit ends and how long Pandrator will wait."""
+    return (
+        f"The provider's {subject} ends in about {_wait_duration_text(wait_seconds)}, "
+        f"and Pandrator waits at most {_wait_duration_text(allowed_seconds)}. "
+        "Continue the run after that."
+    )
 
 
 def _finite_nonnegative(value: Any, fallback: float = 0.0) -> float:
@@ -146,6 +213,7 @@ def retry_delay_seconds(
     base_delay: float = 1.0,
     maximum_delay: float = 90.0,
     jitter_ratio: float = 0.2,
+    maximum_wait: float | None = MAX_HONOURED_RETRY_AFTER_SECONDS,
 ) -> float:
     """Calculate capped exponential backoff while honoring provider guidance."""
     try:
@@ -156,6 +224,11 @@ def retry_delay_seconds(
     base = _finite_nonnegative(base_delay, 1.0)
     ratio = _finite_nonnegative(jitter_ratio, 0.2)
     retry_guidance = _finite_nonnegative(retry_after)
+    if maximum_wait is not None:
+        retry_guidance = min(
+            retry_guidance,
+            _finite_nonnegative(maximum_wait, MAX_HONOURED_RETRY_AFTER_SECONDS),
+        )
     exponential = min(ceiling, base * (2 ** (attempt - 1)))
     jitter = exponential * ratio
     randomized = exponential + (random.uniform(-jitter, jitter) if jitter else 0.0)
