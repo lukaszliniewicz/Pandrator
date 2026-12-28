@@ -207,6 +207,28 @@ test('responses from the previous account cannot replace the next account’s da
   );
 });
 
+test('asking who is signed in keeps the person when nothing has changed', async (t) => {
+  let name = 'alice';
+  environment(t, {
+    authStatus: async () => {
+      const status = identity('alice');
+      status.principal.display_name = name;
+      return status;
+    },
+    eventSnapshot: async () => snapshot([]),
+    workspaces: async () => ({ items: [workspace('home', 'personal')] })
+  });
+  const state = await client();
+  await state.initialize();
+  await tick();
+  const before = state.principal;
+  await state.refreshIdentity();
+  assert.ok(state.principal === before);
+  name = 'Alice B.';
+  await state.refreshIdentity();
+  assert.equal(state.principal.display_name, 'Alice B.');
+});
+
 test('updating an active project retains its access metadata and other workspace records', async (t) => {
   environment(
     t,
