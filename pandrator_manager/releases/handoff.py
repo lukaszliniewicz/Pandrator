@@ -41,6 +41,7 @@ from ..control_files import (
     move_path,
     remove_tree,
     require_regular_file,
+    restart_previous_manager,
     safe_control_directory,
     verify_authentication,
     write_authenticated_json,
@@ -163,7 +164,8 @@ def cleanup_manager_helpers(layout: WorkspaceLayout) -> None:
         if is_link_or_junction(child) or not child.is_dir():
             continue
         try:
-            remove_tree(child)
+            # The helper of this very start may still run: the next one removes it.
+            remove_tree(child, attempts=1)
         except OSError:
             continue
     try:
@@ -1125,8 +1127,6 @@ def _cleanup_success(
 def _restart_previous_manager(
     payload: ManagerHandoffPayload,
 ) -> subprocess.Popen:
-    from ..control_files import restart_previous_manager
-
     return restart_previous_manager(
         python=payload.old_python,
         runtime_mode=payload.old_runtime_mode,

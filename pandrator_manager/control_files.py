@@ -23,7 +23,8 @@ from .errors import ManagerError
 
 OPERATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 
-_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+# A folder in OneDrive is a reparse point too, but no way to another place.
+_JUNCTION_TAG = 0xA0000003
 
 
 class DetachedProcessOptions(TypedDict, total=False):
@@ -48,8 +49,8 @@ def is_link_or_junction(path: Path) -> bool:
         return False
     if stat.S_ISLNK(info.st_mode):
         return True
-    attributes = getattr(info, "st_file_attributes", 0)
-    return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+    # Path.is_junction asks the same, but only from Python 3.12 on.
+    return getattr(info, "st_reparse_tag", 0) == _JUNCTION_TAG
 
 
 def _durable_replace_windows(source: Path, destination: Path) -> None:
@@ -66,7 +67,7 @@ def _durable_replace_windows(source: Path, destination: Path) -> None:
         wintypes.DWORD,
     )
     move_file_ex.restype = wintypes.BOOL
-    flags = 0x00000001 | 0x00000008
+    flags = 0x00000001 | 0x00000008  # REPLACE_EXISTING | WRITE_THROUGH
     if not move_file_ex(str(source), str(destination), flags):
         error = ctypes.get_last_error()
         raise OSError(
@@ -402,11 +403,15 @@ def move_path(
 
 
 def remove_tree(path: Path, *, attempts: int = 30) -> None:
-    """Remove a committed tree while tolerating a transient lock on Windows."""
+    """Remove a tree, waiting for a program that still has a file of it open."""
 
     deletion_path = path
     if os.name == "nt":
-        absolute = str(path.resolve(strict=False))
+        # A folder moved aside for removal has a longer path, and the files in it
+        # can cross the old limit of 260 characters. The extended form of a path
+        # has no limit, whatever this computer is set to. The path is not
+        # resolved: a link is refused by rmtree instead of followed.
+        absolute = os.path.abspath(path)
         if not absolute.startswith("\\\\?\\"):
             absolute = (
                 "\\\\?\\UNC\\" + absolute[2:]

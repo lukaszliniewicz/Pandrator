@@ -39,6 +39,7 @@ from .control_files import (
     move_path,
     remove_tree,
     require_regular_file,
+    restart_previous_manager,
     safe_control_directory,
     verify_authentication,
     write_authenticated_json,
@@ -907,8 +908,6 @@ def _mark_failed(
 
 
 def _restart_previous_manager(payload: UninstallHandoffPayload) -> None:
-    from .control_files import restart_previous_manager
-
     restart_previous_manager(
         python=payload.old_python,
         runtime_mode=payload.old_runtime_mode,
