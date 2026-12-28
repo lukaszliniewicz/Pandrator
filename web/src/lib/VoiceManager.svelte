@@ -37,6 +37,7 @@
   } from './api-models';
   import { jobApi } from './domain-api';
   import { onDestroy, onMount } from 'svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import GuidedTour from './GuidedTour.svelte';
   import SettingsModal from './SettingsModal.svelte';
   import PrebuiltVoiceLibrary from './PrebuiltVoiceLibrary.svelte';
@@ -117,7 +118,6 @@
   let newNameInput = $state<HTMLInputElement>();
   let sampleUploadInput = $state<HTMLInputElement>();
   let nameRequired = $state(false);
-  let language = $state('en');
   let enginePreference = $state('auto');
   let creatingVoice = $state(false);
   let computeBackend = $state('auto');
@@ -132,7 +132,11 @@
   let recorder = $state<MediaRecorder | null>(null);
   let activeStream: MediaStream | null = null;
   let chunks: Blob[] = [];
+  // Counts up when a recording begins or is dropped, so that a microphone that
+  // opens too late does not record for another voice.
+  let recordingAttempt = 0;
   let recording = $state(false);
+  let starting = $state(false);
   let stopping = $state(false);
   let seconds = $state(0);
   let timer: number | undefined;
@@ -153,6 +157,9 @@
   // or the local recording is explicitly replaced/discarded.
   let pendingSaveVoiceId: string | null = null;
   let pendingSaveDenoise = false;
+  // What to do once the person has decided about an unsaved recording or
+  // transcript of the voice shown.
+  let pendingLeave = $state<{ action: () => void } | null>(null);
   let playbackAudio: HTMLAudioElement;
   let playingKey = $state('');
   let tourOpen = $state(false);
@@ -302,6 +309,58 @@
     notice = '';
   }
 
+  const recordingUnsaved = $derived(
+    starting || recording || stopping || recordingBlob !== null
+  );
+  const transcriptsUnsaved = $derived(
+    samples.some(
+      (sample) =>
+        transcripts[sample.id] !== undefined &&
+        transcripts[sample.id] !== (sample.transcript ?? '')
+    )
+  );
+
+  /** A recording or a corrected transcript exists only in this component. */
+  export function hasUnsaved() {
+    return recordingUnsaved || transcriptsUnsaved;
+  }
+
+  function leaveVoice(action: () => void) {
+    if (hasUnsaved()) pendingLeave = { action };
+    else action();
+  }
+
+  function closeMicrophone() {
+    activeStream?.getTracks().forEach((track) => track.stop());
+    activeStream = null;
+  }
+
+  /** Stop at once, without waiting for the browser to hand over the audio. */
+  function dropRecorder() {
+    ++recordingAttempt;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    recorder = null;
+    if (timer) window.clearInterval(timer);
+    timer = undefined;
+    closeMicrophone();
+    starting = false;
+    recording = false;
+    stopping = false;
+  }
+
+  function discardUnsaved() {
+    dropRecorder();
+    clearRecording();
+    transcripts = Object.fromEntries(
+      samples.map((sample) => [sample.id, sample.transcript ?? ''])
+    );
+    notice = '';
+  }
+
   async function loadVoices() {
     const request = ++voiceRequest;
     const result = await voiceApi.list<Voice>(scope);
@@ -372,13 +431,16 @@
       return;
     }
     nameRequired = false;
+    if (hasUnsaved()) {
+      leaveVoice(() => void createVoice());
+      return;
+    }
     error = '';
     creatingVoice = true;
     try {
       const voice = await voiceApi.create<Voice>(
         {
-          name: newName.trim(),
-          language
+          name: newName.trim()
         },
         workspaceId
       );
@@ -415,7 +477,9 @@
     try {
       await loadVoices();
       const voice = voices.find((item) => item.id === voiceId);
-      if (voice) await choose(voice);
+      // An unsaved recording stays with the voice it was made for.
+      if (voice && (voice.id === selected?.id || !hasUnsaved()))
+        await choose(voice);
       notice = savedNotice;
     } catch (caught) {
       notice = `${savedNotice} The library could not refresh automatically: ${errorMessage(caught)}`;
@@ -696,16 +760,26 @@
   }
 
   async function startRecording() {
-    if (!canRecord || recording || stopping || savingRecording) return;
+    if (!canRecord || starting || recording || stopping || savingRecording)
+      return;
     error = '';
     notice = '';
+    starting = true;
     stopPlayback();
     clearRecording();
+    const attempt = ++recordingAttempt;
+    const dropped = () => !alive || attempt !== recordingAttempt;
     try {
-      activeStream = await openMicrophone(deviceId);
+      const stream = await openMicrophone(deviceId);
+      if (dropped()) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      activeStream = stream;
       microphoneReady = true;
       await refreshMicrophones(false);
-      const next = createAudioRecorder(activeStream);
+      if (dropped()) return;
+      const next = createAudioRecorder(stream);
       chunks = [];
       next.ondataavailable = (event) => {
         if (event.data.size) chunks.push(event.data);
@@ -718,8 +792,7 @@
       next.onstop = () => {
         if (timer) window.clearInterval(timer);
         timer = undefined;
-        activeStream?.getTracks().forEach((track) => track.stop());
-        activeStream = null;
+        closeMicrophone();
         const type = next.mimeType || chunks[0]?.type || 'audio/webm';
         const blob = new Blob(chunks, { type });
         if (!blob.size) {
@@ -743,11 +816,13 @@
       seconds = 0;
       timer = window.setInterval(() => (seconds += 1), 1000);
     } catch (caught) {
-      activeStream?.getTracks().forEach((track) => track.stop());
-      activeStream = null;
+      if (dropped()) return;
+      closeMicrophone();
       recording = false;
       stopping = false;
       report(caught, 'Could not start recording: ');
+    } finally {
+      if (!dropped()) starting = false;
     }
   }
 
@@ -841,13 +916,16 @@
     const pollingJobId = jobId as string;
     try {
       await waitJob(pollingJobId);
+      if (!alive) return;
       recordingJobId = null;
       pendingSaveVoiceId = null;
       clearRecording();
       await loadVoices();
+      if (!alive) return;
       const refreshed = voices.find((voice) => voice.id === voiceId) ?? null;
       if (refreshed && selected?.id === voiceId) {
         await choose(refreshed);
+        if (!alive) return;
         if (!(await maybePublishRequestedVoice()))
           notice =
             saveRecordingAborted || saveCancelError
@@ -1250,7 +1328,8 @@
         },
         workspaceId
       );
-      if (selection !== voiceSelection || selected?.id !== voiceId) return;
+      if (!alive || selection !== voiceSelection || selected?.id !== voiceId)
+        return;
       // Advance the saved baseline without overwriting a newer local edit.
       if (transcripts[sample.id] === draft)
         transcripts[sample.id] = saved.transcript ?? '';
@@ -1329,13 +1408,31 @@
     ++voiceRequest;
     ++sampleRequest;
     ++voiceSelection;
-    if (recorder && recorder.state !== 'inactive') recorder.stop();
-    activeStream?.getTracks().forEach((track) => track.stop());
-    if (timer) window.clearInterval(timer);
+    dropRecorder();
     stopPlayback();
     if (recordingUrl) URL.revokeObjectURL(recordingUrl);
   });
 </script>
+
+{#if pendingLeave}<ChoiceDialog
+    title={recordingUnsaved ? 'Discard this recording?' : 'Discard your edits?'}
+    description={recordingUnsaved
+      ? `The recording for ${selected?.name ?? 'this voice'} has not been saved.`
+      : `The changed transcript of ${selected?.name ?? 'this voice'} has not been saved.`}
+    cancelLabel="Keep it"
+    oncancel={() => (pendingLeave = null)}
+    choices={[
+      {
+        label: 'Discard',
+        onselect: () => {
+          const leave = pendingLeave?.action;
+          pendingLeave = null;
+          discardUnsaved();
+          leave?.();
+        }
+      }
+    ]}
+  />{/if}
 
 <audio
   bind:this={playbackAudio}
@@ -1434,7 +1531,8 @@
       {#if focused && selected}<div class="flex flex-wrap items-center gap-3">
           <button
             class="btn btn-sm"
-            disabled={recording ||
+            disabled={starting ||
+              recording ||
               stopping ||
               uploadingSample ||
               savingRecording ||
@@ -1500,7 +1598,11 @@
             >
             <div class="mt-3 max-h-72 space-y-1 overflow-y-auto">
               {#each referenceVoices as voice}<button
-                  onclick={() => void choose(voice).catch(report)}
+                  onclick={() => {
+                    if (selected?.id === voice.id)
+                      void choose(voice).catch(report);
+                    else leaveVoice(() => void choose(voice).catch(report));
+                  }}
                   class:active={selected?.id === voice.id}
                   class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left"
                   ><Library size={17} /><span
@@ -1952,6 +2054,7 @@
                 aria-label="Microphone"
                 disabled={!microphoneReady ||
                   !devices.length ||
+                  starting ||
                   recording ||
                   stopping}
                 class="min-w-48 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
@@ -1966,9 +2069,11 @@
                   disabled={selected.bundled ||
                     !microphoneReady ||
                     !devices.length ||
+                    starting ||
                     !canRecord}
                   class="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2 font-semibold text-white disabled:opacity-40"
-                  ><Mic size={16} /> Record</button
+                  ><Mic size={16} />
+                  {starting ? 'Connecting…' : 'Record'}</button
                 >{:else}<button
                   onclick={stopRecording}
                   disabled={stopping}
@@ -2251,7 +2356,7 @@
   >
     <div
       use:modalFocus={{ onclose: () => (deleteDialogOpen = false) }}
-      class="surface w-full max-w-xl rounded-3xl p-6 shadow-2xl"
+      class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-6 shadow-2xl"
       role="dialog"
       aria-modal="true"
       aria-labelledby="delete-voice-title"

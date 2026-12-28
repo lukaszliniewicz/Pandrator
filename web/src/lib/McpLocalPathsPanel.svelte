@@ -10,6 +10,8 @@
   let roots = $state<SourceRoot[]>([]);
   let outputRoot = $state('');
   let loading = $state(true);
+  // Without the saved paths, saving would replace them with nothing.
+  let loaded = $state(false);
   let saving = $state(false);
   let message = $state('');
   let failed = $state(false);
@@ -17,10 +19,12 @@
   async function load() {
     loading = true;
     failed = false;
+    message = '';
     try {
       const payload = await managerApi.mcpPaths<LocalPaths>();
       roots = (payload.source_roots ?? []).map((item) => ({ ...item }));
       outputRoot = payload.output_root ?? '';
+      loaded = true;
     } catch (caught) {
       failed = true;
       message = errorMessage(caught);
@@ -80,7 +84,7 @@
     <button
       class="btn btn-primary"
       onclick={save}
-      disabled={!appState.isAdministrator || loading || saving}
+      disabled={!appState.isAdministrator || !loaded || loading || saving}
     >
       <Save size={15} />{saving ? 'Saving…' : 'Save MCP paths'}
     </button>
@@ -92,6 +96,7 @@
 
   {#if message}
     <p
+      role={failed ? 'alert' : 'status'}
       class="mt-4 rounded-xl p-3 text-sm"
       class:bg-[var(--danger-soft)]={failed}
       class:bg-[var(--accent-soft)]={!failed}
@@ -102,6 +107,8 @@
 
   {#if loading}
     <p class="muted mt-5 text-sm">Loading approved paths…</p>
+  {:else if !loaded}
+    <button class="btn btn-secondary mt-5" onclick={load}>Try again</button>
   {:else}
     <div class="mt-5 space-y-3">
       <div class="flex items-center justify-between gap-3">

@@ -3374,6 +3374,8 @@ A single reviewed cue.
 
             def extract_info(self, _url, download):
                 self.download = download
+                captured["logger"].debug("[youtube] fixture: Downloading webpage")
+                captured["logger"].warning("Some formats may be missing")
                 destination = Path(captured["outtmpl"]).parent / "example-video.mp4"
                 captured["destination"] = destination
                 for hook in captured["progress_hooks"]:
@@ -3395,12 +3397,19 @@ A single reviewed cue.
                 return_value="https://example.com/watch?v=fixture",
             ),
             mock.patch("yt_dlp.YoutubeDL", FakeYoutubeDL),
+            self.assertLogs("pandrator.web.workflow_source", "WARNING") as logged,
         ):
             result = self.handlers.download_source_url(
                 {"session_id": self.session.id, "url": "https://example.com/watch?v=fixture"},
                 lambda value, detail=None: progress_updates.append((value, detail)),
                 threading.Event(),
             )
+
+        self.assertEqual(
+            ["yt-dlp: Some formats may be missing"],
+            [record.getMessage() for record in logged.records],
+        )
+        self.assertFalse(captured.get("no_warnings"))
 
         artifact, output = self.artifacts.resolve(result["artifact_id"])
         self.assertEqual(output, captured["destination"].resolve())

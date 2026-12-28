@@ -19,6 +19,7 @@
   };
   let {
     sessionId,
+    workflowKind,
     plan = null,
     busy = false,
     navigationManaged = false,
@@ -28,6 +29,8 @@
     onmode
   }: {
     sessionId: string;
+    /** Known before the setup is: the card then has its full height at once. */
+    workflowKind?: string;
     plan?: SpeechPlanState | null;
     busy?: boolean;
     navigationManaged?: boolean;
@@ -41,6 +44,7 @@
   let error = $state('');
   let helpOpen = $state(false);
   const draft = $derived(castPanel?.draftState());
+  const kind = $derived(setup?.workflow_kind ?? workflowKind);
   const selected = $derived(
     plan?.items.find((item) => item.id === plan.selected_revision_id)
   );
@@ -125,18 +129,23 @@
   {#if error}<p class="mt-4 text-sm text-red-700" role="alert">
       {error} <button class="underline" onclick={load}>Refresh setup</button>
     </p>{/if}
-  {#if setup}
+  {#if setup || !error}
+    <!-- The choices are on the page from the start, so that nothing below
+         moves away from the pointer when the setup arrives. -->
     <fieldset
-      disabled={busy || pending || Boolean(draft?.dirty || draft?.blocked)}
+      disabled={!setup ||
+        busy ||
+        pending ||
+        Boolean(draft?.dirty || draft?.blocked)}
       class="mt-5 grid gap-3 sm:grid-cols-2"
     >
       <legend class="sr-only">Voice mode</legend>
-      {#each [{ value: 'single_voice' as const, title: setup.workflow_kind === 'audiobook' ? 'One narrator' : 'One voice', detail: 'Use the project voice throughout.' }, { value: 'multi_voice' as const, title: 'Multiple voices', detail: 'Use source speakers, identify dialogue, or assign voices manually.' }] as choice}
+      {#each [{ value: 'single_voice' as const, title: kind === 'audiobook' ? 'One narrator' : 'One voice', detail: 'Use the project voice throughout.' }, { value: 'multi_voice' as const, title: 'Multiple voices', detail: 'Use source speakers, identify dialogue, or assign voices manually.' }] as choice}
         <label class="mode-option selection-tile">
           <input
             type="radio"
             name={`audiobook-mode-${sessionId}`}
-            checked={setup.mode === choice.value}
+            checked={setup?.mode === choice.value}
             onchange={() => setMode(choice.value)}
           />
           {#if choice.value === 'single_voice'}<BookOpen
@@ -151,6 +160,8 @@
         </label>
       {/each}
     </fieldset>
+  {/if}
+  {#if setup}
     {#if draft?.dirty}<p class="muted mt-2 text-xs">
         Save or discard the cast changes before switching voice mode.
       </p>{/if}
@@ -262,15 +273,15 @@
         onclick={() => setMode('single_voice')}>Use one voice throughout</button
       >
     {/if}
-    {#if setup.workflow_kind === 'voiceover'}<p class="muted mt-4 text-xs">
-        Speaker turns keep their original timing windows. Speech optimization
-        and delivery directions are optional.
-      </p>{/if}
   {:else if !error}<p class="muted mt-4 text-sm" role="status">
       Loading voice setup…
     </p>{:else}<p class="muted mt-4 text-xs">
       Voice assignment in Editing follows this choice. Narration length and
       delivery are prepared in Speech plan below.
+    </p>{/if}
+  {#if kind === 'voiceover'}<p class="muted mt-4 text-xs">
+      Speaker turns keep their original timing windows. Speech optimization and
+      delivery directions are optional.
     </p>{/if}
 </section>
 

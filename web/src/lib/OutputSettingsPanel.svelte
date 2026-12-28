@@ -260,20 +260,23 @@
     });
   });
 
+  // By their role, so that hundreds of recordings cannot push them off the page.
+  async function loadCovers() {
+    const covers = await artifactApi.list({
+      sessionId,
+      role: 'cover',
+      limit: 500
+    });
+    return covers.items.filter((item) => item.state === 'current');
+  }
+
   async function load() {
-    [session, settings, audioSettings, { items: images }, capabilities] =
+    [session, settings, audioSettings, images, capabilities] =
       await Promise.all([
         sessionApi.get(sessionId),
         sessionApi.settings(sessionId, 'output'),
         sessionApi.settings(sessionId, 'audio'),
-        artifactApi.list({ sessionId, limit: 500 }).then((payload) => ({
-          items: payload.items.filter(
-            (item) =>
-              item.state === 'current' &&
-              (item.kind === 'image' ||
-                String(item.mime_type ?? '').startsWith('image/'))
-          )
-        })),
+        loadCovers(),
         appApi.capabilities().catch(() => ({}))
       ]);
     draft = sanitizeOutput({ ...settings.override });
@@ -576,13 +579,7 @@
     message = 'Uploading cover artwork…';
     try {
       const result = await artifactApi.upload(file, sessionId, 'cover');
-      const artifacts = await artifactApi.list({ sessionId, limit: 500 });
-      images = artifacts.items.filter(
-        (item) =>
-          item.state === 'current' &&
-          (item.kind === 'image' ||
-            String(item.mime_type ?? '').startsWith('image/'))
-      );
+      images = await loadCovers();
       const next = { ...draft, cover_artifact_id: result.artifact_id };
       draft = next;
       await save(next, audioDraft);

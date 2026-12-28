@@ -19,6 +19,10 @@ if repo_root_str not in sys.path:
 # write that leaves one stale fails loudly here instead of drifting.
 os.environ["PANDRATOR_VERIFY_BLOCK_HASHES"] = "1"
 
+from scripts.closed_speech_ports import close_speech_ports  # noqa: E402
+
+close_speech_ports()
+
 
 def _retention_keep(config: pytest.Config) -> int:
     """The number of finished runs pytest itself would keep under this config.
