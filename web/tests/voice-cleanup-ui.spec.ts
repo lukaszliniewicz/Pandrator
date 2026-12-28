@@ -496,3 +496,265 @@ test('confirmed server cancellation keeps the recording for retry', async ({
   await expect(page.getByRole('button', { name: 'Save sample' })).toBeEnabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('an unsaved recording is kept or discarded only by decision', async ({
+  page
+}) => {
+  await signIn(page);
+  await mockEmptyTtsCatalogue(page);
+  const name = uniqueName('Unsaved recording voice');
+  await createVoice(page, name);
+  await page.goto('/voices');
+  await page.getByRole('button', { name }).click();
+  await recordSample(page);
+  const question = page.getByRole('alertdialog', {
+    name: 'Leave without saving?'
+  });
+
+  // Back to the list, another page and the profile all throw the tools away.
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await question.getByRole('button', { name: 'Stay here' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Play recording' })
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  await question.getByRole('button', { name: 'Stay here' }).click();
+  await expect(page).toHaveURL(/\/voices/);
+  await expect(
+    page.getByRole('button', { name: 'Play recording' })
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await question.getByRole('button', { name: 'Discard', exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Play recording' })
+  ).toHaveCount(0);
+  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  await expect(page).not.toHaveURL(/\/voices/);
+});
+
+test('a recording saved while the question is open closes the tools', async ({
+  page,
+  browserName
+}) => {
+  test.skip(
+    browserName !== 'chromium',
+    'Chromium provides a deterministic fake microphone for this media integration test.'
+  );
+  const name = uniqueName('Slowly saved voice');
+  await signIn(page);
+  const voice = await createVoice(page, name);
+  await mockEmptyTtsCatalogue(page);
+  await page.route(`**/api/v1/voices/${voice.id}/samples{,?*}`, (route) =>
+    route.fulfill(
+      route.request().method() === 'POST'
+        ? {
+            status: 202,
+            json: {
+              id: 'slow-save-job',
+              kind: 'voice.normalize_recording',
+              status: 'queued'
+            }
+          }
+        : { json: { items: [] } }
+    )
+  );
+  let finished = false;
+  await page.route('**/api/v1/jobs/slow-save-job', (route) =>
+    route.fulfill({
+      json: { id: 'slow-save-job', status: finished ? 'succeeded' : 'running' }
+    })
+  );
+  await page.goto('/voices');
+  await page.getByRole('button', { name }).click();
+  await recordSample(page);
+  await page.getByRole('button', { name: 'Save sample' }).click();
+  await expect(page.getByRole('button', { name: 'Cancel save' })).toBeVisible();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Leave without saving?'
+  });
+  await expect(question).toBeVisible();
+  finished = true;
+  await expect(question).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Enable microphone' })
+  ).toHaveCount(0);
+});
+
+test('a recording stays with its voice, and a new voice has no language', async ({
+  page
+}) => {
+  await signIn(page);
+  await mockEmptyTtsCatalogue(page);
+  const name = uniqueName('Recorded voice');
+  await createVoice(page, name);
+  await page.goto('/voices');
+  await page
+    .getByRole('button', { name: 'Add reference', exact: true })
+    .click();
+  await page
+    .locator('summary')
+    .filter({ hasText: 'Add a sample to an existing voice' })
+    .click();
+  await page.getByRole('button', { name }).click();
+  await page.getByRole('button', { name: 'Enable microphone' }).click();
+  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: /Stop ·/ }).click();
+  await expect(
+    page.getByRole('button', { name: 'Play recording' })
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Choose another voice' }).click();
+  const bodies: Record<string, unknown>[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/api/v1/voices'
+    )
+      bodies.push(request.postDataJSON());
+  });
+  const next = uniqueName('Głos polski');
+  await page.getByLabel('New voice name').fill(next);
+  await page.getByRole('button', { name: 'Add voice', exact: true }).click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Discard this recording?'
+  });
+  await expect(question).toContainText(name);
+  expect(bodies).toHaveLength(0);
+  await question.getByRole('button', { name: 'Keep it' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Play recording' })
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add voice', exact: true }).click();
+  await question.getByRole('button', { name: 'Discard', exact: true }).click();
+  await expect(page.getByRole('heading', { name: next })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Play recording' })
+  ).toHaveCount(0);
+  expect(bodies).toEqual([{ name: next }]);
+});
+
+test('leaving while the microphone is being opened stops it', async ({
+  page
+}) => {
+  await signIn(page);
+  await mockEmptyTtsCatalogue(page);
+  const name = uniqueName('Slow microphone voice');
+  await createVoice(page, name);
+  await page.goto('/voices');
+  await page.getByRole('button', { name }).click();
+  await page
+    .getByRole('button', { name: 'Samples & setup', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Enable microphone' }).click();
+  const record = page.getByRole('button', { name: 'Record', exact: true });
+  await expect(record).toBeEnabled();
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    const state = window as unknown as {
+      opened: MediaStream[];
+      release: () => void;
+    };
+    state.opened = [];
+    const held = new Promise<void>((resolve) => (state.release = resolve));
+    devices.getUserMedia = async (constraints) => {
+      const stream = await open(constraints);
+      state.opened.push(stream);
+      await held;
+      return stream;
+    };
+  });
+  await record.click();
+  // A second press finds the button off, so there is only one recorder.
+  await expect(
+    page.getByRole('button', { name: 'Connecting…' })
+  ).toBeDisabled();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Discard', exact: true })
+    .click();
+  await expect(page.getByRole('button', { name: 'Connecting…' })).toHaveCount(
+    0
+  );
+  await page.evaluate(() =>
+    (window as unknown as { release: () => void }).release()
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { opened: MediaStream[] }).opened.map((stream) =>
+          stream.getTracks().every((track) => track.readyState === 'ended')
+        )
+      )
+    )
+    .toEqual([true]);
+});
+
+test('a running recording is discarded with one answer, also while the microphone opens', async ({
+  page
+}) => {
+  await signIn(page);
+  await mockEmptyTtsCatalogue(page);
+  const name = uniqueName('Interrupted recording voice');
+  await createVoice(page, name);
+  await page.goto('/voices');
+  await page
+    .getByRole('button', { name: 'Add reference', exact: true })
+    .click();
+  await page
+    .locator('summary')
+    .filter({ hasText: 'Add a sample to an existing voice' })
+    .click();
+  await page.getByRole('button', { name }).click();
+  await page.getByRole('button', { name: 'Enable microphone' }).click();
+  const record = page.getByRole('button', { name: 'Record', exact: true });
+  const stop = page.getByRole('button', { name: /Stop ·/ });
+  const add = page.getByRole('button', { name: 'Add voice', exact: true });
+  const question = page.getByRole('alertdialog', {
+    name: 'Discard this recording?'
+  });
+  const replaceBy = async (next: string) => {
+    await page.getByLabel('New voice name').fill(next);
+    await add.click();
+    await question
+      .getByRole('button', { name: 'Discard', exact: true })
+      .click();
+    await expect(page.getByRole('heading', { name: next })).toBeVisible();
+    await expect(question).toHaveCount(0);
+  };
+
+  await page.getByRole('button', { name: 'Choose another voice' }).click();
+  await record.click();
+  await expect(stop).toBeVisible();
+  await replaceBy(uniqueName('Second voice'));
+  await expect(stop).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Choose another voice' }).click();
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    const held = new Promise<void>(
+      (resolve) =>
+        ((window as unknown as { release: () => void }).release = resolve)
+    );
+    devices.getUserMedia = async (constraints) => {
+      const stream = await open(constraints);
+      await held;
+      return stream;
+    };
+  });
+  await record.click();
+  await replaceBy(uniqueName('Third voice'));
+  await page.evaluate(() =>
+    (window as unknown as { release: () => void }).release()
+  );
+  await page.waitForTimeout(500);
+  await expect(stop).toHaveCount(0);
+  await expect(record).toBeEnabled();
+});

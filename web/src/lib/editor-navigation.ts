@@ -18,9 +18,11 @@ export function guardEditorNavigation(options: {
       permitted = true;
       void goto(destination, {
         replaceState: navigation.type === 'popstate'
-      }).catch(() => {
-        permitted = false;
-      });
+      })
+        .catch(() => {})
+        .finally(() => {
+          permitted = false;
+        });
     });
   });
   onMount(() => {

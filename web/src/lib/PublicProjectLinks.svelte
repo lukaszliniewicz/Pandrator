@@ -217,7 +217,9 @@
           onclick={onNamedShare}>Named account access</button
         >{/if}
     </nav>
-    {#if loading && !links.length && !submissions.length}<p role="status">
+    {#if loading && !(tab === 'links' ? links : submissions).length}<p
+        role="status"
+      >
         Loading sharing…
       </p>{/if}
     {#if tab === 'links'}
