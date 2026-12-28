@@ -32,6 +32,7 @@
   } from '@lucide/svelte';
   import { appState } from '$lib/app-state.svelte';
   import { clearProjectLink } from '$lib/project-link-context';
+  import ConnectionBar from '$lib/ConnectionBar.svelte';
   import ManagerOperationBanner from '$lib/ManagerOperationBanner.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { stylesheetsSettled } from '$lib/stylesheets';
@@ -491,6 +492,7 @@
               ? 'My workspace · private'
               : `${appState.activeWorkspace.name} · shared`}
           </p>{/if}
+        <ConnectionBar />
         {#if appState.securityWarning}<div
             role="alert"
             class="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"

@@ -26,6 +26,7 @@
     unnamedSpeech
   } from './tts-provider-policy';
   import { defaultVoiceForLanguage } from './voice-catalog';
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
   import ChoiceDialog from './ChoiceDialog.svelte';
   import { jobApi, sessionApi } from './domain-api';
@@ -1074,7 +1075,11 @@
       activity.xttsModelFiles = [];
       activity.xttsModelUploadMessage = `Installed ${uploaded.id} (${(uploaded.bytes / (1024 * 1024)).toFixed(1)} MB) and selected it for this generation.`;
     } catch (caught) {
-      activity.xttsModelUploadError = errorMessage(caught);
+      activity.xttsModelUploadError =
+        errorMessage(caught) +
+        (caught instanceof ApiError && caught.code === 'network_error'
+          ? ' The Pandrator Manager has the logs of XTTS.'
+          : '');
       activity.xttsModelUploadMessage = '';
     } finally {
       activity.uploadingXttsModel = false;
