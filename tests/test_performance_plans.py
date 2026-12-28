@@ -17,13 +17,13 @@ from pandrator.web import performance_plans as plans
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.speech_annotation_records import record_markup
-from pandrator.web.speech_plan_preview import preview_speech_segment
-from pandrator.web.speech_plan_workspace import (
-    freeze_speech_snapshot,
+from pandrator.web.generation_performance_snapshot import (
     frozen_semantic_contexts,
     segment_performance_settings,
 )
+from pandrator.web.speech_annotation_records import record_markup
+from pandrator.web.speech_plan_preview import preview_speech_segment
+from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from pandrator_mcp.schemas.performance import CreatePerformancePlanInput
 
 

@@ -19,7 +19,6 @@ from pandrator.web.projects.copy_speech import (
     remap_cast_reference,
     remap_tts_reference,
     validate_speech_copy_graph,
-    validate_tts_copy_graph,
 )
 from pandrator.web.speech_input_contracts import SpeechInputOwner
 
@@ -158,14 +157,14 @@ def _cast_graph() -> dict:
 
 def test_null_narrator_is_opt_in_and_remaps_with_only_its_owner_identity():
     absent = _tts_graph(include_reference=False)
-    validate_tts_copy_graph(absent, allow_null_inputs=True)
+    validate_speech_copy_graph(absent, allow_null_inputs=True)
     assert absent["project_speech_references"] == []
 
     rows = _tts_graph()
     reference = rows["project_speech_references"][0]
     before = deepcopy(rows)
 
-    validate_tts_copy_graph(rows, allow_null_inputs=True)
+    validate_speech_copy_graph(rows, allow_null_inputs=True)
     validate_speech_copy_graph(rows, allow_null_inputs=True)
     remapped = remap_tts_reference(
         reference, {SESSION_ID: TARGET_SESSION_ID}, allow_null_inputs=True
@@ -214,7 +213,7 @@ def test_default_false_still_rejects_null_tts_and_cast_pins():
     tts_rows = _tts_graph()
     tts_reference = tts_rows["project_speech_references"][0]
     with pytest.raises(ValueError):
-        validate_tts_copy_graph(tts_rows)
+        validate_speech_copy_graph(tts_rows)
     with pytest.raises(ValueError):
         remap_tts_reference(tts_reference, {SESSION_ID: TARGET_SESSION_ID})
 

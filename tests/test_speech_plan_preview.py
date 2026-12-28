@@ -14,9 +14,9 @@ from pandrator.web.generation_controls import (
     get_generation_controls,
     save_generation_controls,
 )
+from pandrator.web.generation_performance_snapshot import freeze_generation_performance_snapshot
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.speech_plan_preview import preview_speech_segment
-from pandrator.web.speech_plan_workspace import freeze_generation_performance_snapshot
 from tests.test_performance_plans import adopt, create, edit
 from tests.test_performance_plans import case as case
 

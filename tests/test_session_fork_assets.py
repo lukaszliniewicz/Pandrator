@@ -23,10 +23,10 @@ from pandrator.web.models import (
     TimedWord,
 )
 from pandrator.web.session_forks import SessionForkService
-from pandrator.web.subtitle_review import SubtitleReviewService
 from pandrator.web.workflows import WorkflowService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests import test_web_session_forks as legacy_forks_tests
+from tests.web_test_support import SubtitleReviewService
 
 
 @pytest.fixture

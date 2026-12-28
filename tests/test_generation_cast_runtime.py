@@ -696,7 +696,7 @@ def test_generation_snapshot_compilation_does_not_hold_sqlite_writer(case):
 
 @pytest.mark.parametrize("change", ["text", "cast", "voice"])
 def test_generation_commit_rejects_changed_prepared_inputs(case, change):
-    from pandrator.web.workspace import RevisionConflict
+    from pandrator.web.settings_policy import RevisionConflict
 
     services = case["services"]
     with services["database"].session() as session:
@@ -763,7 +763,7 @@ def test_distinct_cast_bindings_share_one_catalogue_build(case):
 
 
 def test_generation_commit_rejects_source_run_swap_with_identical_settings(case):
-    from pandrator.web.workspace import RevisionConflict
+    from pandrator.web.settings_policy import RevisionConflict
 
     services = case["services"]
     snapshot = overrides(performance_enabled=False)

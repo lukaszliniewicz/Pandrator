@@ -24,8 +24,6 @@ from .media_process import (
 WAVEFORM_MAX_SAMPLE_RATE = 8000
 PEAK_LEVEL_RE = re.compile(r"lavfi\.astats\.Overall\.Peak_level=(-?(?:inf|\d+(?:\.\d+)?))")
 
-WaveformCancelled = MediaProcessCancelled
-
 
 @dataclass(frozen=True)
 class WaveformPeaks:
@@ -55,7 +53,6 @@ def generate_waveform_peaks(
     source: str | os.PathLike[str],
     *,
     max_points: int = 1600,
-    work_dir: str | os.PathLike[str] | None = None,
     ffmpeg_executable: str | None = None,
     ffprobe_executable: str | None = None,
     cancel_event: threading.Event | None = None,

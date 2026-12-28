@@ -10,12 +10,13 @@ from sqlalchemy import func, select
 
 from pandrator.web.accounts import installation_mode
 from pandrator.web.accounts.auth_models import UserCredential
-from pandrator.web.accounts.commands import AccountActor, AccountCommandError, AccountCommands
+from pandrator.web.accounts.commands import AccountActor, AccountCommandError
 from pandrator.web.api import create_app
-from pandrator.web.auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES
+from pandrator.web.auth import ALL_SCOPES
 from pandrator.web.models import AppSetting, AuditEvent, User
 from pandrator_manager.application_runtime import browser_handoff_url
 from tests.test_account_authentication_integration import case as case  # noqa: F401
+from tests.web_test_support import AccountCommands
 
 PASSWORD = "disposable test password for named login"
 
@@ -29,7 +30,6 @@ def new_account(case, login="alice", role="user"):
 
 
 def enable(case, monkeypatch):
-    monkeypatch.setattr(installation_mode, "COLLABORATION_AVAILABLE", True)
     case.auth.initialize_owner(PASSWORD)
     response = case.client.post(
         "/api/v1/admin/installation/collaboration", json={"expected_revision": 0},
@@ -45,7 +45,6 @@ def test_solo_defaults_keep_named_login_and_workspace_routes_closed(case):
     assert status["installation"] == {
         "mode": "solo",
         "revision": 0,
-        "collaboration_available": True,
         "collaboration_enabled": False,
     }
     before = case.client.get("/api/v1/admin/users").get_json()
@@ -70,22 +69,7 @@ def test_solo_defaults_keep_named_login_and_workspace_routes_closed(case):
         assert session.get(AppSetting, installation_mode.INSTALLATION_POLICY_KEY) is None
 
 
-def test_closed_build_rejects_opt_in_even_with_administrator_password(case, monkeypatch):
-    monkeypatch.setattr(installation_mode, "COLLABORATION_AVAILABLE", False)
-    case.auth.initialize_owner(PASSWORD)
-    response = case.client.post(
-        "/api/v1/admin/installation/collaboration",
-        json={"expected_revision": 0},
-        headers={"X-CSRF-Token": case.csrf},
-    )
-    assert response.status_code == 409
-    assert response.get_json()["error"]["code"] == "collaboration_not_available"
-    with case.database.snapshot_session() as session:
-        assert session.get(AppSetting, installation_mode.INSTALLATION_POLICY_KEY) is None
-
-
 def test_enable_requires_password_and_preserves_private_data(case, monkeypatch):
-    monkeypatch.setattr(installation_mode, "COLLABORATION_AVAILABLE", True)
     headers = {"X-CSRF-Token": case.csrf}
     assert (
         case.client.post(
@@ -140,17 +124,6 @@ def test_named_login_has_user_scopes_and_reset_revokes_cookie(case, monkeypatch)
     commands.redeem_password_reset(reset.raw_token, PASSWORD + " changed")
     assert client.get("/api/v1/sessions").status_code == 401
     assert client.get("/api/v1/auth/status").get_json()["principal"] is None
-
-
-def test_stored_opt_in_cannot_bypass_closed_build_gate(case, monkeypatch):
-    monkeypatch.setattr(installation_mode, "COLLABORATION_AVAILABLE", False)
-    account = new_account(case)
-    with case.database.immediate_session() as session:
-        session.add(AppSetting(key=installation_mode.INSTALLATION_POLICY_KEY, revision=1, value_json={"schema_version": 1, "mode": "collaboration"}))
-    assert not case.auth.collaboration_enabled()
-    assert not case.auth.solo_access_allowed(account.user_id, account.auth_revision)
-    assert case.app.test_client().post("/api/v1/auth/login", json={"login_name": "alice", "password": PASSWORD}).status_code == 401
-    assert "app.workspaces.enroll" not in MCP_BOOTSTRAP_SCOPES
 
 
 @pytest.mark.parametrize("retire", ["demote", "deactivate"])

@@ -621,7 +621,7 @@ class DubbingSlowdownDefaultTests(unittest.TestCase):
         )
 
     def test_builtin_default_enables_slowdown(self):
-        from pandrator.web.workspace import BUILTIN_DEFAULTS
+        from pandrator.web.settings_policy import BUILTIN_DEFAULTS
 
         self.assertTrue(
             BUILTIN_DEFAULTS["audio"]["synchronization_slowdown_enabled"]

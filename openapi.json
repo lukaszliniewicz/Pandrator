@@ -5554,10 +5554,6 @@
       },
       "InstallationModeResponse": {
         "properties": {
-          "collaboration_available": {
-            "title": "Collaboration Available",
-            "type": "boolean"
-          },
           "collaboration_enabled": {
             "title": "Collaboration Enabled",
             "type": "boolean"
@@ -5578,7 +5574,6 @@
         "required": [
           "mode",
           "revision",
-          "collaboration_available",
           "collaboration_enabled"
         ],
         "title": "InstallationModeResponse",
@@ -21941,26 +21936,6 @@
         ]
       }
     },
-    "/api/v1/document-revisions/{revisionId}/words": {
-      "get": {
-        "operationId": "listTimedWords",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "revisionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Immutable timed words"
-          }
-        }
-      }
-    },
     "/api/v1/events": {
       "get": {
         "operationId": "streamEvents",
@@ -23072,29 +23047,6 @@
         ]
       }
     },
-    "/api/v1/manager/computer": {
-      "get": {
-        "operationId": "getManagerComputer",
-        "responses": {
-          "200": {
-            "description": "What this computer has"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "manager.read"
-            ]
-          }
-        ]
-      }
-    },
     "/api/v1/manager/doctor": {
       "get": {
         "operationId": "getManagerDoctorReport",
@@ -23933,16 +23885,6 @@
         ]
       }
     },
-    "/api/v1/parity": {
-      "get": {
-        "operationId": "getParityRegistry",
-        "responses": {
-          "200": {
-            "description": "Qt-to-web parity registry"
-          }
-        }
-      }
-    },
     "/api/v1/project-copies/{copyId}": {
       "get": {
         "description": "Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld.",
@@ -24583,77 +24525,6 @@
       }
     },
     "/api/v1/projects/{projectId}/copy-preview": {
-      "get": {
-        "description": "Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld.",
-        "operationId": "getProjectCopyPreview",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "projectId",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectCopyPreview"
-                }
-              }
-            },
-            "description": "Current authorized state"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Current action authority required"
-          },
-          "404": {
-            "description": "Project, workspace or copy unavailable"
-          },
-          "409": {
-            "description": "Collaboration disabled, stale preview, unsupported state or receipt conflict"
-          },
-          "422": {
-            "description": "Invalid bounded request"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.read",
-              "app.write"
-            ]
-          }
-        ],
-        "x-required-scopes": [
-          "app.read",
-          "app.write"
-        ]
-      },
       "post": {
         "description": "Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld.",
         "operationId": "previewProjectCopy",
@@ -30499,26 +30370,6 @@
         }
       }
     },
-    "/api/v1/sessions/{sessionId}/generation-runs/latest": {
-      "get": {
-        "operationId": "getLatestGenerationRun",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Latest generation run"
-          }
-        }
-      }
-    },
     "/api/v1/sessions/{sessionId}/generation-runs/preview": {
       "post": {
         "operationId": "previewGenerationRun",
@@ -34511,56 +34362,6 @@
         ]
       }
     },
-    "/api/v1/sessions/{sessionId}/sources/cleanup": {
-      "post": {
-        "operationId": "cleanupResetSourceFiles",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Current state or completed action"
-          },
-          "404": {
-            "description": "Session or revision not found"
-          },
-          "409": {
-            "description": "Changed revision, active work, or idempotency conflict"
-          },
-          "422": {
-            "description": "Invalid action"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.write"
-            ]
-          }
-        ]
-      }
-    },
     "/api/v1/sessions/{sessionId}/sources/confirm-timing": {
       "post": {
         "operationId": "confirmRecordingTiming",
@@ -34779,39 +34580,6 @@
           },
           "422": {
             "description": "Invalid action"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.read"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/sessions/{sessionId}/sources/subtitle-status": {
-      "get": {
-        "operationId": "subtitleSourceStatus",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "subtitleSourceStatus"
           }
         },
         "security": [

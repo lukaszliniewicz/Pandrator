@@ -279,19 +279,6 @@ def export(
         # without an intermediate row.
         if not selected_subtitles:
             progress(0.12, "Subtitle selection complete")
-        for index in range(1, len(selected_subtitles) + 1):
-            progress(
-                0.12 + 0.18 * (index / len(selected_subtitles)),
-                f"Prepared subtitle track {index} of {len(selected_subtitles)}",
-            )
-
-        def _finalize_track_scratch(track_name: str) -> Path:
-            scratch = (
-                output_dir
-                / f".{record.storage_key}-{track_name}-final-{new_id()}.srt"
-            )
-            return scratch
-
 
         def track_details(item: Artifact) -> tuple[str, str, str, bool]:
             return subtitle_track_details(
@@ -321,6 +308,48 @@ def export(
                 "source_translation_revision": lineage[1],
             }
 
+        def write_srt_track(
+            item: Artifact,
+            subtitle_path: Path,
+            track_name: str,
+            language: str,
+            title: str,
+            kind: str,
+        ) -> None:
+            destination = context.artifacts.next_available_path(
+                subtitle_dir / f"{export_name}_{track_name}.srt"
+            )
+            check_output_io(context)
+            clamp_report: dict[str, int] = {}
+            finalize_srt_file(
+                subtitle_path,
+                destination,
+                {**settings, "subtitle_language": language},
+                report=clamp_report,
+                keep_captions=captions_exact(item),
+            )
+            diagnostics = track_diagnostics(
+                item, subtitle_path, destination, language, clamp_report
+            )
+            exported = publish_output(context,
+                    destination,
+                    kind=kind,
+                    role=f"export_subtitle_{track_name}",
+                    session_id=session_id,
+                    parent_ids=[item.id],
+                    settings=settings,
+                    metadata={
+                        "language": language,
+                        "title": title,
+                        "source_role": (item.metadata_json or {}).get("source_role")
+                        or item.role,
+                        "subtitle_diagnostics": diagnostics,
+                        **lineage_metadata(item),
+                    },
+                )
+            produced.append(exported)
+            record_diagnostics(exported, diagnostics)
+
         if export_mode in {"subtitles", "text"}:
             if not selected_subtitles:
                 raise ValueError(
@@ -341,7 +370,10 @@ def export(
                     # Converted outputs finalize into a scratch file whose
                     # try/finally below guarantees removal even when the
                     # conversion, write, or registration fails.
-                    scratch = _finalize_track_scratch(track_name)
+                    scratch = (
+                        output_dir
+                        / f".{record.storage_key}-{track_name}-final-{new_id()}.srt"
+                    )
                     try:
                         check_output_io(context)
                         clamp_report: dict[str, int] = {}
@@ -403,40 +435,10 @@ def export(
                 else:
                     # SRT exports finalize directly into the export
                     # destination: one physical file, registered once.
-                    destination = context.artifacts.next_available_path(
-                        subtitle_dir / f"{export_name}_{track_name}.srt"
+                    write_srt_track(
+                        item, subtitle_path, track_name, language, title,
+                        subtitle_format,
                     )
-                    check_output_io(context)
-                    clamp_report = {}
-                    finalize_srt_file(
-                        subtitle_path,
-                        destination,
-                        {**settings, "subtitle_language": language},
-                        report=clamp_report,
-                        keep_captions=captions_exact(item),
-                    )
-                    diagnostics = track_diagnostics(
-                        item, subtitle_path, destination, language, clamp_report
-                    )
-                    kind = subtitle_format
-                    role = f"export_subtitle_{track_name}"
-                    exported = publish_output(context,
-                            destination,
-                            kind=kind,
-                            role=role,
-                            session_id=session_id,
-                            parent_ids=[item.id],
-                            settings=settings,
-                            metadata={
-                                "language": language,
-                                "title": title,
-                                "source_role": source_role,
-                                "subtitle_diagnostics": diagnostics,
-                                **lineage_metadata(item),
-                            },
-                        )
-                    produced.append(exported)
-                    record_diagnostics(exported, diagnostics)
                 progress(
                     0.35 + 0.55 * (index / len(selected_subtitles)),
                     f"Exported track {index} of {len(selected_subtitles)}",
@@ -488,41 +490,9 @@ def export(
                 )
                 track_name, language, title, _default = track_details(item)
                 _subtitle_record, subtitle_path = context._resolve_input(item.id)
-                destination = context.artifacts.next_available_path(
-                    subtitle_dir / f"{export_name}_{track_name}.srt"
+                write_srt_track(
+                    item, subtitle_path, track_name, language, title, "srt",
                 )
-                check_output_io(context)
-                clamp_report = {}
-                finalize_srt_file(
-                    subtitle_path,
-                    destination,
-                    {**settings, "subtitle_language": language},
-                    report=clamp_report,
-                    keep_captions=captions_exact(item),
-                )
-                diagnostics = track_diagnostics(
-                    item, subtitle_path, destination, language, clamp_report
-                )
-                exported = publish_output(context,
-                        destination,
-                        kind="srt",
-                        role=f"export_subtitle_{track_name}",
-                        session_id=session_id,
-                        parent_ids=[item.id],
-                        settings=settings,
-                        metadata={
-                            "language": language,
-                            "title": title,
-                            "source_role": (item.metadata_json or {}).get(
-                                "source_role"
-                            )
-                            or item.role,
-                            "subtitle_diagnostics": diagnostics,
-                            **lineage_metadata(item),
-                        },
-                    )
-                produced.append(exported)
-                record_diagnostics(exported, diagnostics)
                 progress(
                     0.35 + 0.3 * (index / len(selected_subtitles)),
                     f"Exported standalone subtitle {index} of {len(selected_subtitles)}",

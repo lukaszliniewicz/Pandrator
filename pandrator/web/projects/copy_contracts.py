@@ -12,13 +12,6 @@ from .copy_outputs import SAVED_SPEECH_ROLE
 
 PROJECT_COPY_JOB_KIND = "project.copy.current"
 COPY_STATE_VERSION = 16
-SUPPORTED_COPY_STATE_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, COPY_STATE_VERSION})
-# Destination connection bindings joined the frozen state at version 6 and
-# every later version keeps them. One set, so a new version cannot be added
-# to the current contract and silently left out of the decoder or publisher.
-CONNECTION_BOUND_VERSIONS = frozenset(
-    version for version in SUPPORTED_COPY_STATE_VERSIONS if version >= 6
-)
 
 _MESSAGES = {
     "copy_connection_unavailable": "A selected destination model is unavailable. Choose an enabled model in that workspace.",
@@ -104,15 +97,13 @@ class ProjectCopySnapshot:
         controls = sum(row["kind"] == "generation_controls" for row in state["rows"].get("knowledge_ledgers", []))
         if controls:
             counts["generation_controls"] = controls
-        if state["schema_version"] >= 10:
-            saved_outputs = sum(row["role"] == SAVED_SPEECH_ROLE for row in state["rows"].get("artifacts", []))
-            if saved_outputs:
-                counts["saved_speech_outputs"] = saved_outputs
-        if state["schema_version"] >= 14:
-            placement = sum(row["placement_status"] == "needs_placement"
-                for row in state["rows"].get("project_sound_cues", []))
-            if placement:
-                counts["sound_needs_placement"] = placement
+        saved_outputs = sum(row["role"] == SAVED_SPEECH_ROLE for row in state["rows"].get("artifacts", []))
+        if saved_outputs:
+            counts["saved_speech_outputs"] = saved_outputs
+        placement = sum(row["placement_status"] == "needs_placement"
+            for row in state["rows"].get("project_sound_cues", []))
+        if placement:
+            counts["sound_needs_placement"] = placement
         return {
             "connection_requirements": requirements,
             "connection_options": json.loads(self.destination_connection_options_json),

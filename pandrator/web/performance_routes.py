@@ -27,6 +27,7 @@ from .performance_schemas import (
     PerformanceSubmitRequest,
 )
 from .settings_policy import RevisionConflict, adapt_runtime_settings
+from .source_management import ACTIVE_JOB
 
 
 def register_performance_routes(app, context) -> None:
@@ -154,12 +155,7 @@ def register_performance_routes(app, context) -> None:
     def enqueue(session, plan):
         plans._assert_current(session, plan, editable=True)
         existing = session.get(m.Job, plan.job_id) if plan.job_id else None
-        if existing and existing.status in {
-            "queued",
-            "running",
-            "retrying",
-            "cancelling",
-        }:
+        if existing and existing.status in ACTIVE_JOB:
             raise RevisionConflict(
                 "Performance analysis is already queued or running for this draft."
             )

@@ -773,22 +773,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/document-revisions/{revisionId}/words": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listTimedWords"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -1184,22 +1168,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/manager/computer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getManagerComputer"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/manager/doctor": {
         parameters: {
             query?: never;
@@ -1536,22 +1504,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/parity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getParityRegistry"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/project-copies/{copyId}": {
         parameters: {
             query?: never;
@@ -1675,8 +1627,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld. */
-        get: operations["getProjectCopyPreview"];
+        get?: never;
         put?: never;
         /** @description Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld. */
         post: operations["previewProjectCopy"];
@@ -2842,22 +2793,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/generation-runs/latest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getLatestGenerationRun"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/generation-runs/preview": {
         parameters: {
             query?: never;
@@ -3679,22 +3614,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/sources/cleanup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["cleanupResetSourceFiles"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/sources/confirm-timing": {
         parameters: {
             query?: never;
@@ -3751,22 +3670,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSessionSourceStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/sources/subtitle-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["subtitleSourceStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8046,8 +7949,6 @@ export interface components {
         };
         /** InstallationModeResponse */
         InstallationModeResponse: {
-            /** Collaboration Available */
-            collaboration_available: boolean;
             /** Collaboration Enabled */
             collaboration_enabled: boolean;
             /**
@@ -15429,26 +15330,6 @@ export interface operations {
             };
         };
     };
-    listTimedWords: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                revisionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Immutable timed words */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     streamEvents: {
         parameters: {
             query?: never;
@@ -16363,24 +16244,6 @@ export interface operations {
             };
         };
     };
-    getManagerComputer: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description What this computer has */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getManagerDoctorReport: {
         parameters: {
             query?: never;
@@ -16913,24 +16776,6 @@ export interface operations {
             };
         };
     };
-    getParityRegistry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Qt-to-web parity registry */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getProjectCopy: {
         parameters: {
             query?: never;
@@ -17420,65 +17265,6 @@ export interface operations {
             };
             /** @description Request exceeds the bounded input limit */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getProjectCopyPreview: {
-        parameters: {
-            query: {
-                workspace_id: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current authorized state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectCopyPreview"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Project, workspace or copy unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Collaboration disabled, stale preview, unsupported state or receipt conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21293,26 +21079,6 @@ export interface operations {
             };
         };
     };
-    getLatestGenerationRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Latest generation run */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     previewGenerationRun: {
         parameters: {
             query?: never;
@@ -24084,51 +23850,6 @@ export interface operations {
             };
         };
     };
-    cleanupResetSourceFiles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current state or completed action */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Session or revision not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Changed revision, active work, or idempotency conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid action */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     confirmRecordingTiming: {
         parameters: {
             query?: never;
@@ -24293,26 +24014,6 @@ export interface operations {
             };
             /** @description Invalid action */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    subtitleSourceStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description subtitleSourceStatus */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };

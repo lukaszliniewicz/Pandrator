@@ -425,12 +425,6 @@ def inherited_connection_paths(new: Any, resolved: Any, stored: Any) -> tuple[Fi
     )
 
 
-def connection_field_paths(value: Any) -> tuple[str, ...]:
-    """Dotted paths of every field of either tier set in a JSON-like value."""
-    found = reach_fields(value)
-    return found.connection + found.host
-
-
 def actor_may_configure_connections() -> bool:
     """Host and internal callers are trusted; a user or token needs the scope."""
     actor = current_execution_actor.get()
@@ -504,7 +498,6 @@ __all__ = [
     "WorkspaceManagerRequired",
     "actor_is_trusted",
     "actor_may_configure_connections",
-    "connection_field_paths",
     "lookup",
     "reach_fields",
     "require_inline_reach",

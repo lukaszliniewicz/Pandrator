@@ -687,9 +687,11 @@ def test_saved_unsupported_domains_are_counted_without_their_bodies(copy_case):
             ]
         )
     snapshot = _capture(case)
-    assert {("unsupported_state", domain) for domain in capture_module._UNSUPPORTED} <= set(
-        snapshot.blockers
-    )
+    assert {
+        ("unsupported_state", "generation_plans"),
+        ("unsupported_state", "pronunciation_entries"),
+        ("unsupported_state", "knowledge_ledgers"),
+    } <= set(snapshot.blockers)
     assert "never-copy-" not in snapshot.state_json
     assert json.loads(snapshot.state_json)["rows"]["subtitle_evidence"] == []
     assert all(

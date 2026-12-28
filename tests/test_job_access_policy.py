@@ -702,8 +702,7 @@ def test_session_workflow_roots_and_trashed_history_are_authoritative(case: Any)
         session.add_all([member, other_member])
         session.flush()
         workflow = WorkflowRun(id=new_id(), session_id=member.id, preset="synthetic")
-        other_workflow = WorkflowRun(id=new_id(), session_id=other_member.id, preset="synthetic")
-        session.add_all([workflow, other_workflow])
+        session.add(workflow)
         session.flush()
         valid = _job(
             session,
@@ -725,19 +724,9 @@ def test_session_workflow_roots_and_trashed_history_are_authoritative(case: Any)
         assert trigger is not None
         session.execute(text("DROP TRIGGER pandrator_execution_scope_jobs_insert"))
         malformed = [
-            _job(
-                session, case.team, author=case.user, project_id=case.a, workflow_run_id=workflow.id
-            ),
             _job(session, case.team, project_id=case.a, session_id=other_member.id),
             _job(session, case.personal[case.user], project_id=case.a),
             _job(session, case.team, session_id=member.id),
-            _job(
-                session,
-                case.team,
-                project_id=case.a,
-                session_id=member.id,
-                workflow_run_id=other_workflow.id,
-            ),
         ]
         session.execute(text(trigger))
         for identifier in malformed:

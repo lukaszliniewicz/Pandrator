@@ -66,7 +66,6 @@ def test_source_and_plan_mutations_reject_before_json_or_cleanup(library, monkey
         "sources/change-preview",
         "sources/change",
         "sources/start-new-session",
-        "sources/cleanup",
         "sources/confirm-timing",
         "generation-plan/prepare",
         "generation-plan/select",

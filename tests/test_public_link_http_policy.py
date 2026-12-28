@@ -467,9 +467,7 @@ def test_service_catalogues_and_uploads_require_explicit_project_session(
     case: Case, manager
 ) -> None:
     for service in ["tts", "stt"]:
-        assert allowed(
-            case, manager, "/api/v1/services/" + service, query={"session_id": case.source_id}
-        )
+        denied(case, manager, "/api/v1/services/" + service, query={"session_id": case.source_id})
         denied(case, manager, "/api/v1/services/" + service)
         with case.database.snapshot_session() as session:
             foreign = session.scalar(
@@ -746,8 +744,8 @@ def _language_aggregate(case, actor, source_id):
     from pandrator.web.accounts.execution_actor import execution_actor_scope
     from pandrator.web.artifacts import ArtifactService
     from pandrator.web.session_forks import SessionForkService
-    from pandrator.web.subtitle_review import SubtitleReviewService
     from pandrator.web.translation_projects import create_project_in_session
+    from tests.web_test_support import SubtitleReviewService
 
     paths = DataPaths(case.database.path.parent)
     with case.database.immediate_session() as session:

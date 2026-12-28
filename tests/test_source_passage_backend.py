@@ -38,7 +38,7 @@ from pandrator.web.models import (
     SessionStageSelection,
     TimedWord,
 )
-from pandrator.web.workspace import (
+from pandrator.web.settings_policy import (
     BUILTIN_DEFAULTS,
     RUNTIME_SETTING_ALIASES,
     adapt_runtime_settings,

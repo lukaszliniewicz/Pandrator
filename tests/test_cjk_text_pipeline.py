@@ -327,7 +327,7 @@ def test_legacy_prompt_migration_preserves_user_written_prompt():
 
 @pytest.mark.parametrize("runtime", [False, True])
 def test_explicit_run_limits_override_inherited_automatic_profiles(runtime):
-    from pandrator.web.workspace import normalize_subtitle_limit_override
+    from pandrator.web.settings_policy import normalize_subtitle_limit_override
     prefix = "subtitle_" if runtime else ""
     flag = prefix + "language_defaults"
     values = {prefix + "max_cps": 4}

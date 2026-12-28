@@ -140,7 +140,7 @@ def test_missing_probe_never_creates_a_reservation(store):
     assert rows(database) == []
 
 
-def test_digest_conflict_and_legacy_fallback_leave_completed_receipt_unchanged(store):
+def test_digest_conflict_leaves_completed_receipt_unchanged(store):
     database, service = store
     legacy = {"request": "legacy"}
     saved(database, service, payload=legacy)
@@ -148,6 +148,4 @@ def test_digest_conflict_and_legacy_fallback_leave_completed_receipt_unchanged(s
     with database.snapshot_session() as session:
         with pytest.raises(IdempotencyConflict):
             peek(session, service)
-        result = peek(session, service, legacy_payload=lambda _record: legacy)
-        assert result is not None and result.replayed
     assert rows(database) == before

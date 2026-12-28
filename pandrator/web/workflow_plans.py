@@ -86,7 +86,6 @@ PLAN_SCHEMA_VERSION = "1"
 # existed carry no marker and keep comparing against the full snapshot.
 FINGERPRINT_FULL = "full"
 FINGERPRINT_EXPORT = "export_outputs_ignored"
-FINGERPRINT_VARIANTS = frozenset({FINGERPRINT_FULL, FINGERPRINT_EXPORT})
 EXPORT_PLAN_TARGET_STAGE = "export"
 # Roles an export job registers for its own files; "export" is the generic
 # output and soundtrack/subtitle tracks add a suffix.
@@ -715,16 +714,6 @@ class WorkflowExecutionPlanService:
         )
 
     @staticmethod
-    def _stored_fingerprint_variant(plan_json: Any) -> str:
-        """Read the variant a stored plan was created with; old plans used all state."""
-
-        execution = plan_json.get("_execution") if isinstance(plan_json, dict) else None
-        if not isinstance(execution, dict):
-            return FINGERPRINT_FULL
-        variant = str(execution.get("fingerprint_variant") or FINGERPRINT_FULL)
-        return variant if variant in FINGERPRINT_VARIANTS else FINGERPRINT_FULL
-
-    @staticmethod
     def _provider_disclosures(
         resolved: ResolvedWorkflowStage,
     ) -> list[dict[str, Any]]:
@@ -874,7 +863,6 @@ class WorkflowExecutionPlanService:
         *,
         session_id: str,
         target_stage: str,
-        resolved: ResolvedWorkflowStage,
         reuse_stages: set[str],
         rerun_stages: set[str] | None = None,
         mismatched_stages: dict[str, Any] | None = None,
@@ -2260,7 +2248,6 @@ class WorkflowExecutionPlanService:
                 steps = self._ordered_steps(
                     session_id=session_id,
                     target_stage=target_stage,
-                    resolved=resolved,
                     reuse_stages=planned_reuse_stages,
                     rerun_stages=planned_rerun_stages,
                     mismatched_stages=mismatched_stages,
@@ -2613,7 +2600,6 @@ class WorkflowExecutionPlanService:
                 "job_kind": execution_job_kind,
                 "payload": execution_payload,
                 "resource_keys": list(resolved.resource_keys),
-                "fingerprint_variant": fingerprint_variant,
             },
         }
         digest = canonical_digest(public_plan)
@@ -2747,7 +2733,9 @@ class WorkflowExecutionPlanService:
             current_fingerprint = self._state_fingerprint(
                 db_session,
                 record.session_id,
-                fingerprint_variant=self._stored_fingerprint_variant(record.plan_json),
+                fingerprint_variant=self._plan_fingerprint_variant(
+                    str(record.plan_json.get("target_stage") or "")
+                ),
             )
             if not hmac.compare_digest(
                 record.state_fingerprint,

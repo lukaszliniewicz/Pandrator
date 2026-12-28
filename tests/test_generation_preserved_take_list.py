@@ -24,7 +24,7 @@ from pandrator.web.models import (
     Job,
     generation_run_takes_table,
 )
-from pandrator.web.workspace import RevisionConflict
+from pandrator.web.settings_policy import RevisionConflict
 from tests import test_generation_missing_only as missing_tests
 
 

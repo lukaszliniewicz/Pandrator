@@ -17,6 +17,7 @@ from pandrator.web.public_link_http import cookie_name
 from pandrator.web.public_links.models import ProjectLinkSubmission
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_account_authentication_integration import current_browser_principal
+from tests.web_test_support import save_passage_review
 
 
 def _srt() -> str:
@@ -77,7 +78,8 @@ def owner_save(case, text: str):
         for index, row in enumerate(column["logical_passages"])
     ]
     with execution_actor_scope(case.owner_actor):
-        return case.services.subtitle_review.save_passage_review(
+        return save_passage_review(
+            case.services.subtitle_review,
             case.target_id,
             "translation",
             revision,

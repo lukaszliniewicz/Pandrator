@@ -11,7 +11,7 @@
   import { invalidationBus, invalidates } from './invalidation';
   import GenerationCastPanel from './GenerationCastPanel.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
-  import type { Character, CastDraftController } from './generation-controls';
+  import type { Character } from './generation-controls';
   import {
     controlFields,
     markupControls,
@@ -149,10 +149,6 @@
     revisionId,
     initialOpen = false,
     workspace = false,
-    initialSegmentId = '',
-    initialOrdinal = 0,
-    showCasting = true,
-    externalCastPanel,
     busy = false,
     onchanged
   }: {
@@ -160,10 +156,6 @@
     revisionId: string;
     initialOpen?: boolean;
     workspace?: boolean;
-    initialSegmentId?: string;
-    initialOrdinal?: number;
-    showCasting?: boolean;
-    externalCastPanel?: CastDraftController;
     busy?: boolean;
     onchanged?: () => void;
   } = $props();
@@ -194,9 +186,9 @@
     delivery: analysisDefaults(),
     combined: analysisDefaults()
   });
-  let offset = $state(untrack(() => Math.floor(initialOrdinal / 20) * 20)),
+  let offset = $state(0),
     filter = $state('all');
-  let unitId = $state(untrack(() => initialSegmentId)),
+  let unitId = $state(''),
     draft = $state<Annotation>({ decision: 'none' }),
     xml = $state(''),
     xmlMode = $state(false),
@@ -234,8 +226,7 @@
     saveChanges: () => Promise<boolean>;
     discardChanges: () => void;
   }>();
-  const activeCastPanel = $derived(externalCastPanel ?? castPanel);
-  const castDraft = $derived(activeCastPanel?.draftState());
+  const castDraft = $derived(castPanel?.draftState());
   let alive = true,
     serial = 0,
     previewSerial = 0;
@@ -910,19 +901,19 @@
       </p>{/if}
     {#if message}<p class="muted text-sm" role="status">{message}</p>{/if}
     {#snippet options()}
-      {#if showCasting}<GenerationCastPanel
-          bind:this={castPanel}
-          {sessionId}
-          {service}
-          {model}
-          sessionVoice={String(stored?.effective.voice ?? '')}
-          {busy}
-          onchanged={(items) => {
-            characters = items;
-            preview = null;
-            onchanged?.();
-          }}
-        />{/if}
+      <GenerationCastPanel
+        bind:this={castPanel}
+        {sessionId}
+        {service}
+        {model}
+        sessionVoice={String(stored?.effective.voice ?? '')}
+        {busy}
+        onchanged={(items) => {
+          characters = items;
+          preview = null;
+          onchanged?.();
+        }}
+      />
       <details
         bind:open={defaultsOpen}
         class="rounded-xl border border-[var(--line)] p-4"
@@ -1153,7 +1144,6 @@
         </fieldset>
       </details>
     {/snippet}
-    {#if !workspace}{@render options()}{/if}
     <div
       class="flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-4"
     >
@@ -1642,26 +1632,22 @@
           {/if}
         </div>
       {/snippet}
-      {#if workspace}<div class="flex justify-end">
-          <button
-            class="btn"
-            aria-expanded={blocksOpen}
-            onclick={() => (blocksOpen = !blocksOpen)}
-            >{blocksOpen ? 'Hide' : 'Show'} blocks & filters</button
-          >
-        </div>
-        <div class="annotation-workspace-area">
-          <WorkspacePane
-            bind:open={blocksOpen}
-            title="Blocks & filters"
-            side="left"
-            >{#snippet tools()}{@render blockNavigation()}{/snippet}{@render blockEditor()}</WorkspacePane
-          >
-        </div>
-      {:else}<div>
-          <aside class="space-y-3 min-w-0">{@render blockNavigation()}</aside>
-          {@render blockEditor()}
-        </div>{/if}
+      <div class="flex justify-end">
+        <button
+          class="btn"
+          aria-expanded={blocksOpen}
+          onclick={() => (blocksOpen = !blocksOpen)}
+          >{blocksOpen ? 'Hide' : 'Show'} blocks & filters</button
+        >
+      </div>
+      <div class="annotation-workspace-area">
+        <WorkspacePane
+          bind:open={blocksOpen}
+          title="Blocks & filters"
+          side="left"
+          >{#snippet tools()}{@render blockNavigation()}{/snippet}{@render blockEditor()}</WorkspacePane
+        >
+      </div>
       {#if editable}<div class="border-t border-[var(--line)] pt-4 space-y-3">
           <p class="muted text-sm">
             Adopting applies this draft to future recordings. Existing takes
@@ -1697,13 +1683,13 @@
         Create a manual draft, analyse speakers or delivery, or prepare work for
         a passive MCP client.
       </p>{/if}
-    {#if workspace}<section
-        class="border-t border-[var(--line)] pt-5 space-y-4"
-        aria-label="Workspace options"
-      >
-        <h4 class="font-semibold">Workspace options</h4>
-        {@render options()}
-      </section>{/if}
+    <section
+      class="border-t border-[var(--line)] pt-5 space-y-4"
+      aria-label="Workspace options"
+    >
+      <h4 class="font-semibold">Workspace options</h4>
+      {@render options()}
+    </section>
     {#if capability}<p class="muted text-xs">
         Model: {capability.model || 'not selected'} · Directions: {capability.instructions}
         · Context: {capability.semantic_context}. Encoded controls still need an
@@ -1760,7 +1746,7 @@
           if (
             routeNavigation &&
             castDraft?.dirty &&
-            !(await activeCastPanel?.saveChanges())
+            !(await castPanel?.saveChanges())
           )
             return;
           if (editorDirty && !(await saveAnnotation())) return;
@@ -1777,7 +1763,7 @@
           selectUnit(unitId);
           if (routeNavigation) {
             if (stored) applySettings(stored);
-            activeCastPanel?.discardChanges();
+            castPanel?.discardChanges();
           }
           navigation = null;
           void next?.();

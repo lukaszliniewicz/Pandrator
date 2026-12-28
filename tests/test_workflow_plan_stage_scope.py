@@ -117,7 +117,6 @@ class WorkflowPlanStageScopeTests(unittest.TestCase):
             return self.extension["workflow_plans"]._ordered_steps(
                 session_id=session_id,
                 target_stage="export",
-                resolved=None,
                 reuse_stages=reuse_stages or set(),
                 mismatched_stages=mismatched_stages,
                 stage_freshness=stage_freshness,

@@ -25,7 +25,7 @@ from pandrator.web.access.workspace_policy import (
     require_workspace_access,
 )
 from pandrator.web.accounts.auth_models import UserCredential
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.execution_actor import UserActor
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import (
@@ -38,6 +38,7 @@ from pandrator.web.database import Database
 from pandrator.web.model_base import new_id, utcnow
 from pandrator.web.models import ApiToken, AppSetting, Base
 from pandrator.web.projects.models import Project, ProjectMembership
+from tests.web_test_support import AccountCommands
 
 ADMIN_SCOPES = frozenset({"app.read", "app.write", "app.admin"})
 CONTENT_SCOPES = frozenset({"app.read", "app.write"})

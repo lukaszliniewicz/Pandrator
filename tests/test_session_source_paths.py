@@ -18,7 +18,8 @@ from pandrator.web.models import (
     SessionSource,
     SourceAsset,
 )
-from pandrator.web.workspace import OutcomePlanService, RevisionConflict
+from pandrator.web.outcome_plans import OutcomePlanService
+from pandrator.web.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 

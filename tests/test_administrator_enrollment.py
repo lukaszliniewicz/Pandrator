@@ -16,13 +16,12 @@ from sqlalchemy import func, select
 
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, PrincipalKind
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_principal
 from pandrator.web.accounts.models import User
 from pandrator.web.api import create_app
 from pandrator.web.auth import AuthService, BootstrapTokenStore, Principal
 from pandrator.web.automation_enrollment import (
-    AUTOMATION_SCOPES,
     AutomationEnrollmentService,
     EnrollmentError,
 )
@@ -35,7 +34,7 @@ from pandrator_mcp.targets import (
     MANAGER_RECOVERY_SCOPES,
     TargetProfile,
 )
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 _TARGET_INSTANCE_ID = "synthetic-enrollment-target"
 _CANONICAL_ORIGIN = "https://synthetic.example"
@@ -174,11 +173,10 @@ def test_explicit_administrator_enrollment_exchanges_only_requested_scopes(
     assert token.record.user_id == case.user_id
     assert token.record.user_auth_revision == case.auth_revision
     assert token.record.token_hash != token.raw_token
-    assert case.auth.verify_api_token(token.raw_token)
+    assert case.auth.resolve_api_token(token.raw_token, network_zone="loopback", target_instance_id=None) is not None
 
 
 def test_admin_scope_is_explicit_and_bootstrap_defaults_remain_read_only() -> None:
-    assert "app.admin" in AUTOMATION_SCOPES
     assert "app.admin" in APPLICATION_SCOPES
     assert "app.admin" not in MCP_BOOTSTRAP_SCOPES
     assert "app.admin" not in MANAGER_RECOVERY_SCOPES

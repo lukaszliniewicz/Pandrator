@@ -21,7 +21,6 @@ from pandrator.web.accounts.auth_models import (
 from pandrator.web.accounts.commands import (
     AccountActor,
     AccountCommandError,
-    AccountCommands,
     AccountSummary,
     IssuedResetGrant,
 )
@@ -43,6 +42,7 @@ from pandrator.web.models import (
     AutomationEnrollmentGrant,
     OwnerAccount,
 )
+from tests.web_test_support import AccountCommands
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)

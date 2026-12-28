@@ -11,7 +11,7 @@ from pandrator.logic.speech_performance import (
     resolve_capabilities,
     validate_annotation,
 )
-from pandrator.web.speech_plan_workspace import semantic_context_window
+from pandrator.web.speech_plan_context import semantic_context_window
 
 
 def settings(model="fish_audio_s2_pro_q8_0", **overrides):

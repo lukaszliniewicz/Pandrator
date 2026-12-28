@@ -136,7 +136,6 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     "/uploads/<upload_id>/complete": ("upload", frozenset({"POST"})),
     "/workflow-plans/<plan_id>": ("workflow_plan", frozenset({"GET"})),
     "/workflow-plans/<plan_id>/execute": ("workflow_plan", frozenset({"POST"})),
-    "/document-revisions/<revision_id>/words": ("document_revision", frozenset({"GET"})),
     "/subtitle-evidence/<evidence_id>": ("evidence", frozenset({"GET"})),
     # For accounts only: a project link may not use these.
     "/generation-runs/<run_id>/repair-timing": ("generation_run", frozenset()),

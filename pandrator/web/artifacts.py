@@ -8,7 +8,6 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
 
 from sqlalchemy import delete, or_, select, text
 from sqlalchemy.orm import Session
@@ -27,7 +26,6 @@ from .models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
-    ExportRecord,
     Job,
     OutputAssembly,
     SessionRecord,
@@ -128,18 +126,6 @@ def link_or_copy(source: Path, destination: Path) -> bool:
         shutil.copy2(source, destination)
         return False
     return True
-
-
-def copy_stream_and_hash(source: BinaryIO, destination: Path, chunk_size: int = 1024 * 1024) -> tuple[int, str]:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256()
-    size = 0
-    with destination.open("xb") as output:
-        while chunk := source.read(chunk_size):
-            output.write(chunk)
-            digest.update(chunk)
-            size += len(chunk)
-    return size, digest.hexdigest()
 
 
 class ArtifactService:
@@ -396,12 +382,6 @@ class ArtifactService:
                     child.state = "stale"
                 pending.append(child_id)
 
-    def invalidate_descendants(self, artifact_id: str) -> None:
-        with self.database.session() as session:
-            if session.get(Artifact, artifact_id) is None:
-                raise KeyError(artifact_id)
-            self._mark_descendants_stale(session, artifact_id)
-
     def resolve(self, artifact_id: str) -> tuple[Artifact, Path]:
         with self.database.session() as session:
             artifact = session.get(Artifact, artifact_id)
@@ -482,10 +462,6 @@ class ArtifactService:
                 "deleted_at": removed_at.isoformat(),
             }
             artifact.updated_at = removed_at
-            for export in session.scalars(
-                select(ExportRecord).where(ExportRecord.artifact_id == artifact.id)
-            ).all():
-                export.status = "deleted"
             self._retire_output_references(session, session_id, artifact, removed_at)
         return {"artifact_id": artifact_id, "state": "deleted"}
 

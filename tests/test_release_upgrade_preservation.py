@@ -178,7 +178,7 @@ def test_published_release_tree_survives_normal_startup(tmp_path: Path) -> None:
                 assert connection.execute(
                     f"SELECT workspace_id FROM {_quote(table)} WHERE id=?", (identifier,)
                 ).fetchone() == (workspace_id,)
-        assert services.auth.verify_password(metadata["password"])
+        assert services.auth.authenticate_initial_password(metadata["password"]) is not None
         for relative, digest in metadata["files"].items():
             if relative != "migration-web-v1.json":
                 assert _fixture_digest(paths.root / relative) == digest

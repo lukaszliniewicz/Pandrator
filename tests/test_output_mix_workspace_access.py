@@ -140,17 +140,15 @@ def _job(
     return claimed
 
 
-@pytest.mark.parametrize("host", [False, True])
-def test_trusted_policy_and_legacy_native_register_ports_and_previous_restore(
-    library, monkeypatch, host
+def test_host_actor_captures_managed_inputs_and_missing_actor_is_denied(
+    library, monkeypatch
 ):
     f, u = library, library.u
     target = _project(u.alice, u.ah, u.workspace_id)
-    source, source_path = _audio(f, target)
-    dubbing, dubbing_path = _audio(f, target, dubbing=True)
-    actor = HostActor("pandrator-cli") if host else None
+    source, _source_path = _audio(f, target)
+    dubbing, _dubbing_path = _audio(f, target, dubbing=True)
     unit = Mock()
-    with execution_actor_scope(actor):
+    with execution_actor_scope(None):
         assert (
             require_output_mix_access(
                 unit, "ignored", "ignored", "ignored", expected=cast(Any, object())
@@ -159,56 +157,18 @@ def test_trusted_policy_and_legacy_native_register_ports_and_previous_restore(
         )
     assert unit.mock_calls == []
     context = _context(f)
-    resolver = Mock(
-        side_effect=[
-            (SimpleNamespace(id=source.id, session_id=target["id"]), source_path),
-            (SimpleNamespace(id=dubbing.id, session_id=target["id"]), dubbing_path),
-            (SimpleNamespace(id=source.id, session_id=target["id"]), source_path),
-            (SimpleNamespace(id=dubbing.id, session_id=target["id"]), dubbing_path),
-        ]
-    )
-    directory = Mock(wraps=context.session_dir)
-    register = Mock(wraps=context.artifacts.register)
-    monkeypatch.setattr(context.artifacts, "register", register)
-    context = replace(context, resolve_input=resolver, session_dir=directory)
-    snapshots = Mock(wraps=f.case.database.snapshot_session)
-    monkeypatch.setattr(f.case.database, "snapshot_session", snapshots)
-    probes, process, _find = _fake_native(monkeypatch)
-    with execution_actor_scope(actor):
-        first = preview_output_mix(
+    _fake_native(monkeypatch)
+    with execution_actor_scope(None), pytest.raises(AccessDenied):
+        preview_output_mix(
             context, _payload(target, source, dubbing), Mock(), threading.Event()
         )
-    path = f.services.paths.managed_path(first["artifact"]["relative_path"])
-    previous = path.read_bytes()
-    assert path.name == "soundtrack-mix-preview.wav"
-    assert resolver.call_count == 2 and directory.call_count == 1
-    assert register.call_args.kwargs["replace_parent_ids"] is True
-    assert set(register.call_args.kwargs) == {
-        "kind",
-        "role",
-        "session_id",
-        "parent_ids",
-        "replace_parent_ids",
-        "settings",
-        "metadata",
-    }
-    assert probes.call_args.kwargs.keys() == {"cancel_event"}
-    assert process.call_args.kwargs.keys() == {"cancel_event"}
-    if not host:
-        snapshots.assert_not_called()
-    register.side_effect = RuntimeError("Synthetic legacy registration failure")
-
-    def replacement(command, **_kwargs):
-        Path(command[-1]).write_bytes(b"uncommitted replacement")
-
-    process.side_effect = replacement
-    with (
-        execution_actor_scope(actor),
-        pytest.raises(RuntimeError, match="Synthetic legacy registration failure"),
-    ):
-        preview_output_mix(context, _payload(target, source, dubbing), Mock(), threading.Event())
-    assert path.read_bytes() == previous and source_path.is_file()
-    assert list(path.parent.glob(".soundtrack-mix-preview-*")) == []
+    with execution_actor_scope(HostActor("pandrator-cli")):
+        result = preview_output_mix(
+            context, _payload(target, source, dubbing), Mock(), threading.Event()
+        )
+    path = f.services.paths.managed_path(result["artifact"]["relative_path"])
+    assert result["artifact"]["role"] == "mix_preview"
+    assert path.name.startswith("soundtrack-mix-preview-") and path.is_file()
 
 
 @pytest.mark.skipif(
