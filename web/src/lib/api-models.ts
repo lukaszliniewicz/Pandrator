@@ -1088,6 +1088,9 @@ export type VoiceRecord = {
   available_sample_count?: number;
   preferred_sample_id?: string | null;
   preferred_sample_transcript_reviewed?: boolean;
+  preferred_sample_duration_seconds?: number | null;
+  /** The longest sample a service takes, by the service's id. */
+  sample_seconds_limits?: Record<string, number>;
 };
 
 export type GoogleVoiceDesignReceipt = {

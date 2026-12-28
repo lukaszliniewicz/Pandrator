@@ -19,6 +19,8 @@
     samples,
     workspaceId,
     canEdit = false,
+    maxSeconds,
+    preferredSampleId,
     onclose,
     onchanged
   }: {
@@ -28,20 +30,27 @@
     samples: ReferenceSample[];
     workspaceId: string;
     canEdit?: boolean;
+    /** Suggests an excerpt no longer than this. */
+    maxSeconds?: number;
+    /** The sample that is in use now. */
+    preferredSampleId?: string | null;
     onclose: () => void;
     onchanged: () => Promise<void>;
   } = $props();
   let source = $state(
     untrack(
       () =>
-        samples.find((sample) => sample.available !== false)?.artifact_id ?? ''
+        (
+          samples.find((sample) => sample.id === preferredSampleId) ??
+          samples.find((sample) => sample.available !== false)
+        )?.artifact_id ?? ''
     )
   );
   let file = $state<File | null>(null),
     importedFile: File | null = null;
   let importedId = '';
   let start = $state(0),
-    end = $state(''),
+    end = $state(untrack(() => (maxSeconds ? String(maxSeconds) : ''))),
     transcript = $state(''),
     reviewed = $state(false);
   let busy = $state(false),
