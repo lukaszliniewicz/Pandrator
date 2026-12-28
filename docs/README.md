@@ -8,7 +8,7 @@ complete.
 
 | Goal | Guide |
 | --- | --- |
-| Follow written tutorials with screenshots | [Tutorials](https://pandrator.liniewicz.eu/en/tutorials) |
+| Follow written tutorials with screenshots | [Audiobook](https://pandrator.liniewicz.eu/en/audiobook-tutorial), [subtitles](https://pandrator.liniewicz.eu/en/subtitle-tutorial), [voiceover](https://pandrator.liniewicz.eu/en/voiceover-tutorial), [your own voices](https://pandrator.liniewicz.eu/en/voice-library-tutorial) |
 | Install or update Pandrator | [Installation](getting-started/installation.md) |
 | Make an audiobook | [Your first audiobook](getting-started/first-audiobook.md) |
 | Transcribe, correct, or translate subtitles | [Your first subtitles](getting-started/first-subtitles.md) |
@@ -25,6 +25,7 @@ complete.
 
 - [Updates, data, repair, and removal](operations/updates-data-and-repair.md)
 - [Remote and headless installations](operations/remote-and-headless.md)
+- [For the owner of a server](operations/server-reference.md): folders, logs, ports, passwords, start at boot, the command line
 - [Public hosting and optional fail2ban, CrowdSec and Cloudflare integration](operations/public-hosting-protection.md)
 - [Connecting an assistant](operations/agent-connections.md)
 - [Troubleshooting](operations/troubleshooting.md)
@@ -49,6 +50,7 @@ covers assistant connections, access permissions, and workflow operations.
 - [Advanced sound and music settings](reference/audio-generation-settings.md)
 - [Speech-text optimization](reference/speech-optimization.md)
 - [Automatic repair history and undo](guides/repair-history.md)
+- [audio.cpp: versions, models and what they need](reference/audio-cpp-models.md)
 - [Local models, transcription, and audio preprocessing](reference/local-audio-tools.md)
 - [Qwen forced alignment](guides/qwen-forced-alignment.md)
 - [Contextual performance planning](speech-performance.md)

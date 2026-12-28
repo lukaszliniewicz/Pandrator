@@ -22,7 +22,7 @@ enrollment, troubleshooting and protocol support.
 ## Optional workflow skill
 
 The repository includes the portable
-[`pandrator-workflows` skill](skills/pandrator-workflows/SKILL.md), with guidance
+[`pandrator-workflows` skill](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_mcp/skills/pandrator-workflows/SKILL.md), with guidance
 for quick transcription, passive document/subtitle/speech processing,
 recording edits, generation, recovery, and verified output delivery.
 
@@ -521,7 +521,7 @@ model-facing knobs.
 
 Pandrator starts in Solo. An Administrator sets the initial Administrator
 password and enables collaboration; existing private projects are not shared.
-Use [the collaboration guide](guides/collaboration.md) or call
+Use [the collaboration guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_mcp/guides/collaboration.md) or call
 `pandrator_explain_system(topic="collaboration", detail="full")` for the complete
 account/workspace workflow. Workspace Members can edit/process/export ordinary
 shared content; workspace Managers additionally manage membership. Instance

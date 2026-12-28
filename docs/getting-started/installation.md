@@ -1,179 +1,141 @@
 # Install Pandrator
 
-The native Pandrator Manager is the recommended installation path. It includes
-its own runtime, keeps runtimes and data in one explicit installation directory,
-and lets you add, update,
-repair, or remove local speech and transcription components without requiring
-Docker, WSL, or a suitable system Python.
+You download one program, Pandrator Manager. It opens a page in your browser,
+installs Pandrator and the models you choose, and keeps them up to date. You need
+no Docker, no WSL and no Python of your own.
 
-Pandrator starts in **Solo** mode. To use it with a team, finish installation,
-set the initial Administrator password, then enable collaboration in Settings.
-The same opt-in works later on an existing Solo installation; existing work stays
-private. See [Solo, accounts and shared workspaces](../guides/collaboration.md).
+A first installation takes about five minutes on a fast connection: 1 to 2 GB to
+download and about 5 GB on the disk. A graphics card is optional.
 
-The Manager's filesystem **workspace** is the installation location. Application
-workspaces are separate personal/team ownership boundaries; project folders
-organize content inside them.
+- [Windows](#windows)
+- [Linux desktop](#linux-desktop)
+- [A server without a screen](#a-server-without-a-screen)
+- [Open, stop and remove Pandrator](#open-stop-and-remove-pandrator)
+- [Update](#update)
 
-## Choose the download
+## Windows
 
-Open the [latest release](https://github.com/lukaszliniewicz/Pandrator/releases/latest).
-Use its Windows or Linux download button, or choose a file from the table below.
+Windows 10 or 11, 64-bit.
 
-| System | Asset pattern |
-| --- | --- |
-| Windows 10 or 11, 64-bit | `PandratorManager-…-windows-x86_64.exe` |
-| Linux desktop, 64-bit | `PandratorManager-…-x86_64.AppImage` |
-| Python 3.11 or 3.12, advanced use | `pandrator_manager-…-py3-none-any.whl` or `pipx install pandrator-manager` |
-| MCP sidecar only | `pandrator_mcp-…-py3-none-any.whl` or `pipx install "pandrator-mcp[credential-stores,manager]"` |
+1. Open the [latest release](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
+   and press **Download for Windows (.exe)**.
+2. Start the file. Windows may show **Windows protected your PC**, because the
+   program carries no paid signature: press **More info**, then **Run anyway**. You can
+   [check the download](#check-the-download) first.
+3. Choose where to install. A folder called `Pandrator` is made inside the folder you
+   choose: `D:\Programs` gives `D:\Programs\Pandrator`.
+4. The page opens in your browser and asks **What would you like to do?** Choose a card,
+   for example **Narrate with ready-made voices**, or **Choose for myself** for the whole
+   list.
+5. Read the plan and press **Install selected items**. Nothing is downloaded before that.
+   You can close the page while it works.
+6. If you installed a voice, the page ends with a sentence spoken by it. Press
+   **Open Pandrator**.
 
-Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NVIDIA card Ubuntu 22.04 and Debian 12 also work. Reserve about 5 GB of free disk space for a first setup; a graphics card is optional.
+## Linux desktop
 
-Every release provides one `SHA256SUMS` file. On Linux, download it beside the
-assets and verify a file with:
+64-bit, with glibc 2.38: Ubuntu 24.04, Debian 13, Fedora 39 or later. With an NVIDIA
+card, Ubuntu 22.04 and Debian 12 also work.
+
+1. Open the [latest release](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
+   and press **Download for Linux (.AppImage)**.
+2. Make the file executable: in the file manager under **Properties → Permissions**, or
+
+   ```bash
+   chmod +x PandratorManager-*-x86_64.AppImage
+   ```
+
+3. Start it with a double click, or
+
+   ```bash
+   ./PandratorManager-*-x86_64.AppImage
+   ```
+
+   If it says that FUSE is missing, start it this way:
+
+   ```bash
+   APPIMAGE_EXTRACT_AND_RUN=1 ./PandratorManager-*-x86_64.AppImage
+   ```
+
+4. Go on with step 3 of [Windows](#windows): choose a folder, a card, and press
+   **Install selected items**.
+
+## A server without a screen
+
+The same AppImage works over SSH. Name the parent folder yourself; your account must be
+able to write there:
+
+```bash
+./PandratorManager-*-x86_64.AppImage setup --workspace /srv --no-open
+```
+
+This makes `/srv/Pandrator` and prints an address that works once. On a first installation
+it works only on the server itself; one that already has an address for other computers
+keeps it. Show the printed address to nobody. To open it from your own computer, or to give Pandrator an address of its own,
+follow [remote and headless installations](../operations/remote-and-headless.md). Do not
+put the two pages on the Internet without it.
+
+[For the owner of a server](../operations/server-reference.md) has the folders, logs,
+ports, password recovery and start at boot on one page.
+
+## Open, stop and remove Pandrator
+
+- **Open it again** from the Start menu or the application menu: the installation adds
+  **Pandrator** there. The icon in the tray opens it too, and stays while Pandrator is
+  stopped.
+- **Start with the computer** only if you want it: tick **Start Pandrator when I log in**
+  in the plan, or later in the Manager under **Maintenance**. An installation made by an
+  older version keeps the setting it has.
+- **Stop it** from the tray icon, or in the Manager under **Install & launch → More → Stop
+  Pandrator**. Without a tray, `pandrator-manager open --recovery` opens the Manager.
+- **Remove it** in the Manager under **Maintenance → Uninstall Pandrator**, on Windows
+  also from **Installed apps**. Your projects stay unless you choose to delete them.
+
+## Update
+
+The Manager shows a newer version under **Maintenance**. **Review this update** says what
+would change; your projects and recordings are kept.
+
+You can also download the newer Manager and start it. It takes over from the older one
+while Pandrator keeps running. If the older one is installing something, let it finish
+first. Opening an old download by mistake does no harm: it hands over to the installed one.
+
+Save a copy of important projects before a large step. Which folder to copy is in
+[updates, data, repair and removal](../operations/updates-data-and-repair.md#backups).
+
+## Which models to begin with
+
+You can add and remove models at any time. For a first try, one is enough:
+
+- **Ready-made voices:** Kokoro is small and works on any computer. With a graphics card,
+  Qwen3 TTS CustomVoice sounds better and takes directions such as "whisper".
+- **Clone a voice:** Qwen3 TTS Base. XTTS v2 is an alternative, for non-commercial use only.
+- **Transcribe:** Parakeet for 25 European languages, Whisper for all others.
+
+The list in the Manager says for each model how well it suits your computer.
+[Providers and voices](../guides/providers-and-voices.md) compares them, and also explains
+how to use an online service instead of a model of your own.
+
+## Check the download
+
+Every release has a file `SHA256SUMS`. On Linux, put it beside the download:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
 ```
 
-On Windows, compare the release value with:
+On Windows, compare the number in the file with this one:
 
 ```powershell
 Get-FileHash .\PandratorManager-*-windows-x86_64.exe -Algorithm SHA256
 ```
 
-The Windows executable is not Authenticode-signed, so Windows may show
-**Unknown publisher** or a SmartScreen warning. A matching release checksum
-verifies the file you downloaded; it does not suppress that warning.
+The right number means that you have the file I published. Windows shows its warning anyway.
 
-## Choose the installation location
+## Install with Python instead
 
-The first interactive launch opens the operating system's folder chooser.
-It says that a `Pandrator` folder will be created inside the folder you choose
-and that about 4 to 5 GB of free space is needed. The Manager creates the
-managed installation as:
-
-```text
-<selected parent>/Pandrator
-```
-
-For example, selecting `D:\Applications` creates
-`D:\Applications\Pandrator`. Selecting `/srv` creates `/srv/Pandrator`.
-If you choose an empty folder called `Pandrator`, or one that already holds
-an installation, it is taken as the installation itself and its parent is
-used as the workspace. Cancelling the chooser makes no installation changes.
-Choose a directory writable by your account; `/srv` is an example for a server
-where that access has already been arranged.
-
-The launcher remembers the canonical location. Selection precedence is:
-
-1. the `--workspace` command-line option;
-2. `PANDRATOR_WORKSPACE`;
-3. the workspace identified by an installed launcher; and
-4. the remembered preference.
-
-Use `--choose-workspace` to reopen the chooser. The same choice rule applies
-to `--workspace` and `PANDRATOR_WORKSPACE`.
-
-## Windows
-
-Run the downloaded executable, choose the parent directory, and allow the
-Manager to install Pandrator. The Manager opens its setup interface and then
-the Pandrator browser interface. Under **Providers & services**, install only
-the local engines you need.
-
-Setup adds a **Pandrator** shortcut to the Start menu and lists Pandrator
-under **Installed apps** for the current user. Opening the shortcut takes you
-straight to Pandrator; if Pandrator is not installed yet, the Manager page
-opens instead. Removing Pandrator from the Manager removes both entries.
-
-The application, services, caches, and user data are placed inside the chosen
-workspace, but user data is kept separate from replaceable runtime slots.
-The Manager does not install operating-system packages. Calibre is optional
-and needed only for MOBI conversion.
-
-## Linux desktop
-
-Make the AppImage executable and run it:
-
-```bash
-chmod +x PandratorManager-*-x86_64.AppImage
-./PandratorManager-*-x86_64.AppImage
-```
-
-If AppImage mounting is unavailable:
-
-```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./PandratorManager-*-x86_64.AppImage
-```
-
-The same folder chooser and workspace rules apply as on Windows. Setup adds
-a **Pandrator** entry to the application menu for the current user, with the
-Pandrator icon. Opening it takes you straight to Pandrator; if Pandrator is
-not installed yet, the Manager page opens instead. Uninstalling removes the
-entry and its icon.
-
-Pandrator does not start when you log in unless you ask for it. A new
-installation starts with it off; installations made by older versions keep
-the login entry they already have. Choose **Start Pandrator when I log in**
-in the first installation plan, or change it later under **Maintenance**.
-Automatic start at login works on Linux with the user systemd service and on
-Windows through the current user's Run key, including paths with spaces or
-non-ASCII letters. The Manager updates an older login unit by itself when it
-starts.
-
-## Headless Linux
-
-Pass the workspace explicitly and prevent browser launch:
-
-```bash
-./PandratorManager-*-x86_64.AppImage \
-  setup --workspace /srv --no-open
-```
-
-The example creates `/srv/Pandrator`. A headless installation still needs
-persistent Manager state and Pandrator data. Do not expose its loopback
-listeners directly to the Internet. Follow the
-[remote and headless guide](../operations/remote-and-headless.md) before
-changing bind addresses or public origins.
-
-## A useful first component set
-
-You do not need every engine:
-
-- **audio.cpp** with its **Kokoro** package is a lightweight first choice for
-  ready-made voices. With a graphics card, **Qwen3 TTS CustomVoice** adds directed
-  delivery.
-- **Qwen3 TTS Base** or **XTTS v2** is a practical starting point for voice
-  cloning. XTTS's model licence restricts use to non-commercial purposes.
-- **CrispASR** supplies local transcription engines, timestamps, and optional
-  diarization.
-- Add an LLM or translation provider only when you want its language work.
-- Add **RVC** only when you want speech-to-speech voice conversion.
-
-See [providers and voices](../guides/providers-and-voices.md) before choosing a
-larger local model.
-
-## Update an existing installation
-
-Download and run the newer Manager for your operating system. It takes over from
-an older one that is still running, while Pandrator keeps running. If the older
-one is installing something, let it finish, then open the new one again. It
-reuses the remembered workspace when possible; if asked, choose the same parent
-directory as before. Opening an older download by mistake says so and hands
-over to the installed Manager instead of replacing it. The Manager also
-refuses a state database made by a newer Manager. Then open **Maintenance** in
-the Manager: it says whether there is a newer Pandrator, and **Review update**
-shows what would change.
-
-Projects and generated media are not runtime slots and are preserved through
-ordinary updates. Keep an independent backup of important projects before a
-major update. More detail is in
-[updates, data, repair, and removal](../operations/updates-data-and-repair.md).
-
-## Python installations
-
-Python packages are intended for advanced installations and automation:
+For automation and for people who look after the environment themselves, with Python 3.11
+or 3.12:
 
 ```bash
 python -m pip install "pandrator[automation]"
@@ -181,11 +143,27 @@ pipx install pandrator-manager
 pipx install "pandrator-mcp[credential-stores,manager]"
 ```
 
-A Python package installation does not enable autostart, launch a daemon,
-install a component, or request elevation. The native Manager remains the
-simplest complete installation.
+`pandrator` is the application alone: you start its server and its worker yourself
+([how](../operations/server-reference.md#without-the-manager)). `pandrator-manager` is the
+same Manager as in the downloads. `pandrator-mcp` connects an assistant on another computer
+([connecting an assistant](../operations/agent-connections.md)). The packages start nothing
+by themselves and add no entry to a menu.
 
-The `automation` extra places the MCP runtime in the Pandrator environment so
-a current Manager can supervise the local HTTP service. It does not expose a
-remote listener; remote agent workstations still install the standalone MCP
-command shown above.
+## Working with other people
+
+Pandrator begins as a program for one person, without a password. You can turn on accounts
+and shared workspaces later in **Settings**; what you have made stays yours. See
+[Solo, accounts and shared workspaces](../guides/collaboration.md).
+
+## Where the Manager installs
+
+The folder chooser wants the parent folder. If you choose an empty folder called
+`Pandrator`, or one that already holds an installation, that folder itself is taken. The
+Manager remembers the place. If several are known, it takes the first of these:
+
+1. `--workspace <parent folder>` on the command line;
+2. the environment variable `PANDRATOR_WORKSPACE`;
+3. the installation that an installed launcher belongs to;
+4. the place it remembers.
+
+`--choose-workspace` opens the chooser again.

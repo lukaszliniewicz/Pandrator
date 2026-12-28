@@ -418,7 +418,7 @@ precision. It adds about 502 MiB to the download; allow 3 GiB extra disk space
 for one precision, including cache and temporary files. The same setting works
 when updating an existing Kokoro installation. No Python binding or system
 MeCab configuration is required. See
-[Japanese with Kokoro](../docs/guides/providers-and-voices.md#japanese-with-kokoro).
+[Japanese with Kokoro](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/providers-and-voices.md#japanese-with-kokoro).
 
 ## Shared model browser
 

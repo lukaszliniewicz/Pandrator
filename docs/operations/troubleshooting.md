@@ -87,8 +87,8 @@ up to 30 seconds for its turn, and a job's change up to two minutes. After that:
 - A job fails with `database_busy`. What it had already saved is kept, so run it
   again to continue.
 
-This is usually a sign of a slow or overloaded disk. The server's and the
-worker's logs name the cause: `Slow database write` is a change that kept others
+This is usually a sign of a slow or overloaded disk. The logs name the cause
+([`pandrator.api.log` and `pandrator.worker.log`](server-reference.md#folders)): `Slow database write` is a change that kept others
 waiting, with its duration and the work it belonged to. `Slow disk` is a saved
 change that waited for the disk and held up nobody else. Let other heavy disk
 work, such as backups and large copies, finish before a long run, or move the
