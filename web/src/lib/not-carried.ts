@@ -21,5 +21,5 @@ export function notCarriedText(counts: SpeechPlanRevision['not_carried']) {
   if (!parts.length) return '';
   const last = parts.pop();
   const list = parts.length ? `${parts.join(', ')} and ${last}` : last;
-  return `Not carried over from the version before: ${list}. Its text is divided into blocks differently now. The version before still has your edits.`;
+  return `Not carried over from the version before: ${list}. The version before still has your edits.`;
 }

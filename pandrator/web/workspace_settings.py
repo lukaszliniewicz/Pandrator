@@ -1557,7 +1557,6 @@ class WorkspaceSettingsService:
                         "mix_ducking",
                         "mix_attack_ms",
                         "mix_release_ms",
-                        "mix_audio_bitrate",
                     ):
                         value.pop(key, None)
         record = session.get(

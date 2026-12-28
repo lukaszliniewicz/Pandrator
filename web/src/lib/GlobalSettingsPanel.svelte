@@ -58,8 +58,6 @@
 
   const providerSetting = (key: string) =>
     key === 'provider_configs' ||
-    key === 'use_external_server' ||
-    key === 'external_server_url' ||
     key === 'openai_audio_endpoint' ||
     key.endsWith('_base_url') ||
     key.endsWith('_api_key');

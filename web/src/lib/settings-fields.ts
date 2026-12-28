@@ -126,10 +126,6 @@ const CHOICES: Record<string, SettingOption[]> = {
     option('guarded', 'Guarded speech plan (recommended)'),
     option('flexible', 'Flexible contextual rewrite')
   ],
-  speech_block_generation_mode: [
-    option('passage', 'Separate passages (default)'),
-    option('legacy', 'Legacy grouping')
-  ],
   web_research_provider: [option('jina', 'Jina Reader')],
   web_research_mode: [
     option('global', 'Research the whole stage once'),
@@ -231,11 +227,6 @@ const CHOICES: Record<string, SettingOption[]> = {
     option('copy', 'Copy without transcoding'),
     option('aac', 'Transcode to AAC')
   ],
-  fishs2_latency: [
-    option('low', 'Low latency'),
-    option('balanced', 'Balanced'),
-    option('normal', 'Quality')
-  ],
   silero_stress_mode: [
     option('auto', 'Automatic stress'),
     option('manual', 'Use supplied stress marks'),
@@ -256,10 +247,6 @@ const LANGUAGE_KEYS = new Set([
   'pdf_ocr_language'
 ]);
 const MULTILINE_KEYS = new Set([
-  'combined_prompt',
-  'first_prompt',
-  'second_prompt',
-  'third_prompt',
   'whisper_prompt',
   'instructions',
   'generation_prompt',
@@ -313,12 +300,7 @@ const SETTING_ORDER: Record<string, string[]> = {
     'tts_optimization_model',
     'llm_concurrent_calls',
     'llm_tts_document_batch_size',
-    'llm_tts_batch_size',
-    'llm_multi_stage',
-    'combined_prompt',
-    'first_prompt',
-    'second_prompt',
-    'third_prompt'
+    'llm_tts_batch_size'
   ],
   stt: [
     'transcription_vocal_isolation',
@@ -407,7 +389,6 @@ const SETTING_ORDER: Record<string, string[]> = {
     'web_research_blocked_domains',
     'web_research_max_iterations',
     'web_research_timeout_seconds',
-    'web_research_source_chars',
     'web_research_result_chars'
   ],
   translation: [
@@ -442,7 +423,6 @@ const SETTING_ORDER: Record<string, string[]> = {
     'web_research_blocked_domains',
     'web_research_max_iterations',
     'web_research_timeout_seconds',
-    'web_research_source_chars',
     'web_research_result_chars'
   ],
   tts: [
@@ -510,7 +490,6 @@ const SETTING_ORDER: Record<string, string[]> = {
     'mix_ducking',
     'mix_attack_ms',
     'mix_release_ms',
-    'mix_audio_bitrate',
     'subtitle_mode',
     'subtitle_selection',
     'subtitle_format',
@@ -605,8 +584,7 @@ const OUTPUT_MIX_KEYS = new Set([
   'mix_voice_lufs',
   'mix_ducking',
   'mix_attack_ms',
-  'mix_release_ms',
-  'mix_audio_bitrate'
+  'mix_release_ms'
 ]);
 
 /**
@@ -658,7 +636,6 @@ export function settingApplies(
     return enabled('fade_enabled');
 
   if (section === 'text') {
-    if (key === 'llm_processing_enabled') return false;
     const immediate = enabled('llm_tts_optimization');
     const document = enabled('llm_tts_document_optimization');
     const planning = immediate || document;
@@ -666,22 +643,11 @@ export function settingApplies(
     if (key === 'llm_tts_document_batch_size') return document;
     if (
       key.startsWith('speech_') ||
-      [
-        'tts_optimization_model',
-        'llm_concurrent_calls',
-        'llm_multi_stage',
-        'combined_prompt',
-        'first_prompt',
-        'second_prompt',
-        'third_prompt'
-      ].includes(key)
+      ['tts_optimization_model', 'llm_concurrent_calls'].includes(key)
     ) {
       if (!planning) return false;
       if (key === 'speech_plan_min_retention')
         return selected('speech_optimization_mode', 'guarded') === 'flexible';
-      if (['first_prompt', 'second_prompt', 'third_prompt'].includes(key))
-        return enabled('llm_multi_stage');
-      if (key === 'combined_prompt') return !enabled('llm_multi_stage');
     }
   }
 
@@ -705,11 +671,7 @@ export function settingApplies(
   )
     return false;
 
-  if (
-    section === 'subtitles' &&
-    ['boundary_correction_enabled', 'merge_threshold_ms'].includes(key)
-  )
-    return false;
+  if (section === 'subtitles' && key === 'merge_threshold_ms') return false;
 
   if (section === 'output') {
     const exportMode = selected('export_mode', 'media');
@@ -901,11 +863,6 @@ export function numberPresentation(key: string): NumberPresentation {
     mix_voice_lufs: { min: -30, max: -8, step: 0.5 },
     mix_attack_ms: { min: 1, max: 2000, step: 1 },
     mix_release_ms: { min: 10, max: 5000, step: 10 },
-    speech_block_regroup_max_mismatch_ms: { min: 0, max: 2000, step: 10 },
-    speech_block_regroup_max_mismatch_percent: { min: 0, max: 50, step: 1 },
-    speech_block_regroup_max_gap_ms: { min: 0, max: 2000, step: 10 },
-    speech_block_regroup_max_passages: { min: 2, max: 8, step: 1 },
-    speech_block_regroup_max_boundary_shift_ms: { min: 0, max: 2000, step: 10 },
     temperature: { min: 0, max: 2, step: 0.05 },
     fishs2_temperature: { min: 0, max: 2, step: 0.05 },
     fishs2_max_new_tokens: { min: 1, max: 8192, step: 1 },
@@ -980,9 +937,7 @@ export function settingLabel(key: string): string {
     web_research_blocked_domains: 'Blocked domains',
     web_research_max_iterations: 'Maximum research-agent turns',
     web_research_timeout_seconds: 'Research request timeout (seconds)',
-    web_research_source_chars: 'Maximum source characters for research',
     web_research_result_chars: 'Maximum characters per tool result',
-    llm_processing_enabled: 'Enable LLM text processing',
     agentic: 'Use LLM-assisted source cleaning',
     epub_table_mode: 'EPUB tables',
     epub_image_mode: 'EPUB illustrations',
@@ -991,7 +946,6 @@ export function settingLabel(key: string): string {
     fade_enabled: 'Fade generated audio edges',
     fade_in_ms: 'Fade-in duration (ms)',
     fade_out_ms: 'Fade-out duration (ms)',
-    llm_multi_stage: 'Use divided prompts',
     llm_concurrent_calls: 'Concurrent LLM requests',
     timing_context_mode: 'Cue timing context',
     substantial_gap_ms: 'Model context gap (ms)',
@@ -1000,29 +954,12 @@ export function settingLabel(key: string): string {
     max_segments_per_batch: 'Maximum cues per batch',
     context_before: 'Previous output cues for continuity',
     context_after: 'Following source cues for continuity',
-    combined_prompt: 'Single optimization prompt',
-    first_prompt: 'First optimization prompt',
-    second_prompt: 'Second optimization prompt',
-    third_prompt: 'Third optimization prompt',
     generation_prompt: 'Speech direction',
     azure_speech_style: 'Azure speaking style (optional)',
     azure_speech_style_degree: 'Azure style intensity',
     azure_speech_output_format: 'Azure audio format',
     silero_stress_mode: 'Stress handling',
     silero_sample_rate: 'Sample rate',
-    speech_block_early_repair_min_shortfall_ms: 'Finish early by at least (ms)',
-    speech_block_early_repair_min_shortfall_percent:
-      'Finish early by at least (%)',
-    speech_block_early_repair_min_advance_ms: 'Minimum timing improvement (ms)',
-    speech_block_early_repair_min_child_span_ms:
-      'Minimum cue span per new block (ms)',
-    speech_block_generation_mode: 'Generation mode',
-    speech_block_regroup_enabled: 'Second-pass regrouping',
-    speech_block_regroup_max_mismatch_ms: 'Maximum duration mismatch (ms)',
-    speech_block_regroup_max_mismatch_percent: 'Maximum duration mismatch (%)',
-    speech_block_regroup_max_gap_ms: 'Maximum source pause (ms)',
-    speech_block_regroup_max_passages: 'Maximum passages per group',
-    speech_block_regroup_max_boundary_shift_ms: 'Maximum boundary shift (ms)',
     synchronization_delay_ms: 'Maximum voiceover start delay',
     synchronization_speed: 'Maximum synchronization speed-up',
     synchronization_slowdown_enabled:
@@ -1072,13 +1009,6 @@ export function settingLabel(key: string): string {
     phrase_gap_ms: 'Subtitle grouping gap (ms)',
     hard_gap_ms: 'Hard subtitle boundary after silence (ms)',
     sentence_boundary_threshold: 'Sentence boundary sensitivity',
-    speech_block_continuation_threshold_ms:
-      'Unfinished-sentence pause tolerance (ms)',
-    speech_block_min_chars: 'Preferred minimum split size',
-    speech_block_max_chars: 'Maximum characters per request',
-    speech_block_merge_threshold: 'Speech-block merge gap (ms)',
-    speech_block_max_internal_gap_ms:
-      'Maximum silence inside one TTS chunk (ms)',
     sentence_silence_ms: 'Sentence pause (ms)',
     paragraph_silence_ms: 'Paragraph pause (ms)',
     clause_silence_ms: 'Clause pause (ms)',

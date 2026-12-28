@@ -134,11 +134,7 @@ def enqueue_speech_preparation(
 
 def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_event) -> dict[str, Any]:
     """Compute outside the write lock, then atomically select a validated plan."""
-    from .pronunciations import (
-        PronunciationLibrary,
-        apply_reviewed_pronunciations,
-        normalize_backend,
-    )
+    from .pronunciations import PronunciationLibrary, normalize_backend
     from .tts_optimization import OptimizationUsage, optimize_texts
     from .workflows import WorkflowService
     from .workspace_settings import WorkspaceSettingsService
@@ -264,8 +260,6 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     for local_index, (index, revised) in enumerate(zip(positions, optimized, strict=True)):
         if not isinstance(revised, str) or not revised.strip():
             raise ValueError(f"The optimizer returned an empty speech unit at position {index + 1}.")
-        if apply_reviewed and str(settings.get("speech_optimization_mode") or "").strip().lower() not in {"guarded", "flexible"}:
-            revised = apply_reviewed_pronunciations(revised, known[local_index])
         row = updated[index]
         source_markup = row.get("speech_xml") or (row.get("speech_plan") or {}).get("speech_xml")
         if source_markup and revised.strip() != texts[local_index]:
@@ -283,8 +277,7 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
             key: value for key, value in settings.items()
             if key.startswith(("llm_tts_", "speech_optimization_", "speech_plan_"))
             or key in {
-                "tts_optimization_model", "llm_concurrent_calls", "llm_multi_stage",
-                "combined_prompt", "first_prompt", "second_prompt", "third_prompt",
+                "tts_optimization_model", "llm_concurrent_calls",
                 "apply_reviewed_pronunciations",
             }
         },

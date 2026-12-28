@@ -30,12 +30,6 @@ from pandrator.web.models import (
     WorkspaceSettingHistory,
 )
 from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.tts_optimization import (
-    DEFAULT_FIRST_PROMPT,
-    DEFAULT_PROMPT,
-    DEFAULT_SECOND_PROMPT,
-    DEFAULT_THIRD_PROMPT,
-)
 from pandrator.web.tts_providers import TtsHealth, TtsProviderError
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
@@ -943,18 +937,54 @@ class SettingsApiTests(unittest.TestCase):
                 self.assertEqual("keep", override["legacy_stt_hint"])
                 self.assertNotIn("engine", override)
 
-    def test_tts_optimization_prompts_are_visible_in_builtin_settings(self):
-        payload = self.client.get("/api/v1/defaults/text").get_json()["builtin"]
-
-        self.assertEqual(DEFAULT_PROMPT, payload["combined_prompt"])
-        self.assertEqual(DEFAULT_FIRST_PROMPT, payload["first_prompt"])
-        self.assertEqual(DEFAULT_SECOND_PROMPT, payload["second_prompt"])
-        self.assertEqual(DEFAULT_THIRD_PROMPT, payload["third_prompt"])
-        self.assertIn("own declared language", DEFAULT_PROMPT)
-        self.assertIn("Do not translate, romanize", DEFAULT_PROMPT)
-        self.assertIn("Roman numerals into natural spoken forms in that same language", DEFAULT_PROMPT)
-        self.assertIn("OCR mistakes", DEFAULT_SECOND_PROMPT)
-        self.assertIn("Keep ordinary native-language words", DEFAULT_THIRD_PROMPT)
+    def test_removed_settings_keys_are_ignored_not_refused(self):
+        removed = {
+            "text": {
+                "llm_processing_enabled": True,
+                "llm_multi_stage": True,
+                "combined_prompt": "Older prompt",
+                "first_prompt": "Older first prompt",
+                "second_prompt": "Older second prompt",
+                "third_prompt": "Older third prompt",
+            },
+            "subtitles": {"boundary_correction_enabled": True},
+            "correction": {"web_research_source_chars": 4321},
+            "translation": {"web_research_source_chars": 4322},
+            "tts": {
+                "use_external_server": True,
+                "external_server_url": "http://127.0.0.1:9/v1",
+                "fishs2_chunk_length": 240,
+                "fishs2_latency": "normal",
+                "fishs2_normalize": False,
+                "fishs2_prosody_volume": 4.5,
+                "fishs2_normalize_loudness": False,
+                "kokoro_default_voices": {"en": "bf_alice"},
+            },
+            "output": {"mix_audio_bitrate": "320k"},
+        }
+        for section, value in removed.items():
+            with self.subTest(section=section):
+                created = self.client.post(
+                    "/api/v1/sessions",
+                    json={"name": f"Removed {section} settings"},
+                    headers=self.headers,
+                )
+                self.assertEqual(201, created.status_code, created.get_json())
+                session_id = created.get_json()["id"]
+                current = self.client.get(
+                    f"/api/v1/sessions/{session_id}/settings/{section}",
+                    headers=self.headers,
+                ).get_json()
+                self.assertFalse(set(value) & set(current["builtin"]))
+                saved = self.client.put(
+                    f"/api/v1/sessions/{session_id}/settings/{section}",
+                    json={"value": value},
+                    headers={
+                        **self.headers,
+                        "If-Match": f'"{current["revision"]}"',
+                    },
+                )
+                self.assertEqual(200, saved.status_code, saved.get_json())
 
     def test_generation_prompt_has_an_empty_tts_default(self):
         payload = self.client.get("/api/v1/defaults/tts").get_json()["builtin"]

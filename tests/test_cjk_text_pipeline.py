@@ -312,19 +312,6 @@ def test_speech_planning_handles_native_script_and_combining_marks():
     assert "Traditional" in speech_pronunciation_guidance("zh-Hant")
 
 
-def test_legacy_prompt_migration_preserves_user_written_prompt():
-    from pandrator.web.tts_optimization import (
-        DEFAULT_PROMPT,
-        _clean_response,
-        prompt_sequence,
-    )
-    custom = "Apply my reviewed glossary only."
-    assert prompt_sequence({"combined_prompt": custom}) == [custom]
-    assert prompt_sequence({}) == [DEFAULT_PROMPT]
-    assert "own declared language" in DEFAULT_PROMPT
-    assert _clean_response("日本語の\n字幕です。") == "日本語の字幕です。"
-
-
 @pytest.mark.parametrize("runtime", [False, True])
 def test_explicit_run_limits_override_inherited_automatic_profiles(runtime):
     from pandrator.web.settings_policy import normalize_subtitle_limit_override

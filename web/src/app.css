@@ -166,12 +166,7 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
     overflow: auto;
     overscroll-behavior: contain;
   }
-  body:has(
-    dialog:modal,
-    [role='dialog'][aria-modal='true'],
-    .modal-panel,
-    .generation-drawer:is(.half, .full)
-  ) {
+  body:has(dialog:modal, [role='dialog'][aria-modal='true'], .modal-panel) {
     overflow: hidden;
   }
 }

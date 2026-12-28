@@ -364,7 +364,7 @@ def test_member_cleans_after_creator_departure_with_baseline_bytes_and_edges(lib
         unit.delete(unit.get_one(WorkspaceMembership, (u.workspace_id, u.alice_id)))
     actor = _actor(f.case, u.bob_id, workspaces=(u.workspace_id,))
     with execution_actor_scope(actor):
-        result = clean_source(_context(f), _payload(target, source), Mock(), threading.Event())
+        result = clean_source(_context(f), _payload(target, source, settings={"remove_footnotes": False}), Mock(), threading.Event())
     assert path.read_bytes() == original
     assert f.services.paths.managed_path(result["path"]).read_bytes() == original
     with f.case.database.snapshot_session() as unit:
@@ -375,6 +375,7 @@ def test_member_cleans_after_creator_departure_with_baseline_bytes_and_edges(lib
             )
         )
         assert baseline is not None and clean.role == "clean_text"
+        assert clean.metadata_json["requested_settings"] == {"remove_footnotes": False}
         assert f.services.paths.managed_path(baseline.relative_path).read_bytes() == original
         assert unit.get(m.ArtifactEdge, (source.id, baseline.id)) is not None
         assert unit.get(m.ArtifactEdge, (source.id, clean.id)) is not None

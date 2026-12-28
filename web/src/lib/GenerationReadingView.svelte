@@ -11,7 +11,7 @@
   import type { ReadingBlock } from './generation-view-models';
   import SpeechBoundaryMarker from './SpeechBoundaryMarker.svelte';
   import PassageText from './PassageText.svelte';
-  import SpeechAnnotationText from './SpeechAnnotationText.svelte';
+  import SpeechEditingText from './SpeechEditingText.svelte';
   import {
     type SpeechSelection,
     type SpeechPreview
@@ -353,7 +353,7 @@
                 class="reading-segment"
               >
                 {#if showSpeechAnnotations && (item.speech_annotation_xml || item.speech_annotation || item.speech_plan?.speech_xml || speechPreviews[item.id])}
-                  <SpeechAnnotationText
+                  <SpeechEditingText
                     {item}
                     capabilities={speechCapabilities}
                     {performanceEnabled}
@@ -365,6 +365,7 @@
                     preview={speechPreviews[item.id]}
                     oninspect={onspeech ?? (() => {})}
                     {onselection}
+                    readOnly
                   />
                 {:else if showPassageBoundaries && item.passage_structure?.layers[textMode].boundaries.length}
                   <PassageText

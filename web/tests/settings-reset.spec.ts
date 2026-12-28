@@ -215,12 +215,12 @@ test('reverting the generation settings asks first and keeps several voices on',
     expect(override).not.toHaveProperty(key);
 });
 
-test('reverting the text preparation keeps the prompts of speech optimisation', async ({
+test('reverting the text preparation keeps settings it does not show', async ({
   page
 }) => {
   const { id, read, store } = await project(page, 'audiobook');
   await store('text', {
-    combined_prompt: 'My prompt',
+    speech_optimization_mode: 'flexible',
     remove_diacritics: true
   });
   await page.goto(`/sessions/${id}`);
@@ -239,6 +239,6 @@ test('reverting the text preparation keeps the prompts of speech optimisation', 
     page.getByText('Reverted to application defaults.')
   ).toBeVisible();
   expect((await read('text')).override).toEqual({
-    combined_prompt: 'My prompt'
+    speech_optimization_mode: 'flexible'
   });
 });

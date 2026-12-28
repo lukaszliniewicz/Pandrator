@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { remember as storeLocally, remembered } from '$lib/browser-storage';
   // An upload goes on after its page is left. Only the last one started is
   // the way back, whichever finishes last.
   let uploads = 0;
@@ -143,22 +144,9 @@
 
   // The way back for the menu entry, which carries no address of a job.
   const LAST_JOB = 'pandrator.quick-transcription';
-  function store(id: string | null) {
-    try {
-      if (id) sessionStorage.setItem(LAST_JOB, id);
-      else sessionStorage.removeItem(LAST_JOB);
-    } catch {
-      // Without storage the address of the page still leads back.
-    }
-  }
-
-  function stored() {
-    try {
-      return sessionStorage.getItem(LAST_JOB);
-    } catch {
-      return null;
-    }
-  }
+  const store = (id: string | null) =>
+    storeLocally(LAST_JOB, id || null, 'sessionStorage');
+  const stored = () => remembered(LAST_JOB, 'sessionStorage');
 
   function remember(id: string | null) {
     store(id);

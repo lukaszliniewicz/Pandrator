@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -39,8 +40,9 @@ from pandrator.web.models import (
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.settings_policy import adapt_runtime_settings
+from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
 from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -750,3 +752,157 @@ def test_cli_queues_native_reuse_job_without_full_handlers(
         assert job is not None and job.status == "queued"
         assert job.payload_json["reuse_stages"] == ["translate"]
     assert "Reusing the existing translate output even though target_language changed" in output.err
+
+
+# A transcript as Pandrator 0.21 recorded it: with the services on offer then, an
+# option that is gone since, and without those that are new.
+RECORDED_TRANSCRIPTION = {
+    "stt_engine": "parakeet",
+    "stt_model_quantization": "q8_0",
+    "stt_language": "en",
+    "stt_compute_backend": "vulkan",
+    "stt_chunk_overlap_seconds": 3,
+    "moss_max_chunk_seconds": 90,
+    "boundary_correction_enabled": False,
+    "provider_configs": [{"id": "a-service", "languages": ["en"], "description": "Older text"}],
+}
+CHOSEN_TRANSCRIPTION = {
+    "stt_engine": "parakeet",
+    "stt_model_quantization": "q8_0",
+    "stt_language": "en",
+}
+
+
+def finished_stage(graph: Graph, *, metadata: dict[str, Any], chosen: dict[str, Any], stage: str):
+    """The project with a finished first stage, its settings saved before it ran."""
+    book = stage == "clean_source"
+    saved = datetime(2026, 1, 1, tzinfo=UTC)
+    with graph.database.session() as session:
+        record = session.get(SessionRecord, "voice")
+        source = session.get(Artifact, "source")
+        assert record is not None and source is not None
+        record.workflow_kind = "audiobook" if book else "voiceover"
+        record.included_stages_json = [stage, "generate_audio"]
+        source.metadata_json = {"original_filename": "book.txt" if book else "talk.mp4"}
+        role = "clean_text" if book else "transcription"
+        result = artifact(
+            session, "finished", role, metadata={"source_artifact_id": "source", **metadata}
+        )
+        result.settings_hash = "the hash of an earlier version"
+        result.created_at = saved + timedelta(days=1)
+        session.add(result)
+        session.flush()
+        session.add_all([
+            SessionStageSelection(session_id="voice", stage_key=stage, artifact_id="finished"),
+            SessionSetting(
+                session_id="voice",
+                section="source_cleaning" if book else "stt",
+                value_json=chosen,
+                updated_at=saved,
+            ),
+        ])
+
+
+def save_again(graph: Graph, section: str, value: dict[str, Any]) -> None:
+    with graph.database.session() as session:
+        row = session.get(SessionSetting, ("voice", section))
+        if row is None:
+            row = SessionSetting(session_id="voice", section=section)
+            session.add(row)
+        row.value_json = value
+        row.updated_at = datetime(2026, 1, 3, tzinfo=UTC)
+
+
+def test_an_update_of_pandrator_does_not_transcribe_again(owner: Any, graph: Graph) -> None:
+    finished_stage(
+        graph,
+        stage="transcribe",
+        metadata={"requested_settings": RECORDED_TRANSCRIPTION},
+        chosen=CHOSEN_TRANSCRIPTION,
+    )
+    with graph.unmodified():
+        entry = freshness_entry(owner, "transcribe")
+    assert entry["settings_evidence"] == "recorded_settings"
+    assert entry["reasons"] == []
+
+    # Neither the hardware nor another recogniser's option changes the text.
+    save_again(graph, "stt", {
+        **CHOSEN_TRANSCRIPTION, "stt_compute_backend": "cpu", "moss_max_chunk_seconds": 60,
+    })
+    assert freshness_entry(owner, "transcribe")["settings_match"] is True
+
+
+def test_a_changed_recogniser_is_named(owner: Any, graph: Graph) -> None:
+    finished_stage(
+        graph,
+        stage="transcribe",
+        metadata={"requested_settings": RECORDED_TRANSCRIPTION},
+        chosen=CHOSEN_TRANSCRIPTION,
+    )
+    save_again(graph, "stt", {**CHOSEN_TRANSCRIPTION, "stt_engine": "whisper"})
+    entry = freshness_entry(owner, "transcribe")
+    assert entry["reasons"] == ["settings_changed"]
+    assert entry["changed_fields"] == ["stt_engine"]
+    assert (entry["stored"], entry["current"]) == (
+        {"stt_engine": "parakeet"},
+        {"stt_engine": "whisper"},
+    )
+
+
+def test_changed_caption_limits_are_named(owner: Any, graph: Graph) -> None:
+    finished_stage(
+        graph,
+        stage="transcribe",
+        metadata={"requested_settings": {**RECORDED_TRANSCRIPTION, "subtitle_max_lines": 2}},
+        chosen=CHOSEN_TRANSCRIPTION,
+    )
+    save_again(graph, "subtitles", {"max_lines": 1})
+    assert freshness_entry(owner, "transcribe")["changed_fields"] == ["max_lines"]
+
+
+@pytest.mark.parametrize("stage", ["clean_source", "transcribe"])
+def test_a_text_without_a_record_is_kept_while_its_settings_are_untouched(
+    owner: Any, graph: Graph, stage: str
+) -> None:
+    chosen = CHOSEN_TRANSCRIPTION if stage == "transcribe" else {"remove_footnotes": True}
+    finished_stage(graph, stage=stage, metadata={}, chosen=chosen)
+    with graph.unmodified():
+        entry = freshness_entry(owner, stage)
+    assert entry["settings_evidence"] == "settings_untouched"
+
+    save_again(graph, "subtitles" if stage == "transcribe" else "text", {})
+    assert freshness_entry(owner, stage)["reasons"] == ["settings_unverifiable"]
+
+
+def test_a_run_with_other_settings_than_the_saved_ones_cleans_again(graph: Graph) -> None:
+    finished_stage(graph, stage="clean_source", metadata={}, chosen={"remove_footnotes": False})
+    service = WorkflowPrerequisiteService(graph.database, graph.paths)
+    with graph.database.session() as session:
+        existing = session.get(Artifact, "finished")
+        source = session.get(Artifact, "source")
+        session.expunge_all()
+    settings = {
+        **BUILTIN_DEFAULTS["source_cleaning"],
+        **BUILTIN_DEFAULTS["text"],
+    }
+    kept = service._continuation_freshness("voice", "clean_source", settings, existing, source)
+    assert kept["settings_evidence"] == "settings_untouched"
+    asked = service._continuation_freshness(
+        "voice", "clean_source", {**settings, "epub_table_mode": "rows"}, existing, source
+    )
+    assert asked["settings_match"] is False
+
+
+def test_a_cleaned_text_ignores_settings_of_later_steps(owner: Any, graph: Graph) -> None:
+    finished_stage(
+        graph,
+        stage="clean_source",
+        metadata={"requested_settings": {"remove_footnotes": True, "max_iterations": 9}},
+        chosen={"remove_footnotes": True},
+    )
+    # The length of a block matters later; without a model there are no rounds.
+    save_again(graph, "text", {"max_sentence_length": 90, "remove_footnotes": True})
+    assert freshness_entry(owner, "clean_source")["settings_evidence"] == "recorded_settings"
+
+    save_again(graph, "text", {"remove_footnotes": False})
+    assert freshness_entry(owner, "clean_source")["changed_fields"] == ["remove_footnotes"]

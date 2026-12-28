@@ -57,29 +57,11 @@ export class SessionStore {
         return { session, outcome };
       },
       {
-        force,
-        isCurrent: () => this.sessionId === sessionId
+        force
       }
     );
-    // A retarget() during flight resets the resource to null, so a stale
-    // bundle can never satisfy this guard with a mismatched id.
     if (bundle && bundle.session.id === this.sessionId)
       this.onSession(bundle.session);
-  }
-
-  /**
-   * Point this store at a different session (SvelteKit reuses the layout
-   * across [id] navigations). reset() bumps the resource epoch, so an
-   * in-flight load for the old id is discarded instead of overwriting the
-   * new session's state. Returns true when the id actually changed.
-   */
-  retarget(sessionId: string) {
-    if (sessionId === this.sessionId) return false;
-    this.sessionId = sessionId;
-    this.resource.reset(null);
-    // Show the loading state (not "Session not found") until reload lands.
-    this.resource.status = 'loading';
-    return true;
   }
 
   connect() {

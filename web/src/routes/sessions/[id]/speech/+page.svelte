@@ -108,7 +108,6 @@
       </p>{/if}
     {#key context.session.id}
       <PerformancePanel
-        workspace
         initialOpen
         sessionId={context.session.id}
         revisionId={plan.selected_revision_id}

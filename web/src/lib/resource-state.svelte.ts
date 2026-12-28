@@ -51,7 +51,6 @@ export class ResourceState<T> {
     options: {
       force?: boolean;
       empty?: (value: T) => boolean;
-      isCurrent?: () => boolean;
     } = {}
   ) {
     if (
@@ -76,7 +75,6 @@ export class ResourceState<T> {
     const request = loader()
       .then((value) => {
         if (epoch !== this.epoch) return this.value;
-        if (options.isCurrent && !options.isCurrent()) return this.value;
         const wasInvalidated = this.invalidatedWhilePending;
         this.invalidatedWhilePending = false;
         this.replace(value, options.empty?.(value) ?? false);
@@ -85,7 +83,6 @@ export class ResourceState<T> {
       })
       .catch((caught) => {
         if (epoch !== this.epoch) throw caught;
-        if (options.isCurrent && !options.isCurrent()) throw caught;
         this.fail(caught);
         throw caught;
       })

@@ -320,7 +320,7 @@ def _resolved_passive_packet(
             "language": None,
             "voice_language": tts_settings.get("language") or None,
             "tts_service": tts_settings.get("service") or None,
-            "instructions": text_settings.get("combined_prompt") or "",
+            "instructions": "",
             "char_limit": text_settings.get("char_limit", 20_000),
             "max_units_per_batch": text_settings.get("llm_tts_document_batch_size", 8),
             "context_before": text_settings.get("context_before", 4),
