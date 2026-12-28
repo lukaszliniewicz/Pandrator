@@ -225,7 +225,7 @@ def test_run_verification_marks_the_block_the_runs_revision_lists(case) -> None:
             kind="audio",
             relative_path=f"verification/{block_id}.wav",
             metadata_json={
-                "audio_verification": {"mode": "signal", "status": "failed"}
+                "audio_verification": {"mode": "signal", "status": "passed"}
             },
         )
         session.add(artifact)
@@ -245,7 +245,7 @@ def test_run_verification_marks_the_block_the_runs_revision_lists(case) -> None:
         marked = finalize_run_audio_verification(
             case.database,
             run_id,
-            find_outliers=lambda _values: {},
+            find_outliers=lambda _values: {0: {"run_rms_delta_db": 1.0}},
             add_warning=lambda verification, _detail: verification,
         )
 

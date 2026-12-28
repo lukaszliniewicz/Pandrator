@@ -32,6 +32,8 @@ from .workflow_text_protocols import (
     StoreSrtDocumentProtocol,
 )
 
+_CARRIED_PAUSE_KEYS = ("pause_kind", "silence_override_ms")
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -1001,7 +1003,10 @@ def optimize_generation_texts(
                     and plan_context_matches
                 )
             else:
-                reusable = not plan and state.get("optimization_model") == model_name
+                reusable = (
+                    not (set(plan) - set(_CARRIED_PAUSE_KEYS))
+                    and state.get("optimization_model") == model_name
+                )
         if reusable:
             revised = str(state["optimized_text"])
             if apply_reviewed and not structured_mode:
@@ -1019,17 +1024,26 @@ def optimize_generation_texts(
     if cancel_event.is_set():
         return output, model_name
 
+    def pause_settings(segment_id: str) -> dict[str, Any]:
+        plan = segment_state.get(segment_id, {}).get("speech_plan") or {}
+        return {
+            key: deepcopy(plan[key])
+            for key in _CARRIED_PAUSE_KEYS
+            if key in plan
+        }
+
     with context.database.session() as session:
         # The wording this pass writes is run output, like a take: it belongs to
         # the block, and every revision that lists the block sees it. Edits by
         # people and tools go through block_successors.own_block instead.
         for position in pending_positions:
-            segment = load_block(session, segment_ids[position])
+            segment_id = segment_ids[position]
+            segment = load_block(session, segment_id)
             if segment is not None:
                 segment.optimization_status = "running"
                 segment.optimization_reviewed = False
                 segment.optimization_model = model_name
-                segment.speech_plan_json = {}
+                segment.speech_plan_json = pause_settings(segment_id)
                 segment.updated_at = context.utcnow()
 
     if not pending_texts:
@@ -1089,11 +1103,12 @@ def optimize_generation_texts(
                 )
             plan["proposals"] = proposals
             with context.database.session() as session:
-                segment = load_block(session, segment_ids[position])
+                segment_id = segment_ids[position]
+                segment = load_block(session, segment_id)
                 if segment is None:
                     continue
                 segment.optimized_text = revised
-                segment.speech_plan_json = plan
+                segment.speech_plan_json = {**pause_settings(segment_id), **plan}
                 segment.optimization_status = "optimized"
                 segment.optimization_source_hash = context._optimization_text_hash(texts[position])
                 segment.optimization_reviewed = False
@@ -1125,12 +1140,12 @@ def optimize_generation_texts(
                 segment = load_block(session, segment_ids[position])
                 if segment is None or segment.optimization_status != "running":
                     continue
+                previous = segment_state[segment.id]
+                segment.speech_plan_json = deepcopy(previous["speech_plan"])
                 if cancel_event.is_set():
-                    previous = segment_state[segment.id]
                     segment.optimization_status = previous["optimization_status"]
                     segment.optimization_model = previous["optimization_model"]
                     segment.optimization_reviewed = previous["optimization_reviewed"]
-                    segment.speech_plan_json = deepcopy(previous["speech_plan"])
                 else:
                     segment.optimization_status = "failed"
                 segment.updated_at = context.utcnow()

@@ -4982,6 +4982,60 @@ A single reviewed cue.
             self.assertTrue(plan_blocks.block_by_id(session, segment_ids[0]).marked)
             self.assertEqual("warning", session.get(Artifact, artifact.id).metadata_json["audio_verification"]["status"])
 
+    def test_a_cleared_mark_stays_off_when_another_block_is_regenerated(self):
+        revision_id, segment_ids = self.handlers._store_generation_plan(
+            self.session.id,
+            [{"text": f"Sentence number {index}."} for index in range(8)],
+            settings={},
+        )
+        with self.database.session() as session:
+            run = GenerationRun(
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                status="queued",
+                settings_snapshot_json={
+                    "text": {"llm_tts_optimization": False},
+                    "tts": {"service": "XTTS"},
+                    "audio": {"audio_verification_mode": "signal"},
+                },
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+        clean = Sine(220).to_audio_segment(duration=950).apply_gain(-18) + AudioSegment.silent(duration=50)
+        loud = clean.apply_gain(7)
+        generated = [clean] * 7 + [loud]
+        with mock.patch("pandrator.logic.tts_handler.text_to_audio", side_effect=generated):
+            self.handlers.run_generation(
+                {"generation_run_id": run_id, "operation": "generate"},
+                self.progress,
+                threading.Event(),
+            )
+        with self.database.session() as session:
+            self.assertTrue(plan_blocks.block_by_id(session, segment_ids[-1]).marked)
+            plan_blocks.block_by_id(session, segment_ids[-1]).marked = False
+            root = session.get(GenerationRun, run_id)
+            child = GenerationRun(
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                sequence_number=2,
+                operation="regenerate",
+                source_generation_run_id=run_id,
+                output_generation_run_id=run_id,
+                settings_snapshot_json=dict(root.settings_snapshot_json),
+            )
+            session.add(child)
+            session.flush()
+            child_id = child.id
+        with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=clean):
+            self.handlers.run_generation(
+                {"generation_run_id": child_id, "operation": "regenerate", "segment_ids": [segment_ids[0]]},
+                self.progress,
+                threading.Event(),
+            )
+        with self.database.session() as session:
+            self.assertFalse(plan_blocks.block_by_id(session, segment_ids[-1]).marked)
+
     def test_targeted_generation_appends_a_new_take_without_overwriting_the_old_one(self):
         revision_id, segment_ids = self.handlers._store_generation_plan(
             self.session.id,
