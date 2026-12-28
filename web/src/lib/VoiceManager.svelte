@@ -2356,7 +2356,7 @@
   >
     <div
       use:modalFocus={{ onclose: () => (deleteDialogOpen = false) }}
-      class="surface w-full max-w-xl rounded-3xl p-6 shadow-2xl"
+      class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-6 shadow-2xl"
       role="dialog"
       aria-modal="true"
       aria-labelledby="delete-voice-title"

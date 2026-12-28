@@ -1132,7 +1132,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (addModelProvider = null) }}
-        class="surface w-full max-w-md rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-model-title"
@@ -1162,7 +1162,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (edit = null) }}
-        class="surface w-full max-w-xl rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-7"
         role="dialog"
         aria-modal="true"
         aria-labelledby="model-settings-title"
@@ -1321,7 +1321,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (deletingModel = null) }}
-        class="surface w-full max-w-md rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="remove-model-title"
@@ -1362,7 +1362,7 @@
     >
       <div
         use:modalFocus={{ onclose: () => (deletingProvider = null) }}
-        class="surface w-full max-w-md rounded-3xl p-7"
+        class="surface max-h-[94vh] w-full max-w-md overflow-y-auto rounded-3xl p-7"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="remove-provider-title"
