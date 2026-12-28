@@ -27,6 +27,7 @@ from ._version import __version__
 from .api import create_api
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
+from .autostart import autostart_adapter
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
@@ -536,6 +537,13 @@ def run_daemon(
         refresh_stable_launcher(layout)
         if not pending_handoffs(layout):
             cleanup_manager_helpers(layout)
+        try:
+            autostart_adapter(layout).refresh_existing()
+        except Exception:
+            logging.warning(
+                "Could not update the per-user Manager autostart entry",
+                exc_info=True,
+            )
     lock = ManagerInstanceLock(layout.instance_lock)
     identity = lock.acquire()
     server = None

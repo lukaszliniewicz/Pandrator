@@ -38,6 +38,10 @@ from ..auth import (
     RecoverySessionManager,
     derive_browser_session_keys,
 )
+from ..autostart import (
+    START_AT_LOGIN_SETTING,
+    read_start_at_login_preference,
+)
 from ..context import DirectStartSignal
 from ..control_files import is_loopback
 from ..diagnostics import build_diagnostic_bundle
@@ -60,6 +64,7 @@ from .schemas import (
     ApplicationNetworkRequest,
     AutomationEnrollmentGrantRequest,
     AutomationTokenRequest,
+    AutostartRequest,
     LegacyImportRequest,
     OperationRequest,
     PlanRequest,
@@ -910,9 +915,49 @@ def create_api(
             )
         return jsonify(revoked=True, client_id=client_id)
 
+    def autostart_payload() -> dict:
+        layout = application.context.layout
+        from ..tray_autostart import tray_autostart_status
+
+        status = tray_autostart_status(layout)
+        preference = read_start_at_login_preference(layout)
+        installed = bool(status.get("installed"))
+        enabled = preference if preference is not None else installed
+        return {
+            "enabled": bool(enabled),
+            "stored": preference,
+            "installed": installed,
+            "supported": bool(status.get("supported", True)),
+            "path": status.get("path"),
+        }
+
     @api.get("/v1/status")
     def status():
         return jsonify(application.status().model_dump(mode="json"))
+
+    @api.get("/v1/autostart")
+    def autostart():
+        return jsonify(autostart_payload())
+
+    @api.put("/v1/autostart")
+    @idempotent
+    def autostart_update():
+        payload = AutostartRequest.model_validate(
+            request.get_json(silent=True) or {}
+        )
+        if payload.enabled is not None:
+            layout = application.context.layout
+            from ..tray_autostart import configure_tray_autostart
+
+            application.store.save_setting(
+                START_AT_LOGIN_SETTING,
+                bool(payload.enabled),
+            )
+            configure_tray_autostart(
+                layout,
+                enabled=bool(payload.enabled),
+            )
+        return jsonify(autostart_payload())
 
     @api.get("/v1/computer")
     def computer():

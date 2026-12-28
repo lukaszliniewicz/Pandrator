@@ -583,14 +583,49 @@ class StableLauncherTests(unittest.TestCase):
             source=self.source,
         )
         integrations = Path(self.temporary.name) / "integrations"
-        windows = WindowsAutostart(
-            self.layout,
-            startup_directory=integrations / "startup",
-        )
-        windows.install()
-        windows_text = windows.path.read_text(encoding="utf-8")
+
+        class _Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        class _Registry:
+            HKEY_CURRENT_USER = 1
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+
+            def __init__(self):
+                self.values = {}
+
+            def CreateKeyEx(self, *_args):
+                return _Key()
+
+            def SetValueEx(self, _key, name, _reserved, _kind, value):
+                self.values[name] = value
+
+            def DeleteValue(self, _key, name):
+                self.values.pop(name, None)
+
+            def OpenKey(self, *_args):
+                return _Key()
+
+            def QueryValueEx(self, _key, name):
+                if name not in self.values:
+                    raise FileNotFoundError(name)
+                return self.values[name], 1
+
+        registry = _Registry()
+        with mock.patch.dict(sys.modules, {"winreg": registry}):
+            windows = WindowsAutostart(
+                self.layout,
+                startup_directory=integrations / "startup",
+            )
+            windows.install()
+        windows_text = next(iter(registry.values.values()))
         self.assertIn(str(installed.executable), windows_text)
-        self.assertIn('"start"', windows_text)
+        self.assertIn(" start ", windows_text)
         self.assertNotIn("pandrator_manager.cli", windows_text)
 
         linux = LinuxSystemdAutostart(
@@ -2364,7 +2399,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertNotEqual(old.version, "0.9.42")
         self.assertTrue(linux_desktop_entry_path(environ=self.environ).is_file())
         self.assertTrue(layout.database.is_file())
-        tray_autostart.assert_called_once()
+        tray_autostart.assert_not_called()
 
 
 if __name__ == "__main__":

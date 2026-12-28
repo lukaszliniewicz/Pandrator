@@ -875,12 +875,16 @@ def _run_launcher_command(
                     autostart_adapter(layout).install(activate=True)
                 if getattr(sys, "frozen", False):
                     try:
-                        from .tray import configure_tray_autostart
+                        from .tray_autostart import apply_login_start_preference
 
-                        configure_tray_autostart(layout, enabled=True)
+                        apply_login_start_preference(
+                            layout,
+                            first_installation=recorded is None,
+                        )
                     except (OSError, RuntimeError, ValueError) as error:
                         warnings.append(
-                            f"The desktop tray could not be registered for login: {error}"
+                            "The login start setting could not be applied: "
+                            f"{error}"
                         )
                 left_running = ManagerClient.stop_older(
                     layout.workspace, than=__version__

@@ -113,6 +113,15 @@ Pandrator icon. Opening it takes you straight to Pandrator; if Pandrator is
 not installed yet, the Manager page opens instead. Uninstalling removes the
 entry and its icon.
 
+Pandrator does not start when you log in unless you ask for it. A new
+installation starts with it off; installations made by older versions keep
+the login entry they already have. Choose **Start Pandrator when I log in**
+in the first installation plan, or change it later under **Maintenance**.
+Automatic start at login works on Linux with the user systemd service and on
+Windows through the current user's Run key, including paths with spaces or
+non-ASCII letters. The Manager updates an older login unit by itself when it
+starts.
+
 ## Headless Linux
 
 Pass the workspace explicitly and prevent browser launch:
