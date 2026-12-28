@@ -136,9 +136,11 @@ built-in speakers; it cannot use a cloned cast reference.
 
 Long-form generation keeps a dialogue exchange integral. `dialogue_turn` uses
 the sentence pause; `continuation` avoids an added paragraph pause. Explicit
-paragraph/scene/chapter boundaries use the configured paragraph pause.
+paragraph/scene/chapter boundaries use the configured paragraph pause; the
+chapter pauses described below can raise it.
 
-These effective pauses are frozen with the generation run and assembly.
+A run freezes which boundary each block ends on, not the pause lengths. Those
+come from the current audio settings and are frozen with each assembly.
 Punctuation-only spans stay in the accepted text but are folded into a nearby
 speakable request, so a closing quote does not become its own narrator take.
 
