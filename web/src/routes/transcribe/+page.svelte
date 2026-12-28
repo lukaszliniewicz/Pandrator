@@ -22,6 +22,8 @@
   } from '@lucide/svelte';
   import QuickRecorder from '$lib/QuickRecorder.svelte';
   import QwenTranscriptionControls from '$lib/QwenTranscriptionControls.svelte';
+  import TranscriptionStart from '$lib/TranscriptionStart.svelte';
+  import type { TranscriptionAnswer } from '$lib/transcription-readiness-api';
   import VocalIsolationControl from '$lib/VocalIsolationControl.svelte';
   import {
     quickTranscriptionApi as api,
@@ -76,6 +78,13 @@
         ? qwenTimedLanguageProblem(capabilities, language)
         : '')
   );
+  // What the server says about these choices, before anything is uploaded.
+  let answer = $state<TranscriptionAnswer | null>(null);
+  const checkedSettings = $derived({
+    stt_language: language,
+    ...(engine ? { stt_engine: engine } : {}),
+    ...(isQwen && qwenModel ? { qwen_asr_model: qwenModel } : {})
+  });
   let services = $state<SttService[]>([]);
   let job = $state<QuickTranscription | null>(null);
   let uploading = $state(false);
@@ -207,6 +216,7 @@
 
   async function transcribe() {
     if (!file || busy || recording || languageProblem) return;
+    if (answer?.state === 'missing') return;
     error = '';
     notice = '';
     uploading = true;
@@ -505,10 +515,10 @@
       >
     {/if}
     <div class="mt-6 grid gap-4 sm:grid-cols-3">
-      <label class="text-sm"
+      <label class="text-sm font-semibold"
         >Output format
         <select
-          class="mt-2 w-full"
+          class="input mt-2 w-full"
           bind:value={format}
           disabled={busy || loadingResult}
           onchange={(event) => {
@@ -540,10 +550,10 @@
           disabled={busy}
           onchange={() => (attempt = null)}
         />{/if}
-      <label class="text-sm"
+      <label class="text-sm font-semibold"
         >Transcription service
         <select
-          class="mt-2 w-full"
+          class="input mt-2 w-full"
           bind:value={engine}
           disabled={busy}
           onchange={() => (attempt = null)}
@@ -620,7 +630,10 @@
         }
       />
     </fieldset>
-    {#if languageProblem}<p class="mt-3 text-sm text-red-600" role="alert">
+    {#if languageProblem}<p
+        class="mt-3 text-sm text-[var(--danger)]"
+        role="alert"
+      >
         {languageProblem}
       </p>{:else if capabilitiesPending && file}<p
         class="muted mt-3 inline-flex items-center gap-2 text-sm"
@@ -629,6 +642,16 @@
         <LoaderCircle size={15} class="animate-spin" /> Checking which languages the
         recognizers support…
       </p>{/if}
+    <TranscriptionStart
+      settings={checkedSettings}
+      wordTimes={format !== 'txt'}
+      languageSaid={Boolean(languageProblem)}
+      onuse={(id) => {
+        engine = id;
+        attempt = null;
+      }}
+      bind:answer
+    />
     <div class="mt-6 flex flex-wrap items-center gap-4">
       <button
         class="action inline-flex items-center gap-2"
@@ -636,6 +659,7 @@
           busy ||
           recording ||
           capabilitiesPending ||
+          answer?.state === 'missing' ||
           Boolean(languageProblem)}
         onclick={transcribe}
       >
@@ -725,7 +749,7 @@
             ? 'Transcript preview (download for the complete result)'
             : 'Transcript'}
           <textarea
-            class="mt-2 min-h-72 w-full font-mono text-sm leading-relaxed"
+            class="input mt-2 min-h-72 w-full font-mono text-sm leading-relaxed"
             readonly
             value={loadingResult ? 'Loading transcript…' : preview}></textarea>
         </label>
@@ -748,10 +772,9 @@
   .source-mode.selected {
     background: var(--accent-soft);
     border-color: var(--accent);
-    color: var(--accent);
   }
   .action {
-    background: var(--accent);
+    background: var(--action-bg);
     color: white;
     border-radius: 0.75rem;
     padding: 0.8rem 1.5rem;

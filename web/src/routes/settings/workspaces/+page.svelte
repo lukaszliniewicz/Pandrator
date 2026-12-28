@@ -184,7 +184,7 @@
   {:else}
     {#if error}<p
         role="alert"
-        class="rounded-xl border border-red-500/30 p-3 text-sm text-red-500"
+        class="rounded-xl border border-red-500/30 p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}
@@ -350,7 +350,17 @@
                       disabled={busy}
                       onclick={() => {
                         const current = workspace;
-                        if (current)
+                        // Nobody can give the role back to oneself.
+                        const givingUp =
+                          member.role === 'manager' &&
+                          member.user_id === appState.principal?.user_id;
+                        if (
+                          current &&
+                          (!givingUp ||
+                            confirm(
+                              'Make yourself a Member? You can no longer invite people or change this workspace, and only another Manager can give the role back.'
+                            ))
+                        )
                           void run(
                             () =>
                               workspaceApi.setRole(

@@ -29,7 +29,6 @@ from .schemas import (
     ManagerPlanRequest,
     ManagerReleasePlanRequest,
     ManagerRuntimeRequest,
-    ManagerUninstallPlanRequest,
 )
 
 
@@ -484,18 +483,6 @@ def register_manager_routes(
         return forward(
             "POST",
             "/v1/releases/plans",
-            body=payload.model_dump(mode="json", exclude_none=True),
-        )
-
-    @app.post("/api/v1/manager/uninstall/plans")
-    @require_auth
-    def manager_uninstall_plans():
-        payload = ManagerUninstallPlanRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
-        return forward(
-            "POST",
-            "/v1/uninstall/plans",
             body=payload.model_dump(mode="json", exclude_none=True),
         )
 

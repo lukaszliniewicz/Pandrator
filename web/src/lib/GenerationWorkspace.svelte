@@ -89,6 +89,7 @@
   import SpeechEditingHelp from './SpeechEditingHelp.svelte';
   import GenerationStartDialog from './GenerationStartDialog.svelte';
   import ChoiceDialog from './ChoiceDialog.svelte';
+  import FailureText from './FailureText.svelte';
   import type { GenerationStartMode } from './generation-start';
   import {
     sessionFlowAction,
@@ -3511,7 +3512,7 @@
           >
           <button
             onclick={() => action('cancel')}
-            class="action icon-action text-red-500"
+            class="action icon-action text-[var(--danger)]"
             title="Cancel generation run immediately"
             aria-label="Cancel generation run immediately"
             ><Square size={14} /></button
@@ -3576,7 +3577,7 @@
               disabled={loading ||
                 !selectedRun ||
                 outputRunBusy(selectedHistoryRun?.id ?? selectedRun.id)}
-              class="action text-red-500"
+              class="action text-[var(--danger)]"
               title={selectedRun
                 ? 'Delete this run and the audio only it uses'
                 : 'Choose a run from Audio view to delete it'}
@@ -3843,20 +3844,26 @@
         </div>
       {:else if selectedAssembly?.status === 'failed'}
         <div
-          class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-red-600"
+          class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-[var(--danger)]"
         >
-          Assembly failed: {selectedAssembly.error_message}
+          <FailureText
+            text={`Assembly failed: ${selectedAssembly.error_message}`}
+          />
         </div>
       {/if}
 
       {#if run?.status === 'failed' || latestFailure}
         <div
-          class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-red-600"
+          class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-[var(--danger)]"
         >
-          Generation failed: {(run?.status === 'failed'
-            ? run.error_message
-            : latestFailure?.error_message) ||
-            'Open Activity & logs for details, then retry.'}
+          <FailureText
+            text={`Generation failed: ${
+              (run?.status === 'failed'
+                ? run.error_message
+                : latestFailure?.error_message) ||
+              'Open Activity & logs for details, then retry.'
+            }`}
+          />
           <p class="mt-2 text-[var(--ink)]">
             Completed recordings are still available. Continue unfinished audio
             keeps them and generates only missing, edited, or failed blocks.
@@ -3881,7 +3888,7 @@
 
       {#each failedEdits as edit (edit)}
         <div
-          class="flex flex-wrap items-center gap-3 p-3 text-sm text-red-500"
+          class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
           role="alert"
         >
           <p>{edit.message}</p>
@@ -3906,14 +3913,14 @@
         </div>
       {/each}
       {#if error && !failedEdits.some((edit) => edit.message === error)}<p
-          class="p-3 text-sm text-red-500"
+          class="p-3 text-sm text-[var(--danger)]"
           role="alert"
         >
           {error}
         </p>{/if}
       {#if speechOptions.error || speakerNamesError}
         <div
-          class="flex flex-wrap items-center gap-3 p-3 text-sm text-red-500"
+          class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
           role="alert"
         >
           <p>
@@ -4260,7 +4267,7 @@
         >
       </div>
       {#if !rvcModels.length}
-        <p class="mt-4 text-sm text-red-500">
+        <p class="mt-4 text-sm text-[var(--danger)]">
           No RVC models are available. Add one in RVC management first.
         </p>
       {/if}

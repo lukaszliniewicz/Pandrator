@@ -2,6 +2,21 @@ import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 async function signIn(page: Page) {
+  // The installation of these tests has no engine; what the page says then
+  // is tested in readiness-summary.spec.ts.
+  await page.route('**/api/v1/transcription-readiness*', (route) =>
+    route.fulfill({
+      json: {
+        state: 'ready',
+        code: '',
+        message: '',
+        engine: 'auto',
+        engine_name: '',
+        download: false,
+        alternatives: []
+      }
+    })
+  );
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
   await page.getByRole('button', { name: 'Sign in' }).click();

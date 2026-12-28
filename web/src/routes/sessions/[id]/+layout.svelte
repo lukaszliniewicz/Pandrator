@@ -645,7 +645,10 @@
             >
           </h1>
         {/if}
-        {#if nameError}<p class="mt-2 text-sm text-red-500" role="alert">
+        {#if nameError}<p
+            class="mt-2 text-sm text-[var(--danger)]"
+            role="alert"
+          >
             {nameError}
           </p>{/if}
         <div
@@ -719,7 +722,7 @@
         </div>
       </div>
     </header>
-    {#if sharingError}<p role="alert" class="mt-3 text-sm text-red-500">
+    {#if sharingError}<p role="alert" class="mt-3 text-sm text-[var(--danger)]">
         {sharingError}
       </p>{/if}
     {#if currentSuffix}<div class="mt-4 flex justify-end">
@@ -741,7 +744,7 @@
       </p>
     {/if}
     {#if projectInterface.error}<p
-        class="mt-3 text-sm text-red-500"
+        class="mt-3 text-sm text-[var(--danger)]"
         role="alert"
       >
         {projectInterface.error}
@@ -792,10 +795,7 @@
       {projectName}
       onclose={() => (sharingOpen = false)}
     />{/if}
-  {#if copyingError}<p
-      class="mt-3 text-sm text-red-700 dark:text-red-300"
-      role="alert"
-    >
+  {#if copyingError}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
       {copyingError}
     </p>{/if}
   {#if copyingOpen && CopyDialogComponent && sourceSession?.project_id}<CopyDialogComponent
@@ -817,7 +817,7 @@
       onclose={() => (customizeOpen = false)}
       onsaved={contextState.reload}
     />{/if}
-{:else}<p class="text-red-500">
+{:else}<p class="text-[var(--danger)]">
     {contextState.error || 'Project not found.'}
   </p>{/if}
 {#if !readOnlyProject && contextState.session?.id === routeSessionId && contextState.session.workflow_kind !== 'subtitles'}

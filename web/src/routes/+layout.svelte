@@ -32,6 +32,7 @@
   } from '@lucide/svelte';
   import { appState } from '$lib/app-state.svelte';
   import { clearProjectLink } from '$lib/project-link-context';
+  import ConnectionBar from '$lib/ConnectionBar.svelte';
   import ManagerOperationBanner from '$lib/ManagerOperationBanner.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { stylesheetsSettled } from '$lib/stylesheets';
@@ -184,10 +185,9 @@
   afterNavigate(() => appState.adoptSessionWorkspace(page.params.id ?? ''));
 
   onMount(() => {
+    // Chosen in app.html, before the first paint.
     theme =
-      (localStorage.getItem('pandrator-theme') as 'light' | 'dark') ||
-      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     appState.sidebarCollapsed =
       localStorage.getItem('pandrator-sidebar') === 'collapsed';
     if (!page.url.pathname.startsWith('/share/')) void appState.initialize();
@@ -312,7 +312,9 @@
           class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
         /></label
       >
-      {#if loginError || appState.error}<p class="mt-3 text-sm text-red-500">
+      {#if loginError || appState.error}<p
+          class="mt-3 text-sm text-[var(--danger)]"
+        >
           {loginError || appState.error}
         </p>{/if}
       <button
@@ -490,6 +492,7 @@
               ? 'My workspace · private'
               : `${appState.activeWorkspace.name} · shared`}
           </p>{/if}
+        <ConnectionBar />
         {#if appState.securityWarning}<div
             role="alert"
             class="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"

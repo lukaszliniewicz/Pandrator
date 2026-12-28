@@ -14,6 +14,7 @@ from typing import Any
 import pandrator.logic.dubbing.cloud_stt as cloud_stt
 
 from ..cancellable_process import ProcessCancelled, run_cancellable
+from ..job_failures import without_ffmpeg_banner
 from ..media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from .crispasr import CrispASRTranscriptionResult, _BeforeIoOptions, transcribe
 from .srt_utils import renumber_subtitles
@@ -159,7 +160,7 @@ def apply_vocal_isolation(
     except subprocess.CalledProcessError as error:
         raise QwenASRError(
             "FFmpeg failed to normalize the isolated vocals: "
-            f"{safe_decode(getattr(error, 'stderr', None))}"
+            f"{without_ffmpeg_banner(safe_decode(error.stderr))}"
         ) from error
     if progress is not None:
         progress(0.22, "Vocals isolated for transcription")
@@ -235,7 +236,7 @@ def extract_audio(
             result = run_func(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as error:
         raise ExternalToolError(
-            f"FFmpeg failed to extract audio: {safe_decode(getattr(error, 'stderr', None))}"
+            f"FFmpeg failed to extract audio: {without_ffmpeg_banner(safe_decode(error.stderr))}"
         ) from error
     if getattr(result, "stderr", None):
         logger.debug(
@@ -331,7 +332,7 @@ def extract_audio_excerpt(
             result = run_func(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as error:
         raise ExternalToolError(
-            f"FFmpeg failed to extract audio excerpt: {safe_decode(getattr(error, 'stderr', None))}"
+            f"FFmpeg failed to extract audio excerpt: {without_ffmpeg_banner(safe_decode(error.stderr))}"
         ) from error
     except OSError as error:
         raise ExternalToolError(f"FFmpeg could not be started: {error}") from error

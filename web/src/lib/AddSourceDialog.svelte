@@ -282,7 +282,7 @@
     </header>
     {#if error}<p
         role="alert"
-        class="mt-5 rounded-xl bg-red-500/10 p-3 text-sm text-red-500"
+        class="mt-5 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}

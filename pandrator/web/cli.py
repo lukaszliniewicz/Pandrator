@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import json
 import os
@@ -431,6 +432,8 @@ REMOTE_OWNER_REQUIRED = (
     "'pandrator auth init' first or provide PANDRATOR_OWNER_PASSWORD "
     "for first startup."
 )
+# 10013 is how Windows refuses a port that is held exclusively or reserved.
+_PORT_TAKEN = frozenset({errno.EADDRINUSE, 10013})
 STOPPED_WHILE_PREPARING = (
     "Stopped while preparing; the upgrade runs again from the start next time."
 )
@@ -580,6 +583,17 @@ def command_serve(args) -> int:
     except ApiShutdownIncomplete:
         retire_resources = False
         raise
+    except OSError as error:
+        # The preparation begins once the port is ours.
+        if thread.ident is not None or error.errno not in _PORT_TAKEN:
+            raise
+        print(
+            f"Port {args.port} is in use. Pandrator may already be running: open "
+            f"http://127.0.0.1:{args.port}. To run another one beside it, choose a "
+            "free port with --port.",
+            file=sys.stderr,
+        )
+        return 1
     finally:
         prepared = gate.app
         # Retire application-owned resources only after request shutdown completes.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '$lib/FailureText.svelte';
   import { projectLinkUrl } from '$lib/project-link-context';
   import GenerationRunHistory from '$lib/GenerationRunHistory.svelte';
   import {
@@ -978,7 +979,7 @@
   {#if message}<p class="rounded-xl bg-[var(--accent-soft)] p-3 text-sm">
       {message}
     </p>{/if}{#if error}<p
-      class="rounded-xl bg-red-500/10 p-3 text-sm text-red-500"
+      class="rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}
@@ -1000,7 +1001,7 @@
               />{:else}<CircleAlert
                 class={isVideoTailWarning(job)
                   ? 'text-[var(--accent)]'
-                  : 'text-red-500'}
+                  : 'text-[var(--danger)]'}
                 size={18}
               />{/if}
             <div class="min-w-0 flex-1">
@@ -1026,7 +1027,7 @@
                   {progressDetail(job)}
                 </div>{/if}{#if job.error_message}<div
                   class="mt-1 text-sm leading-6"
-                  class:text-red-500={!isVideoTailWarning(job) &&
+                  class:text-[var(--danger)]={!isVideoTailWarning(job) &&
                     !isStorageWait(job)}
                   role={isStorageWait(job)
                     ? 'status'
@@ -1035,7 +1036,7 @@
                       ? 'alert'
                       : undefined}
                 >
-                  {job.error_message}
+                  <FailureText text={job.error_message} />
                 </div>{/if}
               {#if isStorageWait(job) && job.available_at}
                 <p class="muted mt-2 text-xs">
@@ -1211,7 +1212,7 @@
                             title={isAssemblyArtifact(artifact)
                               ? 'Remove intermediate assembly'
                               : 'Remove export'}
-                            class="grid min-h-11 min-w-11 place-items-center rounded-lg p-2 text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                            class="grid min-h-11 min-w-11 place-items-center rounded-lg p-2 text-[var(--danger)] hover:bg-red-500/10 disabled:opacity-50"
                             >{#if deleting[artifact.id]}<LoaderCircle
                                 class="animate-spin"
                                 size={16}

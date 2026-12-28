@@ -1,3 +1,31 @@
+<script lang="ts" module>
+  import {
+    MANAGER_TERMINAL_STATES,
+    type ManagerOperation
+  } from './manager-operation-store.svelte';
+
+  /** What the person chose and has not applied yet; it outlives the page. */
+  const choices = $state({
+    compute: {} as Record<string, string>,
+    options: {} as Record<string, Record<string, string>>,
+    models: {} as Record<string, string[]>
+  });
+  /** The operation that applies the choices for these engines. */
+  let applying: { operationId: string; componentIds: string[] } | null = null;
+
+  function forgetAppliedChoices(operation: ManagerOperation | null) {
+    if (!applying || applying.operationId !== operation?.id) return;
+    if (!MANAGER_TERMINAL_STATES.has(operation.state)) return;
+    if (operation.state === 'succeeded')
+      for (const componentId of applying.componentIds) {
+        delete choices.compute[componentId];
+        delete choices.options[componentId];
+        delete choices.models[componentId];
+      }
+    applying = null;
+  }
+</script>
+
 <script lang="ts">
   import { errorMessage } from './errors';
   import {
@@ -12,7 +40,7 @@
     Square,
     Trash2
   } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { managerApi } from './admin-api';
   import { appState } from './app-state.svelte';
   import ManagerPlanDialog, {
@@ -22,10 +50,9 @@
   import ModelChooser from './ModelChooser.svelte';
   import { computerFrom } from './this-computer';
   import {
-    MANAGER_TERMINAL_STATES,
     managerOperationStore,
     operationNote,
-    type ManagerOperation
+    whenVisible
   } from './manager-operation-store.svelte';
 
   type ComputeVariant =
@@ -150,12 +177,10 @@
   const status = $derived(managerOperationStore.status);
   let components = $state<Component[]>([]);
   let services = $state<Service[]>([]);
-  let compute = $state<Record<string, ComputeVariant>>({});
-  let installOptionValues = $state<Record<string, Record<string, string>>>({});
-  let selectedModelIds = $state<Record<string, string[]>>({});
   let compatibilityOpen = $state(false);
   const computer = $derived(computerFrom(appState.capabilities));
   let pendingPlan = $state<ManagerPlan | null>(null);
+  let planAction = $state('');
   const operation = $derived(managerOperationStore.operation);
   let error = $state('');
   let notice = $state('');
@@ -174,9 +199,6 @@
   let releaseBusy = $state(false);
   let legacy = $state<LegacyInventory | null>(null);
   let legacyBusy = $state(false);
-  let uninstallExport = $state('');
-  let uninstallPurge = $state(false);
-  let uninstallBusy = $state(false);
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollStopped = false;
   const componentGroups = $derived([
@@ -256,7 +278,8 @@
     'auto';
 
   const selectedCompute = (component: Component) =>
-    compute[component.definition.id] ?? configuredCompute(component);
+    (choices.compute[component.definition.id] as ComputeVariant | undefined) ??
+    configuredCompute(component);
 
   const worksOnProcessor = (component: Component) => {
     const selected = selectedCompute(component);
@@ -305,7 +328,7 @@
   };
 
   const selectedInstallOption = (component: Component, option: InstallOption) =>
-    installOptionValues[component.definition.id]?.[option.key] ??
+    choices.options[component.definition.id]?.[option.key] ??
     configuredInstallOption(component, option);
 
   const configuredModelIds = (component: Component) => {
@@ -326,7 +349,7 @@
   };
 
   const selectedModels = (component: Component) =>
-    selectedModelIds[component.definition.id] ?? configuredModelIds(component);
+    choices.models[component.definition.id] ?? configuredModelIds(component);
 
   const modelChanges = (component: Component) => {
     const installed = new Set(configuredModelIds(component));
@@ -359,9 +382,8 @@
   const installChoiceAllowed = (
     component: Component,
     choice: InstallOptionChoice,
-    values: Record<string, string> = installOptionValues[
-      component.definition.id
-    ] ?? {}
+    values: Record<string, string> = choices.options[component.definition.id] ??
+      {}
   ) =>
     Object.entries(choice.requires ?? {}).every(([dependency, allowed]) => {
       const dependencyOption = component.definition.install_options?.find(
@@ -381,7 +403,7 @@
     value: string
   ) {
     const values = {
-      ...(installOptionValues[component.definition.id] ?? {}),
+      ...(choices.options[component.definition.id] ?? {}),
       [option.key]: value
     };
     const options = component.definition.install_options ?? [];
@@ -415,10 +437,7 @@
       }
       if (!changed) break;
     }
-    installOptionValues = {
-      ...installOptionValues,
-      [component.definition.id]: values
-    };
+    choices.options[component.definition.id] = values;
   }
 
   const configurationChanged = (component: Component) =>
@@ -532,51 +551,28 @@
       );
       services = servicePayload.items;
       releases = releasePayload;
+      forgetAppliedChoices(managerOperationStore.operation);
       void loadNewerVersions();
-      const nextCompute: Record<string, ComputeVariant> = {};
-      const nextInstallOptionValues: Record<
-        string,
-        Record<string, string>
-      > = {};
-      const nextSelectedModelIds: Record<string, string[]> = {};
-      for (const component of components) {
-        nextCompute[component.definition.id] = configuredCompute(component);
-        nextInstallOptionValues[component.definition.id] = Object.fromEntries(
-          (component.definition.install_options ?? []).map((option) => [
-            option.key,
-            configuredInstallOption(component, option)
-          ])
-        );
-        if (component.definition.id === 'audio_cpp')
-          nextSelectedModelIds[component.definition.id] =
-            configuredModelIds(component);
-      }
-      compute = nextCompute;
-      installOptionValues = nextInstallOptionValues;
-      selectedModelIds = nextSelectedModelIds;
       error = '';
     } catch (caught) {
       report(caught);
     } finally {
       loading = false;
+      scheduleServices();
     }
   }
 
-  async function refreshOperation() {
-    if (!operation || MANAGER_TERMINAL_STATES.has(operation.state)) return;
-    try {
-      await managerOperationStore.refresh();
-      const current = managerOperationStore.operation;
-      if (current && MANAGER_TERMINAL_STATES.has(current.state)) {
-        if (current.state === 'succeeded')
-          notice = 'Local component changes completed.';
-        else
-          error = operationNote(current) || 'The changes were not completed.';
-        await load();
-      }
-    } catch (caught) {
-      report(caught);
-    }
+  /** The browser looked for the linked component before the list was there. */
+  async function showLinkedComponent() {
+    const id = location.hash.slice(1);
+    if (!id.startsWith('component-')) return;
+    compatibilityOpen ||= componentGroups.some(
+      (group) =>
+        group.collapsed &&
+        group.items.some((item) => `component-${item.definition.id}` === id)
+    );
+    await tick();
+    document.getElementById(id)?.scrollIntoView({ block: 'start' });
   }
 
   async function refreshManagerState() {
@@ -589,12 +585,25 @@
     }
   }
 
-  async function pollOperation() {
+  async function pollServices() {
+    await whenVisible();
     if (pollStopped) return;
     await refreshManagerState();
-    if (!pollStopped) {
-      pollTimer = setTimeout(() => void pollOperation(), 2500);
-    }
+    scheduleServices();
+  }
+
+  /** Often while something changes, seldom otherwise, not at all unseen. */
+  function scheduleServices() {
+    if (pollTimer) clearTimeout(pollTimer);
+    if (pollStopped) return;
+    const settling =
+      operationBusy ||
+      services.some((service) =>
+        service.process
+          ? ['starting', 'unknown'].includes(service.health?.state ?? 'unknown')
+          : service.desired_running
+      );
+    pollTimer = setTimeout(() => void pollServices(), settling ? 2500 : 10_000);
   }
 
   async function createPlan(
@@ -605,6 +614,7 @@
     planning = component.definition.id;
     error = '';
     notice = '';
+    const removing = kind === 'remove';
     try {
       const requestedOptions = {
         ...(component.inspection.resolved?.options ?? {}),
@@ -615,12 +625,14 @@
         component.inspection.resolved?.quantization ??
         null;
       for (const option of component.definition.install_options ?? []) {
-        const value = selectedInstallOption(component, option);
+        const value = removing
+          ? configuredInstallOption(component, option)
+          : selectedInstallOption(component, option);
         if (option.state_field === 'quantization')
           requestedQuantization = value;
         else requestedOptions[option.key] = value;
       }
-      if (component.definition.id === 'audio_cpp') {
+      if (component.definition.id === 'audio_cpp' && !removing) {
         const models = selectedModels(component);
         if (!models.length)
           throw new Error('Select at least one audio.cpp model package.');
@@ -630,17 +642,27 @@
         kind,
         desired: {
           [component.definition.id]: {
-            present: kind !== 'remove',
-            compute: selectedCompute(component),
+            present: !removing,
+            compute: removing
+              ? configuredCompute(component)
+              : selectedCompute(component),
             quantization: requestedQuantization,
             options: {
               ...requestedOptions,
-              start_after_install: kind !== 'remove'
+              start_after_install: !removing
             }
           }
         },
         expected_revision: status?.status?.configuration_revision
       });
+      planAction = `${
+        {
+          install: 'Install',
+          update: 'Update',
+          repair: 'Repair',
+          remove: 'Uninstall'
+        }[kind]
+      } ${component.definition.label}`;
     } catch (caught) {
       report(caught);
     } finally {
@@ -678,6 +700,10 @@
         desired,
         expected_revision: status?.status?.configuration_revision
       });
+      planAction =
+        updateCandidates.length === 1
+          ? `Update ${updateCandidates[0].definition.label}`
+          : `Update ${updateCandidates.length} engines`;
     } catch (caught) {
       report(caught);
     } finally {
@@ -698,16 +724,13 @@
           (confirmation) => confirmation.key
         )
       });
+      applying = {
+        operationId: submitted.id,
+        componentIds: Object.keys(plan.desired ?? {})
+      };
+      notice = 'The manager accepted the operation. You can leave this page.';
       managerOperationStore.setOperation(submitted);
-      if (plan.kind === 'uninstall') {
-        pollStopped = true;
-        if (pollTimer) clearTimeout(pollTimer);
-        notice =
-          'Uninstall was accepted. Pandrator and the manager will close while the external helper completes cleanup.';
-      } else {
-        notice = 'The manager accepted the operation. You can leave this page.';
-        await refreshOperation();
-      }
+      await managerOperationStore.refresh();
     } catch (caught) {
       report(caught);
     }
@@ -739,10 +762,9 @@
     if (!appState.isAdministrator) return;
     if (!operation) return;
     try {
-      await managerOperationStore.cancel();
       notice =
         'Cancellation requested. The manager will stop at a safe boundary.';
-      await refreshOperation();
+      await managerOperationStore.cancel();
     } catch (caught) {
       report(caught);
     }
@@ -790,6 +812,7 @@
         offline: releaseOffline,
         start_after_activation: !releaseKeepStopped
       });
+      planAction = 'Install this update';
     } catch (caught) {
       report(caught);
     } finally {
@@ -848,23 +871,6 @@
     }
   }
 
-  async function createUninstallPlan() {
-    if (!appState.isAdministrator) return;
-    uninstallBusy = true;
-    error = '';
-    try {
-      pendingPlan = await managerApi.uninstallPlan<ManagerPlan>({
-        expected_revision: status?.status?.configuration_revision,
-        purge_data: uninstallPurge,
-        export_data: uninstallExport.trim() || null
-      });
-    } catch (caught) {
-      report(caught);
-    } finally {
-      uninstallBusy = false;
-    }
-  }
-
   function repairDiagnostic(check: DoctorCheck) {
     if (!appState.isAdministrator) return;
     const target = String(check.repair_target ?? '');
@@ -891,8 +897,7 @@
       else error = operationNote(current) || 'The changes were not completed.';
       void load();
     });
-    void load();
-    void pollOperation();
+    void load().then(showLinkedComponent);
     return () => {
       disconnectOperation();
       pollStopped = true;
@@ -1013,7 +1018,7 @@
     {/if}
 
     <div class="mt-6 space-y-7">
-      {#each componentGroups as group}
+      {#each componentGroups as group (group.label)}
         {#if group.items.length}<section>
             <div class="mb-3 flex items-center gap-2">
               {#if group.collapsed}
@@ -1039,7 +1044,7 @@
             </div>
             {#if !group.collapsed || compatibilityOpen}
               <div class="grid gap-3">
-                {#each group.items as component}
+                {#each group.items as component (component.definition.id)}
                   {@const service = serviceFor(component)}
                   {@const runtimeState = runtimeStateFor(component, service)}
                   {@const installed = component.inspection.state === 'present'}
@@ -1130,8 +1135,8 @@
                           value={selectedCompute(component)}
                           disabled={busy}
                           onchange={(event) =>
-                            (compute[component.definition.id] = event
-                              .currentTarget.value as ComputeVariant)}
+                            (choices.compute[component.definition.id] =
+                              event.currentTarget.value)}
                         >
                           <option value="auto">Automatic</option>
                           {#each component.definition.compute_variants as variant}
@@ -1189,6 +1194,7 @@
                           remove models later.
                           <a
                             href="/models"
+                            target="_blank"
                             class="font-semibold text-[var(--accent)]"
                             >Compare models, languages and licences.</a
                           >
@@ -1245,7 +1251,7 @@
                           }}
                           disabled={busy}
                           onselect={(ids) => {
-                            selectedModelIds[component.definition.id] = ids;
+                            choices.models[component.definition.id] = ids;
                           }}
                         />
                         {#if !modelSelectionValid(component)}
@@ -1311,7 +1317,7 @@
                       {/if}
                       {#if (installed || degraded) && component.definition.supported_actions.includes('remove')}
                         <button
-                          class="btn btn-sm btn-secondary text-red-500"
+                          class="btn btn-sm btn-secondary text-[var(--danger)]"
                           disabled={busy}
                           onclick={() => createPlan(component, 'remove')}
                         >
@@ -1370,7 +1376,7 @@
                   <div>
                     <strong
                       class={check.status === 'error'
-                        ? 'text-red-500'
+                        ? 'text-[var(--danger)]'
                         : 'text-amber-600'}
                       title={check.id}
                       >{check.status === 'error'
@@ -1511,41 +1517,22 @@
           </button>
         </div>
 
-        <div class="rounded-xl border border-red-400/30 p-4">
+        <div class="rounded-xl border border-[var(--line)] p-4">
           <h4 class="font-semibold">Uninstall Pandrator</h4>
           <p class="muted mt-1 text-xs">
             Removes the program and what the Manager installed. Your projects
-            and recordings stay unless you choose otherwise below. If you
+            and recordings stay unless you choose otherwise there. If you
             installed the Manager with pipx, uv or pip, remove it there too.
           </p>
-          <label class="mt-4 block text-xs font-semibold">
-            First save my projects as a ZIP file here (optional)
-            <input
-              class="field"
-              bind:value={uninstallExport}
-              autocomplete="off"
-              placeholder="C:\Backups\Pandrator-data.zip"
-            />
-          </label>
-          <label class="mt-3 flex items-start gap-2 text-xs text-red-500">
-            <input
-              type="checkbox"
-              bind:checked={uninstallPurge}
-              class="mt-0.5"
-            />
-            Also delete my projects and recordings for good
-          </label>
-          <button
-            class="btn btn-secondary mt-4 text-red-500"
-            disabled={!appState.isAdministrator || uninstallBusy}
-            onclick={createUninstallPlan}
-          >
-            {#if uninstallBusy}<LoaderCircle
-                class="animate-spin"
-                size={15}
-              />{:else}<Trash2 size={15} />{/if}
-            Review uninstall
-          </button>
+          <p class="mt-3 text-sm">
+            This is done on the Manager's own page. Choose <strong
+              >Open setup / recovery</strong
+            >
+            from the Pandrator icon near the clock, or run
+            <code>pandrator-manager open --recovery</code>. Then choose
+            <strong>Maintenance</strong> and
+            <strong>Uninstall Pandrator</strong>.
+          </p>
         </div>
       </div>
     </section>
@@ -1555,6 +1542,7 @@
 {#if pendingPlan && appState.isAdministrator}
   <ManagerPlanDialog
     plan={pendingPlan}
+    action={planAction}
     onclose={() => (pendingPlan = null)}
     onconfirm={executePlan}
   />

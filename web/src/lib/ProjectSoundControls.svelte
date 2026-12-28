@@ -362,7 +362,7 @@
       {#if store.error}<p class="muted mt-3 text-xs" role="status">
           {store.error}
         </p>{/if}
-      {#if error}<p class="mt-3 text-sm text-red-700" role="alert">
+      {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
           {error}
         </p>{/if}
     </div>

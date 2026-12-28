@@ -54,10 +54,12 @@
     allowCustom
     disabled={busy}
   />
-  {#if same}<p class="mt-3 text-sm text-red-600" role="alert">
+  {#if same}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
       The source is already in this language. Choose another one.
     </p>{/if}
-  {#if error}<p class="mt-3 text-sm text-red-600" role="alert">{error}</p>{/if}
+  {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
+      {error}
+    </p>{/if}
   <div class="mt-5 flex flex-wrap justify-end gap-2">
     <button class="btn btn-secondary" disabled={busy} onclick={oncancel}
       >Cancel</button

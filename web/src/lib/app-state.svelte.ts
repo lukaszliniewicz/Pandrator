@@ -3,6 +3,7 @@ import { errorMessage } from './errors';
 import {
   ApiError,
   exchangeBootstrapToken,
+  keepPageWhileStarting,
   renewCsrfTokenWith,
   setCsrfToken
 } from './api';
@@ -23,6 +24,7 @@ import {
   type PandratorServerEvent
 } from './invalidation';
 import { ResourceState } from './resource-state.svelte';
+import { askServer, ConnectionWatch } from './connection-watch';
 import { browserStorageKey, setBrowserIdentity } from './browser-identity';
 import type { WorkspaceRecord } from './workspace-api';
 import {
@@ -86,7 +88,19 @@ class AppState {
   private events?: EventSource;
   private eventCursor = 0;
   private unhealthyTimer?: number;
-  private fallbackTimer?: number;
+  /** Where the open page stands with the server, for the bar at its top. */
+  connection = $state<'open' | 'away' | 'starting' | 'updated'>('open');
+  private loadedVersion = '';
+  private updated = false;
+  private catchUp = false;
+  private readonly watch = new ConnectionWatch({
+    ask: askServer,
+    report: (state) => {
+      this.connection =
+        state !== 'ready' ? state : this.updated ? 'updated' : 'open';
+    },
+    recover: () => this.reopenEvents()
+  });
   private resyncing = false;
   private authenticationRevision = 0;
   private invalidations = new InvalidationCoordinator((batch) =>
@@ -459,6 +473,11 @@ class AppState {
     );
     this.capabilitiesResource.replace(snapshot.capabilities);
     this.eventCursor = Number(snapshot.cursor || 0);
+    const { version = '' } = (snapshot.capabilities.application ?? {}) as {
+      version?: string;
+    };
+    this.loadedVersion ||= version;
+    this.updated = Boolean(version) && version !== this.loadedVersion;
     return true;
   }
 
@@ -486,7 +505,7 @@ class AppState {
       this.error = errorMessage(caught);
       if (this.collaborationEnabled) this.workspaceError = this.error;
       this.eventsHealthy = false;
-      this.scheduleFallbackRefresh();
+      this.watch.start();
     } finally {
       if (authenticationRevision === this.authenticationRevision)
         this.snapshotLoading = false;
@@ -545,9 +564,20 @@ class AppState {
   private markEventsHealthy() {
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
     this.unhealthyTimer = undefined;
-    if (this.fallbackTimer) window.clearTimeout(this.fallbackTimer);
-    this.fallbackTimer = undefined;
+    this.watch.stop();
+    this.connection = this.updated ? 'updated' : 'open';
     this.eventsHealthy = true;
+    if (this.catchUp) {
+      // Views that wait for events were told nothing during the gap.
+      this.catchUp = false;
+      invalidationBus.publish({
+        events: [{ type: 'session.flow.changed' }],
+        resources: [...INVALIDATION_RESOURCES],
+        session_ids: [],
+        job_ids: [],
+        everything: true
+      });
+    }
   }
 
   private deferEventsUnhealthy(source: EventSource) {
@@ -555,27 +585,35 @@ class AppState {
     this.unhealthyTimer = window.setTimeout(() => {
       if (this.events !== source) return;
       this.eventsHealthy = false;
-      this.scheduleFallbackRefresh();
+      this.watch.start();
     }, 3000);
   }
 
-  private scheduleFallbackRefresh() {
-    if (this.fallbackTimer || !this.authenticated || this.eventsHealthy) return;
-    this.fallbackTimer = window.setTimeout(async () => {
-      this.fallbackTimer = undefined;
-      if (!this.authenticated || this.eventsHealthy) return;
-      try {
-        await this.refreshIdentity();
-        if (this.authenticated)
-          await Promise.all([
-            this.refreshSessions().catch(() => undefined),
-            this.refreshJobs().catch(() => undefined)
-          ]);
-      } catch {
-        /* Resume when authentication can be checked again. */
-      }
-      this.scheduleFallbackRefresh();
-    }, 15000);
+  /** An open page waits for a server that is starting; true when it does. */
+  waitForServer(): boolean {
+    if (!this.initialized || !this.authenticated) return false;
+    this.eventsHealthy = false;
+    this.connection = 'starting';
+    this.watch.start();
+    return true;
+  }
+
+  /** After a gap: ask who is signed in, read what changed, open the stream. */
+  private async reopenEvents() {
+    const before = this.events;
+    await this.refreshIdentity();
+    if (!this.authenticated || this.eventsHealthy || this.events !== before)
+      return;
+    const revision = this.authenticationRevision;
+    if (this.collaborationEnabled && !this.workspacesReady) {
+      await this.synchronizeAuthenticatedState(revision);
+      return;
+    }
+    before?.close();
+    if (!(await this.loadEventSnapshot(revision))) return;
+    this.error = '';
+    this.catchUp = true;
+    this.connectEvents(this.eventCursor);
   }
 
   private async resynchronizeEvents(source: EventSource) {
@@ -587,7 +625,7 @@ class AppState {
         this.connectEvents(this.eventCursor);
     } catch {
       this.eventsHealthy = false;
-      this.scheduleFallbackRefresh();
+      this.watch.start();
     } finally {
       this.resyncing = false;
     }
@@ -597,9 +635,8 @@ class AppState {
     this.events?.close();
     this.events = undefined;
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
-    if (this.fallbackTimer) window.clearTimeout(this.fallbackTimer);
+    this.watch.stop();
     this.unhealthyTimer = undefined;
-    this.fallbackTimer = undefined;
     this.eventsHealthy = false;
     this.invalidations.dispose();
   }
@@ -649,6 +686,7 @@ class AppState {
 }
 
 export const appState = new AppState();
+keepPageWhileStarting(() => appState.waitForServer());
 renewCsrfTokenWith({
   account: () => (appState.authenticated ? appState.identityKey : ''),
   renew: () => appState.refreshIdentity()

@@ -82,7 +82,7 @@
       >
     </form>
     {#if error}<div class="mt-5 text-sm" role="alert">
-        <p class="text-red-500">{error}</p>
+        <p class="text-[var(--danger)]">{error}</p>
         <button class="btn btn-secondary mt-3" onclick={() => void load(offset)}
           >Retry</button
         >

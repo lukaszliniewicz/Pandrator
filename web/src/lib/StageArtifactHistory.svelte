@@ -90,7 +90,7 @@
       </button>
       {#if !outputsOnly}<button
           onclick={onclear}
-          class="muted text-xs font-semibold hover:text-red-500"
+          class="muted text-xs font-semibold hover:text-[var(--danger)]"
           >Clear selection</button
         >{/if}
     {:else}

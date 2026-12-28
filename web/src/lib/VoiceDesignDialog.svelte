@@ -880,7 +880,7 @@
                   >
                 </div>
                 {#if !validSeed}<span
-                    class="mt-1 block text-xs font-normal text-red-600"
+                    class="mt-1 block text-xs font-normal text-[var(--danger)]"
                     >Use a whole number from 0 to 4,294,967,295.</span
                   >{/if}</label
               >
@@ -922,7 +922,7 @@
           >
 
           {#if designLanguageProblem}<p
-              class="mt-3 text-sm text-red-600"
+              class="mt-3 text-sm text-[var(--danger)]"
               role="alert"
             >
               {designModelNames[designModel]} does not support {language}.

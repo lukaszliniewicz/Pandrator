@@ -143,7 +143,7 @@
   <p class="muted mt-2 text-xs" role="status">
     {value.length} of {limit} languages selected.
   </p>
-  {#if invalid.length}<p role="alert" class="mt-2 text-xs text-red-500">
+  {#if invalid.length}<p role="alert" class="mt-2 text-xs text-[var(--danger)]">
       Remove {invalid.map(translationLanguageName).join(', ')}: a target cannot
       repeat the source or an existing language.
     </p>{/if}

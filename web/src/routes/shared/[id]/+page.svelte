@@ -197,7 +197,7 @@
       Project sharing is available when collaboration is enabled.
     </p>
   {:else if error}<div class="mt-6" role="alert">
-      <p class="text-sm text-red-500">{error}</p>
+      <p class="text-sm text-[var(--danger)]">{error}</p>
       <button
         class="btn btn-secondary mt-3"
         onclick={() =>

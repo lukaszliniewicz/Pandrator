@@ -210,19 +210,25 @@ function serializeBody(body: unknown, headers: Headers) {
 }
 
 const XHR_NETWORK_ERROR_MESSAGE =
-  'The upload connection was interrupted. Check free disk space and the Pandrator Manager + XTTS logs, then retry.';
+  'The upload was interrupted. Check your connection and the free disk space, then try again.';
 
 // A server that has just started answers every API request with 503
 // `starting` while it gets ready (an upgrade can take minutes). Its own page
 // shows the progress and opens the app when it is ready, and after an
-// upgrade only a reload loads the new app, so a page of the app that meets it
-// reloads into that page. The app's unsaved-change prompts still ask first;
-// if someone stays, the next attempt waits 30 s.
+// upgrade only a reload loads the new app, so a page that opens then reloads
+// into that page. A page that was open before may hold something typed: it
+// stays, waits and offers the reload if the version has changed.
 const STARTING_RELOAD_INTERVAL_MS = 30_000;
 let startingReloadAt = Number.NEGATIVE_INFINITY;
 
+let pageStays: (() => boolean) | undefined;
+
+export function keepPageWhileStarting(stays: () => boolean) {
+  pageStays = stays;
+}
+
 function reloadIntoStartupPage() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || pageStays?.()) return;
   const now = Date.now();
   if (now - startingReloadAt < STARTING_RELOAD_INTERVAL_MS) return;
   startingReloadAt = now;

@@ -1612,17 +1612,6 @@
   />{/if}
 
 <style>
-  .catalog-library :global(.input) {
-    min-width: 0;
-    max-width: 100%;
-    min-height: 2.65rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    padding: 0.55rem 0.7rem;
-    font-size: 0.875rem;
-    font-weight: 400;
-  }
   .catalog-library .catalog-mobile-only {
     display: none;
   }

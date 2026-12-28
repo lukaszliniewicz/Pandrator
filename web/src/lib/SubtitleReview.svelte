@@ -1601,7 +1601,10 @@
             </div>
           </div>
         {/if}
-        {#if sourceMediaError}<p class="text-xs text-red-500" role="alert">
+        {#if sourceMediaError}<p
+            class="text-xs text-[var(--danger)]"
+            role="alert"
+          >
             {sourceMediaError}
           </p>{:else if sourceAudioUrl && sourceIsVideo && previewMode !== 'audio'}<div
             class="mx-auto max-w-3xl"
@@ -1656,7 +1659,7 @@
                 onclick={cancelSourcePreview}>Cancel preparation</button
               >{/if}
           </div>{:else}<div class="flex flex-wrap items-center gap-2 text-xs">
-            <span class="text-red-500" role="alert"
+            <span class="text-[var(--danger)]" role="alert"
               >{sourceAudioError ||
                 'Source audio is not ready for playback.'}</span
             ><button
@@ -1669,7 +1672,7 @@
           </div>{/if}
         {#if sourceIsVideo}
           {#if videoPlaybackError}<p
-              class="mt-2 text-sm text-red-500"
+              class="mt-2 text-sm text-[var(--danger)]"
               role="alert"
             >
               {videoPlaybackError}
@@ -1688,7 +1691,10 @@
             >
           </div>
         {/if}
-        {#if cuePlaybackError}<p class="mt-2 text-xs text-red-500" role="alert">
+        {#if cuePlaybackError}<p
+            class="mt-2 text-xs text-[var(--danger)]"
+            role="alert"
+          >
             {cuePlaybackError}
           </p>{/if}
       </div>{/if}
@@ -1780,7 +1786,7 @@
       </p>{/if}
     {#if cuePlaybackError || videoPlaybackError}<p
         role="alert"
-        class="px-4 py-1 text-xs text-red-600"
+        class="px-4 py-1 text-xs text-[var(--danger)]"
       >
         {cuePlaybackError || videoPlaybackError}
       </p>{/if}
@@ -1830,7 +1836,7 @@
       {#if splitLoading}<p class="muted mt-2 text-xs" role="status">
           Checking word timing…
         </p>{/if}
-      {#if splitError}<p class="mt-2 text-xs text-red-500" role="alert">
+      {#if splitError}<p class="mt-2 text-xs text-[var(--danger)]" role="alert">
           {splitError}
         </p>{/if}
       {#if splitInspection?.boundaries.length}<label class="mt-3 block text-xs"
@@ -2239,7 +2245,7 @@
                                 onclick={() => removeSegment(item)}
                                 disabled={!canEdit(item, 'delete')}
                                 title={item.edit_capabilities?.reason}
-                                class="flex items-center gap-1 rounded-lg border border-red-400/40 px-2 py-1 text-xs text-red-500"
+                                class="flex items-center gap-1 rounded-lg border border-red-400/40 px-2 py-1 text-xs text-[var(--danger)]"
                                 ><Trash2 size={13} /> Delete</button
                               >
                               <button

@@ -24,6 +24,7 @@
   import { artifactFilename } from './artifact-display';
   import { onDestroy } from 'svelte';
   import { appState } from './app-state.svelte';
+  import { SINGLE_WORK_OUTPUT_KEYS } from './settings-fields';
   import { subtitleSelectionIssue, type ExportProfile } from './export-intent';
 
   type SavedOutputProfile = ExportProfile;
@@ -511,10 +512,11 @@
     error = '';
     message = '';
     try {
+      const entries = Object.entries(sanitizeOutput(draft));
+      const ofThisWork = ([key]: [string, unknown]) =>
+        SINGLE_WORK_OUTPUT_KEYS.includes(key);
       const promoted = Object.fromEntries(
-        Object.entries(sanitizeOutput(draft)).filter(
-          ([key]) => key !== 'cover_artifact_id'
-        )
+        entries.filter((entry) => !ofThisWork(entry))
       );
       const defaults = await sessionApi.defaults('output', { sessionId });
       if (!defaults.can_manage || !defaults.workspace_id)
@@ -542,9 +544,7 @@
       }
       const retained = {
         ...without(settings, Object.keys(promoted)),
-        ...('cover_artifact_id' in draft
-          ? { cover_artifact_id: draft.cover_artifact_id }
-          : {})
+        ...Object.fromEntries(entries.filter(ofThisWork))
       };
       settings = await sessionApi.saveSettings(
         sessionId,
@@ -562,7 +562,9 @@
       }
       draft = sanitizeOutput({ ...settings.override });
       audioDraft = sanitizeAudio({ ...audioSettings!.override });
-      message = 'Saved as workspace defaults for compatible outputs.';
+      message = audiobookWorkspace
+        ? 'Saved as workspace defaults. The title, album and cover stay with this book.'
+        : 'Saved as workspace defaults for compatible outputs.';
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -660,7 +662,9 @@
       >
     </div>
   </div>
-  {#if error}<p class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-500">
+  {#if error}<p
+      class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+    >
       {error}
     </p>{/if}{#if message}<p
       class="mt-4 rounded-xl bg-[var(--accent-soft)] p-3 text-sm"

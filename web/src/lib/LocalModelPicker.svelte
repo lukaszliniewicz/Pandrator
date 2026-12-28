@@ -109,13 +109,30 @@
     triggerEl?.focus();
   }
 
-  function onEscape(event: KeyboardEvent) {
+  function onKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.stopPropagation();
       open = false;
       query = '';
       triggerEl?.focus();
+      return;
     }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step || !panelEl) return;
+    // Arrow keys look through the models. By themselves they would check the
+    // next radio, which chooses that model and closes the list.
+    event.preventDefault();
+    const options = [
+      ...panelEl.querySelectorAll<HTMLInputElement>('.picker-option input')
+    ];
+    const at = options.indexOf(event.target as HTMLInputElement);
+    options[at < 0 ? 0 : at + step]?.focus();
+  }
+
+  function onOptionKeydown(event: KeyboardEvent, model: string) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    choose(model);
   }
 
   function onToggle(event: Event) {
@@ -242,7 +259,7 @@
       class="picker-panel"
       role="dialog"
       aria-label={label}
-      onkeydown={onEscape}
+      onkeydown={onKeydown}
       ontoggle={onToggle}
     >
       <input
@@ -324,7 +341,9 @@
                             value={model.id}
                             checked={model.id === value}
                             {disabled}
-                            onchange={() => choose(model.id)}
+                            onclick={() => choose(model.id)}
+                            onkeydown={(event) =>
+                              onOptionKeydown(event, model.id)}
                           />
                           <span class="min-w-0 flex-1">
                             <span class="flex flex-wrap items-center gap-1.5">
@@ -488,7 +507,8 @@
     font-size: 0.78rem;
     cursor: pointer;
   }
-  .picker-option:hover {
+  .picker-option:hover,
+  .picker-option:focus-within {
     background: var(--accent-soft);
   }
   .picker-option input {

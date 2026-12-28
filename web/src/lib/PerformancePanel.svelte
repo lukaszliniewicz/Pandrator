@@ -905,7 +905,9 @@
         ? ' Voiceover parts share their block’s timing window.'
         : ''}
     </p>
-    {#if error}<p class="text-sm text-red-700" role="alert">{error}</p>{/if}
+    {#if error}<p class="text-sm text-[var(--danger)]" role="alert">
+        {error}
+      </p>{/if}
     {#if message}<p class="muted text-sm" role="status">{message}</p>{/if}
     {#snippet options()}
       {#if showCasting}<GenerationCastPanel
@@ -1546,7 +1548,10 @@
                   : 'This legacy annotation shares its state with the controls above.'}
               </p>
             </details>
-            {#if parseError}<p role="alert" class="text-sm text-red-700">
+            {#if parseError}<p
+                role="alert"
+                class="text-sm text-[var(--danger)]"
+              >
                 {parseError}
               </p>{/if}
             {#if currentUnit.annotation?.locked && editable}<label
@@ -1738,7 +1743,9 @@
         ? 'You have unsaved speech directions, generation defaults, or character assignments. Save them or discard the changes before switching sections.'
         : 'The block has unsaved directions or speaker assignments. Generation-default changes stay in their own draft.'}
     </p>
-    {#if error}<p role="alert" class="text-sm text-red-600">{error}</p>{/if}
+    {#if error}<p role="alert" class="text-sm text-[var(--danger)]">
+        {error}
+      </p>{/if}
     <div class="flex flex-wrap gap-2">
       <button
         class="btn btn-primary"

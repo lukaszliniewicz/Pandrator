@@ -27,6 +27,7 @@
   import { editMatch, showMatch } from './search-highlight';
   import { modalFocus } from './modal-focus';
   import LanguagePicker from './LanguagePicker.svelte';
+  import TranscriptionStart from './TranscriptionStart.svelte';
   import { translationLanguageName } from './translation-project-display';
   let {
     initialKind = 'audiobook',
@@ -68,6 +69,9 @@
   let pastedText = $state('');
   let sourceUrl = $state('');
   let sourceAssetId = $state('');
+  // Chosen here only when the saved engine cannot transcribe.
+  let sttEngine = $state('');
+  let sttEngineName = $state('');
   let reusableSources = $state<SourceAsset[]>([]);
   let sourcesBusy = $state(false);
   let sourcesError = $state('');
@@ -120,7 +124,17 @@
   let subtitleExport = $state<'srt' | 'vtt' | 'text'>('srt');
   let normalizeText = $state(true);
   let optimizeTts = $state(false);
-  let audiobookFormat = $state<'m4b' | 'mp3' | 'opus' | 'flac' | 'wav'>('m4b');
+  // The format of the workspace, and another one if somebody chooses it here.
+  let usualFormat = $state('');
+  let chosenFormat = $state('');
+  const audiobookFormat = $derived(chosenFormat || usualFormat || 'm4b');
+  void sessionApi
+    .defaults('output', { workspaceId })
+    .then((defaults) => {
+      usualFormat = String(defaults.value?.format || 'm4b');
+    })
+    // Not known: the project keeps the format that is shown.
+    .catch(() => {});
   let creating = $state(false);
   let progress = $state(0);
   let progressDetail = $state('');
@@ -420,7 +434,12 @@
         : 'source';
       const outputSettings =
         kind === 'audiobook'
-          ? { format: audiobookFormat, language: speechLanguage }
+          ? {
+              ...(audiobookFormat === usualFormat
+                ? {}
+                : { format: audiobookFormat }),
+              language: speechLanguage
+            }
           : kind === 'subtitles'
             ? {
                 export_mode: subtitleExport === 'text' ? 'text' : 'subtitles',
@@ -451,7 +470,10 @@
                   language: speechLanguage
                 };
       await Promise.all([
-        updateSettings('stt', { stt_language: sourceLanguage }),
+        updateSettings('stt', {
+          stt_language: sourceLanguage,
+          ...(sttEngine && needsTranscription ? { stt_engine: sttEngine } : {})
+        }),
         updateSettings('translation', {
           source_language: sourceLanguage,
           // Not chosen, not stored: Translate asks for it later.
@@ -755,6 +777,25 @@
               words and timing. With captions, ASR is used as timing evidence.
             </p>
           </div>{/if}
+        {#if needsTranscription && sourceMode !== 'paste'}
+          <TranscriptionStart
+            settings={{
+              stt_language: sourceLanguage,
+              ...(sttEngine ? { stt_engine: sttEngine } : {})
+            }}
+            newTab
+            note={kind !== 'media_edit' && !sourceFile
+              ? 'A subtitle file (SRT) needs none.'
+              : ''}
+            onuse={(id, name) => {
+              sttEngine = id;
+              sttEngineName = name;
+            }}
+          />
+          {#if sttEngine}<p class="muted mt-4 text-sm">
+              {sttEngineName} will transcribe this project.
+            </p>{/if}
+        {/if}
       </div>
     {:else if step === 3}
       {#if kind === 'audiobook'}
@@ -787,7 +828,9 @@
           >
           <label class="text-sm font-semibold"
             >Audiobook format<select
-              bind:value={audiobookFormat}
+              bind:value={
+                () => audiobookFormat, (next) => (chosenFormat = next)
+              }
               class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
               ><option value="m4b">M4B · chapters, metadata, and cover</option
               ><option value="mp3">MP3</option><option value="opus">Opus</option
@@ -908,7 +951,7 @@
                     value={item.value}>{item.label}</option
                   >{/each}</select
               >{#if sameLanguage}<span
-                  class="mt-2 block text-xs font-normal text-red-600"
+                  class="mt-2 block text-xs font-normal text-[var(--danger)]"
                   role="alert"
                   >The source is already in this language. Choose another one.</span
                 >{/if}</label
@@ -1023,7 +1066,7 @@
               disabled={creating ||
                 Boolean(createdSessionId) ||
                 !languageSelectionValid}
-              class="flex items-center gap-2 rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-600"
+              class="flex items-center gap-2 rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)]"
               ><Trash2 size={15} />
               {creating ? 'Replacing...' : 'Replace older project'}</button
             >

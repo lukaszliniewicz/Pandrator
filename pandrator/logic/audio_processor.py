@@ -13,6 +13,7 @@ from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 from PIL import Image
 
+from .job_failures import without_ffmpeg_banner
 from .media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     media_work_timeout_seconds,
@@ -191,7 +192,9 @@ def _add_chapters_to_m4b(
     except subprocess.CalledProcessError as e:
         logging.error(f"FFmpeg error adding chapters: {e.stderr}")
         if raise_on_error:
-            raise RuntimeError(f"Failed to add M4B chapters: {e.stderr}") from e
+            raise RuntimeError(
+                f"Failed to add M4B chapters: {without_ffmpeg_banner(str(e.stderr or ''))}"
+            ) from e
     except Exception as e:
         logging.error(f"Error adding chapters to M4B: {e}")
         if raise_on_error:

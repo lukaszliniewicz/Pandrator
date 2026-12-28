@@ -41,7 +41,7 @@
     outputsOnly = false,
     onpreviewversion,
     inputControls,
-    languageVersions,
+    extra,
     onsettings,
     ontoggle,
     onrun,
@@ -65,7 +65,8 @@
     outputsOnly?: boolean;
     onpreviewversion?: (artifact: StageArtifact) => void;
     inputControls?: Snippet;
-    languageVersions?: Snippet;
+    /** Under the description, in both modes. */
+    extra?: Snippet;
     onsettings: () => void;
     ontoggle: (enabled: boolean) => void;
     onrun: () => void;
@@ -338,7 +339,7 @@
       </div>{/if}
     <RunMetrics {stage} />
     {#if stage.status === 'failed' && stage.detail}<p
-        class="mt-3 text-sm text-red-500"
+        class="mt-3 text-sm text-[var(--danger)]"
         role="alert"
       >
         {stage.detail}
@@ -349,7 +350,7 @@
     {:else if stage.status === 'unavailable'}<p class="muted mt-2 text-xs">
         {stage.explanation}
       </p>{/if}
-    {#if languageVersions}{@render languageVersions()}{/if}
+    {#if extra}{@render extra()}{/if}
   </article>
 {:else}
   <article
@@ -391,7 +392,7 @@
             {stage.explanation}
           </p>
 
-          {#if languageVersions}{@render languageVersions()}{/if}
+          {#if extra}{@render extra()}{/if}
 
           {#if collapsibleNow}
             <div
@@ -562,7 +563,7 @@
             {/if}
 
             {#if stage.detail && stage.status === 'failed'}
-              <p class="mt-2 text-xs text-red-500">{stage.detail}</p>
+              <p class="mt-2 text-xs text-[var(--danger)]">{stage.detail}</p>
             {/if}
 
             {#if elapsedSeconds != null || stage.usage || (costAware && stage.run_metrics)}
@@ -668,7 +669,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
@@ -712,7 +713,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
