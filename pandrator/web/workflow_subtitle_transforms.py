@@ -519,6 +519,9 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
                 settings=settings,
                 _prepared=registration,
             )
+            from .outcome_plans import remember_completed_translation_for_generation
+
+            remember_completed_translation_for_generation(session, session_id)
             if cancel_event.is_set():
                 raise RuntimeError("Subtitle translation was canceled.")
         if run_store is not None and agent_run is not None:

@@ -55,6 +55,29 @@ def derive_legacy_outcome(record: SessionRecord) -> dict[str, Any]:
     }
 
 
+def remember_completed_translation_for_generation(
+    session: Session, session_id: str
+) -> bool:
+    """Use a finished translation for speech when no input was chosen yet.
+
+    A stored outcome plan is an explicit choice, even when it holds the old
+    default, so it stays as it is.
+    """
+    if session.get(OutcomePlan, session_id) is not None:
+        return False
+    record = session.get(SessionRecord, session_id)
+    if record is None or record.workflow_kind != "voiceover":
+        return False
+    value = derive_legacy_outcome(record)
+    inputs = dict(value.get("inputs") or {})
+    inputs["generation"] = "translation"
+    value["inputs"] = inputs
+    OutcomePlanService.update_in_session(
+        session, session_id, 0, value, sync_session=False
+    )
+    return True
+
+
 def resolve_workflow_inputs(
     record: SessionRecord, plan_value: dict[str, Any] | None
 ) -> dict[str, str]:
