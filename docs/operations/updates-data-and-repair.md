@@ -143,32 +143,6 @@ From 0.21.0 a new installation keeps both inside its own folder, and so does an
 older one on another drive than your profile. An older installation on the same
 drive keeps its packages where they are, so that they are not downloaded again.
 
-### Source installer CLI
-
-Use Manager for component updates. The source installer provides installation
-and signed-wheel lifecycle commands.
-
-The source installer CLI (`python -m pandrator_installer.lifecycle`) has no
-uninstall command: remove an installation from the Manager. The Manager removes
-what it installed. It leaves a source checkout it does not own, such as a
-`Pandrator` folder from before the Manager, so stop that Pandrator, copy what you
-want to keep, and delete the folder yourself. Source installation
-requires the app and backend services to be stopped, including when adding
-components to an existing installation. If runtime metadata cannot establish
-that they have stopped, installation refuses until that uncertainty is resolved.
-
-Signed-wheel updates require a Python environment inside the selected installation.
-A missing or escaped environment must be repaired before updating. The update
-uses the installation environment and ignores personal pip destination settings.
-It also refuses an existing Pandrator package whose files lie outside that environment.
-The signed-wheel CLI drains and stops the old runtime, then requires exclusive
-installation ownership for backups, activation and rollback. If a runtime is still
-running or starts before activation, the update refuses to change the package.
-Concurrent updates cannot replace each other's maintenance marker. A marker left
-by an interrupted update must be investigated before retrying: confirm that the
-update has ended, stop the runtime, and check the retained backups before removing
-that marker. The repair command does not automatically clear it.
-
 ## Safe maintenance checklist
 
 - Confirm the workspace and data root.

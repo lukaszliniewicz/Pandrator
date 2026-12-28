@@ -83,7 +83,7 @@ boundary. Retrying or re-executing must use the idempotency key associated with
 the exact reviewed action.
 
 Managed installations use one worker by default. An operator can opt into two
-with `PANDRATOR_WORKER_COUNT=2` when launching Manager or the headless installer.
+with `PANDRATOR_WORKER_COUNT=2` when launching Manager.
 The additional process uses more memory. Independent cloud/local/CPU-render work
 can overlap; a shared service, default GPU or session still serializes work.
 Resource-blocked jobs remain queued without spending attempts. Inspect the

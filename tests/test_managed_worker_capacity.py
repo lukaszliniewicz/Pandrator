@@ -11,9 +11,6 @@ from unittest import mock
 
 import pytest
 
-from pandrator_installer.lifecycle import _runtime_specs
-from pandrator_installer.models import WorkspacePaths
-from pandrator_installer.runtime import RuntimeMixin
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import WorkspaceLayout
@@ -94,11 +91,6 @@ def test_default_worker_count_is_one_and_environment_override_is_respected(tmp_p
         os.environ.pop("PANDRATOR_WORKER_COUNT", None)
         specs = pandrator_runtime_specs(WorkspaceLayout.from_value(tmp_path), mcp_supported=False)
         assert len(specs) == 2
-        native = _runtime_specs(
-            WorkspacePaths.from_value(tmp_path), SimpleNamespace(host="127.0.0.1", port=8097)
-        )
-        assert [spec.key for spec in native] == ["api", "worker"]
-        assert native[-1].env["PANDRATOR_EXPECTED_WORKERS"] == "1"
     with mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": "2"}):
         assert (
             len(pandrator_runtime_specs(WorkspaceLayout.from_value(tmp_path), mcp_supported=False))
@@ -107,13 +99,10 @@ def test_default_worker_count_is_one_and_environment_override_is_respected(tmp_p
 
 
 @pytest.mark.parametrize("count", ["0", "3", "", "two", " 2", "2.0"])
-def test_worker_count_is_strict_for_manager_and_headless(tmp_path, count):
-    args = SimpleNamespace(host="127.0.0.1", port=8097)
+def test_worker_count_is_strict_for_manager(tmp_path, count):
     with mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": count}):
         with pytest.raises(ValueError, match="Worker count must be 1 or 2."):
             pandrator_runtime_specs(WorkspaceLayout.from_value(tmp_path))
-        with pytest.raises(ValueError, match="Worker count must be 1 or 2."):
-            _runtime_specs(WorkspacePaths.from_value(tmp_path), args)
 
 
 @pytest.fixture
@@ -242,75 +231,6 @@ def test_release_stop_and_rollback_restore_actual_worker_set(tmp_path):
     assert not result["services"]["pandrator.worker"]["was_running"]
     handler._rollback_stop_application_release(execution, None, result)
     assert supervisor.running == {"pandrator.api", "pandrator.worker.2"}
-
-
-@pytest.mark.parametrize("count", ["1", "2"])
-def test_headless_specs_and_readiness_require_configured_workers(tmp_path, count):
-    with mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": count}):
-        specs = _runtime_specs(
-            WorkspacePaths.from_value(tmp_path), SimpleNamespace(host="127.0.0.1", port=8097)
-        )
-    keys = ("worker", "worker-2")[: int(count)]
-    assert [spec.key for spec in specs] == ["api", *keys]
-    for worker in specs[1:]:
-        assert worker.command[-2:] == ("--worker-id", worker.key)
-        assert worker.env["PANDRATOR_EXPECTED_WORKERS"] == count
-        assert not worker.ports
-    process = SimpleNamespace(pid=123, poll=lambda: None, pandrator_worker_keys=keys)
-    state = {"supervisor_pid": 123, "ready": True, "processes": {key: {} for key in ["api", *keys]}}
-    (tmp_path / "runtime-processes.json").write_text(json.dumps(state))
-    with mock.patch(
-        "pandrator_installer.runtime.requests.get", return_value=SimpleNamespace(status_code=200)
-    ):
-        assert (
-            RuntimeMixin.wait_for_web_runtime_ready(SimpleNamespace(), process, tmp_path) == state
-        )
-
-
-def test_headless_does_not_accept_missing_companion_or_probe_api(tmp_path):
-    state = {"supervisor_pid": 123, "ready": True, "processes": {"api": {}, "worker": {}}}
-    (tmp_path / "runtime-processes.json").write_text(json.dumps(state))
-    process = SimpleNamespace(
-        pid=123, poll=mock.Mock(side_effect=[None, 1]), pandrator_worker_keys=("worker", "worker-2")
-    )
-    runtime = SimpleNamespace(_read_log_tail_if_exists=lambda _path: "")
-    with mock.patch("pandrator_installer.runtime.requests.get") as health:
-        with pytest.raises(RuntimeError, match="exited before"):
-            RuntimeMixin.wait_for_web_runtime_ready(runtime, process, tmp_path, poll_interval=0.01)
-        health.assert_not_called()
-
-
-def test_legacy_headless_readiness_accepts_single_worker(tmp_path):
-    state = {"supervisor_pid": 123, "ready": True, "processes": {"api": {}, "worker": {}}}
-    (tmp_path / "runtime-processes.json").write_text(json.dumps(state))
-    process = SimpleNamespace(pid=123, poll=lambda: None)
-    with mock.patch(
-        "pandrator_installer.runtime.requests.get", return_value=SimpleNamespace(status_code=200)
-    ):
-        assert (
-            RuntimeMixin.wait_for_web_runtime_ready(SimpleNamespace(), process, tmp_path) == state
-        )
-
-
-def test_native_stop_all_covers_both_workers_without_real_processes(tmp_path):
-    from pandrator_installer.supervisor import ProcessSupervisor as NativeSupervisor
-
-    stopped = []
-    supervisor = SimpleNamespace(
-        stop_event=mock.Mock(),
-        ready=True,
-        ready_at=1,
-        starting_processes={},
-        processes={key: key for key in ("api", "worker", "worker-2")},
-        runtime_state=tmp_path / "runtime-processes.json",
-        runtime_control=tmp_path / "runtime-control.json",
-        lock=mock.Mock(),
-        _stop_one=stopped.append,
-    )
-    NativeSupervisor.stop_all(supervisor)
-    assert stopped == ["worker-2", "worker", "api"]
-    assert not supervisor.processes
-    assert not supervisor.ready
 
 
 @pytest.mark.parametrize("expected,prefix", [("1", "WARNING:"), ("2", "INFO:")])
@@ -491,26 +411,3 @@ def test_install_rollback_restores_actual_worker_set(tmp_path, workers):
     ):
         FilesystemTaskHandler()._restore_application_after_rollback(execution)
     assert supervisor.running == running
-
-
-@pytest.mark.parametrize("count", [None, "2"])
-def test_native_launcher_records_default_one_or_explicit_two_workers(tmp_path, count):
-    runtime = SimpleNamespace(
-        initial_working_dir=str(tmp_path), get_hidden_subprocess_kwargs=lambda: {}
-    )
-    process = SimpleNamespace()
-    with (
-        mock.patch.dict(os.environ),
-        mock.patch("pandrator_installer.runtime.subprocess.Popen", return_value=process),
-    ):
-        os.environ.pop("PANDRATOR_WORKER_COUNT", None)
-        if count is not None:
-            os.environ["PANDRATOR_WORKER_COUNT"] = count
-        launched = RuntimeMixin.run_web_supervisor(runtime, str(tmp_path))
-    try:
-        assert launched is process
-        assert process.pandrator_worker_keys == (
-            ("worker",) if count is None else ("worker", "worker-2")
-        )
-    finally:
-        process.log_handle.close()

@@ -41,7 +41,7 @@ book's speech plan can delay an export.
 
 Managed installations start one worker by default. To enable two independently
 supervised workers, set `PANDRATOR_WORKER_COUNT=2` in the environment used to
-launch Manager or the headless installer. Supported values are `1` and `2`.
+launch Manager. Supported values are `1` and `2`.
 Let active work finish, stop the application through its normal controls, then
 restart with the chosen configuration. Setting `1` restores the default.
 
