@@ -8,7 +8,7 @@ import os
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -165,19 +165,6 @@ class TargetProfile(BaseModel):
     @classmethod
     def validate_origins(cls, value: object) -> str | None:
         return normalize_origin(str(value)) if value else None
-
-    @field_validator("workspace", mode="before")
-    @classmethod
-    def validate_workspace(cls, value: object) -> str | None:
-        if not value:
-            return None
-        text = str(value)
-        expanded = Path(text).expanduser()
-        if expanded.is_absolute():
-            return str(expanded)
-        if PureWindowsPath(text).is_absolute():
-            return text
-        raise ValueError("The Manager workspace path must be absolute.")
 
     @field_validator("ca_bundle", mode="before")
     @classmethod

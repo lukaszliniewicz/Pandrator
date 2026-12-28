@@ -392,7 +392,7 @@ class TargetCliTests(unittest.TestCase):
             self.assertEqual(2, result)
             self.assertIn("Revoke it before changing", error)
 
-    def test_add_resolves_a_relative_workspace_and_the_model_requires_absolute(self):
+    def test_add_resolves_a_relative_workspace_and_an_older_file_still_loads(self):
         with tempfile.TemporaryDirectory() as directory:
             config = str(Path(directory) / "targets.json")
             result, _output, error = self.invoke(
@@ -413,12 +413,14 @@ class TargetCliTests(unittest.TestCase):
                 str((Path.cwd() / "some" / "rel").resolve()),
                 stored.workspace,
             )
-            with self.assertRaises(ValueError):
-                TargetProfile(
-                    name="bad",
-                    mode=TargetMode.LOCAL_MANAGED,
-                    workspace="some/rel",
-                )
+            # Up to 0.9.12 the folder was stored as typed. Such a file must load,
+            # or every other target in it would be lost too.
+            payload = json.loads(Path(config).read_text(encoding="utf-8"))
+            payload["targets"][0]["workspace"] = "some/rel"
+            Path(config).write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(
+                "some/rel", TargetStore(config).load(missing_ok=False)[0].workspace
+            )
 
     def test_logout_of_environment_credential_forgets_reference_and_names_variable(self):
         with tempfile.TemporaryDirectory() as directory:
