@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,7 +14,14 @@ from pandrator.logic.dubbing.languages import (
 )
 from pandrator.logic.tts_service_identity import normalize_service_id
 
+from .artifact_selection import selected_artifacts
 from .database import Database
+from .export_contract import (
+    build_export_contract,
+    export_requires_generation_assembly,
+    normalize_export_mode,
+)
+from .generation_subtitles import capture_display_subtitle_snapshot
 from .host_field_trust import require_inline_host_fields_match
 from .models import (
     Artifact,
@@ -32,52 +37,19 @@ from .models import (
 )
 from .outcome_plans import resolve_workflow_inputs
 from .plan_revision_operations import written_by_an_edit
-from .source_resolution import PrimarySourceResolution
+from .source_resolution import resolve_media_source
+from .workflow_generation_preflight import validate_generation_language_payload_for_session
+from .workflow_inputs import workflow_transformations
 from .workflow_resolution_types import ResolvedWorkflowStage
-from .workflow_stage_types import StageDefinition, stage_settings_from_input
-
-
-class ExportAssemblyRequirementProtocol(Protocol):
-    def __call__(
-        self, *, workflow_kind: str, settings: dict[str, Any]
-    ) -> bool: ...
-
-
-class NormalizeExportModeProtocol(Protocol):
-    def __call__(self, value: Any, *, workflow_kind: str) -> str: ...
-
-
-class ClassifySourceProtocol(Protocol):
-    def __call__(
-        self, *, name: str, kind: str, mime_type: str
-    ) -> str: ...
-
-
-class ExportContractProtocol(Protocol):
-    def __call__(
-        self, *, workflow_kind: str, settings: dict[str, Any], source: PrimarySourceResolution
-    ) -> dict[str, Any]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class WorkflowResolutionContext:
-    database: Callable[[], Database]
-    definitions: Callable[[SessionRecord, list[Artifact] | None], tuple[StageDefinition, ...]]
-    matches_active_media_edit_revision: Callable[[Artifact, MediaEditPlanRevision | None], bool]
-    usable_input: Callable[[StageDefinition, Artifact, str], bool]
-    resource_keys: Callable[[str, str, dict[str, Any]], list[str]]
-    validate_generation_language_payload: Callable[[Session, dict[str, Any]], None]
-    selected_artifacts: Callable[[Session, str, list[Artifact] | None], dict[str, Artifact]]
-    resolve_primary_source: Callable[[Session, str], PrimarySourceResolution]
-    attached_source_artifact_ids: Callable[[Session, str], set[str]]
-    workflow_transformations: Callable[[Session, str, OutcomePlan | None, Database], dict[str, Any]]
-    export_requires_generation_assembly: ExportAssemblyRequirementProtocol
-    capture_display_subtitle_snapshot: Callable[[Session, str, dict[str, Any]], dict[str, Any] | None]
-    resolve_media_source: Callable[[Session, str], PrimarySourceResolution]
-    normalize_export_mode: NormalizeExportModeProtocol
-    classify_source: ClassifySourceProtocol
-    build_export_contract: ExportContractProtocol
-    resolved_stage_type: Callable[[], type[ResolvedWorkflowStage]]
+from .workflow_stage_types import stage_settings_from_input
+from .workflow_stages import (
+    _attached_source_artifact_ids,
+    _workflow_primary_source,
+    definitions,
+    matches_active_media_edit_revision,
+    resource_keys,
+    usable_input,
+)
 
 
 def stage_speech_choice(settings: dict[str, Any] | None) -> dict[str, Any]:
@@ -210,7 +182,7 @@ def stage_requested_sections(stage_key: str) -> list[str]:
 
 
 def resolve_workflow_stage_in_session(
-    context: WorkflowResolutionContext,
+    database: Database,
     session: Session,
     session_id: str,
     stage_key: str,
@@ -265,7 +237,7 @@ def resolve_workflow_stage_in_session(
         )
     else:
         resolved, settings_hash = WorkspaceSettingsService(
-            context.database()
+            database
         ).resolve_in_session(
             session,
             session_id,
@@ -395,12 +367,12 @@ def resolve_workflow_stage_in_session(
             .order_by(Artifact.created_at.desc())
         ).all()
     )
-    primary_source = context.resolve_primary_source(session, session_id)
+    primary_source = _workflow_primary_source(session, session_id)
     attached_sources = (
         [primary_source.artifact] if primary_source.artifact else []
     )
     attached_ids = {artifact.id for artifact in attached_sources}
-    attached_source_ids = context.attached_source_artifact_ids(session, session_id)
+    attached_source_ids = _attached_source_artifact_ids(session, session_id)
     all_artifacts = [
         *attached_sources,
         *(
@@ -412,7 +384,7 @@ def resolve_workflow_stage_in_session(
     definition = next(
         (
             item
-            for item in context.definitions(record, all_artifacts)
+            for item in definitions(record, all_artifacts)
             if item.key == stage_key
         ),
         None,
@@ -427,7 +399,7 @@ def resolve_workflow_stage_in_session(
     outcome = session.scalar(
         select(OutcomePlan).where(OutcomePlan.session_id == session_id)
     )
-    transformations = context.workflow_transformations(session, session_id, outcome, context.database())
+    transformations = workflow_transformations(session, session_id, outcome, database)
     inputs = resolve_workflow_inputs(
         record,
         outcome.value_json
@@ -460,10 +432,10 @@ def resolve_workflow_stage_in_session(
                 str(inputs.get("generation") or "source"),
                 prerequisite_roles,
             )
-    selections = context.selected_artifacts(session, session_id, all_artifacts)
+    selections = selected_artifacts(session, session_id, all_artifacts)
     by_role: dict[str, Artifact] = {}
     for selected in selections.values():
-        if context.matches_active_media_edit_revision(
+        if matches_active_media_edit_revision(
             selected, active_media_edit_revision
         ):
             by_role.setdefault(selected.role, selected)
@@ -472,7 +444,7 @@ def resolve_workflow_stage_in_session(
     for candidate in all_artifacts:
         if (
             candidate.state == "current"
-            and context.matches_active_media_edit_revision(
+            and matches_active_media_edit_revision(
                 candidate, active_media_edit_revision
             )
         ):
@@ -498,10 +470,10 @@ def resolve_workflow_stage_in_session(
                 requested.session_id != session_id
                 and requested.id not in attached_source_ids
             )
-            or not context.usable_input(
+            or not usable_input(
                 definition, requested, record.workflow_kind
             )
-            or not context.matches_active_media_edit_revision(
+            or not matches_active_media_edit_revision(
                 requested, active_media_edit_revision
             )
         ):
@@ -517,7 +489,7 @@ def resolve_workflow_stage_in_session(
                 by_role[role]
                 for role in prerequisite_roles
                 if role in by_role
-                and context.usable_input(
+                and usable_input(
                     definition, by_role[role], record.workflow_kind
                 )
             ),
@@ -540,7 +512,7 @@ def resolve_workflow_stage_in_session(
             source = by_role.get("transcription" if chosen == "source" else chosen)
     deferred_export_assembly = False
     if stage_key == "export":
-        deferred_export_assembly = context.export_requires_generation_assembly(
+        deferred_export_assembly = export_requires_generation_assembly(
             workflow_kind=record.workflow_kind,
             settings=flattened,
         )
@@ -616,7 +588,7 @@ def resolve_workflow_stage_in_session(
         subtitle_snapshot = (
             subtitle_settings_snapshot
             if subtitle_settings_snapshot is not None
-            else WorkspaceSettingsService(context.database()).get_in_session(
+            else WorkspaceSettingsService(database).get_in_session(
                 session, session_id, "subtitles"
             )
         )
@@ -640,7 +612,7 @@ def resolve_workflow_stage_in_session(
         }
         payload["subtitle_profile_scope"] = "source_target_alternatives"
         payload["subtitle_track_snapshot"] = capture_subtitle_track_snapshot(session, session_id)
-        payload["display_subtitle_snapshot"] = context.capture_display_subtitle_snapshot(
+        payload["display_subtitle_snapshot"] = capture_display_subtitle_snapshot(
             session, session_id, flattened
         )
         from .export_audio_version import (
@@ -661,12 +633,12 @@ def resolve_workflow_stage_in_session(
                 flattened,
                 named_version_artifact_id(describe_export_audio(session, session_id)),
             )
-        export_source = context.resolve_media_source(session, session_id)
+        export_source = resolve_media_source(session, session_id)
         # Converting an edited recording to voiceover retains its cut
         # timeline. Export must keep using the matching render.
         voiceover_media_export = (
             record.workflow_kind == "voiceover"
-            and context.normalize_export_mode(
+            and normalize_export_mode(
                 flattened.get("export_mode"),
                 workflow_kind=record.workflow_kind,
             )
@@ -720,7 +692,7 @@ def resolve_workflow_stage_in_session(
                 # Voiceover only audio takes nothing from the recording but
                 # its length, so a missing render does not stop it; the
                 # picture and the original sound must come from the cut.
-                uses_recording = context.normalize_export_mode(
+                uses_recording = normalize_export_mode(
                     flattened.get("export_mode"),
                     workflow_kind=record.workflow_kind,
                 ) == "media" or resolve_export_audio_mode(
@@ -733,7 +705,7 @@ def resolve_workflow_stage_in_session(
                 except ValueError:
                     if uses_recording:
                         raise
-        payload["export_contract"] = context.build_export_contract(
+        payload["export_contract"] = build_export_contract(
             workflow_kind=record.workflow_kind,
             settings=flattened,
             source=export_source,
@@ -798,7 +770,7 @@ def resolve_workflow_stage_in_session(
             )
         if reuse_stages:
             payload["reuse_stages"] = reuse_stages
-        resource_keys = context.resource_keys(session_id, stage_key, flattened)
+        stage_resource_keys = resource_keys(session_id, stage_key, flattened)
         if any(
             bool(transformations.get(key))
             for key in (
@@ -808,7 +780,7 @@ def resolve_workflow_stage_in_session(
                 "llm_tts_document_optimization",
             )
         ):
-            resource_keys.append("service:llm")
+            stage_resource_keys.append("service:llm")
         upload = next(iter(attached_sources), None) or next(
             (
                 artifact
@@ -828,13 +800,13 @@ def resolve_workflow_stage_in_session(
             ):
                 from .stt_resources import stt_resource_keys
 
-                resource_keys.extend(stt_resource_keys(flattened))
+                stage_resource_keys.extend(stt_resource_keys(flattened))
         if stage_key == "generate_audio":
-            context.validate_generation_language_payload(session, payload)
-        return context.resolved_stage_type()(
+            validate_generation_language_payload_for_session(session, payload)
+        return ResolvedWorkflowStage(
             job_kind="workflow.continue",
             payload=payload,
-            resource_keys=tuple(dict.fromkeys(resource_keys)),
+            resource_keys=tuple(dict.fromkeys(stage_resource_keys)),
             session_revision=record.revision,
             workflow_kind=record.workflow_kind,
             source_artifact_id=source.id if source else None,
@@ -850,11 +822,11 @@ def resolve_workflow_stage_in_session(
         if stage_key == "export" and deferred_export_assembly
         else definition.job_kind
     )
-    return context.resolved_stage_type()(
+    return ResolvedWorkflowStage(
         job_kind=job_kind,
         payload=payload,
         resource_keys=tuple(
-            context.resource_keys(
+            resource_keys(
                 session_id,
                 stage_key,
                 flattened,

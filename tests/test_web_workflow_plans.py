@@ -2138,7 +2138,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def test_export_plan_measures_the_tail_against_the_rendered_recording(self):
         """A cut session renders its edited media, which is shorter than the source."""
 
-        from pandrator.web import workflows as workflows_module
+        from pandrator.web import workflow_resolution as resolution_module
 
         session_id, source_id, _asset_id = self._ready_session(
             workflow_kind="voiceover",
@@ -2155,7 +2155,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             role="media_edit_media",
             session_id=session_id,
         )
-        build_contract = workflows_module.build_export_contract
+        build_contract = resolution_module.build_export_contract
 
         def contract_for_the_render(*, workflow_kind, settings, source):
             contract = build_contract(
@@ -2174,7 +2174,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             "video_tail_extension_policy": "ask",
         }
         with patch.object(
-            workflows_module, "build_export_contract", contract_for_the_render
+            resolution_module, "build_export_contract", contract_for_the_render
         ):
             run_id = self._assembly_for_plan(session_id, output, duration_ms=1_900)
             with patch(

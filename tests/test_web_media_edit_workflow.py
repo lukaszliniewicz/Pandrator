@@ -27,7 +27,8 @@ from pandrator.web.outcome_plans import OutcomePlanService
 from pandrator.web.output_media_source import resolve_output_media_source
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import MEDIA_EDIT_STAGES, WorkflowService
+from pandrator.web.workflow_stages import MEDIA_EDIT_STAGES
+from pandrator.web.workflows import WorkflowService
 from pandrator.web.workspace import expected_output_assembly_snapshot, output_assembly_settings_hash
 
 
