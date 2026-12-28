@@ -28,8 +28,8 @@ from .review_holds import (
     record_hold_override,
 )
 from .settings_policy import RevisionConflict, stable_hash
-from .speech_plan_context import signature_matches
-from .speech_plan_workspace import plan_signature, selected_text, speech_plan_status
+from .speech_plan_context import plan_signature, signature_matches
+from .speech_plan_workspace import selected_text, speech_plan_status
 from .subtitle_attribution import attribution_from_principal
 from .translation_projects import (
     selected_translation_artifact,
@@ -409,7 +409,6 @@ class TranslationProjectOperationService:
         branch_id,
         refresh_request,
         principal,
-        target_identity,
     ):
         with execution_actor_scope(self._context(principal).actor):
             with self.database.session() as db:
@@ -524,9 +523,9 @@ class TranslationProjectOperationService:
                     409,
                     details=tail_state,
                 )
+            from .generation_scheduling import generation_resource_keys
             from .workflow_plans import WorkflowExecutionPlanService
             from .workflows import ResolvedWorkflowStage
-            from .workspace import generation_resource_keys
 
             resource_locks = generation_resource_keys(
                 guard["session_id"], resolved_settings
@@ -603,7 +602,6 @@ class TranslationProjectOperationService:
                 branch_id,
                 refresh_request,
                 principal,
-                target_identity,
             )
         with execution_actor_scope(self._context(principal).actor):
             with self.database.session() as db:
@@ -655,9 +653,9 @@ class TranslationProjectOperationService:
                 }
                 # Use the existing provider disclosure classifier for the selected TTS
                 # snapshot, without creating a generation workflow or preparing text.
+                from .generation_scheduling import generation_resource_keys
                 from .workflow_plans import WorkflowExecutionPlanService
                 from .workflows import ResolvedWorkflowStage
-                from .workspace import generation_resource_keys
 
                 resource_keys = generation_resource_keys(guard["session_id"], snapshot)
                 disclosures = WorkflowExecutionPlanService._provider_disclosures(
@@ -1289,13 +1287,9 @@ class TranslationProjectOperationService:
                     self.services.workspace_settings, db, session_id
                 )
                 approved_settings_fingerprint = str(
-                    refresh_capture.get("settings_fingerprint")
-                    or current_settings_fingerprint
+                    refresh_capture["settings_fingerprint"]
                 )
-                if (
-                    refresh_capture.get("settings_fingerprint")
-                    and current_settings_fingerprint != approved_settings_fingerprint
-                ):
+                if current_settings_fingerprint != approved_settings_fingerprint:
                     raise RevisionConflict(
                         "The refresh settings changed after preview."
                     )

@@ -29,7 +29,6 @@ from ..models import (
     JobActorRecord,
     OutputAssembly,
     SessionRecord,
-    WorkflowRun,
 )
 from ..projects.models import Project
 from .contracts import AccessDenied, ProjectAction
@@ -155,17 +154,6 @@ def _leased_job(session: Session, root: _Root, lease: object) -> _JobHeader:
         or type(header.lease_generation) is not int
         or header.lease_generation != generation
         or expires <= utcnow()
-    ):
-        _deny()
-    if (
-        header.workflow_run_id is not None
-        and session.scalar(
-            select(WorkflowRun.id).where(
-                WorkflowRun.id == header.workflow_run_id,
-                WorkflowRun.session_id == root.session_id,
-            )
-        )
-        is None
     ):
         _deny()
     return header

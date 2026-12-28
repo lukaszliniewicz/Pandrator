@@ -29,6 +29,7 @@ from pandrator.web.models import (
     WorkspaceSetting,
     WorkspaceSettingHistory,
 )
+from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.tts_optimization import (
     DEFAULT_FIRST_PROMPT,
     DEFAULT_PROMPT,
@@ -36,7 +37,7 @@ from pandrator.web.tts_optimization import (
     DEFAULT_THIRD_PROMPT,
 )
 from pandrator.web.tts_providers import TtsHealth, TtsProviderError
-from pandrator.web.workspace import RevisionConflict, WorkspaceSettingsService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -8,13 +8,16 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import select
+
 from pandrator.runtime import DataPaths
 
 from .database import Database
 from .maintenance import apply_retention
 from .maintenance_threads import MaintenanceThread
-from .models import AppSetting
+from .models import AppSetting, Artifact, DispatchRun, utcnow
 from .session_purge import SessionPurgeService
+from .source_management import cleanup_reset_files
 from .uploads import ChunkUploadService
 
 
@@ -24,8 +27,6 @@ class StartupMaintenance:
     paths: DataPaths
     uploads: ChunkUploadService
     logger: logging.Logger = field(default_factory=lambda: logging.getLogger(__name__))
-    result: dict[str, Any] | None = None
-    error: str | None = None
     _thread: MaintenanceThread | None = field(default=None, init=False, repr=False)
     _completed: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
     _run_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
@@ -82,8 +83,7 @@ class StartupMaintenance:
     def run(self) -> dict[str, Any]:
         with self._run_lock:
             if self._completed.is_set():
-                return dict(self.result or {})
-            errors: list[str] = []
+                return {}
             try:
                 value: dict[str, Any] = {}
                 try:
@@ -94,8 +94,7 @@ class StartupMaintenance:
                             if record and isinstance(record.value_json, dict)
                             else {}
                         )
-                except Exception as error:
-                    errors.append(f"settings:{type(error).__name__}")
+                except Exception:
                     self.logger.exception(
                         "Background maintenance could not read preferences"
                     )
@@ -111,21 +110,69 @@ class StartupMaintenance:
                         self.paths,
                         retention_days,
                     )
-                except Exception as error:
-                    errors.append(f"retention:{type(error).__name__}")
+                except Exception:
                     self.logger.exception("Background retention maintenance failed")
                 try:
                     result["expired_uploads"] = self.uploads.cleanup_expired()
-                except Exception as error:
-                    errors.append(f"uploads:{type(error).__name__}")
+                except Exception:
                     self.logger.exception("Background upload maintenance failed")
                 try:
+                    with self.database.session() as session:
+                        pending = [
+                            session_id
+                            for session_id in session.scalars(
+                                select(Artifact.session_id)
+                                .where(
+                                    Artifact.state == "deleted",
+                                    Artifact.metadata_json[
+                                        "source_reset_cleanup_pending"
+                                    ]
+                                    .as_boolean()
+                                    .is_(True),
+                                )
+                                .distinct()
+                            )
+                            if session_id
+                        ]
+                    result["source_reset_cleanup"] = {
+                        session_id: cleanup_reset_files(self, session_id)
+                        for session_id in pending
+                    }
+                except Exception:
+                    self.logger.exception("Background source reset cleanup failed")
+                try:
+                    with self.database.immediate_session() as session:
+                        cancelled = 0
+                        for run in session.scalars(
+                            select(DispatchRun).where(
+                                DispatchRun.status.in_(("ready", "running", "finalizing"))
+                            )
+                        ):
+                            settings = run.settings_json or {}
+                            if all(
+                                key in settings
+                                for key in (
+                                    "_logical_passages_version",
+                                    "glossary_deltas",
+                                    "subtitle_finalization",
+                                )
+                            ):
+                                continue
+                            run.status = "cancelled"
+                            run.error_code = "run_incompatible"
+                            run.error_message = (
+                                "This unfinished dispatch run was created by an older "
+                                "version of Pandrator and cannot continue. Start it again."
+                            )
+                            run.updated_at = utcnow()
+                            cancelled += 1
+                    result["unfinished_dispatch_runs"] = cancelled
+                except Exception:
+                    self.logger.exception("Background dispatch run cleanup failed")
+                try:
                     SessionPurgeService(self.database, self.paths).sweep()
-                except Exception as error:
-                    errors.append(f"session_purges:{type(error).__name__}")
+                except Exception:
                     self.logger.exception("Background session purge maintenance failed")
-                self.result = result
-                self.error = ",".join(errors) or None
                 return dict(result)
             finally:
                 self._completed.set()

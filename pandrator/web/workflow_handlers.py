@@ -3256,7 +3256,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         progress(0.1, "Downsampling audio for waveform")
         try:
             waveform = generate_waveform_peaks(
-                source_path, max_points=max_points, work_dir=destination_dir,
+                source_path, max_points=max_points,
                 cancel_event=cancel_event, start_ms=start_ms, end_ms=end_ms,
             )
         except MediaProcessCancelled:

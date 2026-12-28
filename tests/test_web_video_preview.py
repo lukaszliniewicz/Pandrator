@@ -223,7 +223,7 @@ def test_concurrent_requests_deduplicate_by_hash_and_version_and_keep_owner(harn
     source, _path = _source(harness)
     _mock_video(harness, monkeypatch)
     results = []
-    threads = [threading.Thread(target=lambda: results.append(harness.service.request(source.id)), daemon=True) for _ in range(2)]
+    threads = [threading.Thread(target=lambda: results.append(harness.service._request(source.id, prepare=True)), daemon=True) for _ in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -280,14 +280,14 @@ def test_cache_requires_parent_hash_version_state_and_existing_file(harness, mon
 def test_unbound_preview_stays_unbound_and_old_source_hash_does_not_deduplicate(harness, monkeypatch):
     source, path = _source(harness, owner=False)
     _mock_video(harness, monkeypatch)
-    queued, _ = harness.service.request(source.id)
+    queued, _ = harness.service._request(source.id, prepare=True)
     path.write_bytes(b"changed source")
     import hashlib
 
     changed_hash = hashlib.sha256(path.read_bytes()).hexdigest()
     with harness.database.session() as session:
         session.get(Artifact, source.id).content_hash = changed_hash
-    second, status = harness.service.request(source.id)
+    second, status = harness.service._request(source.id, prepare=True)
     assert status == 202 and second["job_id"] != queued["job_id"]
     with harness.database.session() as session:
         job = session.get(Job, second["job_id"])
@@ -363,7 +363,7 @@ def test_missing_source_hash_is_fingerprinted_without_mutating_source_row(harnes
     with harness.database.session() as session:
         session.get(Artifact, source.id).content_hash = None
     _mock_video(harness, monkeypatch)
-    queued, status = harness.service.request(source.id)
+    queued, status = harness.service._request(source.id, prepare=True)
     assert status == 202
     with harness.database.session() as session:
         assert session.get(Artifact, source.id).content_hash is None

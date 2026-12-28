@@ -49,7 +49,7 @@ from pandrator.web.models import (
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.sessions import SessionService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import append_job_log, latest_event_id, prepare_web_test_data_root
 
 
 class DataPathsTests(unittest.TestCase):
@@ -1059,7 +1059,7 @@ class DurableJobTests(unittest.TestCase):
         self.assertEqual(completed.status, "succeeded")
         self.assertEqual(completed.result_json["echo"], "ready")
         self.assertEqual(
-            [event.event_type for event in self.queue.events_after()],
+            [event.event_type for event in self.queue.events_for(job.id)],
             ["job.queued", "job.started", "job.succeeded"],
         )
 
@@ -1276,15 +1276,21 @@ class DurableJobTests(unittest.TestCase):
         )
 
     def test_worker_fails_a_queued_legacy_generation_kind_without_a_handler(self):
-        job = self.queue.enqueue(
-            "dubbing.generate_audio",
-            {"session_id": "legacy-session"},
-        )
-        Worker(self.queue, "worker-one", {"noop": noop_handler}).run_once()
+        for kind, payload in (
+            ("dubbing.generate_audio", {"session_id": "legacy-session"}),
+            ("artifact.hash", {"artifact_id": "legacy-artifact"}),
+        ):
+            with self.subTest(kind=kind):
+                job = self.queue.enqueue(kind, payload)
+                Worker(self.queue, "worker-one", {"noop": noop_handler}).run_once()
 
-        failed = self.queue.get(job.id)
-        self.assertEqual("failed", failed.status)
-        self.assertEqual("unknown_job_kind", failed.error_code)
+                failed = self.queue.get(job.id)
+                self.assertEqual("failed", failed.status)
+                self.assertEqual("unknown_job_kind", failed.error_code)
+                self.assertEqual(
+                    f"No handler is registered for '{kind}'.",
+                    failed.error_message,
+                )
 
     def test_generation_progress_invalidates_incremental_audio_takes(self):
         session_record = self.sessions.create("Incremental generation")
@@ -1383,7 +1389,7 @@ class WebApiTests(unittest.TestCase):
             snapshot_response = self.client.get("/api/v1/events/snapshot")
         self.assertEqual(200, snapshot_response.status_code)
         snapshot = snapshot_response.get_json()
-        self.assertEqual(queue.event_bounds()["latest"], snapshot["cursor"])
+        self.assertEqual(latest_event_id(self.app.extensions["pandrator"]["database"]), snapshot["cursor"])
         self.assertIn("sessions", snapshot)
         self.assertIn("jobs", snapshot)
         self.assertIn("capabilities", snapshot)
@@ -1475,7 +1481,7 @@ class WebApiTests(unittest.TestCase):
         self.authenticate()
         queue = self.app.extensions["pandrator"]["jobs"]
         queue.enqueue("first")
-        latest = queue.event_bounds()["latest"]
+        latest = latest_event_id(self.app.extensions["pandrator"]["database"])
 
         response = self.client.get(
             "/api/v1/events?after=0",
@@ -1492,8 +1498,8 @@ class WebApiTests(unittest.TestCase):
         self.authenticate()
         queue = self.app.extensions["pandrator"]["jobs"]
         job = queue.enqueue("first")
-        queued_cursor = queue.event_bounds()["latest"]
-        queue.log(job.id, "INFO", "private worker detail")
+        queued_cursor = latest_event_id(self.app.extensions["pandrator"]["database"])
+        append_job_log(queue, job.id, "private worker detail")
 
         response = self.client.get(
             f"/api/v1/events?after={queued_cursor}",
@@ -1817,10 +1823,7 @@ class WebApiTests(unittest.TestCase):
         logo = self.client.get("/pandrator-logo.webp")
         self.assertEqual(logo.status_code, 200)
         self.assertEqual(logo.content_type, "image/webp")
-        legacy_logo = self.client.get("/pandrator-logo.png")
-        self.assertLess(len(logo.data), len(legacy_logo.data))
         logo.close()
-        legacy_logo.close()
 
         favicon = self.client.get("/favicon-32.png")
         self.assertEqual(favicon.status_code, 200)

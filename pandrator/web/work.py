@@ -825,26 +825,6 @@ class WorkService:
             queue=self._queue_views(session, [job], context=context).get(job.id),
         )
 
-    def events(
-        self,
-        job_id: str,
-        *,
-        after: int = 0,
-        limit: int = 200,
-    ) -> WorkEventPage:
-        bounded_limit = max(1, min(int(limit), 500))
-        records = [
-            event
-            for event in self.queue.events_for(job_id, 5_000)
-            if event.id > max(0, int(after))
-        ][:bounded_limit]
-        bounds = self.event_bounds()
-        return WorkEventPage(
-            items=[self._project_event(event) for event in records],
-            next_cursor=records[-1].id if records else max(0, int(after)),
-            retained_after=bounds.retained_after,
-        )
-
     def events_in_session(
         self,
         session: Session,
@@ -877,22 +857,6 @@ class WorkService:
             retained_after=bounds.retained_after,
         )
 
-    def cancel(self, job_id: str, *, principal: object | None = None) -> WorkView:
-        # Principal scope enforcement is introduced with scoped API principals.
-        _ = principal
-        return self._project(self.queue.request_cancel(job_id))
-
-    def cancel_in_session(
-        self,
-        session: Session,
-        job_id: str,
-    ) -> WorkView:
-        """Cancel and project work without opening a second transaction."""
-
-        return self._project(
-            self.queue.request_cancel_in_session(session, job_id)
-        )
-
     def cancel_authorized_in_session(
         self, session: Session, context: AccessContext, job_id: str
     ) -> WorkView:
@@ -904,14 +868,6 @@ class WorkService:
         )
         job = self.queue.request_cancel_in_session(session, job_id)
         return self.project_job_in_session(session, job)
-
-    def event_bounds(self) -> EventBounds:
-        bounds = self.queue.event_bounds()
-        return EventBounds(
-            oldest=bounds["oldest"],
-            latest=bounds["latest"],
-            retained_after=max(0, bounds["oldest"] - 1),
-        )
 
     @staticmethod
     def event_bounds_in_session(session: Session) -> EventBounds:
@@ -926,16 +882,6 @@ class WorkService:
             oldest=int(oldest or 0),
             latest=int(latest or 0),
             retained_after=max(0, int(oldest or 0) - 1),
-        )
-
-    def events_after(self, cursor: int, *, limit: int = 250) -> WorkEventPage:
-        bounded_limit = max(1, min(int(limit), 500))
-        records = self.queue.events_after(max(0, int(cursor)), bounded_limit)
-        bounds = self.event_bounds()
-        return WorkEventPage(
-            items=[self._project_event(event) for event in records],
-            next_cursor=records[-1].id if records else max(0, int(cursor)),
-            retained_after=bounds.retained_after,
         )
 
     def events_after_in_session(
@@ -992,11 +938,6 @@ class WorkService:
         visibility = job_visibility_clause(session, context)
         return self.queue.waiting_for_jobs_in_session(session, records, visibility=visibility)
 
-    def diagnostic_list(
-        self, limit: int = 100, *, session_id: str | None = None, kind: str | None = None
-    ) -> list[Job]:
-        return self.queue.list(limit, session_id=session_id, kind=kind)
-
     def diagnostic_list_in_session(
         self,
         session: Session,
@@ -1020,9 +961,6 @@ class WorkService:
             ).limit(bounded_limit)
             return list(session.scalars(statement).all())
 
-    def diagnostic_get(self, job_id: str) -> Job:
-        return self.queue.get(job_id)
-
     def diagnostic_get_in_session(
         self,
         session: Session,
@@ -1032,13 +970,6 @@ class WorkService:
         action: JobAction = JobAction.READ,
     ) -> Job:
         return require_job_access(session, context, job_id, action)
-
-    def diagnostic_events(
-        self,
-        job_id: str,
-        limit: int = 1_000,
-    ) -> list[JobEvent]:
-        return self.queue.events_for(job_id, limit)
 
     def diagnostic_events_in_session(
         self,
@@ -1061,5 +992,3 @@ class WorkService:
         events.reverse()
         return events
 
-    def diagnostic_cancel(self, job_id: str) -> Job:
-        return self.queue.request_cancel(job_id)

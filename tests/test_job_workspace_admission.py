@@ -10,7 +10,7 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.database import Database, upgrade_database
 from pandrator.web.jobs import JobQueue
-from pandrator.web.models import AppSetting, Job, JobEvent, SessionRecord, WorkflowRun
+from pandrator.web.models import AppSetting, Job, JobEvent, SessionRecord
 from pandrator.web.projects.identity import create_session_project
 
 
@@ -46,10 +46,6 @@ def job_queue(tmp_path):
         second_project = create_session_project(
             session, second_record, workspace_id=second_workspace.id
         )
-        workflow = WorkflowRun(session_id=first_record.id, preset="admission-test")
-        session.add(workflow)
-        session.flush()
-
         ids = {
             "personal_workspace_id": personal.id,
             "first_workspace_id": first_workspace.id,
@@ -58,7 +54,6 @@ def job_queue(tmp_path):
             "second_session_id": second_record.id,
             "first_project_id": first_project.id,
             "second_project_id": second_project.id,
-            "workflow_run_id": workflow.id,
         }
 
     yield database, queue, ids
@@ -84,12 +79,6 @@ def test_typed_session_project_workflow_and_workspace_scopes_are_persisted(job_q
         project_id=ids["first_project_id"],
     )
     by_project = queue.enqueue("test.project", project_id=ids["second_project_id"])
-    by_workflow = queue.enqueue("test.workflow", workflow_run_id=ids["workflow_run_id"])
-    by_session_workflow = queue.enqueue(
-        "test.session_workflow",
-        session_id=ids["first_session_id"],
-        workflow_run_id=ids["workflow_run_id"],
-    )
     by_workspace = queue.enqueue("test.workspace", workspace_id=ids["second_workspace_id"])
 
     assert (by_session.workspace_id, by_session.project_id) == (
@@ -104,16 +93,6 @@ def test_typed_session_project_workflow_and_workspace_scopes_are_persisted(job_q
         ids["second_workspace_id"],
         ids["second_project_id"],
     )
-    assert (by_workflow.workspace_id, by_workflow.project_id) == (
-        ids["first_workspace_id"],
-        ids["first_project_id"],
-    )
-    assert by_workflow.session_id is None
-    assert (by_session_workflow.workspace_id, by_session_workflow.project_id) == (
-        ids["first_workspace_id"],
-        ids["first_project_id"],
-    )
-    assert by_session_workflow.session_id == ids["first_session_id"]
     assert (by_workspace.workspace_id, by_workspace.project_id) == (
         ids["second_workspace_id"],
         None,
@@ -139,7 +118,7 @@ def test_omitted_context_uses_personal_scope_and_ignores_payload_scope_hints(job
     assert job.payload_json["project_id"] == ids["first_project_id"]
 
 
-@pytest.mark.parametrize("mismatch", ["project", "workspace", "workflow"])
+@pytest.mark.parametrize("mismatch", ["project", "workspace"])
 def test_conflicting_typed_context_is_rejected_without_job_or_event(job_queue, mismatch):
     database, queue, ids = job_queue
     kwargs = {"session_id": ids["first_session_id"]}
@@ -147,11 +126,6 @@ def test_conflicting_typed_context_is_rejected_without_job_or_event(job_queue, m
         kwargs["project_id"] = ids["second_project_id"]
     elif mismatch == "workspace":
         kwargs["workspace_id"] = ids["second_workspace_id"]
-    else:
-        kwargs = {
-            "session_id": ids["second_session_id"],
-            "workflow_run_id": ids["workflow_run_id"],
-        }
 
     with pytest.raises(ValueError):
         queue.enqueue("test.conflict", **kwargs)

@@ -28,7 +28,6 @@ from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
 from pandrator.web.models import (
     ApiToken,
-    Artifact,
     Job,
     JobEvent,
     SessionRecord,
@@ -197,14 +196,12 @@ def test_worker_setup_failure_retires_native_pool(
     with (
         patch.object(cli, "_database", return_value=(owner.paths, owner.database)),
         patch(f"pandrator.web.cli.{boundary}", side_effect=sentinel),
-        patch.object(cli, "WorkerPresence") as presence,
         patch.object(cli, "TtsProviderRegistry") as providers,
         patch.object(cli, "WorkflowHandlers") as handlers,
     ):
         with pytest.raises(failure_type) as caught:
             args.handler(args)
         assert caught.value is sentinel
-        presence.assert_not_called()
         providers.assert_not_called()
         handlers.assert_not_called()
     owner.assert_retired()
@@ -259,7 +256,7 @@ def test_worker_once_completes_native_job_before_retiring_pool(owner: HeldDataba
         assert args.handler(args) == 0
     owner.assert_retired()
     assert len(closed) == 1
-    assert not owner.paths.worker_presence.exists()
+    assert not list(worker_liveness_dir(owner.paths.database).glob("*.json"))
     completed = queue.get(job.id)
     assert (completed.status, completed.attempts, completed.result_json) == (
         "succeeded",
@@ -350,70 +347,6 @@ def test_a_one_shot_worker_that_could_not_poll_reports_an_error(tmp_path: Path) 
     assert checkpoint_threads() == []
 
 
-@pytest.mark.parametrize("state", ["present", "deleted", "missing"])
-def test_worker_hash_rechecks_artifact_after_reading_file(owner: HeldDatabase, state: str) -> None:
-    path = owner.paths.uploads / "hash-fixture.txt"
-    path.write_text("native hash fixture", encoding="utf-8")
-    artifact = cli.ArtifactService(owner.database, owner.paths).register(
-        path, kind="text", calculate_hash=False
-    )
-    queue = cli.JobQueue(owner.database)
-    job = queue.enqueue("artifact.hash", {"artifact_id": artifact.id})
-    args = cli.build_parser().parse_args(
-        ["worker", "--once", "--worker-id", "hash-lifetime-fixture"]
-    )
-    native_hash = cli.sha256_file
-    digest = native_hash(path)
-
-    def hash_file(value: Path) -> str:
-        assert value == path
-        result = native_hash(value)
-        if state != "present":
-            with owner.database.session() as session:
-                managed = session.get(Artifact, artifact.id)
-                assert managed is not None
-                if state == "missing":
-                    session.delete(managed)
-                else:
-                    managed.state = "deleted"
-        return result
-
-    with (
-        patch.object(cli, "_database", return_value=(owner.paths, owner.database)),
-        patch.object(cli, "sha256_file", side_effect=hash_file),
-    ):
-        assert args.handler(args) == 0
-    owner.assert_retired()
-    assert path.read_text(encoding="utf-8") == "native hash fixture"
-    assert not owner.paths.worker_presence.exists()
-    completed = queue.get(job.id)
-    with owner.database.session() as session:
-        stored = session.get(Artifact, artifact.id)
-        if state == "present":
-            assert stored is not None and stored.content_hash == digest
-            assert (completed.status, completed.result_json, completed.error_code) == (
-                "succeeded",
-                {"artifact_id": artifact.id, "sha256": digest},
-                None,
-            )
-        else:
-            assert (
-                completed.status,
-                completed.result_json,
-                completed.error_code,
-                completed.error_message,
-            ) == (
-                "failed",
-                None,
-                "KeyError",
-                repr(artifact.id),
-            )
-            if state == "missing":
-                assert stored is None
-            else:
-                assert (
-                    stored is not None and stored.state == "deleted" and stored.content_hash is None
-                )
 
 
 def test_mkdir_failure_retires_pool_without_undoing_committed_session(owner: HeldDatabase) -> None:

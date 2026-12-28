@@ -20,9 +20,8 @@ from pandrator.web.models import (
 )
 from pandrator.web.schemas import SubtitleReviewRequest
 from pandrator.web.sessions import SessionService
-from pandrator.web.subtitle_review import SubtitleReviewService
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import SubtitleReviewService, prepare_web_test_data_root
 
 
 class SubtitleReviewTests(unittest.TestCase):

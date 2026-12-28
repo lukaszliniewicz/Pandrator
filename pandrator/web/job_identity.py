@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .accounts.models import User, Workspace, WorkspaceMembership
-from .models import Job, SessionRecord, TranslationProject, WorkflowRun
+from .models import Job, SessionRecord, TranslationProject
 from .projects.models import Project
 
 
@@ -77,15 +77,6 @@ def _session(session: Session, session_id: str, *, allow_archived: bool) -> JobO
     return _project(session, row.project_id, allow_archived=allow_archived)
 
 
-def _workflow_session(session: Session, workflow_run_id: str) -> str:
-    session_id = session.scalar(
-        select(WorkflowRun.session_id).where(WorkflowRun.id == workflow_run_id)
-    )
-    if session_id is None:
-        raise ValueError("The job workflow has no retained session.")
-    return session_id
-
-
 def _initial_workspace(session: Session) -> str:
     owners = session.execute(
         select(User.id, User.is_active, User.is_instance_admin).where(
@@ -117,7 +108,6 @@ def job_creation_ownership(
     session: Session,
     *,
     session_id: str | None = None,
-    workflow_run_id: str | None = None,
     project_id: str | None = None,
     workspace_id: str | None = None,
 ) -> JobOwnership:
@@ -128,11 +118,6 @@ def job_creation_ownership(
     Session writability and host/actor permission remain separate checks.
     """
     with session.no_autoflush:
-        if workflow_run_id is not None:
-            workflow_session_id = _workflow_session(session, workflow_run_id)
-            if session_id is not None and workflow_session_id != session_id:
-                raise ValueError("The job session and workflow disagree.")
-            session_id = workflow_session_id
         by_session = (
             _session(session, session_id, allow_archived=False) if session_id is not None else None
         )
@@ -158,11 +143,6 @@ def job_ownership(session: Session, job: Job, *, allow_archived: bool = False) -
             raise ValueError("The job has no stored workspace ownership.")
         workspace_id = _workspace(session, job.workspace_id, allow_archived=allow_archived)
         session_id = job.session_id
-        if job.workflow_run_id is not None:
-            workflow_session_id = _workflow_session(session, job.workflow_run_id)
-            if session_id is not None and session_id != workflow_session_id:
-                raise ValueError("The stored job session and workflow disagree.")
-            session_id = workflow_session_id
         owner = (
             _session(session, session_id, allow_archived=allow_archived)
             if session_id is not None

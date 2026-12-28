@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -441,7 +441,6 @@ def test_none_leaf_compatibility_and_explicit_trusted_workspace_filter(sources):
         )
         policy.require_source_asset_access(unit, "asset")
         policy.require_source_artifact_publication_access(unit, "artifact")
-        policy.require_source_backfill_access(unit)
         policy.source_reference_visibility_clause()
         assert {
             item["id"]
@@ -461,11 +460,5 @@ def test_host_proof_and_user_backfill_denial_before_global_reads(sources):
         )
         policy.require_source_asset_access(unit, "asset")
         policy.require_source_artifact_publication_access(unit, "artifact")
-        policy.require_source_backfill_access(unit)
     unit.scalar.assert_not_called()
     unit.execute.assert_not_called()
-    database: Any = SimpleNamespace(session=lambda: nullcontext(unit))
-    service = SourceLibraryService(database)
-    with execution_actor_scope(_member_context(sources).actor), pytest.raises(AccessDenied):
-        service.backfill_legacy()
-    unit.scalars.assert_not_called()

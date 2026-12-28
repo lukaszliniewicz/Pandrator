@@ -18,7 +18,6 @@ from .models import (
     SourceAsset,
     TranslationProject,
     UsageEvent,
-    WorkflowRun,
 )
 from .projects.models import Project
 
@@ -96,14 +95,6 @@ class _UsageRoots:
         if project_id is None:
             raise ValueError("The usage session has no retained project.")
         return self.project(project_id)
-
-    def workflow(self, workflow_run_id: str) -> UsageOwnership:
-        session_id = self.session.scalar(
-            select(WorkflowRun.session_id).where(WorkflowRun.id == workflow_run_id)
-        )
-        if session_id is None:
-            raise ValueError("The usage workflow has no retained session.")
-        return self.session_root(session_id)
 
     def job(self, job_id: str) -> UsageOwnership:
         row = self.session.execute(
@@ -183,7 +174,6 @@ def usage_creation_ownership(
     session: Session,
     *,
     session_id: str | None = None,
-    workflow_run_id: str | None = None,
     job_id: str | None = None,
     artifact_id: str | None = None,
     generation_run_id: str | None = None,
@@ -201,7 +191,6 @@ def usage_creation_ownership(
         owners = []
         for identity, resolver in (
             (session_id, roots.session_root),
-            (workflow_run_id, roots.workflow),
             (job_id, roots.job),
             (artifact_id, roots.artifact),
             (generation_run_id, roots.generation),
@@ -224,7 +213,6 @@ def bind_usage_ownership(session: Session, event: UsageEvent) -> UsageOwnership:
     owner = usage_creation_ownership(
         session,
         session_id=event.session_id,
-        workflow_run_id=event.workflow_run_id,
         job_id=event.job_id,
         artifact_id=event.artifact_id,
         generation_run_id=event.generation_run_id,

@@ -32,10 +32,11 @@ from pandrator.web.models import (
 from pandrator.web.output_settings_snapshot import build_output_settings_snapshot
 from pandrator.web.sessions import SessionService
 from pandrator.web.settings_policy import stable_hash
+from pandrator.web.source_library import SourceLibraryService
 from pandrator.web.source_resolution import resolve_media_source
 from pandrator.web.workflow_generation_finalization import finalize_generation_run
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService, SourceLibraryService
+from pandrator.web.workspace import GenerationService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 

@@ -36,7 +36,6 @@ from ..models import (
     Job,
     JobActorRecord,
     SessionRecord,
-    WorkflowRun,
 )
 from ..projects.models import Project
 from ..repair_continuation import WORKFLOW_JOB_FINISHED_STATUSES
@@ -48,22 +47,14 @@ _INJECTED = frozenset({"_job_id", "_lease_generation"})
 _LEASE_KEYS = frozenset({"job_id", "owner_id", "lease_generation"})
 _BRIDGES = frozenset({"workflow.continue", "outputs.refresh"})
 _BRIDGE_KEYS = frozenset({"generation_run_id", "operation", "segment_ids"}) | _INJECTED
-#: The explicit repair request freezes its four thresholds into the job payload.
-#: Bounds come from the settings policy so admission and storage agree.
-_REPAIR_THRESHOLD_BOUNDS = tuple(
-    (suffix, minimum, maximum)
-    for suffix, minimum, maximum in EARLY_REPAIR_THRESHOLD_BOUNDS
-)
-
-
 def _valid_repair_thresholds(value: Any) -> bool:
     if type(value) is not dict or set(value) != {
-        name for name, _minimum, _maximum in _REPAIR_THRESHOLD_BOUNDS
+        name for name, _minimum, _maximum in EARLY_REPAIR_THRESHOLD_BOUNDS
     }:
         return False
     return all(
         type(value[name]) is int and minimum <= value[name] <= maximum
-        for name, minimum, maximum in _REPAIR_THRESHOLD_BOUNDS
+        for name, minimum, maximum in EARLY_REPAIR_THRESHOLD_BOUNDS
     )
 
 
@@ -192,17 +183,6 @@ def _read_job(session: Session, run: _RunHeader) -> _JobHeader | None:
         or header.kind not in _BRIDGES | {
             "generation.run", "generation.repair-existing"
         }
-    ):
-        _deny()
-    if (
-        header.workflow_run_id is not None
-        and session.scalar(
-            select(WorkflowRun.id).where(
-                WorkflowRun.id == header.workflow_run_id,
-                WorkflowRun.session_id == run.session_id,
-            )
-        )
-        is None
     ):
         _deny()
     return header

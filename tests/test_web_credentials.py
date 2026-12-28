@@ -28,7 +28,7 @@ from pandrator.web.credentials import (
 )
 from pandrator.web.jobs import JobQueue, Worker
 from pandrator.web.models import StoredCredential
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import append_job_log, prepare_web_test_data_root
 
 
 class _MemoryKeyring:
@@ -523,12 +523,11 @@ class CredentialStorageTests(unittest.TestCase):
             progress=0.5,
             detail=f"Using {secret}",
         )
-        queue.log(
+        append_job_log(
+            queue,
             success.id,
-            "INFO",
             f"Authorization: Bearer {secret}",
-            worker_id="worker-success",
-            lease_generation=claimed.lease_generation,
+            level="INFO",
         )
         queue.complete(
             success.id,

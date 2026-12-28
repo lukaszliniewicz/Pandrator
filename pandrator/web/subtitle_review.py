@@ -2327,46 +2327,6 @@ class SubtitleReviewService:
             cleanup_review_publications([staged])
             raise
 
-    def save_review(
-        self, session_id: str, stage: str, expected_revision: int,
-        values: list[dict[str, Any]], *, dry_run: bool = False,
-        source_artifact_id: str | None = None,
-        expected_source_hash: str | None = None, db_session=None,
-        published_paths: list[Path] | None = None,
-        attribution: dict[str, Any] | None = None,
-        reviewed_override: bool | None = None,
-        _prepared_canonical: list[dict[str, Any]] | None = None,
-        _prepared_composition_settings: dict[str, Any] | None = None,
-        _prepared_composition_hash: str | None = None,
-    ) -> dict[str, Any]:
-        """Prepare outside our writer; a caller-owned transaction sets its limit.
-
-        Compatibility callers supplying db_session own transaction duration and
-        must retain published_paths for cleanup if their eventual commit fails.
-        """
-        prepared = self.prepare_review(
-            session_id, stage, expected_revision, values, dry_run=dry_run,
-            source_artifact_id=source_artifact_id, expected_source_hash=expected_source_hash,
-            db_session=db_session, attribution=attribution, reviewed_override=reviewed_override,
-            _prepared_canonical=_prepared_canonical,
-            _prepared_composition_settings=_prepared_composition_settings,
-            _prepared_composition_hash=_prepared_composition_hash,
-        )
-        if isinstance(prepared, dict):
-            return prepared
-        owned_paths: list[Path] = []
-        try:
-            with (self.database.immediate_session() if db_session is None
-                  else _SessionContext(db_session)) as session:
-                result = self.publish_prepared_review_in_session(session, prepared, owned_paths)
-            if published_paths is not None:
-                published_paths.extend(owned_paths)
-            return result
-        except BaseException:
-            cleanup_review_publications(owned_paths)
-            raise
-        finally:
-            prepared.cleanup()
 
     def publish_prepared_review_in_session(
         self, session, prepared: PreparedSubtitleReview, published_paths: list[Path],
@@ -2485,39 +2445,6 @@ class SubtitleReviewService:
                 "reviewed": revision.reviewed,
                 "attribution": deepcopy(revision.attribution_json)}
 
-    def save_passage_review(
-        self,
-        session_id: str,
-        stage: str,
-        expected_revision: int,
-        values: list[dict[str, Any]],
-        *,
-        dry_run: bool = False,
-        source_artifact_id: str,
-        expected_source_hash: str,
-        expected_composition_hash: str,
-        attribution: dict[str, Any] | None = None,
-        reviewed_override: bool | None = None,
-    ) -> dict[str, Any]:
-        """Prepare canonical edits before acquiring our publication writer."""
-        prepared = self.prepare_passage_review(
-            session_id, stage, expected_revision, values, dry_run=dry_run,
-            source_artifact_id=source_artifact_id,
-            expected_source_hash=expected_source_hash,
-            expected_composition_hash=expected_composition_hash,
-            attribution=attribution, reviewed_override=reviewed_override,
-        )
-        if isinstance(prepared, dict):
-            return prepared
-        paths: list[Path] = []
-        try:
-            with self.database.immediate_session() as session:
-                return self.publish_prepared_review_in_session(session, prepared, paths)
-        except BaseException:
-            cleanup_review_publications(paths)
-            raise
-        finally:
-            prepared.cleanup()
 
     def prepare_passage_review(
         self, session_id: str, stage: str, expected_revision: int,
@@ -2544,51 +2471,6 @@ class SubtitleReviewService:
                 _prepared_composition_hash=expected_composition_hash,
             )
 
-    def save_passage_review_in_session(
-        self,
-        session,
-        session_id: str,
-        stage: str,
-        expected_revision: int,
-        values: list[dict[str, Any]],
-        *,
-        dry_run: bool = False,
-        source_artifact_id: str,
-        expected_source_hash: str,
-        expected_composition_hash: str,
-        published_paths: list[Path] | None = None,
-        attribution: dict[str, Any] | None = None,
-        reviewed_override: bool | None = None,
-    ) -> dict[str, Any]:
-        """Prepare source-owned canonical edits within the caller's transaction."""
-        prepared, display_values, composition_settings = (
-            self._prepare_passage_review(
-                session,
-                session_id,
-                stage,
-                expected_revision,
-                values,
-                source_artifact_id=source_artifact_id,
-                expected_source_hash=expected_source_hash,
-                expected_composition_hash=expected_composition_hash,
-            )
-        )
-        return self.save_review(
-            session_id,
-            stage,
-            expected_revision,
-            display_values,
-            dry_run=dry_run,
-            source_artifact_id=source_artifact_id,
-            expected_source_hash=expected_source_hash,
-            db_session=session,
-            published_paths=published_paths,
-            attribution=attribution,
-            reviewed_override=reviewed_override,
-            _prepared_canonical=prepared,
-            _prepared_composition_settings=composition_settings,
-            _prepared_composition_hash=expected_composition_hash,
-        )
 
     def _prepare_passage_review(
         self,
@@ -2839,35 +2721,6 @@ class SubtitleReviewService:
         )
         return prepared, display_values, composition_settings
 
-    def save_review_in_session(
-        self,
-        session,
-        session_id: str,
-        stage: str,
-        expected_revision: int,
-        values: list[dict[str, Any]],
-        *,
-        dry_run: bool = False,
-        source_artifact_id: str | None = None,
-        expected_source_hash: str | None = None,
-        published_paths: list[Path] | None = None,
-        attribution: dict[str, Any] | None = None,
-        reviewed_override: bool | None = None,
-    ) -> dict[str, Any]:
-        """Persist a review without committing the caller-owned transaction."""
-        return self.save_review(
-            session_id,
-            stage,
-            expected_revision,
-            values,
-            dry_run=dry_run,
-            source_artifact_id=source_artifact_id,
-            expected_source_hash=expected_source_hash,
-            db_session=session,
-            published_paths=published_paths,
-            attribution=attribution,
-            reviewed_override=reviewed_override,
-        )
 
 
 

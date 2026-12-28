@@ -9,7 +9,7 @@ from pandrator.web.parameter_definitions import (
     PARAMETER_DEFINITIONS,
     describe_parameters,
 )
-from pandrator.web.workspace import BUILTIN_DEFAULTS, SETTING_SECTIONS
+from pandrator.web.settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS
 
 
 def _items(**filters):

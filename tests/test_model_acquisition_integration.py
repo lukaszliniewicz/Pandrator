@@ -17,7 +17,7 @@ from pandrator.logic.model_acquisition import (
 )
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.browser_sessions import BrowserSessionStore
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.execution_actor import HostActor, UserActor, execution_actor_scope
 from pandrator.web.accounts.model_acquisition import model_acquisition_for_actor
 from pandrator.web.accounts.models import User
@@ -26,7 +26,7 @@ from pandrator.web.auth import ALL_SCOPES, AuthService, BootstrapTokenStore
 from pandrator.web.database import Database, upgrade_database
 from pandrator.web.jobs import JobQueue, Worker
 from pandrator.web.models import Job, utcnow
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 
 @pytest.fixture

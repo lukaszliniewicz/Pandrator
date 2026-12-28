@@ -20,7 +20,7 @@ from pandrator.web.models import (
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import prepare_agent_resume, prepare_web_test_data_root
 
 
 class AgenticRunStoreTests(unittest.TestCase):
@@ -139,12 +139,12 @@ class AgenticRunStoreTests(unittest.TestCase):
         )
         store.fail(started.id, "quota")
 
-        resumed, previous_job = store.prepare_resume(started.id)
+        resumed, previous_job = prepare_agent_resume(store, started.id)
 
         self.assertEqual(job.id, previous_job.id)
         self.assertEqual("retrying", resumed.status)
         with self.assertRaisesRegex(ValueError, "failed or interrupted"):
-            store.prepare_resume(started.id)
+            prepare_agent_resume(store, started.id)
 
     def test_startup_reconciliation_makes_crashed_agent_run_resumable(self):
         queue = JobQueue(self.database)
