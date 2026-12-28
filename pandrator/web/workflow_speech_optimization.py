@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
+from pandrator.logic.speaker_labels import strip_matching_speaker_label
 
 from . import plan_blocks
 from .models import (
@@ -22,6 +23,7 @@ from .models import (
     GenerationPlanRevision,
     GenerationRun,
     GenerationSegment,
+    Segment,
 )
 from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
@@ -314,6 +316,29 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             else operation.read_text(source_path, encoding="utf-8-sig"),
             infer_speakers=labels_left_in_text(source_artifact),
         )
+        revision_id = str(
+            (source_artifact.metadata_json or {}).get("revision_id") or ""
+        )
+        if revision_id:
+            with context.database.session() as session:
+                source_segments = list(
+                    session.scalars(
+                        select(Segment)
+                        .where(Segment.revision_id == revision_id)
+                        .order_by(Segment.ordinal)
+                    ).all()
+                )
+            if source_segments:
+                from .speech_optimization_dispatch import _speakers_by_time
+
+                speakers = _speakers_by_time(segments, source_segments)
+                segments = [
+                    replace(
+                        segment,
+                        text=strip_matching_speaker_label(segment.text, speaker),
+                    )
+                    for segment, speaker in zip(segments, speakers, strict=True)
+                ]
         source_cues = segments
         source_texts = [segment.text for segment in segments]
         optimized, usage = optimize_units(
