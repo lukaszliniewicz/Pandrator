@@ -17,6 +17,7 @@ from .components.runtime_bootstrap import (
 )
 from .components.slots import active_component_path
 from .context import WorkspaceLayout
+from .environments import pixi_executable
 from .errors import ManagerError
 from .models import (
     ComputeVariant,
@@ -153,11 +154,12 @@ def _pixi_python(layout: WorkspaceLayout, root: Path) -> tuple[str, ...]:
     # `pixi run` creates/synchronizes the private environment from the
     # checked-in lock file. A frozen manager executable is not a Python
     # interpreter and must never receive `-m pandrator`.
+    manifest = root / "pixi.toml"
     return (
-        str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
+        str(pixi_executable(layout, manifest)),
         "run",
         "--manifest-path",
-        str(root / "pixi.toml"),
+        str(manifest),
         "--locked",
         "python",
     )
@@ -456,7 +458,7 @@ def silero_runtime_spec(
     port: int = 8001,
 ) -> ManagedProcessSpec:
     repository = layout.root / "silero-fastapi"
-    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+    pixi = pixi_executable(layout)
     return ManagedProcessSpec(
         service_id="tts.silero",
         component_id="silero",
@@ -502,7 +504,7 @@ def component_runtime_spec(
     root = active_component_path(layout, component_id)
     if root is None:
         return None
-    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+    pixi = pixi_executable(layout)
     compute = resolved.compute.value
     quantization = resolved.quantization
     options = resolved.options

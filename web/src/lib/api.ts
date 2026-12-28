@@ -2,7 +2,8 @@ import type { components, paths } from './api.generated';
 import {
   activeProjectLink,
   projectLinkApiPath,
-  projectLinkHeaders
+  projectLinkHeaders,
+  projectLinkUrl
 } from './project-link-context';
 
 type ApiPath = keyof paths;
@@ -47,6 +48,23 @@ export type TypedApiOptions<P extends ApiPath, M extends ApiMethod<P>> = Omit<
   headers?: HeadersInit;
   body?: RequestBody<P, M> | FormData | Blob | ArrayBuffer;
 };
+
+export type ServerState = 'ready' | 'starting' | 'away';
+
+/** Whether Pandrator answers, asked without anything that could start work. */
+export async function askServer(): Promise<ServerState> {
+  try {
+    const response = await fetch(projectLinkUrl('/api/v1/health'), {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000)
+    });
+    if (!response.ok) return 'away';
+    const health = (await response.json()) as { ready?: boolean };
+    return health.ready === false ? 'starting' : 'ready';
+  } catch {
+    return 'away';
+  }
+}
 
 let csrfToken = '';
 

@@ -7,17 +7,20 @@ import json
 import os
 import re
 import shutil
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+
 from ..artifacts import ArtifactDownloader, ArtifactSpec, SafeExtractor
-from ..context import ManagerContext
+from ..context import ManagerContext, WorkspaceLayout
 from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested, ManagerError
 from ..processes import CommandRunner, CommandSpec
 
-PIXI_VERSION = "0.83.0"
+PIXI_VERSION = "0.87.0"
 _PIXI_RELEASE_BASE = (
     f"https://github.com/prefix-dev/pixi/releases/download/v{PIXI_VERSION}"
 )
@@ -49,21 +52,21 @@ _PIXI_ASSETS = {
         system="windows",
         architecture="x86_64",
         url=f"{_PIXI_RELEASE_BASE}/pixi-x86_64-pc-windows-msvc.zip",
-        sha256="77bed9f9d2795c94f9ab5744353892eb82bd3b1eaa09ecbbe7573e22ef70a2f4",
+        sha256="1228849939ff63824c5747942f3b18afa6d8daca3803eab22e34f7e9a0587420",
         member="pixi.exe",
     ),
     ("linux", "x86_64"): PixiAsset(
         system="linux",
         architecture="x86_64",
         url=f"{_PIXI_RELEASE_BASE}/pixi-x86_64-unknown-linux-musl.tar.gz",
-        sha256="064f371e692aaa3400ac581c89da2843c91437f20c2d9155395a5d0037f33551",
+        sha256="8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7",
         member="pixi",
     ),
     ("linux", "aarch64"): PixiAsset(
         system="linux",
         architecture="aarch64",
         url=f"{_PIXI_RELEASE_BASE}/pixi-aarch64-unknown-linux-musl.tar.gz",
-        sha256="d08403d8f048626ec93ba7b7c56e3b747a5f3a95c4e6e0c815ceb264f5f0b9ce",
+        sha256="d30d089b12d00802d01cb5c87a5a74b2259feee045b4fef75956249910c08f34",
         member="pixi",
     ),
 }
@@ -115,6 +118,36 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _versioned(member: str) -> str:
+    return f"{Path(member).stem}-{PIXI_VERSION}{Path(member).suffix}"
+
+
+def pixi_executable(layout: WorkspaceLayout, manifest: Path | None = None) -> Path:
+    """The Pixi to start something with.
+
+    Every version has a file of its own, so that a new one replaces nothing
+    that is in use. Managers up to 0.9.41 brought 0.83.0 as plain ``pixi``, and
+    Pandrator up to 0.21.2 runs with that version only: its manifest names it.
+    """
+    member = "pixi.exe" if os.name == "nt" else "pixi"
+    current = layout.bin / _versioned(member)
+    before = layout.bin / member
+    if before.is_file() and (
+        not current.is_file() or (manifest is not None and _refuses_current(manifest))
+    ):
+        return before
+    return current
+
+
+def _refuses_current(manifest: Path) -> bool:
+    try:
+        document = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        required = SpecifierSet(document["workspace"]["requires-pixi"])
+    except (OSError, ValueError, KeyError, TypeError, InvalidSpecifier):
+        return False
+    return PIXI_VERSION not in required
+
+
 class PixiBootstrapper:
     """Install one qualified Pixi executable inside the manager workspace."""
 
@@ -147,7 +180,7 @@ class PixiBootstrapper:
 
     @property
     def target(self) -> Path:
-        return self.context.layout.bin / self.asset.member
+        return self.context.layout.bin / _versioned(self.asset.member)
 
     @staticmethod
     def _journal_path(operation_staging: Path) -> Path:

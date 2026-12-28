@@ -14,7 +14,79 @@ HostKind = Literal[
     "claude-code",
     "opencode",
     "antigravity",
+    "claude-desktop",
+    "cursor",
+    "vscode",
 ]
+HostTransport = Literal["stdio", "http"]
+
+
+@dataclass(frozen=True, slots=True)
+class HostProgram:
+    id: HostKind
+    name: str
+    file: str
+    format: Literal["toml", "json"]
+    transports: tuple[HostTransport, ...]
+
+
+HOST_PROGRAMS: tuple[HostProgram, ...] = (
+    HostProgram(
+        id="codex",
+        name="Codex",
+        file=".codex/config.toml",
+        format="toml",
+        transports=("stdio", "http"),
+    ),
+    HostProgram(
+        id="claude-code",
+        name="Claude Code",
+        file=".mcp.json",
+        format="json",
+        transports=("stdio", "http"),
+    ),
+    HostProgram(
+        id="opencode",
+        name="OpenCode",
+        file="opencode.json",
+        format="json",
+        transports=("stdio", "http"),
+    ),
+    HostProgram(
+        id="antigravity",
+        name="Antigravity",
+        file=".agents/mcp_config.json",
+        format="json",
+        transports=("stdio", "http"),
+    ),
+    HostProgram(
+        id="claude-desktop",
+        name="Claude Desktop",
+        file="claude_desktop_config.json",
+        format="json",
+        transports=("stdio",),
+    ),
+    HostProgram(
+        id="cursor",
+        name="Cursor (now Grok Build)",
+        file=".cursor/mcp.json",
+        format="json",
+        transports=("stdio", "http"),
+    ),
+    HostProgram(
+        id="vscode",
+        name="VS Code",
+        file=".vscode/mcp.json",
+        format="json",
+        transports=("stdio", "http"),
+    ),
+)
+
+HOST_IDS: tuple[HostKind, ...] = tuple(program.id for program in HOST_PROGRAMS)
+HTTP_HOST_IDS: tuple[HostKind, ...] = tuple(
+    program.id for program in HOST_PROGRAMS if "http" in program.transports
+)
+_HOSTS_BY_ID = {program.id: program for program in HOST_PROGRAMS}
 
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 
@@ -36,6 +108,13 @@ class HostConfig:
             "suggested_filename": self.suggested_filename,
             "content": self.content,
         }
+
+
+def _program(host: str) -> HostProgram:
+    program = _HOSTS_BY_ID.get(host)
+    if program is None:
+        raise ValueError(f"Unsupported MCP host: {host}")
+    return program
 
 
 def _validated_name(value: str) -> str:
@@ -71,6 +150,10 @@ def _stdio_command(
     )
 
 
+def _content_type(program: HostProgram) -> str:
+    return "application/toml" if program.format == "toml" else "application/json"
+
+
 def render_host_config(
     host: HostKind,
     *,
@@ -81,13 +164,11 @@ def render_host_config(
 ) -> HostConfig:
     """Render one pasteable host fragment without target credentials."""
 
-    if host not in {
-        "codex",
-        "claude-code",
-        "opencode",
-        "antigravity",
-    }:
-        raise ValueError(f"Unsupported MCP host: {host}")
+    program = _program(host)
+    if "stdio" not in program.transports:
+        raise ValueError(
+            f"{program.name} does not support a program started over standard input."
+        )
     selected_name = _validated_name(
         server_name or f"pandrator-{target}"
     )
@@ -116,8 +197,8 @@ def render_host_config(
         return HostConfig(
             host=host,
             server_name=selected_name,
-            content_type="application/toml",
-            suggested_filename=".codex/config.toml",
+            content_type=_content_type(program),
+            suggested_filename=program.file,
             content=content,
         )
 
@@ -131,24 +212,26 @@ def render_host_config(
                 }
             },
         }
-        filename = "opencode.json"
-    else:
+    elif host in {"claude-code", "cursor", "vscode"}:
         server: dict[str, object] = {
+            "type": "stdio",
             "command": command,
             "args": arguments,
         }
-        if host == "claude-code":
-            server["type"] = "stdio"
-            filename = ".mcp.json"
-        else:
-            filename = ".agents/mcp_config.json"
+        top_level = "servers" if host == "vscode" else "mcpServers"
+        payload = {top_level: {selected_name: server}}
+    else:
+        server = {
+            "command": command,
+            "args": arguments,
+        }
         payload = {"mcpServers": {selected_name: server}}
 
     return HostConfig(
         host=host,
         server_name=selected_name,
-        content_type="application/json",
-        suggested_filename=filename,
+        content_type=_content_type(program),
+        suggested_filename=program.file,
         content=(
             json.dumps(
                 payload,
@@ -169,13 +252,12 @@ def render_http_host_config(
 ) -> HostConfig:
     """Render an explicitly secret-bearing local HTTP host configuration."""
 
-    if host not in {
-        "codex",
-        "claude-code",
-        "opencode",
-        "antigravity",
-    }:
-        raise ValueError(f"Unsupported MCP host: {host}")
+    program = _program(host)
+    if "http" not in program.transports:
+        raise ValueError(
+            f"{program.name} does not support a remote server address in its "
+            "configuration file."
+        )
     selected_name = _validated_name(server_name)
     selected_endpoint = str(endpoint or "").strip().rstrip("/")
     parsed = urlsplit(selected_endpoint)
@@ -211,8 +293,8 @@ def render_http_host_config(
         return HostConfig(
             host=host,
             server_name=selected_name,
-            content_type="application/toml",
-            suggested_filename=".codex/config.toml",
+            content_type=_content_type(program),
+            suggested_filename=program.file,
             content=content,
         )
 
@@ -229,7 +311,6 @@ def render_http_host_config(
                 }
             },
         }
-        filename = "opencode.json"
     elif host == "claude-code":
         payload = {
             "mcpServers": {
@@ -240,7 +321,25 @@ def render_http_host_config(
                 }
             }
         }
-        filename = ".mcp.json"
+    elif host == "vscode":
+        payload = {
+            "servers": {
+                selected_name: {
+                    "type": "http",
+                    "url": selected_endpoint,
+                    "headers": {"Authorization": authorization},
+                }
+            }
+        }
+    elif host == "cursor":
+        payload = {
+            "mcpServers": {
+                selected_name: {
+                    "url": selected_endpoint,
+                    "headers": {"Authorization": authorization},
+                }
+            }
+        }
     else:
         payload = {
             "mcpServers": {
@@ -250,12 +349,11 @@ def render_http_host_config(
                 }
             }
         }
-        filename = ".agents/mcp_config.json"
 
     return HostConfig(
         host=host,
         server_name=selected_name,
-        content_type="application/json",
-        suggested_filename=filename,
+        content_type=_content_type(program),
+        suggested_filename=program.file,
         content=json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
     )

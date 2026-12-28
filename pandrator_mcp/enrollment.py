@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import hmac
+import sys
 import threading
 import uuid
 import webbrowser
@@ -22,6 +23,7 @@ from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from .clients import ApplicationClient
 from .credentials import (
     CredentialReference,
+    CredentialResolutionError,
     CredentialResolver,
     SecretValue,
 )
@@ -34,11 +36,75 @@ from .targets import (
     TargetProfile,
     TargetRegistry,
     TargetStore,
+    merge_identity_pin,
 )
 from .transport import PinnedAddressAdapter
 
 TTY_REDIRECT_URI = "urn:pandrator:oauth:2.0:oob"
 MANAGER_TTY_REDIRECT_URI = "urn:ietf:wg:oauth:2.0:oob"
+
+
+def _present_authorization_url(
+    prompt: str,
+    authorization_url: str,
+    *,
+    headless: bool,
+    open_browser: bool,
+) -> None:
+    """Show the address at once; a headless sign-in never opens a browser."""
+
+    print(f"{prompt}\n{authorization_url}", file=sys.stderr, flush=True)
+    if open_browser and not headless:
+        webbrowser.open(authorization_url)
+
+
+@dataclass(slots=True)
+class _SingleCredentialBackend:
+    name: str
+    reference: str
+    value: SecretValue
+
+    def resolve(self, reference: CredentialReference) -> SecretValue:
+        if reference.reference != self.reference:
+            raise CredentialResolutionError(
+                "The in-memory enrollment credential is unavailable."
+            )
+        return self.value
+
+
+def _observe_application_identity(
+    *,
+    profile: TargetProfile,
+    reference: CredentialReference,
+    raw_token: str,
+) -> TargetIdentityExpectation:
+    updated_profile = profile.model_copy(
+        update={"application_credential": reference}
+    )
+    registry = TargetRegistry((updated_profile,))
+    resolver = CredentialResolver(
+        (
+            _SingleCredentialBackend(
+                name=reference.backend,
+                reference=reference.reference,
+                value=SecretValue(raw_token),
+            ),
+        )
+    )
+    client = ApplicationClient(registry.bind(profile.name), resolver)
+    try:
+        payload = client.identity(validate_expected=False)
+    finally:
+        client.session.close()
+    return TargetIdentityExpectation(
+        application_instance_id=str(payload.get("instance_id") or ""),
+        canonical_application_origin=str(payload.get("canonical_origin") or ""),
+        manager_instance_id=(
+            str(payload["manager_instance_id"])
+            if payload.get("manager_instance_id")
+            else None
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +132,9 @@ class EnrollmentSummary:
             "credential_backend": self.credential_backend,
             "browser_flow": self.browser_flow,
             "credential_rotated": self.credential_rotated,
+            "next_step": (
+                "After a login, restart the MCP server so it uses the new credential."
+            ),
         }
 
 
@@ -94,6 +163,9 @@ class ManagerEnrollmentSummary:
             "credential_backend": self.credential_backend,
             "browser_flow": self.browser_flow,
             "credential_rotated": self.credential_rotated,
+            "next_step": (
+                "After a login, restart the MCP server so it uses the new credential."
+            ),
         }
 
 
@@ -318,13 +390,12 @@ def enroll_target(
         )
 
     try:
-        if open_browser:
-            webbrowser.open(authorization_url)
-        else:
-            print(
-                "Open this trusted Pandrator authorization URL in a browser:\n"
-                f"{authorization_url}"
-            )
+        _present_authorization_url(
+            "Open this trusted Pandrator authorization URL in a browser:",
+            authorization_url,
+            headless=headless,
+            open_browser=open_browser,
+        )
         if headless:
             authorization_response = getpass.getpass(
                 "Paste the complete one-use enrollment response: "
@@ -365,15 +436,33 @@ def enroll_target(
             requested_scopes=selected_scopes,
             configured_origin=target.application.origin,
         )
+        if "app.read" in selected_scopes:
+            observed = _observe_application_identity(
+                profile=profile,
+                reference=reference,
+                raw_token=raw,
+            )
+            if observed.application_instance_id != instance_id:
+                raise PandratorMcpError(
+                    "target_identity_mismatch",
+                    "The authenticated application identity did not match the enrollment response.",
+                )
+        else:
+            observed = TargetIdentityExpectation(
+                application_instance_id=instance_id,
+                canonical_application_origin=target.application.origin,
+                manager_instance_id=(
+                    profile.expected_identity.manager_instance_id
+                ),
+            )
+        identity = merge_identity_pin(
+            profile.expected_identity,
+            observed,
+        )
         credentials.store(
             reference,
             SecretValue(raw),
             audience="application",
-        )
-        identity = TargetIdentityExpectation(
-            application_instance_id=instance_id,
-            canonical_application_origin=target.application.origin,
-            manager_instance_id=None,
         )
         store.update_enrollment(
             profile.name,
@@ -609,13 +698,13 @@ def enroll_manager_recovery(
         authorization_url = (
             f"{endpoint.origin}/v1/automation/authorize?{query}"
         )
-        if open_browser:
-            webbrowser.open(authorization_url)
-        else:
-            print(
-                "Open this trusted Manager recovery authorization URL "
-                f"in an already authorized recovery browser:\n{authorization_url}"
-            )
+        _present_authorization_url(
+            "Open this trusted Manager recovery authorization URL "
+            "in an already authorized recovery browser:",
+            authorization_url,
+            headless=headless,
+            open_browser=open_browser,
+        )
         if headless:
             authorization_response = getpass.getpass(
                 "Paste the complete one-use Manager authorization response: "

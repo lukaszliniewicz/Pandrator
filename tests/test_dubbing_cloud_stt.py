@@ -138,10 +138,10 @@ class CloudSTTTests(unittest.TestCase):
         profiles = stt_provider_profiles.list_stt_provider_profiles()
         self.assertEqual(
             [item["id"] for item in profiles],
-            ["azure_mai_transcribe_2", "azure_mai_transcribe_1_5", "azure_mai_transcribe_2_5"],
+            ["azure_mai_transcribe_2_5", "azure_mai_transcribe_2", "azure_mai_transcribe_1_5"],
         )
-        mai_2 = profiles[0]
-        legacy = profiles[1]
+        mai_2 = profiles[1]
+        legacy = profiles[2]
         self.assertEqual(mai_2["name"], "Azure Speech · MAI-Transcribe-2")
         self.assertEqual(mai_2["model"], "MAI-Transcribe-2")
         self.assertEqual(mai_2["engine"], "azure_mai_transcribe_2")
@@ -160,7 +160,7 @@ class CloudSTTTests(unittest.TestCase):
         mai_2["supported_locales"].append("mutated")
         self.assertNotIn(
             "mutated",
-            stt_provider_profiles.list_stt_provider_profiles()[0]["supported_locales"],
+            stt_provider_profiles.list_stt_provider_profiles()[1]["supported_locales"],
         )
 
     def test_azure_definition_maps_language_hotwords_and_style(self):

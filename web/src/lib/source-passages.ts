@@ -3,12 +3,11 @@ import { apiJson, ApiError } from './api';
 /**
  * Configurable source logical-passage settings (frontend domain module).
  *
- * Backend contract: tmp/source-passage-backend-contract.md (backend-owned).
  * Settings section `source_passages` with five integer keys. Validation mirrors
  * the backend validator: strict integers, per-key ranges, and
  * min_chars <= preferred_chars. Unknown keys are never sent.
  *
- * Semantics (human-precise, per contract):
+ * Semantics:
  * - min_chars applies to fallback clause selection only; short complete
  *   sentences stay independent.
  * - preferred_chars and sentence_lookahead_chars are soft; text is never cut

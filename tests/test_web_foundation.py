@@ -1477,6 +1477,14 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("event: stream.reset", first_chunk)
         self.assertIn('"reason": "cursor_expired"', first_chunk)
 
+    def test_event_stream_that_has_had_its_time_asks_to_come_back_at_once(self):
+        self.authenticate()
+        with mock.patch("pandrator.web.api_routes.time") as clock:
+            clock.monotonic.side_effect = [0.0, 1.0, 26.0]
+            response = self.client.get("/api/v1/events", buffered=False)
+            chunks = [chunk.decode() for chunk in response.response]
+        self.assertEqual([": heartbeat\n\n", "retry: 500\n\n"], chunks)
+
     def test_event_stream_prefers_last_event_id_on_reconnect(self):
         self.authenticate()
         queue = self.app.extensions["pandrator"]["jobs"]

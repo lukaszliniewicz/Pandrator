@@ -74,7 +74,7 @@ class FrozenDict(dict):
         clone: dict[Any, Any] = {}
         memo[id(self)] = clone
         for key, value in self.items():
-            clone[copy.deepcopy(key, memo)] = copy.deepcopy(value, memo)
+            clone[_thawed(key, memo)] = _thawed(value, memo)
         return clone
 
     def __reduce__(self) -> tuple:
@@ -134,12 +134,19 @@ class FrozenList(list):
         clone: list[Any] = []
         memo[id(self)] = clone
         for value in self:
-            clone.append(copy.deepcopy(value, memo))
+            clone.append(_thawed(value, memo))
         return clone
 
     def __reduce__(self) -> tuple:
         """Pickle as an ordinary list, never as this class."""
         return (list, (list(self),))
+
+
+def _thawed(value: Any, memo: dict[int, Any]) -> Any:
+    # Most of a catalogue is text and numbers, which need no copy.
+    if value is None or type(value) in (str, int, float, bool):
+        return value
+    return copy.deepcopy(value, memo)
 
 
 def freeze(value: Any) -> Any:

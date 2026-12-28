@@ -132,7 +132,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@v0.10.0
         if: runner.os == 'Windows'
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.87.0
           locked: true
           cache: true
           environments: dev
@@ -277,7 +277,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@v0.10.0
         if: runner.os == 'Windows'
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.87.0
           locked: true
           cache: true
           environments: dev

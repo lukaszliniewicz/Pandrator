@@ -72,6 +72,10 @@ WINDOWS_PYOPENJTALK = (
     "pyopenjtalk-0.4.1-cp311-cp311-win_amd64.whl"
     "#sha256=e8bf8d7feb382a58fcc5cd18ab00246b1e1964737373872eda82ea1c2254beee"
 )
+# Kokoro asks for `unidic`, a package whose dictionary of 526 MB nobody downloads
+# here, so every Japanese voice failed. unidic-lite brings its own (47 MB), and
+# with it the commas and full stops stay in the text, which `unidic` loses.
+JAPANESE_DICTIONARY = "unidic-lite==1.0.8"
 
 
 def _run(command: list[str]) -> None:
@@ -83,6 +87,7 @@ def _fingerprint(backend: str) -> str:
     digest = hashlib.sha256()
     digest.update((ROOT / "pyproject.toml").read_bytes())
     digest.update(backend.encode("ascii"))
+    digest.update(JAPANESE_DICTIONARY.encode("ascii"))
     digest.update(platform.machine().casefold().encode("ascii", errors="ignore"))
     digest.update(f"{sys.version_info.major}.{sys.version_info.minor}".encode("ascii"))
     return digest.hexdigest()
@@ -143,6 +148,8 @@ def _install(backend: str, fingerprint: str) -> None:
     if index:
         command.extend(["--index-url", index, "--extra-index-url", PYPI_INDEX])
     _run(command)
+    _run([sys.executable, "-m", "pip", "uninstall", "--yes", "unidic"])
+    _run([sys.executable, "-m", "pip", "install", JAPANESE_DICTIONARY])
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     temporary = STATE_FILE.with_suffix(".tmp")
     temporary.write_text(

@@ -18,6 +18,8 @@ const {
   ConnectionWatch,
   askServer,
   errorMessage,
+  isMissingPart,
+  isNoAnswer,
   apiJson,
   keepPageWhileStarting
 } = await import(
@@ -127,4 +129,22 @@ test('a page that was open waits for a starting server without a reload', async 
   keepPageWhileStarting(() => false);
   await assert.rejects(apiJson('/sessions/example'));
   assert.equal(reload.mock.callCount(), 1);
+});
+
+test('a part that cannot be loaded is not taken for a server that is gone', () => {
+  const missing = [
+    'Failed to fetch dynamically imported module: http://x/_app/a.js',
+    'error loading dynamically imported module: http://x/_app/a.js',
+    'Importing a module script failed.',
+    'Unable to preload CSS for /_app/a.css'
+  ];
+  for (const message of missing) {
+    assert.equal(isMissingPart(new TypeError(message)), true, message);
+    assert.equal(isNoAnswer(new TypeError(message)), false, message);
+  }
+  for (const message of ['Failed to fetch', 'Load failed']) {
+    assert.equal(isMissingPart(new TypeError(message)), false, message);
+    assert.equal(isNoAnswer(new TypeError(message)), true, message);
+  }
+  assert.equal(isMissingPart('Failed to fetch dynamically imported'), false);
 });

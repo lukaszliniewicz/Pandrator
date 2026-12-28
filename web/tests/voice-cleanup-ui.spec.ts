@@ -167,7 +167,9 @@ test('microphone cleanup sends the flag with the original voice revision', async
   expect(uploadBody).toContain('noise_reduction');
   expect(uploadBody).toContain('deepfilternet2');
   expect(uploadBody).toContain('expected_revision');
-  await expect(page.getByRole('status')).toContainText('cleaned');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'cleaned' })
+  ).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -338,7 +340,9 @@ test('cancel during a slow upload cancels the exact returned job', async ({
   await page.getByRole('button', { name: 'Cancel save' }).click();
   await expect(page.getByRole('button', { name: /Canceling/ })).toBeVisible();
 
-  await expect(page.getByRole('status')).toContainText('Save canceled', {
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Save canceled' })
+  ).toBeVisible({
     timeout: 20_000
   });
   expect(cancelRequestedFor).toContain('slow-upload-job');
@@ -487,7 +491,9 @@ test('confirmed server cancellation keeps the recording for retry', async ({
   await expect(page.getByRole('button', { name: 'Cancel save' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel save' }).click();
 
-  await expect(page.getByRole('status')).toContainText('Save canceled', {
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Save canceled' })
+  ).toBeVisible({
     timeout: 20_000
   });
   await expect(

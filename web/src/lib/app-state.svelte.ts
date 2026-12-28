@@ -2,6 +2,7 @@ import { isJobStatus } from './job-status';
 import { errorMessage } from './errors';
 import {
   ApiError,
+  askServer,
   exchangeBootstrapToken,
   keepPageWhileStarting,
   renewCsrfTokenWith,
@@ -24,7 +25,7 @@ import {
   type PandratorServerEvent
 } from './invalidation';
 import { ResourceState } from './resource-state.svelte';
-import { askServer, ConnectionWatch } from './connection-watch';
+import { ConnectionWatch } from './connection-watch';
 import { browserStorageKey, setBrowserIdentity } from './browser-identity';
 import type { WorkspaceRecord } from './workspace-api';
 import {
@@ -274,7 +275,10 @@ class AppState {
       next?.auth_revision ?? 0
     );
     this.authenticated = status.authenticated;
-    this.principal = status.authenticated ? (status.principal ?? null) : null;
+    // The same person keeps the same object. A new one would wake everything
+    // that asks who is signed in, each time the window is looked at again.
+    if (JSON.stringify(this.principal) !== JSON.stringify(next))
+      this.principal = next;
     this.remoteAccess = Boolean(status.remote_access);
     this.securityWarning = String(status.security_warning ?? '');
     setCsrfToken(status.csrf_token);
@@ -583,6 +587,12 @@ class AppState {
       this.eventsHealthy = false;
       this.watch.start();
     }, 3000);
+  }
+
+  /** The server has newer files than the ones this page was opened with. */
+  pageIsOutdated() {
+    this.updated = true;
+    if (this.connection === 'open') this.connection = 'updated';
   }
 
   /** An open page waits for a server that is starting; true when it does. */

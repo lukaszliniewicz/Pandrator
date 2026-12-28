@@ -37,6 +37,7 @@ from pandrator_manager.environments import (
     PixiAsset,
     PixiBootstrapper,
     pixi_asset_for,
+    pixi_executable,
 )
 from pandrator_manager.errors import (
     CancellationRequested,
@@ -45,6 +46,7 @@ from pandrator_manager.errors import (
     RevisionConflict,
     UnsafePathError,
 )
+from pandrator_manager.launcher_runtime import stable_launcher_path
 from pandrator_manager.legacy import LegacyImporter
 from pandrator_manager.legacy_data import (
     legacy_data_inventory,
@@ -207,6 +209,195 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
             ),
             run.call_args.args[1],
         )
+
+    def test_mcp_config_claude_desktop_prints_a_program_without_a_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            output = StringIO()
+            error = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=mock.Mock(layout=layout),
+                ),
+                redirect_stdout(output),
+                redirect_stderr(error),
+            ):
+                result = manager_cli_main(
+                    [
+                        "--workspace",
+                        directory,
+                        "mcp-config",
+                        "claude-desktop",
+                    ]
+                )
+
+        self.assertEqual(0, result, error.getvalue())
+        payload = json.loads(output.getvalue())
+        self.assertEqual(
+            {
+                "mcpServers": {
+                    "pandrator": {
+                        "command": sys.executable,
+                        "args": [
+                            "-m",
+                            "pandrator_manager",
+                            "--workspace",
+                            str(layout.workspace),
+                            "mcp-stdio",
+                        ],
+                    }
+                }
+            },
+            payload,
+        )
+        self.assertNotIn("Authorization", output.getvalue())
+        self.assertNotIn("Bearer", output.getvalue())
+
+    def test_mcp_config_claude_desktop_uses_the_packaged_stable_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            launcher = stable_launcher_path(layout)
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("", encoding="utf-8")
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=mock.Mock(layout=layout),
+                ),
+                mock.patch.object(sys, "frozen", True, create=True),
+                redirect_stdout(output),
+            ):
+                result = manager_cli_main(
+                    ["--workspace", directory, "mcp-config", "claude-desktop"]
+                )
+
+        self.assertEqual(0, result)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(
+            str(launcher),
+            payload["mcpServers"]["pandrator"]["command"],
+        )
+        self.assertEqual(
+            [
+                "--workspace",
+                str(layout.workspace),
+                "mcp-stdio",
+            ],
+            payload["mcpServers"]["pandrator"]["args"],
+        )
+
+    def test_mcp_config_cursor_and_vscode_request_the_http_entries(self):
+        for host in ("cursor", "vscode"):
+            with tempfile.TemporaryDirectory() as directory:
+                layout = WorkspaceLayout.from_value(directory)
+                rendered = '{"mcpServers": {"pandrator": {}}}\n'
+                completed = subprocess.CompletedProcess(
+                    args=(),
+                    returncode=0,
+                    stdout=rendered,
+                    stderr="",
+                )
+                output = StringIO()
+                with (
+                    mock.patch(
+                        "pandrator_manager.cli.ManagerClient.ensure_running",
+                        return_value=mock.Mock(layout=layout),
+                    ),
+                    mock.patch(
+                        "pandrator_manager.cli.subprocess.run",
+                        return_value=completed,
+                    ) as run,
+                    redirect_stdout(output),
+                ):
+                    result = manager_cli_main(
+                        [
+                            "--workspace",
+                            directory,
+                            "mcp-config",
+                            host,
+                            "--include-credential",
+                        ]
+                    )
+                self.assertEqual(0, result)
+                self.assertEqual(rendered, output.getvalue())
+                command = run.call_args.args[0]
+                self.assertIn("managed-host-config", command)
+                self.assertIn(host, command)
+                self.assertIn("--include-credential", command)
+
+    def test_mcp_stdio_without_an_install_says_so_on_stderr_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = StringIO()
+            error = StringIO()
+            with redirect_stdout(output), redirect_stderr(error):
+                result = manager_cli_main(
+                    ["--workspace", directory, "mcp-stdio"]
+                )
+            self.assertEqual(2, result)
+            self.assertEqual("", output.getvalue())
+            lines = error.getvalue().strip().splitlines()
+            self.assertEqual(1, len(lines))
+            self.assertIn("not installed or has not been started", lines[0])
+
+    @unittest.skipIf(os.name == "nt", "Windows runs the server as a child.")
+    def test_mcp_stdio_replaces_the_process_with_the_managed_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            python = (
+                layout.root
+                / ".pixi"
+                / "envs"
+                / "default"
+                / "bin"
+                / "python"
+            )
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
+            layout.mcp_configuration.write_text("{}", encoding="utf-8")
+            calls = []
+
+            def fake_execve(path, argv, environment):
+                calls.append((path, argv, environment))
+                raise SystemExit(0)
+
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.os.execve",
+                    side_effect=fake_execve,
+                ),
+                mock.patch("pandrator_manager.cli.os.chdir") as chdir,
+                mock.patch(
+                    "pandrator_manager.cli.application_root",
+                    return_value=layout.root,
+                ),
+                redirect_stdout(output),
+            ):
+                with self.assertRaises(SystemExit):
+                    manager_cli_main(["--workspace", directory, "mcp-stdio"])
+
+            self.assertEqual("", output.getvalue())
+            chdir.assert_called_once_with(layout.root)
+            self.assertEqual(1, len(calls))
+            path, argv, environment = calls[0]
+            self.assertEqual(str(python), path)
+            self.assertEqual(
+                [
+                    str(python),
+                    "-m",
+                    "pandrator_mcp",
+                    "stdio",
+                    "--target",
+                    "managed-local",
+                    "--config",
+                    str(layout.mcp_configuration),
+                ],
+                argv,
+            )
+            self.assertIn("PATH", environment)
 
     def test_mcp_paths_list_combines_sources_with_output_readiness(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1929,10 +2120,7 @@ class CoreAdapterTests(unittest.TestCase):
             self.assertEqual(started.returncode, 0, started.stderr)
             self.assertIn("started", started.stdout)
             self.assertIn("--pixi-path", spec.arguments)
-            self.assertIn(
-                str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
-                spec.arguments,
-            )
+            self.assertIn(str(pixi_executable(layout)), spec.arguments)
 
     def test_artifact_spec_and_extractor_reject_unsafe_inputs(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
@@ -2082,20 +2270,20 @@ class CoreAdapterTests(unittest.TestCase):
         windows_asset = pixi_asset_for("Windows", "AMD64")
         linux_x64_asset = pixi_asset_for("Linux", "x86_64")
         linux_arm64_asset = pixi_asset_for("Linux", "arm64")
-        self.assertEqual(PIXI_VERSION, "0.83.0")
+        self.assertEqual(PIXI_VERSION, "0.87.0")
         self.assertEqual(
             (windows_asset.url, windows_asset.sha256, windows_asset.member),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-x86_64-pc-windows-msvc.zip",
-                "77bed9f9d2795c94f9ab5744353892eb82bd3b1eaa09ecbbe7573e22ef70a2f4",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-x86_64-pc-windows-msvc.zip",
+                "1228849939ff63824c5747942f3b18afa6d8daca3803eab22e34f7e9a0587420",
                 "pixi.exe",
             ),
         )
         self.assertEqual(
             (linux_x64_asset.url, linux_x64_asset.sha256, linux_x64_asset.member),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-x86_64-unknown-linux-musl.tar.gz",
-                "064f371e692aaa3400ac581c89da2843c91437f20c2d9155395a5d0037f33551",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-x86_64-unknown-linux-musl.tar.gz",
+                "8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7",
                 "pixi",
             ),
         )
@@ -2106,8 +2294,8 @@ class CoreAdapterTests(unittest.TestCase):
                 linux_arm64_asset.member,
             ),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-aarch64-unknown-linux-musl.tar.gz",
-                "d08403d8f048626ec93ba7b7c56e3b747a5f3a95c4e6e0c815ceb264f5f0b9ce",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-aarch64-unknown-linux-musl.tar.gz",
+                "d30d089b12d00802d01cb5c87a5a74b2259feee045b4fef75956249910c08f34",
                 "pixi",
             ),
         )
@@ -2180,6 +2368,40 @@ class CoreAdapterTests(unittest.TestCase):
             )
             bootstrapper.rollback(operation_staging)
             self.assertFalse(bootstrapper.target.exists())
+
+    def test_a_new_pixi_leaves_the_one_an_older_pandrator_asks_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            layout.ensure_base_directories()
+            suffix = ".exe" if os.name == "nt" else ""
+            before = layout.bin / f"pixi{suffix}"
+            current = layout.bin / f"pixi-{PIXI_VERSION}{suffix}"
+            manifests = {}
+            for name, line in {
+                "0.21.2": 'requires-pixi = "==0.83.0"',
+                "0.21.3": 'requires-pixi = ">=0.83.0"',
+                "none": "",
+                "unreadable": 'requires-pixi = "0.83.*',
+            }.items():
+                manifests[name] = Path(directory) / f"{name}.toml"
+                manifests[name].write_text(f"[workspace]\n{line}\n", encoding="utf-8")
+
+            # A Manager that was only updated: the old Pixi is all there is.
+            before.write_bytes(b"0.83.0")
+            for manifest in (None, *manifests.values()):
+                self.assertEqual(pixi_executable(layout, manifest), before)
+
+            # After the next installation both are there.
+            current.write_bytes(b"new")
+            self.assertEqual(pixi_executable(layout), current)
+            self.assertEqual(pixi_executable(layout, manifests["0.21.2"]), before)
+            for name in ("0.21.3", "none", "unreadable"):
+                self.assertEqual(pixi_executable(layout, manifests[name]), current)
+
+            # A new installation never had the old one.
+            before.unlink()
+            for manifest in (None, *manifests.values()):
+                self.assertEqual(pixi_executable(layout, manifest), current)
 
     def test_pixi_bootstrap_requires_ownership_to_replace_and_restores_previous(self):
         with tempfile.TemporaryDirectory() as directory:
