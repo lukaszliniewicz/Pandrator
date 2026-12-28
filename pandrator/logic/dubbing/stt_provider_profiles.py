@@ -274,7 +274,7 @@ def _azure_profile() -> dict[str, Any]:
         "engine": STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
         "name": "Azure Speech · MAI-Transcribe-1.5",
         "label": "Azure Speech · MAI-Transcribe-1.5",
-        "description": "Azure Speech synchronous fast transcription with word timing.",
+        "description": "An earlier model with word timing. Microsoft lists only 2 and 2.5 now, so choose one of these for new work.",
         "provider": "azure",
         "adapter": "azure_speech_fast_transcription",
         "api_base": "https://YOUR-RESOURCE-NAME.cognitiveservices.azure.com",
@@ -340,9 +340,9 @@ def _azure_profile() -> dict[str, Any]:
 # only.  ``gpt-transcribe`` is intentionally absent until its exact timed-word
 # contract is documented; the runtime must not present a pseudo-provider.
 STT_PROVIDER_PROFILES: list[dict[str, Any]] = [
+    _azure_mai_transcribe_2_5_profile(),
     _azure_mai_transcribe_2_profile(),
     _azure_profile(),
-    _azure_mai_transcribe_2_5_profile(),
 ]
 
 
