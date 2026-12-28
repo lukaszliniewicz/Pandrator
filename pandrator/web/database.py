@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import math
 import os
@@ -23,6 +24,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DatabaseError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from pandrator.runtime import startup_status
@@ -335,6 +337,111 @@ def is_sqlite_busy(error: BaseException) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class DatabaseProblem:
+    """One database failure as a person should read it."""
+
+    code: str
+    message: str
+    status: int
+
+
+DATABASE_ERROR_CODE = "database_error"
+DATABASE_ERROR_MESSAGE = (
+    "Pandrator could not complete the database operation. Your work so far is kept. "
+    "Try again; if it still fails, check the logs."
+)
+DATABASE_DISK_FULL_CODE = "database_disk_full"
+DATABASE_DISK_FULL_MESSAGE = (
+    "The disk with your Pandrator data is full. Free some space and run it again; "
+    "what was saved is kept."
+)
+DATABASE_READ_ONLY_CODE = "database_read_only"
+DATABASE_READ_ONLY_MESSAGE = (
+    "The Pandrator database is read-only. Check that its folder is writable and "
+    "run it again; what was saved is kept."
+)
+DATABASE_DAMAGED_CODE = "database_damaged"
+DATABASE_DAMAGED_MESSAGE = (
+    "The Pandrator database is damaged. Restore a backup of your data folder before "
+    "trying again; what was saved is kept."
+)
+_DATABASE_ERROR = DatabaseProblem(DATABASE_ERROR_CODE, DATABASE_ERROR_MESSAGE, 503)
+_DATABASE_DISK_FULL = DatabaseProblem(
+    DATABASE_DISK_FULL_CODE, DATABASE_DISK_FULL_MESSAGE, 507
+)
+_DATABASE_READ_ONLY = DatabaseProblem(
+    DATABASE_READ_ONLY_CODE, DATABASE_READ_ONLY_MESSAGE, 503
+)
+_DATABASE_DAMAGED = DatabaseProblem(
+    DATABASE_DAMAGED_CODE, DATABASE_DAMAGED_MESSAGE, 503
+)
+
+_SQLITE_FULL = getattr(sqlite3, "SQLITE_FULL", 13)
+_SQLITE_READONLY = getattr(sqlite3, "SQLITE_READONLY", 8)
+_SQLITE_CORRUPT = getattr(sqlite3, "SQLITE_CORRUPT", 11)
+_SQLITE_NOTADB = getattr(sqlite3, "SQLITE_NOTADB", 26)
+
+
+def _error_chain(error: BaseException) -> list[BaseException]:
+    seen: set[int] = set()
+    pending = [error]
+    chain: list[BaseException] = []
+    while pending:
+        candidate = pending.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        chain.append(candidate)
+        for attribute in ("orig", "__cause__", "__context__"):
+            nested = getattr(candidate, attribute, None)
+            if isinstance(nested, BaseException) and id(nested) not in seen:
+                pending.append(nested)
+    return chain
+
+
+def database_problem(error: BaseException) -> DatabaseProblem | None:
+    """Map a database error to our own code and plain words, without its SQL."""
+    if not isinstance(error, (SQLAlchemyError, OSError)):
+        return None
+    chain = _error_chain(error)
+    if any(
+        isinstance(item, OSError) and item.errno == errno.ENOSPC for item in chain
+    ):
+        return _DATABASE_DISK_FULL
+    sqlite_error = next(
+        (item for item in chain if isinstance(item, sqlite3.Error)), None
+    )
+    if sqlite_error is not None:
+        code = getattr(sqlite_error, "sqlite_errorcode", None)
+        base = code & 0xFF if isinstance(code, int) else None
+        message = str(sqlite_error).lower()
+        if (
+            base == _SQLITE_FULL
+            or "database or disk is full" in message
+            or "disk is full" in message
+        ):
+            return _DATABASE_DISK_FULL
+        if (
+            base == _SQLITE_READONLY
+            or "readonly" in message
+            or "read-only" in message
+        ):
+            return _DATABASE_READ_ONLY
+        if (
+            base in {_SQLITE_CORRUPT, _SQLITE_NOTADB}
+            or "database disk image is malformed" in message
+            or "file is not a database" in message
+        ):
+            return _DATABASE_DAMAGED
+        return _DATABASE_ERROR
+    if isinstance(error, DatabaseError):
+        return _DATABASE_ERROR
+    if isinstance(error, SQLAlchemyError):
+        return _DATABASE_ERROR
+    return None
+
+
 @contextmanager
 def _scoped_busy_timeout(connection: Connection, busy_timeout_ms: int | None) -> Iterator[None]:
     if busy_timeout_ms is None:
@@ -365,6 +472,7 @@ def create_database_engine(
     engine = create_engine(
         sqlite_url(path),
         future=True,
+        hide_parameters=True,
         connect_args={
             "check_same_thread": False,
             "timeout": write_wait_ms / 1000,
