@@ -22,6 +22,7 @@
     suggestedEnvironment = '',
     secretLabel = 'API key',
     multiline = false,
+    note = '',
     onsecretblur = () => undefined
   }: {
     backends: CredentialBackendProfile[];
@@ -35,6 +36,8 @@
     suggestedEnvironment?: string;
     secretLabel?: string;
     multiline?: boolean;
+    /** What else this key is for. */
+    note?: string;
     onsecretblur?: () => void;
   } = $props();
 
@@ -88,7 +91,7 @@
           spellcheck="false"
           placeholder={configured && backend === existingBackend
             ? 'Leave blank to keep the current credential'
-            : `Enter ${secretLabel.toLowerCase()}`}
+            : `Enter the ${secretLabel}`}
           class="field font-mono text-xs"></textarea>
       {:else}
         <input
@@ -98,7 +101,7 @@
           autocomplete="new-password"
           placeholder={configured && backend === existingBackend
             ? 'Leave blank to keep the current credential'
-            : `Enter ${secretLabel.toLowerCase()}`}
+            : `Enter the ${secretLabel}`}
           class="field"
         />
       {/if}
@@ -135,6 +138,7 @@
     </label>
   {/if}
 
+  {#if note}<p class="mt-3 text-xs">{note}</p>{/if}
   {#if configured}
     <p class="muted mt-3 text-xs">Current resolved source: {currentSource}.</p>
   {/if}

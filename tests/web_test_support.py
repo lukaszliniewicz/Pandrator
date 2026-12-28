@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import json
 import shutil
 import tempfile
 import threading
@@ -350,3 +351,26 @@ def import_sound(services_or_domain, path, display_name, *, workspace_id=None):
             )
     finally:
         sound_imports.cleanup_prepared_import(prepared)
+
+
+def kept_speech_plan(messages):
+    """The planner's answer that leaves the text as it is."""
+    user = next(row["content"] for row in messages if row["role"] == "user")
+    payload = json.loads(user[user.index("{") :])
+    case = payload.get("case", payload)
+    return json.dumps(
+        {
+            "case_id": case["case_id"],
+            **(
+                {"speech_template": case["protected_speech_template"]}
+                if "protected_speech_template" in case
+                else {}
+            ),
+            "decisions": [
+                {"span_id": row["id"], "action": "keep", "confidence": "high"}
+                for row in case.get("unresolved_candidates", [])
+            ],
+            "discoveries": [],
+            "prosody": [],
+        }
+    )

@@ -278,7 +278,7 @@
     )
       return azureEngine;
     if (normalized.includes('azure') && normalized.includes('mai'))
-      return 'azure_mai_transcribe_1_5';
+      return 'azure_mai_transcribe_2_5';
     if (normalized.includes('qwen')) return 'qwen3';
     if (normalized.includes('moss')) return 'moss';
     return normalized.includes('parakeet') ? 'parakeet' : 'whisper';
@@ -3101,6 +3101,7 @@
     onclose={closeFullSettings}
   />{/if}
 {#if ttsServicesOpen && TtsServicesModalComponent}<TtsServicesModalComponent
+    workspaceId={session.workspace_id}
     onclose={async () => {
       ttsServicesOpen = false;
       await loadSpeechCatalogues(true, true);
