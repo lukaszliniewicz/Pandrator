@@ -6,6 +6,7 @@
     id: string;
     digest: string;
     kind: string;
+    desired?: Record<string, unknown>;
     tasks: Array<{
       id: string;
       label: string;
@@ -35,16 +36,6 @@
         sequence: number;
         legacy_data?: { size_bytes: number; file_count: number } | null;
       };
-      uninstall?: {
-        purge_data: boolean;
-        preserve_data: boolean;
-        export_data?: string | null;
-        data_bytes: number;
-        data_files: number;
-        package_distribution_retained: boolean;
-        legacy_data?: { size_bytes: number; file_count: number } | null;
-        legacy_data_reconciled?: boolean;
-      };
     };
     application_impacts?: {
       managed_provider_bindings?: Array<{
@@ -60,13 +51,20 @@
 
   let {
     plan,
+    action,
     onclose,
     onconfirm
   }: {
     plan: ManagerPlan;
+    /** What is about to happen, "Install Kokoro": the title and the button. */
+    action: string;
     onclose: () => void;
     onconfirm: () => void;
   } = $props();
+
+  const blocked = $derived(
+    Boolean(plan.preflight?.some((check) => check.status === 'error'))
+  );
 
   const formatBytes = (value: number) => {
     if (!Number.isFinite(value) || value < 0) return 'No estimate';
@@ -98,7 +96,7 @@
     >
       <div>
         <h2 id="manager-plan-title" class="mt-1 text-2xl font-semibold">
-          {plan.kind.replaceAll('_', ' ')}
+          {action}
         </h2>
       </div>
       <button
@@ -150,33 +148,6 @@
           {/if}
         </div>
       {/if}
-      {#if plan.impacts?.uninstall}
-        <div class="mt-3 rounded-xl border border-red-400/30 p-3 text-sm">
-          <strong
-            >{plan.impacts.uninstall.purge_data
-              ? 'User data will be permanently purged'
-              : 'User data will be preserved'}</strong
-          >
-          {#if plan.impacts.uninstall.export_data}<div
-              class="muted mt-1 text-xs"
-            >
-              Export: {plan.impacts.uninstall.export_data}
-            </div>{/if}
-          {#if plan.impacts.uninstall.legacy_data}
-            <div class="muted mt-1 text-xs">
-              Known legacy data: {plan.impacts.uninstall.legacy_data.file_count} file(s),
-              {formatBytes(plan.impacts.uninstall.legacy_data.size_bytes)}{plan
-                .impacts.uninstall.legacy_data_reconciled
-                ? ' will be reconciled before removal.'
-                : '.'}
-            </div>
-          {/if}
-          <div class="muted mt-1 text-xs">
-            Removing this installation does not uninstall the Python package
-            distribution.
-          </div>
-        </div>
-      {/if}
       <h3 class="mt-5 text-sm font-semibold">Tasks</h3>
       <ol class="mt-2 space-y-2">
         {#each plan.tasks as task, index}
@@ -198,7 +169,7 @@
                   class="mt-0.5 shrink-0 text-[var(--success)]"
                   size={15}
                 />{:else}<CircleAlert
-                  class="mt-0.5 shrink-0 text-amber-500"
+                  class={`mt-0.5 shrink-0 ${check.status === 'error' ? 'text-[var(--danger)]' : 'text-amber-500'}`}
                   size={15}
                 />{/if}
               <span
@@ -247,11 +218,20 @@
       {/if}
     </div>
     <footer
-      class="flex justify-end gap-2 border-t border-[var(--line)] px-5 py-4 sm:px-7"
+      class="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] px-5 py-4 sm:px-7"
     >
+      {#if blocked}<p
+          id="manager-plan-blocked"
+          class="mr-auto text-sm text-[var(--danger)]"
+        >
+          This cannot start until the problem marked in red is solved.
+        </p>{/if}
       <button class="btn btn-secondary" onclick={onclose}>Cancel</button>
-      <button class="btn btn-primary" onclick={onconfirm}
-        >Confirm exact plan</button
+      <button
+        class={`btn ${plan.kind === 'remove' ? 'btn-secondary text-[var(--danger)]' : 'btn-primary'}`}
+        disabled={blocked}
+        aria-describedby={blocked ? 'manager-plan-blocked' : undefined}
+        onclick={onconfirm}>{action}</button
       >
     </footer>
   </div>

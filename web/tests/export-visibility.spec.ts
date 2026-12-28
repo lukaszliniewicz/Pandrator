@@ -281,6 +281,23 @@ for (const kind of ['export.create', 'export.variant']) {
     await expect(
       exportActivity.getByText('The output drive is full.')
     ).toBeVisible();
+
+    // A program's long answer is cut, and all of it is one press away.
+    Object.assign(job, {
+      error_message: Array.from(
+        { length: 30 },
+        (_, line) => `Line ${line + 1} of the answer`
+      ).join('\n')
+    });
+    await page.reload();
+    const answer = exportActivity.getByText('Line 1 of the answer');
+    await expect(answer).toBeVisible();
+    const height = async () => (await answer.boundingBox())!.height;
+    const cut = await height();
+    await exportActivity.getByRole('button', { name: 'Show all' }).click();
+    expect(await height()).toBeGreaterThan(cut * 4);
+    await exportActivity.getByRole('button', { name: 'Show less' }).click();
+    expect(await height()).toBe(cut);
   });
 }
 

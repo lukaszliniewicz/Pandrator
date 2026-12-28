@@ -19,7 +19,8 @@
     onchange,
     compact = false,
     sttCapabilities,
-    sourceLanguage
+    sourceLanguage,
+    unsetLabel
   }: {
     section: string;
     keyName: string;
@@ -28,6 +29,8 @@
     compact?: boolean;
     sttCapabilities?: RuntimeCapabilities;
     sourceLanguage?: unknown;
+    /** What holds while nothing is chosen, as the first choice of a list. */
+    unsetLabel?: string;
   } = $props();
   let newKey = $state('');
   const componentId = $props.id();
@@ -101,6 +104,7 @@
       {#if value && !choices.some((item) => String(item.value) === String(value))}<option
           {value}>{value}</option
         >{/if}
+      {#if unsetLabel}<option value="">{unsetLabel}</option>{/if}
       {#each choices as item}<option
           value={item.value}
           disabled={keyName === 'stt_engine' &&

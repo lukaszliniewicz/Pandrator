@@ -47,7 +47,8 @@ def test_queue_freezes_lossless_assembly_and_preserves_audio_profile(case, mode)
     assert resolved.payload["settings"]["format"] == "wav"
     assert resolved.payload["resolved_settings_snapshot"]["output"]["format"] == "wav"
     assert resolved.payload["export_contract"]["export_mode"] == mode
-    assert state.settings.get(state.record.id, "output")["effective"]["format"] == "wav"
+    # What the project keeps for its audio export is not touched.
+    assert state.settings.get(state.record.id, "output")["effective"]["format"] == "m4b"
     assert resolved.payload["settings"]["stt_compute_backend"] == "cpu"
 
 

@@ -55,4 +55,6 @@ test('graphics that share the computer memory do not count as a card', () => {
 
 test('nothing is assumed before the server has answered', () => {
   assert.deepEqual(computerFrom(null), { graphicsBytes: null });
+  // The first capabilities come before anybody has looked for a graphics card.
+  assert.equal(computerFrom({ processor_threads: 4 }).graphicsBytes, null);
 });

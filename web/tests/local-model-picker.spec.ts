@@ -228,6 +228,36 @@ test('voice settings show the model that will speak where nobody chose one', asy
   });
 });
 
+test('arrow keys look through the models and Enter chooses', async ({
+  page
+}) => {
+  const { trigger, dialog } = await fixture(page, 'qwen3_tts_1_7b_base_q8_0');
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  const q8 = dialog.getByRole('radio', { name: /qwen3_tts_1_7b_base_q8_0/ });
+  const bf16 = dialog.getByRole('radio', { name: /qwen3_tts_1_7b_base_bf16/ });
+  const [from, to, back] = (await q8.evaluate(
+    (element) => element === document.activeElement
+  ))
+    ? [q8, bf16, 'ArrowUp']
+    : [bf16, q8, 'ArrowDown'];
+  await expect(from).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(to).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(from).toBeFocused();
+  // Nothing was chosen on the way.
+  await expect(dialog).toBeVisible();
+  await expect(q8).toBeChecked();
+  await expect(trigger).toContainText('qwen3_tts_1_7b_base_q8_0');
+  if (back === 'ArrowUp') await page.keyboard.press('ArrowDown');
+  await expect(bf16).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toContainText('qwen3_tts_1_7b_base_bf16');
+});
+
 test('grouped picker nests quants under variants and selects an exact Qwen id', async ({
   page
 }, testInfo) => {

@@ -29,6 +29,7 @@ from pandrator.logic.dubbing.stt_languages import validate_stt_language
 from pandrator.logic.dubbing.stt_provider_profiles import CLOUD_STT_ENGINE_IDS, is_cloud_stt_engine
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.dubbing.transcription import transcribe_source_file_with_metadata
+from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from pandrator.runtime import DataPaths
 
@@ -354,6 +355,28 @@ class TranscriptionError(ValueError):
         super().__init__(message)
         self.code = code
         self.status = status
+
+
+# Causes that say nothing of the recording, its words or a service's answer.
+_TOLD_FAILURES = frozenset(
+    {"disk_full", "ffmpeg_missing", "media_too_long", "no_audio_track", "service_unreachable"}
+)
+
+
+def _told_failure(error: Exception) -> Exception:
+    if isinstance(error, TranscriptionError):
+        return error
+    known = explain_job_failure(error)
+    if known is None or known.code not in _TOLD_FAILURES:
+        return RuntimeError("Transcription failed. Check the media and configured STT service.")
+    return TranscriptionError(
+        known.code,
+        # Without the address, which not everybody who may transcribe may know.
+        "The transcription service does not answer. Start it or choose another engine, "
+        "then try again."
+        if known.code == "service_unreachable"
+        else known.message,
+    )
 
 
 def _aware(value):
@@ -779,10 +802,14 @@ class QuickTranscriptionService:
                 }
                 result["inline_result"] = True
         if status in {"failed", "interrupted"}:
-            result["error"] = {
-                "code": "transcription_failed",
-                "message": "Transcription failed. Check that the media is readable and the selected STT service is available.",
-            }
+            result["error"] = (
+                {"code": job.error_code, "message": job.error_message}
+                if job is not None and job.error_code in _TOLD_FAILURES
+                else {
+                    "code": "transcription_failed",
+                    "message": "Transcription failed. Check that the media is readable and the selected STT service is available.",
+                }
+            )
         return result
 
     def get(
@@ -1181,14 +1208,12 @@ class QuickTranscriptionService:
             return {}  # Transcript content is deliberately absent from generic job/event history.
         except ProcessCancelled:
             raise
-        except Exception:
+        except Exception as error:
             if execution is not None:
                 execution.raise_if_failed()
                 if cancel_event.is_set():
                     raise ProcessCancelled("Transcription was canceled.") from None
-            raise RuntimeError(
-                "Transcription failed. Check the media and configured STT service."
-            ) from None
+            raise _told_failure(error) from None
         finally:
             if scratch_owned:
                 shutil.rmtree(scratch, ignore_errors=True)

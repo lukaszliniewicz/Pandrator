@@ -41,7 +41,7 @@
     outputsOnly = false,
     onpreviewversion,
     inputControls,
-    languageVersions,
+    extra,
     onsettings,
     ontoggle,
     onrun,
@@ -65,7 +65,8 @@
     outputsOnly?: boolean;
     onpreviewversion?: (artifact: StageArtifact) => void;
     inputControls?: Snippet;
-    languageVersions?: Snippet;
+    /** Under the description, in both modes. */
+    extra?: Snippet;
     onsettings: () => void;
     ontoggle: (enabled: boolean) => void;
     onrun: () => void;
@@ -349,7 +350,7 @@
     {:else if stage.status === 'unavailable'}<p class="muted mt-2 text-xs">
         {stage.explanation}
       </p>{/if}
-    {#if languageVersions}{@render languageVersions()}{/if}
+    {#if extra}{@render extra()}{/if}
   </article>
 {:else}
   <article
@@ -391,7 +392,7 @@
             {stage.explanation}
           </p>
 
-          {#if languageVersions}{@render languageVersions()}{/if}
+          {#if extra}{@render extra()}{/if}
 
           {#if collapsibleNow}
             <div

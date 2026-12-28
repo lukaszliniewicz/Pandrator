@@ -216,22 +216,28 @@
         >
       </section>
       <section class="surface rounded-2xl p-6">
-        <h2 class="mt-2 text-xl font-semibold">Capability snapshot</h2>
+        <h2 class="mt-2 text-xl font-semibold">This installation</h2>
         <div class="muted mt-4 space-y-2 text-sm">
           <div>
-            FFmpeg: {appState.capabilities?.ffmpeg?.available
-              ? 'Ready'
-              : 'Missing'}
+            FFmpeg: {!appState.capabilities?.ffmpeg
+              ? 'Checking…'
+              : appState.capabilities.ffmpeg.available
+                ? 'Ready'
+                : 'Missing'}
           </div>
           <div>
-            CrispASR: {appState.capabilities?.stt?.crispasr
-              ? 'Ready'
-              : 'Missing'}
+            CrispASR: {!appState.capabilities?.stt
+              ? 'Checking…'
+              : appState.capabilities.stt.crispasr
+                ? 'Ready'
+                : 'Not installed'}
           </div>
           <div>
-            GPU: {appState.capabilities?.gpu?.available
-              ? `${gpuDevices.length} detected`
-              : 'Not detected'}
+            Graphics card: {!appState.capabilities?.gpu
+              ? 'Checking…'
+              : appState.capabilities.gpu.available
+                ? `${gpuDevices.length} found`
+                : 'None found'}
           </div>
           {#each gpuDevices as device}<div
               class="rounded-lg border border-[var(--line)] px-3 py-2"
@@ -248,11 +254,16 @@
               {appState.capabilities.gpu.guidance}
             </p>{/if}
         </div>
-        <button
-          onclick={() => appState.refreshCapabilities()}
-          class="btn btn-secondary mt-5"
-          ><RefreshCw size={15} /> Probe again</button
-        >
+        <div class="mt-5 flex flex-wrap gap-2">
+          <button
+            onclick={() => appState.refreshCapabilities()}
+            class="btn btn-secondary"
+            ><RefreshCw size={15} /> Check again</button
+          >
+          <a href="/?setup=1" class="btn btn-secondary"
+            >Who reads and transcribes</a
+          >
+        </div>
       </section>
       <section class="surface rounded-2xl p-6">
         <h2 class="mt-2 text-xl font-semibold">Temporary data</h2>
