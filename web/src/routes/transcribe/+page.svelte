@@ -1,8 +1,16 @@
+<script module lang="ts">
+  // An upload goes on after its page is left. Only the last one started is
+  // the way back, whichever finishes last.
+  let uploads = 0;
+  // Its transcription, for the page that is open when the upload has ended.
+  let arrived = $state<string | null>(null);
+</script>
+
 <script lang="ts">
-  import { createId } from '$lib/api';
+  import { ApiError, createId } from '$lib/api';
   import LanguageSelect from '$lib/LanguageSelect.svelte';
   import { sttLanguageOptions } from '$lib/stt-language-policy';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
   import {
@@ -23,6 +31,8 @@
   import { speechRecognitionApi, diagnosticsApi } from '$lib/admin-api';
   import type { SttService, RuntimeCapabilities } from '$lib/api-models';
   import { errorMessage } from '$lib/errors';
+  import ChoiceDialog from '$lib/ChoiceDialog.svelte';
+  import { guardEditorNavigation } from '$lib/editor-navigation';
 
   import { sessionApi } from '$lib/domain-api';
   import {
@@ -39,6 +49,11 @@
   let file = $state<File | null>(null);
   let previewUrl = $state('');
   let recording = $state(false);
+  // A recording exists only on this page until a transcription of it is done.
+  let recordingWaits = $state(false);
+  // The job of the file chosen now; an earlier result may still be shown.
+  let submitted = $state<string | null>(null);
+  let pendingLeave = $state<(() => void) | null>(null);
   let format = $state<TranscriptFormat>('txt');
   let language = $state('auto');
   let engine = $state('');
@@ -89,9 +104,20 @@
     )
   );
   const busy = $derived(uploading || running || deleting);
+  const unsent = $derived(
+    recording ||
+      uploading ||
+      (recordingWaits && !(running && job?.id === submitted))
+  );
   const progressPercent = $derived(Math.round((job?.progress ?? 0) * 100));
 
-  function choose(source: File) {
+  guardEditorNavigation({
+    dirty: () => unsent,
+    pending: () => false,
+    requestLeave: (action) => (pendingLeave = action)
+  });
+
+  function choose(source: File, recorded = false) {
     error = '';
     notice = '';
     if (!source.size || source.size > 256 * 1024 * 1024) {
@@ -100,11 +126,33 @@
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     file = source;
+    recordingWaits = recorded;
+    submitted = null;
     previewUrl = URL.createObjectURL(source);
     attempt = null;
   }
 
+  // The way back for the menu entry, which carries no address of a job.
+  const LAST_JOB = 'pandrator.quick-transcription';
+  function store(id: string | null) {
+    try {
+      if (id) sessionStorage.setItem(LAST_JOB, id);
+      else sessionStorage.removeItem(LAST_JOB);
+    } catch {
+      // Without storage the address of the page still leads back.
+    }
+  }
+
+  function stored() {
+    try {
+      return sessionStorage.getItem(LAST_JOB);
+    } catch {
+      return null;
+    }
+  }
+
   function remember(id: string | null) {
+    store(id);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('id', id);
     else url.searchParams.delete('id');
@@ -148,7 +196,10 @@
         )
       ) {
         timer = setTimeout(() => void refresh(id), 1000);
-      } else if (result.result_available) await loadResult();
+      } else if (result.result_available) {
+        if (id === submitted) recordingWaits = false;
+        await loadResult();
+      }
     } catch (caught) {
       if (!destroyed) error = errorMessage(caught);
     }
@@ -162,6 +213,7 @@
     uploadStarted = true;
     uploadPercent = 0;
     preview = '';
+    const upload = ++uploads;
     attempt ??= {
       key: createId(),
       // Options whose saved value is not known yet are left out.
@@ -185,8 +237,15 @@
           uploadPercent = percent;
         }
       );
-      if (destroyed) return;
+      if (destroyed) {
+        if (upload === uploads) {
+          store(result.id);
+          arrived = result.id;
+        }
+        return;
+      }
       job = result;
+      submitted = result.id;
       remember(result.id);
       await refresh(result.id);
     } catch (caught) {
@@ -237,6 +296,47 @@
     }
   }
 
+  function restore(id: string, addressed = false) {
+    const before = job?.id;
+    // A file, a recording or a transcription begun meanwhile replaces the
+    // one being restored, even if its upload has already failed.
+    const superseded = () =>
+      destroyed ||
+      uploadStarted ||
+      recording ||
+      file !== null ||
+      job?.id !== before ||
+      (!addressed && stored() !== id);
+    void api
+      .get(id, format)
+      .then((result) => {
+        if (superseded()) return;
+        job = result;
+        remember(id);
+        void refresh(id);
+      })
+      .catch((caught) => {
+        if (superseded()) return;
+        // A result that has expired since is nothing to complain about when
+        // nobody asked for it.
+        if (addressed) error = errorMessage(caught);
+        else if (
+          caught instanceof ApiError &&
+          [404, 410].includes(caught.status)
+        )
+          store(null);
+      });
+  }
+
+  // A transcription somebody opened by its address stays on the page.
+  const addressed = untrack(() => page.url.searchParams.get('id'));
+  $effect(() => {
+    if (!arrived) return;
+    const id = arrived;
+    arrived = null;
+    if (!addressed) untrack(() => restore(id));
+  });
+
   onMount(() => {
     void sessionApi
       .defaults('stt')
@@ -265,22 +365,8 @@
         services = catalogue.services;
       })
       .catch(() => {});
-    const id = page.url.searchParams.get('id');
-    if (id) {
-      // A transcription started meanwhile replaces the one being restored,
-      // even if its upload has already failed.
-      const superseded = () => destroyed || uploadStarted || job !== null;
-      void api
-        .get(id, format)
-        .then((result) => {
-          if (superseded()) return;
-          job = result;
-          void refresh(id);
-        })
-        .catch((caught) => {
-          if (!superseded()) error = errorMessage(caught);
-        });
-    }
+    const id = addressed || stored();
+    if (id) restore(id, Boolean(addressed));
   });
 
   onDestroy(() => {
@@ -292,6 +378,27 @@
 </script>
 
 <svelte:head><title>Quick Transcribe · Pandrator</title></svelte:head>
+
+{#if pendingLeave}<ChoiceDialog
+    title={uploading ? 'Leave during the upload?' : 'Discard this recording?'}
+    description={uploading
+      ? 'The upload goes on while Pandrator stays open in this tab. If it fails, you have to choose the file or record again.'
+      : recording
+        ? 'You are still recording. If you leave now, the recording is lost.'
+        : 'The recording has not been transcribed yet and exists only on this page. If you leave now, it is lost.'}
+    cancelLabel="Stay here"
+    oncancel={() => (pendingLeave = null)}
+    choices={[
+      {
+        label: uploading ? 'Leave' : 'Leave and discard',
+        onselect: () => {
+          const leave = pendingLeave;
+          pendingLeave = null;
+          leave?.();
+        }
+      }
+    ]}
+  />{/if}
 
 <div class="mx-auto max-w-5xl space-y-7">
   <header>
@@ -360,7 +467,7 @@
     {:else}
       <QuickRecorder
         disabled={busy}
-        onrecord={choose}
+        onrecord={(source) => choose(source, true)}
         onbusy={(value) => (recording = value)}
       />
     {/if}
@@ -589,7 +696,8 @@
             aria-label="Transcription progress">{progressPercent}%</progress
           >
           <p class="muted mt-2 text-xs">
-            You can leave this page and return using this address.
+            You can leave this page. Quick Transcribe in the menu leads back to
+            it.
           </p>
         </div>
       {:else if job.result_available}

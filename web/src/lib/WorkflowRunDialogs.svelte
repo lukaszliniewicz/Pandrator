@@ -131,7 +131,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
     <section
       use:modalFocus={{ onclose }}
-      class="surface w-full max-w-lg rounded-[1.7rem] p-7"
+      class="surface max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-[1.7rem] p-7"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rerun-title"
