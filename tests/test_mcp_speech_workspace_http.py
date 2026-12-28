@@ -40,21 +40,53 @@ class WorkspaceHttpClient(ApplicationVoiceMethods):
     def __init__(self, client: Any, csrf: dict[str, str]):
         self.client, self.csrf = client, csrf
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.response_sizes: list[int] = []
         self.last_status = 0
 
     def _request_json(self, path: str, **options: Any) -> dict[str, Any]:
         method = options.get("method", "GET")
         self.calls.append((path, method, options))
+        request_headers = dict(self.csrf)
+        if options.get("idempotency_key"):
+            request_headers["Idempotency-Key"] = str(options["idempotency_key"])
+        if options.get("if_match_revision") is not None:
+            request_headers["If-Match"] = f'"{options["if_match_revision"]}"'
         response = self.client.open(
-            path, method=method, query_string=options.get("parameters"), headers=self.csrf
+            path,
+            method=method,
+            query_string=options.get("parameters"),
+            headers=request_headers,
+            json=options.get("body"),
         )
         self.last_status = response.status_code
         if response.status_code >= 400:
             raise PandratorMcpError("scope_denied", "Synthetic HTTP request denied.")
-        assert len(response.data) <= options.get("maximum_body_bytes", 512 * 1024)
+        self.response_sizes.append(len(response.data))
+        assert len(response.data) <= 8 * 1024 * 1024
         result = response.get_json()
         assert isinstance(result, dict)
         return result
+
+    def get_session_settings(self, session_id: str, section: str) -> dict[str, Any]:
+        return self._request_json(f"/api/v1/sessions/{session_id}/settings/{section}")
+
+    def update_session_settings(
+        self,
+        session_id: str,
+        *,
+        section: str,
+        value: dict[str, Any],
+        expected_revision: int,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/sessions/{session_id}/settings/{section}",
+            method="PUT",
+            body={"value": value},
+            expected_revision=expected_revision,
+            idempotency_key=idempotency_key,
+            if_match_revision=expected_revision,
+        )
 
     def _request_binary_json(self, path: str, **options: Any) -> dict[str, Any]:
         raise AssertionError("Catalogue inspection must not retrieve binary content.")
@@ -221,6 +253,85 @@ def test_default_mcp_summary_fits_normal_transport_and_full_detail_is_explicit(c
             include_managed_voices=False,
         ),
     )
-    assert application.calls[-1][2]["parameters"]["view"] == "full"
-    assert application.calls[-1][2]["maximum_body_bytes"] == 8 * 1024 * 1024
+    full_calls = [
+        call for call in application.calls
+        if call[0] in {"/api/v1/services/tts", "/api/v1/services/tts/audio_cpp"}
+        and (call[2].get("parameters") or {}).get("view") != "summary"
+    ]
+    assert full_calls[0][2]["parameters"]["view"] == "compact"
+    assert full_calls[-1][2]["parameters"]["model"]
+    assert full_calls[-1][0] == "/api/v1/services/tts/audio_cpp"
     assert full["services"][0]["model_catalog"] and not catalogue.calls
+
+
+def test_full_catalogue_answers_fit_the_mcp_response_limit_for_all_and_audio_cpp(
+    case, catalogue
+):
+    application = WorkspaceHttpClient(case.client, {"X-CSRF-Token": case.csrf})
+    runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: application))
+    everything = tts_catalog(
+        runtime,
+        TtsCatalogInput(detail="full", include_managed_voices=False),
+    )
+    assert everything["services"]
+    assert application.response_sizes
+    assert max(application.response_sizes) <= 8 * 1024 * 1024
+    application.response_sizes.clear()
+    audio_cpp = tts_catalog(
+        runtime,
+        TtsCatalogInput(
+            service_id="audio_cpp",
+            detail="full",
+            include_managed_voices=False,
+        ),
+    )
+    service = audio_cpp["services"][0]
+    assert service["id"] == "audio_cpp"
+    assert service["model_catalog"]
+    assert application.response_sizes
+    assert max(application.response_sizes) <= 8 * 1024 * 1024
+
+
+def test_configure_tts_with_only_a_voice_uses_the_default_model_over_http(
+    case, catalogue
+):
+    from pandrator_mcp.schemas.e2e import ConfigureTtsInput
+    from pandrator_mcp.tools.e2e import configure_tts
+    from tests.test_speech_catalogue_workspace_access import NATIVE_MODEL, connection, save
+
+    record = connection("NATIVE", identifier="audio_cpp", native=True)
+    record.update(
+        {
+            "voice_catalogues": {NATIVE_MODEL: ["safe-voice"]},
+            "model_voice_modes": {NATIVE_MODEL: "prebuilt"},
+            "default_voice": "safe-voice",
+        }
+    )
+    save(
+        case.client,
+        {"X-CSRF-Token": case.csrf},
+        records=[record],
+    )
+    created = case.client.post(
+        "/api/v1/sessions",
+        json={"name": "Voice only", "workflow_kind": "audiobook"},
+        headers={"X-CSRF-Token": case.csrf},
+    )
+    assert created.status_code == 201, created.get_json()
+    session_id = created.get_json()["id"]
+    settings = case.client.get(f"/api/v1/sessions/{session_id}/settings/tts").get_json()
+    application = WorkspaceHttpClient(case.client, {"X-CSRF-Token": case.csrf})
+    runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: application))
+    outcome = configure_tts(
+        runtime,
+        ConfigureTtsInput(
+            session_id=session_id,
+            service_id="audio_cpp",
+            voice="safe-voice",
+            expected_revision=settings["revision"],
+            idempotency_key="voice-only-audio-cpp",
+        ),
+    )
+    assert outcome.result["selection"]["model"] == "qwen3_tts_1_7b_customvoice_q8_0"
+    assert outcome.result["selection"]["voice"] == "safe-voice"
+    assert max(application.response_sizes) <= 8 * 1024 * 1024
