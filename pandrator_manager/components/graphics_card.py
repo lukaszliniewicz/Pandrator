@@ -223,6 +223,46 @@ def _probe_linux_drm(root: Path | None = None) -> list[dict[str, Any]]:
     return devices
 
 
+_WINDOWS_DISPLAY_CLASS_KEY = (
+    r"System\CurrentControlSet\Control\Class"
+    r"\{4d36e968-e325-11ce-bfc1-08002be10318}"
+)
+_WINDOWS_DISPLAY_SKIP_MARKERS = (
+    "virtual",
+    "remote display",
+    "basic display",
+    "indirect display",
+)
+
+
+def _windows_display_name_skipped(name: str) -> bool:
+    folded = name.casefold()
+    return any(marker in folded for marker in _WINDOWS_DISPLAY_SKIP_MARKERS)
+
+
+def _windows_display_guid(device_key: object) -> str:
+    match = re.search(r"\{[^{}]+\}", str(device_key or ""))
+    return match.group(0).casefold() if match else ""
+
+
+def _windows_vram_value_bytes(value: object) -> int:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        return int.from_bytes(raw, "little") if len(raw) == 8 else 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str)):
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+def _windows_vram_mb(value: object) -> int:
+    return _windows_vram_value_bytes(value) // (1024 * 1024)
+
+
 def _windows_registry_vram_mb(device_key: object) -> int:
     key_path = str(device_key or "").strip()
     if not key_path:
@@ -237,10 +277,7 @@ def _windows_registry_vram_mb(device_key: object) -> int:
             value, _kind = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")
     except (OSError, TypeError, ValueError):
         return 0
-    try:
-        return max(0, int(value)) // (1024 * 1024)
-    except (TypeError, ValueError):
-        return 0
+    return _windows_vram_mb(value)
 
 
 def _probe_windows_display_devices() -> list[dict[str, Any]]:
@@ -264,6 +301,7 @@ def _probe_windows_display_devices() -> list[dict[str, Any]]:
     except (AttributeError, ImportError, OSError):
         return []
     devices: list[dict[str, Any]] = []
+    seen_guids: set[str] = set()
     index = 0
     while True:
         display = DisplayDevice()
@@ -272,10 +310,18 @@ def _probe_windows_display_devices() -> list[dict[str, Any]]:
             break
         index += 1
         name = str(display.DeviceString or "").strip()
-        if not name or display.StateFlags & 0x00000008 or any(
-            marker in name.casefold() for marker in ("virtual", "remote display", "basic display", "indirect display")
+        if (
+            not name
+            or display.StateFlags & 0x00000008
+            or _windows_display_name_skipped(name)
         ):
             continue
+        device_key = str(display.DeviceKey or "")
+        guid = _windows_display_guid(device_key)
+        if guid and guid in seen_guids:
+            continue
+        if guid:
+            seen_guids.add(guid)
         pnp_id = str(display.DeviceID or "")
         vendor_match = re.search(r"VEN_([0-9A-F]{4})", pnp_id, re.IGNORECASE)
         device_match = re.search(r"DEV_([0-9A-F]{4})", pnp_id, re.IGNORECASE)
@@ -284,17 +330,79 @@ def _probe_windows_display_devices() -> list[dict[str, Any]]:
                 name,
                 vendor_id=f"0x{vendor_match.group(1)}" if vendor_match else "",
                 device_id=f"0x{device_match.group(1)}" if device_match else "",
-                vram_mb=_windows_registry_vram_mb(display.DeviceKey),
+                vram_mb=_windows_registry_vram_mb(device_key),
                 source="windows-display-api",
             )
         )
     return devices
 
 
+def _probe_windows_registry_display_devices() -> list[dict[str, Any]]:
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    try:
+        class_key = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, _WINDOWS_DISPLAY_CLASS_KEY
+        )
+    except (OSError, TypeError, ValueError):
+        return []
+    devices: list[dict[str, Any]] = []
+    with class_key:
+        index = 0
+        while True:
+            try:
+                subkey_name = winreg.EnumKey(class_key, index)
+            except (OSError, TypeError, ValueError):
+                break
+            index += 1
+            subkey = f"{_WINDOWS_DISPLAY_CLASS_KEY}\\{subkey_name}"
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey) as key:
+                    description, _ = winreg.QueryValueEx(key, "DriverDesc")
+                    matching_id, _ = winreg.QueryValueEx(key, "MatchingDeviceId")
+                    try:
+                        memory, _ = winreg.QueryValueEx(
+                            key, "HardwareInformation.qwMemorySize"
+                        )
+                    except (OSError, TypeError, ValueError):
+                        memory = 0
+            except (OSError, TypeError, ValueError):
+                continue
+            name = str(description or "").strip()
+            pci_id = str(matching_id or "").strip()
+            if (
+                not name
+                or _windows_display_name_skipped(name)
+                or not pci_id.upper().startswith("PCI\\")
+            ):
+                continue
+            vendor_match = re.search(r"VEN_([0-9A-F]{4})", pci_id, re.IGNORECASE)
+            device_match = re.search(r"DEV_([0-9A-F]{4})", pci_id, re.IGNORECASE)
+            if not vendor_match or not device_match:
+                continue
+            devices.append(
+                _device(
+                    name,
+                    vendor_id=f"0x{vendor_match.group(1)}",
+                    device_id=f"0x{device_match.group(1)}",
+                    vram_mb=_windows_vram_mb(memory),
+                    source="windows-display-registry",
+                )
+            )
+    return devices
+
+
 def _probe_windows_video_controllers() -> list[dict[str, Any]]:
     if os.name != "nt":
         return []
-    return _probe_windows_display_devices()
+    devices = _probe_windows_display_devices()
+    if devices:
+        return devices
+    return _probe_windows_registry_display_devices()
 
 
 def _memory_label_mb(value: object) -> int:
