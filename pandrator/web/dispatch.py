@@ -18,6 +18,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.correction_splits import split_boundaries
+from pandrator.logic.dubbing.languages import (
+    TranslationLanguageConflict,
+    require_distinct_translation_languages,
+)
 from pandrator.logic.dubbing.llm_correction import (
     apply_correction_operations,
     build_correction_task_instructions,
@@ -988,11 +992,6 @@ class DispatchRunService:
                 422,
             )
         if kind == "translation":
-            from .workflow_prerequisites import (
-                TranslationLanguageConflict,
-                require_distinct_translation_languages,
-            )
-
             try:
                 require_distinct_translation_languages(
                     selected_source_language, selected_target_language

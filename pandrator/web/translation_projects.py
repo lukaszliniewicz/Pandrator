@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import translation_language_conflict
 from pandrator.runtime import DataPaths
 
 from .artifacts import sha256_file
@@ -523,8 +524,6 @@ def get_session_project(
                     blocked_reason = blocked_reason or str(error)
                 else:
                     checkpoint_id = candidate.id
-                    from .workflow_prerequisites import translation_language_conflict
-
                     if any(
                         translation_language_conflict(source_language, target)
                         for target in setup.target_languages
@@ -572,8 +571,6 @@ def _normalize_branch_targets(
         existing.add(canonical_language(source.target_language))
     normalized: list[tuple[str, str, bool]] = []
     requested: set[str] = set()
-    from .workflow_prerequisites import translation_language_conflict
-
     for target in targets:
         language = canonical_language(target["target_language"])
         if (
@@ -627,8 +624,6 @@ def _validate_new_project(
     if create_planned_branches and setup is None:
         raise ValueError("Save multilingual setup before creating planned branches.")
     if setup is not None:
-        from .workflow_prerequisites import translation_language_conflict
-
         if any(
             translation_language_conflict(language, target)
             for target in setup.target_languages

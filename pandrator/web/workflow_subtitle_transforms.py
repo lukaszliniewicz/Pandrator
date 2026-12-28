@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
+
 from .workflow_text_protocols import (
     BeginAgenticOperationProtocol,
     PreparePassageInputProtocol,
@@ -304,11 +309,6 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     ).hexdigest()
     settings = requested_settings
     from .models import SessionRecord
-    from .workflow_prerequisites import (
-        require_distinct_translation_languages,
-        translation_source_language_from_settings,
-    )
-
     with context.database.session() as record_session:
         record = record_session.get(SessionRecord, session_id)
         record_source = record.source_language if record is not None else ""

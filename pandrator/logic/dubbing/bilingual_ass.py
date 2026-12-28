@@ -12,7 +12,7 @@ TRANSLATION_FONT_SIZE = 46
 SOURCE_SIDE_MARGIN = 80
 TRANSLATION_MARGIN_V = 52
 LINE_HEIGHT = 49
-_MARKUP = re.compile(r"<(/?)([A-Za-z][^>]*)>")
+_MARKUP = re.compile(r"<(/?)([A-Za-z\d][^>]*)>")
 
 
 def _ass_time(ms: int) -> str:
@@ -34,17 +34,30 @@ def _escape_text(text: str) -> str:
     )
 
 
+_KNOWN_MARKS = frozenset(
+    {"b", "br", "c", "font", "i", "lang", "rt", "ruby", "s", "span", "strike", "u", "v"}
+)
+_WEBVTT_TIME = re.compile(r"[\d:.]+")
+
+
 def _ass_markup(text: str) -> str:
-    """Turn i, b and u HTML marks into ASS marks and drop other marks."""
+    """Turn the marks of SRT and WebVTT into ASS ones, or drop them.
+
+    Anything else in angle brackets is what the caption says.
+    """
 
     parts: list[str] = []
     last = 0
     for match in _MARKUP.finditer(text):
-        parts.append(_escape_text(text[last : match.start()]))
         closing = bool(match.group(1))
-        name = match.group(2).strip().split(" ", 1)[0].rstrip("/").lower()
+        name = re.split(r"[\s./]", match.group(2).strip(), maxsplit=1)[0].lower()
+        if name not in _KNOWN_MARKS and not _WEBVTT_TIME.fullmatch(match.group(2)):
+            continue
+        parts.append(_escape_text(text[last : match.start()]))
         if name in {"i", "b", "u"}:
             parts.append(f"{{\\{name}{0 if closing else 1}}}")
+        elif name == "br":
+            parts.append("\\N")
         last = match.end()
     parts.append(_escape_text(text[last:]))
     return "".join(parts)

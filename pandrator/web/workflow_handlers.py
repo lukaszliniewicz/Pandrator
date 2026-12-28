@@ -19,6 +19,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from pandrator.logic.dubbing.settings import normalize_correction_style
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.frozen import copy_sharing_frozen
@@ -116,11 +120,7 @@ from .workflow_output_assembly import (
     assemble_generation_output as _assemble_generation_output,
 )
 from .workflow_output_context import OutputWorkflowContext
-from .workflow_prerequisites import (
-    WorkflowPrerequisiteService,
-    require_distinct_translation_languages,
-    translation_source_language_from_settings,
-)
+from .workflow_prerequisites import WorkflowPrerequisiteService
 from .workflow_source import SourceWorkflowContext
 from .workflow_source import clean_source as _source_clean_source
 from .workflow_source import download_source_url as _source_download_source_url

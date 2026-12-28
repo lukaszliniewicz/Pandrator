@@ -268,5 +268,16 @@ class BilingualAssTests(unittest.TestCase):
             self.assertLess(elapsed, 1.0)
 
 
+def test_only_marks_are_taken_out_of_a_caption():
+    from pandrator.logic.dubbing.bilingual_ass import _ass_markup
+
+    for caption, shown in (
+        ("<i>Hi</i> <Music> 3 < 4 > 2", r"{\i1}Hi{\i0} <Music> 3 < 4 > 2"),
+        ("<v Ann>One <c.yellow>two</c> <00:01.000>three", "One two three"),
+        ("One<br/>two", r"One\Ntwo"),
+    ):
+        assert _ass_markup(caption) == shown
+
+
 if __name__ == "__main__":
     unittest.main()

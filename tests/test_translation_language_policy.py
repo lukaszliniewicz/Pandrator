@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.logic.dubbing.languages import translation_language_conflict
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.models import (
@@ -14,7 +15,6 @@ from pandrator.web.models import (
     SessionRecord,
     WorkflowExecutionPlan,
 )
-from pandrator.web.workflow_prerequisites import translation_language_conflict
 from tests.web_test_support import prepare_web_test_data_root
 
 

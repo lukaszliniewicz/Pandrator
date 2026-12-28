@@ -9,6 +9,8 @@ from typing import Any, Protocol
 from flask import Request, Response
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import TranslationLanguageConflict
+
 from .access.contracts import AccessContext, ProjectAction
 from .access.session_policy import require_session_access
 from .accounts.execution_actor import execution_actor_scope
@@ -20,7 +22,6 @@ from .schemas import StageSelectionUpdate
 from .sessions import SessionService
 from .subtitle_selection import SubtitleSelectionUnavailable
 from .workflow_handlers import WorkflowHandlers
-from .workflow_prerequisites import TranslationLanguageConflict
 from .workflow_resolution import stage_requested_sections
 from .workflow_stage_types import stage_key_from_input
 from .workflows import StageAlreadyRunning, WorkflowService

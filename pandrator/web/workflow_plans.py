@@ -16,6 +16,11 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, load_only
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
+
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
 from .access.session_policy import require_session_access
 from .accounts.execution_actor import UserActor, actor_from_principal, execution_actor_scope
@@ -62,11 +67,7 @@ from .outcome_plans import resolve_workflow_inputs
 from .provider_identity import provider_namespace
 from .work import WorkService
 from .workflow_inputs import workflow_transformations
-from .workflow_prerequisites import (
-    WorkflowPrerequisiteService,
-    require_distinct_translation_languages,
-    translation_source_language_from_settings,
-)
+from .workflow_prerequisites import WorkflowPrerequisiteService
 from .workflow_resolution import STAGE_SETTING_SECTIONS
 from .workflow_stage_types import stage_key_from_input, stage_settings_from_input
 from .workflows import (

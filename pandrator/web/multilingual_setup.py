@@ -9,6 +9,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import translation_language_conflict
+
 from .models import SessionSetting
 
 _LANGUAGE = re.compile(r"^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$")
@@ -55,8 +57,6 @@ def validate_source(
     if target_language is not None:
         raise ValueError("Multilingual source cannot have a target language.")
     if source_language and source_language.strip().lower() != "auto":
-        from .workflow_prerequisites import translation_language_conflict
-
         language = canonical_language(source_language)
         if any(
             translation_language_conflict(language, target)

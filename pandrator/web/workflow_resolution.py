@@ -10,6 +10,10 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from pandrator.logic.tts_service_identity import normalize_service_id
 
 from .database import Database
@@ -29,10 +33,6 @@ from .models import (
 from .outcome_plans import resolve_workflow_inputs
 from .plan_revision_operations import written_by_an_edit
 from .source_resolution import PrimarySourceResolution
-from .workflow_prerequisites import (
-    require_distinct_translation_languages,
-    translation_source_language_from_settings,
-)
 from .workflow_resolution_types import ResolvedWorkflowStage
 from .workflow_stage_types import StageDefinition, stage_settings_from_input
 

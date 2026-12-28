@@ -9,6 +9,8 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
+from pandrator.logic.dubbing.languages import TranslationLanguageConflict
+
 from . import models as m
 from .access.contracts import AccessContext, AccessDenied, ProjectAction, ProjectNotFound
 from .access.translation_project_policy import require_translation_project_access
@@ -45,7 +47,6 @@ from .translation_refresh import (
     video_tail_decision_message,
 )
 from .workflow_plans import WorkflowPlanError
-from .workflow_prerequisites import TranslationLanguageConflict
 
 
 class ProjectOperationError(RevisionConflict):
