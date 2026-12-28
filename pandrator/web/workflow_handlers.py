@@ -1120,19 +1120,24 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     session_id, input_roles,
                     **output_access_options(source_context),
                 )
+            reusable = (
+                existing is not None
+                and definition.key != target_key
+                and definition.key not in rerun_stages
+            )
             if (
                 definition.prerequisite_roles
                 and source is None
                 and not deferred_export_assembly
             ):
+                if reusable:
+                    # Captions imported without a recording, for example: there
+                    # is nothing to make them from again.
+                    continue
                 raise ValueError(
                     f"Stage '{definition.key}' is missing a required input artifact."
                 )
-            if (
-                existing is not None
-                and definition.key != target_key
-                and definition.key not in rerun_stages
-            ):
+            if reusable:
                 if definition.key in reuse_stages:
                     # The caller explicitly chose to keep the current artifact
                     # even though settings or source lineage changed. This is
