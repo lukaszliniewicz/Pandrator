@@ -800,6 +800,9 @@ def prepare_speech_plan(
             else {}
         ),
     }
+    from .generation_plan_store import plan_not_carried
+
+    not_carried = plan_not_carried(session, new_id)
     if expected_plan_revision_id is not None:
         from .speech_plan_audio_reuse import inherit_rebuilt_plan_audio
 
@@ -819,6 +822,7 @@ def prepare_speech_plan(
         "content_signature": plan_signature(session, new_id),
         "synthesis_started": False,
         "audio_reuse": audio_reuse,
+        **({"not_carried": not_carried} if not_carried else {}),
     }
 
 
