@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // An upload goes on after its page is left. Only the last one started is
+  // the way back, whichever finishes last.
+  let uploads = 0;
+</script>
+
 <script lang="ts">
   import { ApiError, createId } from '$lib/api';
   import LanguageSelect from '$lib/LanguageSelect.svelte';
@@ -43,6 +49,8 @@
   let recording = $state(false);
   // A recording exists only on this page until a transcription of it is done.
   let recordingWaits = $state(false);
+  // The job of the file chosen now; an earlier result may still be shown.
+  let submitted = $state<string | null>(null);
   let pendingLeave = $state<(() => void) | null>(null);
   let format = $state<TranscriptFormat>('txt');
   let language = $state('auto');
@@ -95,7 +103,9 @@
   );
   const busy = $derived(uploading || running || deleting);
   const unsent = $derived(
-    recording || uploading || (recordingWaits && !running)
+    recording ||
+      uploading ||
+      (recordingWaits && !(running && job?.id === submitted))
   );
   const progressPercent = $derived(Math.round((job?.progress ?? 0) * 100));
 
@@ -115,6 +125,7 @@
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     file = source;
     recordingWaits = recorded;
+    submitted = null;
     previewUrl = URL.createObjectURL(source);
     attempt = null;
   }
@@ -184,7 +195,7 @@
       ) {
         timer = setTimeout(() => void refresh(id), 1000);
       } else if (result.result_available) {
-        recordingWaits = false;
+        if (id === submitted) recordingWaits = false;
         await loadResult();
       }
     } catch (caught) {
@@ -200,6 +211,7 @@
     uploadStarted = true;
     uploadPercent = 0;
     preview = '';
+    const upload = ++uploads;
     attempt ??= {
       key: createId(),
       // Options whose saved value is not known yet are left out.
@@ -224,10 +236,11 @@
         }
       );
       if (destroyed) {
-        store(result.id);
+        if (upload === uploads) store(result.id);
         return;
       }
       job = result;
+      submitted = result.id;
       remember(result.id);
       await refresh(result.id);
     } catch (caught) {
@@ -309,9 +322,14 @@
     const addressed = page.url.searchParams.get('id');
     const id = addressed || stored();
     if (id) {
-      // A transcription started meanwhile replaces the one being restored,
-      // even if its upload has already failed.
-      const superseded = () => destroyed || uploadStarted || job !== null;
+      // A file, a recording or a transcription begun meanwhile replaces the
+      // one being restored, even if its upload has already failed.
+      const superseded = () =>
+        destroyed ||
+        uploadStarted ||
+        recording ||
+        file !== null ||
+        job !== null;
       void api
         .get(id, format)
         .then((result) => {

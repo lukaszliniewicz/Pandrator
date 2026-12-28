@@ -658,3 +658,37 @@ test('a recording can be discarded on leaving', async ({ page }) => {
     .click();
   await expect(page).not.toHaveURL(/\/transcribe/);
 });
+
+test('an earlier transcript does not count as the one of a new recording', async ({
+  page
+}) => {
+  await mockTranscription(page);
+  await signIn(page);
+  await recordClip(page);
+  await page.waitForTimeout(400);
+  await page.getByRole('button', { name: 'Stop recording' }).click();
+  await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
+  await expect(page.getByLabel('Transcript', { exact: true })).toHaveValue(
+    'Hello from a temporary transcription.'
+  );
+
+  await page.route('**/api/v1/transcriptions', (route) =>
+    route.request().method() === 'POST'
+      ? route.abort('failed')
+      : route.fallback()
+  );
+  await page
+    .getByRole('button', { name: 'Record audio', exact: true })
+    .last()
+    .click();
+  await page.waitForTimeout(400);
+  await page.getByRole('button', { name: 'Stop recording' }).click();
+  await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
+  const refreshed = page.waitForResponse('**/transcriptions/quick-ui-test?*');
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await refreshed;
+  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  await expect(
+    page.getByRole('alertdialog', { name: 'Discard this recording?' })
+  ).toBeVisible();
+});

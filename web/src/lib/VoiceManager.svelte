@@ -132,7 +132,9 @@
   let recorder = $state<MediaRecorder | null>(null);
   let activeStream: MediaStream | null = null;
   let chunks: Blob[] = [];
-  let dropRecording = false;
+  // Counts up when a recording begins or is dropped, so that a microphone that
+  // opens too late does not record for another voice.
+  let recordingAttempt = 0;
   let recording = $state(false);
   let starting = $state(false);
   let stopping = $state(false);
@@ -328,11 +330,30 @@
     else action();
   }
 
-  function discardUnsaved() {
+  function closeMicrophone() {
+    activeStream?.getTracks().forEach((track) => track.stop());
+    activeStream = null;
+  }
+
+  /** Stop at once, without waiting for the browser to hand over the audio. */
+  function dropRecorder() {
+    ++recordingAttempt;
     if (recorder && recorder.state !== 'inactive') {
-      dropRecording = true;
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
       recorder.stop();
     }
+    recorder = null;
+    if (timer) window.clearInterval(timer);
+    timer = undefined;
+    closeMicrophone();
+    starting = false;
+    recording = false;
+    stopping = false;
+  }
+
+  function discardUnsaved() {
+    dropRecorder();
     clearRecording();
     transcripts = Object.fromEntries(
       samples.map((sample) => [sample.id, sample.transcript ?? ''])
@@ -744,22 +765,21 @@
     error = '';
     notice = '';
     starting = true;
-    dropRecording = false;
     stopPlayback();
     clearRecording();
-    const closed = () => {
-      if (alive) return false;
-      activeStream?.getTracks().forEach((track) => track.stop());
-      activeStream = null;
-      return true;
-    };
+    const attempt = ++recordingAttempt;
+    const dropped = () => !alive || attempt !== recordingAttempt;
     try {
-      activeStream = await openMicrophone(deviceId);
-      if (closed()) return;
+      const stream = await openMicrophone(deviceId);
+      if (dropped()) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      activeStream = stream;
       microphoneReady = true;
       await refreshMicrophones(false);
-      if (closed()) return;
-      const next = createAudioRecorder(activeStream);
+      if (dropped()) return;
+      const next = createAudioRecorder(stream);
       chunks = [];
       next.ondataavailable = (event) => {
         if (event.data.size) chunks.push(event.data);
@@ -772,14 +792,7 @@
       next.onstop = () => {
         if (timer) window.clearInterval(timer);
         timer = undefined;
-        activeStream?.getTracks().forEach((track) => track.stop());
-        activeStream = null;
-        if (!alive || dropRecording) {
-          recording = false;
-          stopping = false;
-          recorder = null;
-          return;
-        }
+        closeMicrophone();
         const type = next.mimeType || chunks[0]?.type || 'audio/webm';
         const blob = new Blob(chunks, { type });
         if (!blob.size) {
@@ -803,13 +816,13 @@
       seconds = 0;
       timer = window.setInterval(() => (seconds += 1), 1000);
     } catch (caught) {
-      activeStream?.getTracks().forEach((track) => track.stop());
-      activeStream = null;
+      if (dropped()) return;
+      closeMicrophone();
       recording = false;
       stopping = false;
       report(caught, 'Could not start recording: ');
     } finally {
-      starting = false;
+      if (!dropped()) starting = false;
     }
   }
 
@@ -1395,9 +1408,7 @@
     ++voiceRequest;
     ++sampleRequest;
     ++voiceSelection;
-    if (recorder && recorder.state !== 'inactive') recorder.stop();
-    activeStream?.getTracks().forEach((track) => track.stop());
-    if (timer) window.clearInterval(timer);
+    dropRecorder();
     stopPlayback();
     if (recordingUrl) URL.revokeObjectURL(recordingUrl);
   });

@@ -1582,12 +1582,13 @@
           class="btn btn-primary"
           disabled={saving}
           onclick={async () => {
-            if (await save()) profileSettled();
+            await save();
+            if (!dirty) profileSettled();
           }}>Save and continue</button
         >
       </div>
     </div>
-  </div>{:else if pendingClose}<ChoiceDialog
+  </div>{:else if pendingClose && samplesUnsaved && !pendingClose.keepsSamples}<ChoiceDialog
     title="Leave without saving?"
     description="A recording or a changed transcript in the sample tools has not been saved. If you leave now, it is lost."
     cancelLabel="Stay here"

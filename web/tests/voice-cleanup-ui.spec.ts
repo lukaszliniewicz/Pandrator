@@ -646,3 +646,66 @@ test('leaving while the microphone is being opened stops it', async ({
     )
     .toEqual([true]);
 });
+
+test('a running recording is discarded with one answer, also while the microphone opens', async ({
+  page
+}) => {
+  await signIn(page);
+  await mockEmptyTtsCatalogue(page);
+  const name = uniqueName('Interrupted recording voice');
+  await createVoice(page, name);
+  await page.goto('/voices');
+  await page
+    .getByRole('button', { name: 'Add reference', exact: true })
+    .click();
+  await page
+    .locator('summary')
+    .filter({ hasText: 'Add a sample to an existing voice' })
+    .click();
+  await page.getByRole('button', { name }).click();
+  await page.getByRole('button', { name: 'Enable microphone' }).click();
+  const record = page.getByRole('button', { name: 'Record', exact: true });
+  const stop = page.getByRole('button', { name: /Stop ·/ });
+  const add = page.getByRole('button', { name: 'Add voice', exact: true });
+  const question = page.getByRole('alertdialog', {
+    name: 'Discard this recording?'
+  });
+  const replaceBy = async (next: string) => {
+    await page.getByLabel('New voice name').fill(next);
+    await add.click();
+    await question
+      .getByRole('button', { name: 'Discard', exact: true })
+      .click();
+    await expect(page.getByRole('heading', { name: next })).toBeVisible();
+    await expect(question).toHaveCount(0);
+  };
+
+  await page.getByRole('button', { name: 'Choose another voice' }).click();
+  await record.click();
+  await expect(stop).toBeVisible();
+  await replaceBy(uniqueName('Second voice'));
+  await expect(stop).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Choose another voice' }).click();
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    const held = new Promise<void>(
+      (resolve) =>
+        ((window as unknown as { release: () => void }).release = resolve)
+    );
+    devices.getUserMedia = async (constraints) => {
+      const stream = await open(constraints);
+      await held;
+      return stream;
+    };
+  });
+  await record.click();
+  await replaceBy(uniqueName('Third voice'));
+  await page.evaluate(() =>
+    (window as unknown as { release: () => void }).release()
+  );
+  await page.waitForTimeout(500);
+  await expect(stop).toHaveCount(0);
+  await expect(record).toBeEnabled();
+});
