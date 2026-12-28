@@ -87,6 +87,19 @@ def _fontconfig_language(language: str) -> str:
     return tag
 
 
+def _parse_font_match(output: str) -> tuple[Path, int, str] | None:
+    """Read ``family,alias:file=C\\:/Fonts/name.ttc:index=0`` as fontconfig writes it."""
+    line = next((item for item in output.splitlines() if item.strip()), "")
+    names, *properties = regex.split(r"(?<!\\):", line.strip())
+    values = dict(item.split("=", 1) for item in properties if "=" in item)
+    path = Path(regex.sub(r"\\(.)", r"\1", values.get("file", "")))
+    if not path.is_file():
+        return None
+    index = values.get("index", "")
+    family = regex.sub(r"\\(.)", r"\1", regex.split(r"(?<!\\),", names)[0]).strip()
+    return path, int(index) if index.isdecimal() else 0, family
+
+
 def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
     supplied = str(settings.get("book_font_path") or "").strip()
     if supplied:
@@ -98,8 +111,9 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
     if matcher:
         code = _fontconfig_language(language)
         pattern = f":lang={code}" if code else "Noto Sans"
+        # The Windows build of fc-match reads no options: "-f" would be a font's name.
         result = subprocess.run(
-            [matcher, "-f", "%{file}\t%{index}\t%{family}", pattern],
+            [matcher, pattern, "family", "file", "index"],
             check=True,
             capture_output=True,
             text=True,
@@ -107,17 +121,9 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
             errors="replace",
             timeout=10,
         )
-        line = next((item for item in result.stdout.splitlines() if item.strip()), "")
-        file_text, _separator, remainder = line.partition("\t")
-        index_text, _separator, family_text = remainder.partition("\t")
-        path = Path(file_text.strip())
-        if path.is_file():
-            try:
-                face_index = int(index_text.strip())
-            except ValueError:
-                face_index = 0
-            family = family_text.split(",", 1)[0].strip()
-            return path, face_index, family
+        match = _parse_font_match(result.stdout)
+        if match is not None:
+            return match
     candidates = (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",

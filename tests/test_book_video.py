@@ -1,5 +1,6 @@
 """Measured fitting, safe ASS data and owned, cancellable video command contracts."""
 
+import re
 import threading
 from pathlib import Path
 from unittest import mock
@@ -125,6 +126,34 @@ def test_render_cancellation_reaps_only_owned_process(tmp_path, layout):
                 cancel_event=threading.Event(),
             )
     assert not list(tmp_path.glob(".book-video-*"))
+
+
+def test_the_font_is_read_as_fontconfig_writes_it_on_windows_too(tmp_path):
+    font = tmp_path / "my-font, bold.ttc"
+    font.write_bytes(b"")
+    escaped = re.sub(r"([:,-])", r"\\\1", font.as_posix())
+    calls = []
+
+    def answer(arguments, **_options):
+        calls.append(arguments)
+        return mock.Mock(stdout=f"Yu\\-Gothic,游ゴシック:file={escaped}:index=65538\n")
+
+    with (
+        mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
+        mock.patch.object(book_video.subprocess, "run", side_effect=answer),
+    ):
+        assert book_video._font_choice({}, "ja") == (font, 65538, "Yu-Gothic")
+    # fc-match reads no options on Windows, it takes them for names of fonts.
+    assert not [part for part in calls[0][1:] if part.startswith("-")]
+
+
+def test_a_matcher_without_an_answer_leaves_the_usual_fonts(tmp_path):
+    with (
+        mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
+        mock.patch.object(book_video.subprocess, "run", return_value=mock.Mock(stdout="\n")),
+        mock.patch.object(book_video.Path, "is_file", lambda path: path.name == "arial.ttf"),
+    ):
+        assert book_video._font_choice({}, "ja") == (Path("C:/Windows/Fonts/arial.ttf"), 0, "")
 
 
 @pytest.mark.parametrize(

@@ -1494,11 +1494,14 @@
     }
     .workflow-mode {
       width: 100%;
+      height: auto;
+      min-height: 2.55rem;
     }
     .workflow-mode .mode-choice {
       min-width: 0;
       flex: 1;
-      padding-inline: 0.5rem;
+      padding: 0.35rem 0.5rem;
+      line-height: 1.2;
     }
   }
   .mode-choice {
