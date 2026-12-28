@@ -164,7 +164,7 @@ def test_availability_is_readonly_and_reports_the_runtime(
     result = availability(settings)
     assert result == {
         "runtime": {
-            "executable": "/fake/audiocpp_cli",
+            "executable": str(Path("/fake/audiocpp_cli")),
             "available": True,
             "reason": "",
         }
