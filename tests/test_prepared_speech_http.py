@@ -596,7 +596,7 @@ def test_generic_json_missing_mapping_or_route_raises_before_post(
         message = "Endpoint 'fixture' has no configured speech route."
     original, original_endpoint = deepcopy(settings), deepcopy(endpoint)
     monkeypatch.setattr(tts_handler.requests, "post", forbidden_post)
-    with pytest.raises(RuntimeError) as raised:
+    with pytest.raises(tts_handler.TtsConfigurationError) as raised:
         request("generic_json", settings)
     assert str(raised.value) == message
     assert settings == original and endpoint == original_endpoint

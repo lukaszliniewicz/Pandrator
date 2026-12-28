@@ -630,7 +630,12 @@ def _run_generation(
             with context.database.session() as session:
                 run = session.get(GenerationRun, run_id)
                 if run is not None:
-                    run.status = "failed"
+                    run.status = (
+                        "canceled"
+                        if cancel_event.is_set()
+                        or (run.cancel_requested and run.status == "running")
+                        else "failed"
+                    )
                     run.updated_at = utcnow()
             raise
     rvc_settings = adapt_runtime_settings(

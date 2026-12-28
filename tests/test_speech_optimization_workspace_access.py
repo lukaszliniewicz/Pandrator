@@ -701,6 +701,29 @@ def test_model_replacement_latches_even_when_engine_swallows_value_error(speech,
     assert _counts(f)[0] == 1
 
 
+def _kept_plan(messages):
+    """The planner's answer that leaves the text as it is."""
+    user = next(row["content"] for row in messages if row["role"] == "user")
+    payload = json.loads(user[user.index("{") :])
+    case = payload.get("case", payload)
+    return json.dumps(
+        {
+            "case_id": case["case_id"],
+            **(
+                {"speech_template": case["protected_speech_template"]}
+                if "protected_speech_template" in case
+                else {}
+            ),
+            "decisions": [
+                {"span_id": row["id"], "action": "keep", "confidence": "high"}
+                for row in case.get("unresolved_candidates", [])
+            ],
+            "discoveries": [],
+            "prosody": [],
+        }
+    )
+
+
 @pytest.mark.parametrize("after_response", ["revoke", "cancel", "invalid"])
 def test_incurred_receipt_survives_post_response_failure_without_arbitrary_fields(
     speech, after_response
@@ -712,32 +735,11 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
     def transport(**kwargs):
         assert kwargs["cancel_event"] is cancel
         kwargs["before_request"]()
-        user = next(row["content"] for row in kwargs["messages"] if row["role"] == "user")
-        payload = json.loads(user[user.index("{") :])
-        case = payload.get("case", payload)
-        if after_response == "invalid":
-            content = json.dumps({"case_id": "wrong"})
-        else:
-            content = json.dumps(
-                {
-                    "case_id": case["case_id"],
-                    **(
-                        {"speech_template": case["protected_speech_template"]}
-                        if "protected_speech_template" in case
-                        else {}
-                    ),
-                    "decisions": [
-                        {
-                            "span_id": row["id"],
-                            "action": "keep",
-                            "confidence": "high",
-                        }
-                        for row in case.get("unresolved_candidates", [])
-                    ],
-                    "discoveries": [],
-                    "prosody": [],
-                }
-            )
+        content = (
+            json.dumps({"case_id": "wrong"})
+            if after_response == "invalid"
+            else _kept_plan(kwargs["messages"])
+        )
         response = ChatCompletionResult(
             content=content,
             model="MODEL_SENTINEL",
@@ -761,7 +763,14 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
     with (
         execution_actor_scope(f.actor),
         pytest.raises(
-            (AccessDenied, PermissionError, KeyError, RuntimeError, json.JSONDecodeError)
+            (
+                AccessDenied,
+                PermissionError,
+                KeyError,
+                RuntimeError,
+                InterruptedError,
+                json.JSONDecodeError,
+            )
         ),
     ):
         optimize_tts(
@@ -945,7 +954,7 @@ def test_preexisting_output_collision_and_uncertain_committed_bytes_are_preserve
 def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     speech, monkeypatch, host
 ):
-    from pandrator.web import tts_optimization
+    from pandrator.web import speech_planning, tts_optimization
 
     f = speech
     source, _path = _source(f)
@@ -953,6 +962,11 @@ def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     original = tts_optimization.optimize_texts
     engine = Mock(wraps=original)
     monkeypatch.setattr(tts_optimization, "optimize_texts", engine)
+    monkeypatch.setattr(
+        speech_planning,
+        "chat_completion_with_metadata",
+        lambda **kwargs: ChatCompletionResult(content=_kept_plan(kwargs["messages"])),
+    )
 
     snapshots = Mock(wraps=f.database.snapshot_session)
     if not host:

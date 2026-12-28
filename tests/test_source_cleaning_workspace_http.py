@@ -237,6 +237,122 @@ def test_agentic_worker_completes_owned_run_and_records_one_response(cleaning, m
     assert path.read_text() == TEXT
 
 
+def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(
+    cleaning, monkeypatch
+):
+    f, u = cleaning, cleaning.u
+    record = book(f, u.alice, u.ah, u.workspace_id)
+    original, path = source(f, record)
+    _connection, selected = approved_model(f)
+    from pandrator.logic import llm_handler, source_cleaning
+    from pandrator.logic.source_cleaning.models import PipelineResult
+
+    calls = []
+
+    def completion(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return {
+                "id": "synthetic-cleaning-response",
+                "model": kwargs["model"],
+                "choices": [
+                    {
+                        "message": {"content": ""},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 2,
+                    "prompt_tokens_details": {"cached_tokens": 5},
+                },
+                "_hidden_params": {"response_cost": 0.25},
+            }
+        failure = RuntimeError("quota exhausted")
+        failure.status_code = 401
+        raise failure
+
+    native = Mock(side_effect=completion)
+    monkeypatch.setattr(llm_handler, "_get_litellm_clients", lambda: (native, None))
+    monkeypatch.setattr(llm_handler, "wait_for_retry", lambda *_args: True)
+
+    def pipeline(_document, *, llm_settings, config, completion_func=None, **_kwargs):
+        assert completion_func is not None
+        completion_func(
+            messages=[{"role": "user", "content": "Review shared source."}],
+            model_name=config.model_name,
+            llm_settings=llm_settings,
+        )
+        return PipelineResult()
+
+    monkeypatch.setattr(source_cleaning, "run_cleaning_pipeline", pipeline)
+    receipt = agentic_job(f, record, original, selected)
+    completed = execute(f, receipt)
+    assert completed.status == "failed"
+    assert len(calls) == 2
+    assert_usage(f, completed.id)
+    with f.case.database.snapshot_session() as unit:
+        run = unit.get_one(m.AgentRun, receipt["id"])
+        assert run.status == "failed" and run.result_artifact_id is None
+    assert path.read_text() == TEXT
+
+
+def test_queued_cleaning_cancelled_during_a_model_request_ends_cancelled(
+    cleaning, monkeypatch
+):
+    f, u = cleaning, cleaning.u
+    record = book(f, u.alice, u.ah, u.workspace_id)
+    original, path = source(f, record)
+    _connection, selected = approved_model(f)
+    from pandrator.logic import llm_handler, source_cleaning
+    from pandrator.logic.source_cleaning.models import PipelineResult
+
+    receipt_ref = {}
+
+    def completion(**kwargs):
+        f.services.jobs.request_cancel(receipt_ref["job_id"])
+        return {
+            "id": "synthetic-cleaning-response",
+            "model": kwargs["model"],
+            "choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+            "usage": {
+                "prompt_tokens": 12,
+                "completion_tokens": 2,
+                "prompt_tokens_details": {"cached_tokens": 5},
+            },
+            "_hidden_params": {"response_cost": 0.25},
+        }
+
+    def wait_for_cancel(_delay, cancel_event=None):
+        assert cancel_event is not None
+        return not cancel_event.wait(5.0)
+
+    native = Mock(side_effect=completion)
+    monkeypatch.setattr(llm_handler, "_get_litellm_clients", lambda: (native, None))
+    monkeypatch.setattr(llm_handler, "wait_for_retry", wait_for_cancel)
+
+    def pipeline(_document, *, llm_settings, config, completion_func=None, **_kwargs):
+        assert completion_func is not None
+        completion_func(
+            messages=[{"role": "user", "content": "Review shared source."}],
+            model_name=config.model_name,
+            llm_settings=llm_settings,
+        )
+        return PipelineResult()
+
+    monkeypatch.setattr(source_cleaning, "run_cleaning_pipeline", pipeline)
+    receipt = agentic_job(f, record, original, selected)
+    receipt_ref["job_id"] = receipt["job_id"]
+    completed = execute(f, receipt)
+    assert completed.status == "canceled"
+    assert native.call_count == 1
+    assert_usage(f, completed.id)
+    with f.case.database.snapshot_session() as unit:
+        run = unit.get_one(m.AgentRun, receipt["id"])
+        assert run.status == "interrupted" and run.result_artifact_id is None
+    assert path.read_text() == TEXT
+
+
 @pytest.mark.parametrize("loss", ["membership", "provider"])
 def test_retry_loss_preserves_incurred_usage_and_publishes_no_output(cleaning, monkeypatch, loss):
     f, u = cleaning, cleaning.u

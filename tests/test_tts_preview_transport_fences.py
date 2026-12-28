@@ -426,7 +426,7 @@ def test_websocket_transport_error_remains_sanitized(monkeypatch: pytest.MonkeyP
     def connect(*_a: Any, **_kw: Any) -> Any:
         raise RuntimeError("synthetic secret namespace and text")
     monkeypatch.setattr("websockets.sync.client.connect", connect)
-    with tts_io_scope(lambda: None), pytest.raises(ValueError) as caught:
+    with tts_io_scope(lambda: None), pytest.raises(RuntimeError) as caught:
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
             base_url="https://synthetic.invalid", api_key="namespace", model_id=ELEVENLABS_V4_TURBO_MODEL,
             voice_id="voice", text="Hello.", output_format="mp3_44100_128",

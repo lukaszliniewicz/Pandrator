@@ -233,6 +233,55 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         cancelled.set()
         self.assertEqual(run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, cancelled), {})
 
+    def test_failed_optimizer_records_spent_usage_before_raising(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+        initial = self._prepare().get_json()
+        payload = self._queue()
+        partial = ChatCompletionResult(
+            model="fake/model",
+            usage={
+                "prompt_tokens": 5,
+                "completion_tokens": 2,
+                "provider_response_count": 1,
+            },
+            cost=0.04,
+            cost_source="fixture",
+        )
+        refused = LLMRequestError(
+            "provider refused", status_code=401, result=partial
+        )
+
+        def fails(*_args, **_kwargs):
+            raise refused
+
+        with patch(
+            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            side_effect=self._model,
+        ), patch(
+            "pandrator.web.tts_optimization.optimize_texts", side_effect=fails
+        ):
+            with self.assertRaises(LLMRequestError):
+                run_speech_preparation(
+                    self.services.workflow_handlers,
+                    payload,
+                    lambda *_: None,
+                    Event(),
+                )
+        with self.services.database.session() as session:
+            plan = session.scalar(
+                select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid)
+            )
+            self.assertEqual(plan.active_revision_id, initial["selected_revision_id"])
+            usage = session.scalar(
+                select(m.UsageEvent).where(m.UsageEvent.job_id == payload["job_id"])
+            )
+            self.assertEqual(usage.stage, "tts_optimization")
+            self.assertEqual(usage.input_tokens, 5)
+            self.assertEqual(usage.output_tokens, 2)
+            self.assertAlmostEqual(usage.cost_usd, 0.04)
+            self.assertEqual(usage.raw_usage_json["response_count"], 1)
+
     def test_preparation_records_the_subtitle_source_signatures(self):
         response = self._prepare()
         self.assertEqual(200, response.status_code, response.get_json())
