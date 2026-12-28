@@ -15,6 +15,10 @@ on:
         description: 'Browser and package checks only'
         type: boolean
         default: false
+      coverage:
+        description: 'Measure what the Python tests reach, on Linux'
+        type: boolean
+        default: false
       e2e_os:
         description: 'Browser test operating system'
         type: choice
@@ -149,6 +153,12 @@ jobs:
           -e "./pandrator_installer"
           -e "./pandrator_manager[dev]"
           -e "./pandrator_mcp[dev]"
+      - name: Measure what the tests reach
+        if: inputs.coverage && runner.os == 'Linux'
+        run: |
+          python -m pip install --disable-pip-version-check "pytest-cov>=7,<8"
+          echo "COVERAGE_FILE=$PWD/coverage-data/.coverage.${{ matrix.shard }}" >> "$GITHUB_ENV"
+          echo "PYTEST_ADDOPTS=--cov=pandrator --cov=pandrator_manager --cov=pandrator_mcp --cov-report=" >> "$GITHUB_ENV"
       - name: Run this part of the tests
         run: >-
           python scripts/test_shards.py run ${{ matrix.shard }} ${{ matrix.count }}
@@ -160,6 +170,42 @@ jobs:
           name: junit-${{ runner.os }}-${{ matrix.shard }}
           path: test-results
           if-no-files-found: warn
+
+      - name: Upload what the tests reached
+        if: inputs.coverage && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-data
+          include-hidden-files: true
+
+  coverage:
+    name: What the tests reach
+    needs: python-tests
+    if: ${{ inputs.coverage }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-data
+          merge-multiple: true
+      - name: Add the parts up
+        # To look at before a file is split or rewritten. There is no target.
+        run: |
+          python -m pip install --disable-pip-version-check "coverage>=7,<8"
+          python -m coverage combine coverage-data
+          python -m coverage html --directory coverage-html
+          python -m coverage report --sort=cover --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage-html
 
   frontend-contract:
     needs: passed-before

@@ -65,6 +65,27 @@ def pytest_configure(config: pytest.Config) -> None:
         config.add_cleanup(functools.partial(os.close, run.lock_fd))
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Give the test a copy of a finished database where it would build a new one.
+
+    A build runs every migration, two to three seconds; a copy takes a few
+    milliseconds. A hook and not a fixture, so that databases made for a whole
+    module or class are copies too. A test marked ``fresh_database`` builds
+    its own, and so does every test with PANDRATOR_TEST_FRESH_DATABASES=1.
+    """
+    module = sys.modules.get("pandrator.web.database")
+    if module is None:
+        return
+    fresh = (
+        os.environ.get("PANDRATOR_TEST_FRESH_DATABASES") == "1"
+        or item.get_closest_marker("fresh_database") is not None
+    )
+    from tests import database_template
+
+    database_template.use(module, not fresh)
+
+
 @pytest.fixture(autouse=True)
 def _forget_service_catalogue_builds() -> None:
     """Start every test without another test's memoised catalogue build.

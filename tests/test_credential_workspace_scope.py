@@ -188,8 +188,9 @@ def test_explicit_workspace_does_not_require_the_original_user_to_remain_active(
     with case.database.immediate_session() as session:
         session.execute(update(User).where(User.legacy_subject == "owner").values(is_active=False))
     assert case.resolve("alpha", "active-team").configured
-    with pytest.raises(RuntimeError, match="owner user"):
-        case.resolve(None, "active-team")
+    # Another Administrator may have taken over. Without a workspace the first
+    # user's own one is meant, which has no such key.
+    assert not case.resolve(None, "active-team").configured
 
 
 def test_shared_provider_batch_precedence_and_deletion_are_workspace_local(
