@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from pandrator.logic import llm_handler
@@ -354,6 +354,13 @@ class PersistentResearchCache:
         now = utcnow()
         with self.database.immediate_session() as session:
             self._validate_owner(session)
+            session.execute(
+                delete(ResearchCacheEntry).where(
+                    ResearchCacheEntry.workspace_id == self._ownership.workspace_id,
+                    ResearchCacheEntry.project_id == self._ownership.project_id,
+                    ResearchCacheEntry.expires_at <= now,
+                )
+            )
             entry = session.scalar(
                 select(ResearchCacheEntry).where(
                     ResearchCacheEntry.cache_key == key,

@@ -44,7 +44,13 @@ def _run_video_command_after_start(
 ) -> None:
     try:
         run_cancellable(
-            command, cancel_event=cancel_event, check=True, capture_output=True, text=True
+            command,
+            cancel_event=cancel_event,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except ProcessCancelled as error:
         raise InterruptedError("Video export canceled.") from error

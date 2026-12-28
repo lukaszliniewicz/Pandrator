@@ -96,6 +96,8 @@ def _runtime_status(
             timeout=_VERSION_PROBE_TIMEOUT_SECONDS,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except subprocess.TimeoutExpired:

@@ -363,7 +363,13 @@ def resolve_executable(settings: dict) -> Path:
 def _runtime_version_for_file(executable: str, _mtime_ns: int, _size: int) -> tuple[int, int, int]:
     try:
         completed = subprocess.run(
-            [executable, "--version"], capture_output=True, text=True, timeout=10, check=False
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise QwenASRError(
