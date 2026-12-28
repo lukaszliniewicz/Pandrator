@@ -14,6 +14,9 @@ from pandrator.web.pronunciations import (
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
+from tests.test_account_authentication_integration import case as case  # noqa: F401
+from tests.test_evidence_access_routes import body, headers, team
+from tests.test_provider_workspace_access import scoped_token
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -356,3 +359,271 @@ class ReviewedPronunciationLanguageTests(unittest.TestCase):
         )
 
         self.assertEqual(["shivawn paid for the tee."], optimized)
+
+
+def _personal_workspace(client) -> str:
+    items = body(client.get("/api/v1/workspaces"))["items"]
+    return next(item["id"] for item in items if item["kind"] == "personal")
+
+
+def test_pronunciations_follow_accounts_and_team_workspaces(case, monkeypatch):
+    members = team(case, monkeypatch)
+    services = case.app.extensions["pandrator"]["services"]
+    library = services.pronunciations
+    alice_workspace = _personal_workspace(members.alice)
+    owner_workspace = _personal_workspace(members.owner)
+    team_workspace = members.workspace_id
+
+    alice_entry = body(
+        members.alice.post(
+            "/api/v1/pronunciations",
+            json={
+                "source_form": "Siobhan",
+                "phonetic": "shi-vawn",
+                "language": "en",
+            },
+            headers=members.ah,
+        ),
+        201,
+    )
+    owner_entry = body(
+        members.owner.post(
+            "/api/v1/pronunciations",
+            json={
+                "source_form": "Imaoka",
+                "phonetic": "ee-mah-oh-kah",
+                "language": "en",
+            },
+            headers=members.oh,
+        ),
+        201,
+    )
+    alice_list = body(members.alice.get("/api/v1/pronunciations"))
+    assert alice_list["workspace_id"] == alice_workspace
+    assert alice_list["can_edit"] is True
+    assert [item["id"] for item in alice_list["items"]] == [alice_entry["id"]]
+    owner_list = body(members.owner.get("/api/v1/pronunciations"))
+    assert owner_list["workspace_id"] == owner_workspace
+    assert [item["id"] for item in owner_list["items"]] == [owner_entry["id"]]
+
+    alice_book = body(
+        members.alice.post(
+            "/api/v1/sessions",
+            json={"name": "Alice book", "workflow_kind": "audiobook"},
+            headers=headers(members.ah, "alice-pronunciation-book"),
+        ),
+        201,
+    )
+    owner_book = body(
+        members.owner.post(
+            "/api/v1/sessions",
+            json={"name": "Owner book", "workflow_kind": "audiobook"},
+            headers=headers(members.oh, "owner-pronunciation-book"),
+        ),
+        201,
+    )
+    assert [
+        row["id"]
+        for row in library.resolve(
+            "Siobhan came.", session_id=alice_book["id"], language="en"
+        )
+    ] == [alice_entry["id"]]
+    assert (
+        library.resolve("Siobhan came.", session_id=owner_book["id"], language="en")
+        == []
+    )
+
+    for client, csrf, entry, revision in (
+        (members.owner, members.oh, alice_entry, alice_entry["revision"]),
+        (members.alice, members.ah, owner_entry, owner_entry["revision"]),
+    ):
+        patched = client.patch(
+            f"/api/v1/pronunciations/{entry['id']}",
+            json={"status": "disabled"},
+            headers={**csrf, "If-Match": f'"{revision}"'},
+        )
+        assert patched.status_code == 404
+        deleted = client.delete(
+            f"/api/v1/pronunciations/{entry['id']}",
+            headers={**csrf, "If-Match": f'"{revision}"'},
+        )
+        assert deleted.status_code == 404
+
+    team_entry = body(
+        members.alice.post(
+            "/api/v1/pronunciations",
+            json={
+                "source_form": "Nguyen",
+                "phonetic": "win",
+                "language": "en",
+                "workspace_id": team_workspace,
+            },
+            headers=members.ah,
+        ),
+        201,
+    )
+    team_list = body(
+        members.owner.get(
+            "/api/v1/pronunciations",
+            query_string={"workspace_id": team_workspace},
+        )
+    )
+    assert team_list["workspace_id"] == team_workspace
+    assert [item["id"] for item in team_list["items"]] == [team_entry["id"]]
+    assert team_entry["id"] not in [
+        item["id"]
+        for item in body(members.alice.get("/api/v1/pronunciations"))["items"]
+    ]
+
+    team_book = body(
+        members.alice.post(
+            "/api/v1/sessions",
+            json={
+                "name": "Team book",
+                "workflow_kind": "audiobook",
+                "workspace_id": team_workspace,
+            },
+            headers=headers(members.ah, "team-pronunciation-book"),
+        ),
+        201,
+    )
+    assert [
+        row["id"]
+        for row in library.resolve(
+            "Nguyen came.", session_id=team_book["id"], language="en"
+        )
+    ] == [team_entry["id"]]
+
+    team_session_entry = body(
+        members.alice.post(
+            "/api/v1/pronunciations",
+            json={
+                "scope": "session",
+                "session_id": team_book["id"],
+                "source_form": "Nguyen",
+                "phonetic": "ngwin",
+                "language": "en",
+                "workspace_id": team_workspace,
+            },
+            headers=members.ah,
+        ),
+        201,
+    )
+    assert [
+        row["id"]
+        for row in library.resolve(
+            "Nguyen came.", session_id=team_book["id"], language="en"
+        )
+    ] == [team_session_entry["id"]]
+    session_list = body(
+        members.alice.get(
+            "/api/v1/pronunciations",
+            query_string={"session_id": team_book["id"]},
+        )
+    )
+    assert [item["id"] for item in session_list["items"]] == [
+        team_session_entry["id"]
+    ]
+    assert (
+        members.alice.get(
+            "/api/v1/pronunciations",
+            query_string={
+                "session_id": team_book["id"],
+                "workspace_id": alice_workspace,
+            },
+        ).status_code
+        == 404
+    )
+
+    proposal = library.propose(
+        session_id=alice_book["id"],
+        source_form="Aoife",
+        phonetic="ee-fa",
+        language="en",
+    )
+    proposed = body(
+        members.alice.get(
+            "/api/v1/pronunciations",
+            query_string={"session_id": alice_book["id"], "status": "proposed"},
+        )
+    )
+    assert [item["id"] for item in proposed["items"]] == [proposal["id"]]
+    approved = body(
+        members.alice.patch(
+            f"/api/v1/pronunciations/{proposal['id']}",
+            json={"status": "reviewed"},
+            headers={**members.ah, "If-Match": f'"{proposal["revision"]}"'},
+        )
+    )
+    assert approved["status"] == "reviewed"
+
+    _record, read_only = scoped_token(
+        case, members.alice_id, {"app.read"}, workspace=team_workspace
+    )
+    read_list = body(
+        members.alice.get(
+            "/api/v1/pronunciations",
+            query_string={"workspace_id": team_workspace},
+            headers=read_only,
+        )
+    )
+    assert {item["id"] for item in read_list["items"]} == {
+        team_entry["id"],
+        team_session_entry["id"],
+    }
+    assert read_list["can_edit"] is False
+    assert (
+        members.alice.post(
+            "/api/v1/pronunciations",
+            json={
+                "source_form": "Nope",
+                "phonetic": "nohp",
+                "workspace_id": team_workspace,
+            },
+            headers=read_only,
+        ).status_code
+        == 403
+    )
+    assert (
+        members.alice.patch(
+            f"/api/v1/pronunciations/{team_entry['id']}",
+            json={"status": "disabled"},
+            headers={**read_only, "If-Match": f'"{team_entry["revision"]}"'},
+        ).status_code
+        == 403
+    )
+    assert (
+        members.alice.delete(
+            f"/api/v1/pronunciations/{team_entry['id']}",
+            headers={**read_only, "If-Match": f'"{team_entry["revision"]}"'},
+        ).status_code
+        == 403
+    )
+
+    assert (
+        members.alice.get(
+            "/api/v1/pronunciations",
+            query_string={"workspace_id": owner_workspace},
+        ).status_code
+        == 404
+    )
+    assert (
+        members.alice.post(
+            "/api/v1/pronunciations",
+            json={
+                "source_form": "Hidden",
+                "phonetic": "hih-den",
+                "workspace_id": owner_workspace,
+            },
+            headers=members.ah,
+        ).status_code
+        == 404
+    )
+    for invalid in ("", " ", "x" * 81):
+        assert (
+            members.alice.get(
+                "/api/v1/pronunciations",
+                query_string={"workspace_id": invalid},
+            ).status_code
+            == 422
+        )

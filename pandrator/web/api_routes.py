@@ -7,6 +7,7 @@ import os
 import time
 import uuid
 from datetime import timedelta
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,12 @@ from pandrator.version import PANDRATOR_VERSION
 
 from .access.agent_run_policy import require_current_agent_run_access
 from .access.artifact_policy import ArtifactNotFound, require_artifact_access
-from .access.contracts import AccessDenied, ProjectAction
+from .access.contracts import (
+    AccessDenied,
+    ProjectAction,
+    ProjectNotFound,
+    WorkspaceNotFound,
+)
 from .access.current_session_policy import require_current_session_access
 from .access.job_policy import JobAction, JobNotFound, job_visibility_clause, require_job_access
 from .access.local_tools_policy import (
@@ -36,10 +42,11 @@ from .access.local_tools_policy import (
     require_local_tool_inputs,
     require_local_tool_workspace,
 )
-from .access.session_policy import require_session_access
+from .access.session_policy import SessionNotFound, require_session_access
 from .access.session_presentation import session_access_payloads
 from .access.session_queries import list_session_records
 from .access.upload_policy import require_upload_creation_access
+from .access.workspace_policy import WorkspaceAction
 from .account_routes import register_account_routes
 from .accounts.actor_authorization import require_actor_in_session
 from .accounts.administration import PRIVILEGED_JOB_SCOPES, AdministratorRequired
@@ -113,6 +120,10 @@ from .models import (
 from .openapi import build_openapi_document
 from .parameter_definitions import describe_parameters
 from .parity_registry import build_registry
+from .pronunciation_identity import (
+    PronunciationScopeInvalid,
+    require_pronunciation_workspace,
+)
 from .provider_routes import register_provider_routes
 from .quick_transcription_routes import register_quick_transcription_routes
 from .rerun_audio_impact import stage_audio_impact
@@ -2153,9 +2164,31 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     register_provider_routes(app, context)
 
+    def pronunciation_errors(function):
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            except PronunciationScopeInvalid as error:
+                return error_response("validation_error", str(error), 422)
+            except (WorkspaceNotFound, ProjectNotFound, SessionNotFound):
+                return error_response(
+                    "not_found", "Pronunciation workspace not found.", 404
+                )
+
+        return wrapped
+
     @app.get("/api/v1/pronunciations")
     @require_auth
+    @pronunciation_errors
     def pronunciation_list():
+        with database.snapshot_session() as db_session:
+            access = require_pronunciation_workspace(
+                db_session,
+                context.guards.access_context(),
+                request.args.get("workspace_id"),
+                session_id=request.args.get("session_id"),
+            )
         return jsonify(
             {
                 "items": pronunciations.list(
@@ -2165,18 +2198,35 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     scope=str(request.args.get("scope") or ""),
                     session_id=str(request.args.get("session_id") or ""),
                     limit=request.args.get("limit", 500, type=int),
-                )
+                    workspace_id=access.id,
+                ),
+                "workspace_id": access.id,
+                "can_edit": WorkspaceAction.EDIT in access.allowed_actions,
             }
         )
 
     @app.post("/api/v1/pronunciations")
     @require_auth
+    @pronunciation_errors
     def pronunciation_create():
         payload = PronunciationCreate.model_validate(
             request.get_json(silent=True) or {}
         )
+        values = payload.model_dump()
+        requested_workspace = values.pop("workspace_id")
+        session_id = (
+            values.get("session_id") if values.get("scope") == "session" else None
+        )
+        with database.snapshot_session() as db_session:
+            access = require_pronunciation_workspace(
+                db_session,
+                context.guards.access_context(),
+                requested_workspace,
+                session_id=session_id,
+                write=True,
+            )
         try:
-            created = pronunciations.create(payload.model_dump())
+            created = pronunciations.create(values, workspace_id=access.id)
         except KeyError:
             return error_response("not_found", "Session not found.", 404)
         except ValueError as error:
@@ -2187,6 +2237,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     @app.patch("/api/v1/pronunciations/<entry_id>")
     @require_auth
+    @pronunciation_errors
     def pronunciation_update(entry_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
         try:
@@ -2200,11 +2251,27 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload = PronunciationUpdate.model_validate(
             request.get_json(silent=True) or {}
         )
+        changes = payload.model_dump(exclude_unset=True)
+        requested_workspace = changes.pop("workspace_id", None)
+        session_id = (
+            changes.get("session_id")
+            if changes.get("scope") == "session"
+            else None
+        )
+        with database.snapshot_session() as db_session:
+            access = require_pronunciation_workspace(
+                db_session,
+                context.guards.access_context(),
+                requested_workspace,
+                session_id=session_id,
+                write=True,
+            )
         try:
             updated = pronunciations.update(
                 entry_id,
                 expected_revision,
-                payload.model_dump(exclude_unset=True),
+                changes,
+                workspace_id=access.id,
             )
         except KeyError:
             return error_response("not_found", "Pronunciation not found.", 404)
@@ -2222,6 +2289,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     @app.delete("/api/v1/pronunciations/<entry_id>")
     @require_auth
+    @pronunciation_errors
     def pronunciation_delete(entry_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
         try:
@@ -2232,8 +2300,17 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 "If-Match must contain the current pronunciation revision.",
                 428,
             )
+        with database.snapshot_session() as db_session:
+            access = require_pronunciation_workspace(
+                db_session,
+                context.guards.access_context(),
+                request.args.get("workspace_id"),
+                write=True,
+            )
         try:
-            pronunciations.delete(entry_id, expected_revision)
+            pronunciations.delete(
+                entry_id, expected_revision, workspace_id=access.id
+            )
         except KeyError:
             return error_response("not_found", "Pronunciation not found.", 404)
         except ValueError as error:
