@@ -168,10 +168,14 @@ def _record_first_pass_status(
     """
 
     job = session.get(Job, run.job_id) if run.job_id else None
-    if job is None or job.kind != "generation.run":
+    if job is None or job.kind not in {"generation.run", "workflow.continue"}:
         return
     result = job.result_json if isinstance(job.result_json, dict) else {}
-    job.result_json = {**result, "first_pass_status": final_status}
+    job.result_json = {
+        **result,
+        "first_pass_status": final_status,
+        "first_pass_run_id": run.id,
+    }
     job.updated_at = utcnow()
 
 
@@ -204,7 +208,8 @@ def finalize_run_audio_verification(
     add_warning: Callable[[dict[str, Any], dict[str, float]], dict[str, Any]],
 ) -> int:
     """Check the latest available take per segment within this output run."""
-    marked_segment_ids: set[str] = set()
+    warning_segment_ids: set[str] = set()
+    newly_marked_segment_ids: set[str] = set()
     with database.session() as session:
         # The takes name the run's blocks; a bare block ID would resolve to the
         # active revision's listing, which may be another revision's row.
@@ -233,7 +238,7 @@ def finalize_run_audio_verification(
             if not isinstance(verification, dict) or verification.get("mode") != "signal":
                 continue
             if verification.get("status") != "passed":
-                marked_segment_ids.add(take.generation_segment_id)
+                warning_segment_ids.add(take.generation_segment_id)
             key = (str(take.kind or ""), str(take.settings_hash or ""))
             grouped.setdefault(key, []).append((take, artifact, verification))
 
@@ -241,13 +246,19 @@ def finalize_run_audio_verification(
             values = [(entry[2].get("metrics") or {}).get("rms_dbfs") for entry in entries]
             for index, detail in find_outliers(values).items():
                 take, artifact, verification = entries[index]
+                had_outlier = any(
+                    isinstance(issue, dict) and issue.get("code") == "run_rms_outlier"
+                    for issue in verification.get("issues") or []
+                )
                 metadata = dict(artifact.metadata_json or {})
                 metadata["audio_verification"] = add_warning(verification, detail)
                 artifact.metadata_json = metadata
                 artifact.updated_at = utcnow()
-                marked_segment_ids.add(take.generation_segment_id)
+                warning_segment_ids.add(take.generation_segment_id)
+                if not had_outlier:
+                    newly_marked_segment_ids.add(take.generation_segment_id)
 
-        for segment_id in marked_segment_ids:
+        for segment_id in newly_marked_segment_ids:
             segment = (
                 plan_blocks.block_in_revision(session, run_revision_id, segment_id)
                 if run_revision_id is not None
@@ -256,4 +267,4 @@ def finalize_run_audio_verification(
             if segment is not None:
                 segment.marked = True
                 segment.updated_at = utcnow()
-    return len(marked_segment_ids)
+    return len(warning_segment_ids)

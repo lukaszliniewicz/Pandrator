@@ -350,10 +350,80 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(1, provider.call_count)
         single.assert_not_called()
         batch.assert_not_called()
-        self.assertEqual({}, self._state(ids[0])["plan"])
+        self.assertEqual({"pause_kind": "sentence"}, self._state(ids[0])["plan"])
         usage = self._usage()
         self.assertEqual(1, len(usage))
         self._assert_usage(usage[0])
+
+    def test_inline_optimization_keeps_pause_settings_on_success(self):
+        for mode in ("legacy", "guarded"):
+            with self.subTest(mode=mode):
+                ids = self._segments(2)
+                plans = [
+                    {"pause_kind": "paragraph", "silence_override_ms": 700, "old": "one"},
+                    {"pause_kind": "clause", "old": "two"},
+                ]
+                with self.database.session() as session:
+                    for segment_id, plan in zip(ids, plans, strict=True):
+                        plan_blocks.block_by_id(session, segment_id).speech_plan_json = plan
+
+                def optimize(texts, _settings, _llm, _model, _event, _progress, **callbacks):
+                    revised = ["Doctor Jones" for _ in texts]
+                    if callbacks.get("on_batch"):
+                        callbacks["on_batch"](list(enumerate(revised)))
+                    if callbacks.get("on_plan_batch"):
+                        callbacks["on_plan_batch"](
+                            [(index, text, {"status": "valid"}) for index, text in enumerate(revised)]
+                        )
+                    return revised, OptimizationUsage()
+
+                with mock.patch(
+                    "pandrator.web.tts_optimization.optimize_texts", side_effect=optimize
+                ):
+                    output, _model = self._inline(
+                        ids, self._settings(speech_optimization_mode=mode)
+                    )
+                self.assertEqual(["Doctor Jones", "Doctor Jones"], output)
+                states = [self._state(segment_id) for segment_id in ids]
+                expected = [
+                    {"pause_kind": "paragraph", "silence_override_ms": 700},
+                    {"pause_kind": "clause"},
+                ]
+                for state, pause in zip(states, expected, strict=True):
+                    for key, value in pause.items():
+                        self.assertEqual(value, state["plan"].get(key))
+                    self.assertNotIn("old", state["plan"])
+                self.assertEqual(["optimized", "optimized"], [state["status"] for state in states])
+
+    def test_failed_inline_optimization_restores_previous_speech_plan(self):
+        for mode in ("legacy", "guarded"):
+            with self.subTest(mode=mode):
+                ids = self._segments(2)
+                plans = [
+                    {"pause_kind": "paragraph", "silence_override_ms": 700, "old": "one"},
+                    {"pause_kind": "clause", "old": "two"},
+                ]
+                with self.database.session() as session:
+                    for segment_id, plan in zip(ids, plans, strict=True):
+                        block = plan_blocks.block_by_id(session, segment_id)
+                        block.optimization_status = "optimized"
+                        block.optimization_model = "prior/model"
+                        block.speech_plan_json = plan
+                previous = [self._state(segment_id) for segment_id in ids]
+                with (
+                    mock.patch(
+                        "pandrator.web.tts_optimization.optimize_texts",
+                        side_effect=RuntimeError("provider down"),
+                    ),
+                    self.assertRaisesRegex(RuntimeError, "provider down"),
+                ):
+                    self._inline(ids, self._settings(speech_optimization_mode=mode))
+                current = [self._state(segment_id) for segment_id in ids]
+                self.assertEqual(["failed", "failed"], [state["status"] for state in current])
+                self.assertEqual(
+                    [state["plan"] for state in previous],
+                    [state["plan"] for state in current],
+                )
 
     def test_partial_inline_failure_retains_completed_usage(self):
         ids = self._segments(2)
