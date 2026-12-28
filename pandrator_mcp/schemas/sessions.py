@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Literal
 
-from pydantic import Field, StrictBool, field_validator, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, StrictBool, field_validator, model_validator
 
 from .common import ToolInput
 
@@ -246,6 +246,8 @@ class ReplaceSubtitleTextInput(ToolInput):
 
 
 class CuePatchInput(ToolInput):
+    model_config = ConfigDict(extra="allow")
+
     ordinal: int = Field(ge=1, description="The 1-indexed cue number to patch.")
     text: str | None = Field(default=None, max_length=2000, description="New text for this cue.")
     speaker: str | None = Field(default=None, max_length=160, description="New speaker label.")
@@ -253,6 +255,19 @@ class CuePatchInput(ToolInput):
         default=None, ge=0, description="Optional start time in milliseconds."
     )
     end_ms: int | None = Field(default=None, ge=0, description="Optional end time in milliseconds.")
+
+    @model_validator(mode="after")
+    def require_change(self) -> "CuePatchInput":
+        if (
+            self.text is None
+            and self.speaker is None
+            and self.start_ms is None
+            and self.end_ms is None
+        ):
+            raise ValueError(
+                "A cue patch must set at least one of text, speaker, start_ms and end_ms."
+            )
+        return self
 
 
 class PatchSubtitleCuesInput(ToolInput):
@@ -262,9 +277,14 @@ class PatchSubtitleCuesInput(ToolInput):
     cues: list[CuePatchInput] = Field(
         min_length=1,
         max_length=100,
-        description="List of cue patches to apply by ordinal.",
+        description=(
+            "List of cue patches to apply by ordinal. Each item needs ordinal and at "
+            "least one of text, speaker, start_ms and end_ms."
+        ),
     )
     idempotency_key: str = Field(min_length=1, max_length=120)
+
+    _ignored_cue_fields: list[dict[str, Any]] = PrivateAttr(default_factory=list)
 
 
 class ImportSubtitlesInput(ToolInput):
@@ -276,14 +296,13 @@ class ImportSubtitlesInput(ToolInput):
     )
     srt_content: str | None = Field(
         default=None,
-        description="Raw SRT format text content to import.",
+        description="Raw SRT or WebVTT text content to import.",
     )
     filename: str | None = Field(
         default=None,
         max_length=255,
         description=(
-            "Relative path of an SRT file inside the workspace exports or source root; "
-            "stage translation reads WebVTT too."
+            "Relative path of an SRT or WebVTT file inside the workspace exports or source root."
         ),
     )
     translation_of_artifact_id: str | None = Field(

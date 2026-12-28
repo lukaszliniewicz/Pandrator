@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError, WithJsonSchema
 
 from . import __version__
 from .argument_validation import create_argument_validation_extension
@@ -154,6 +154,16 @@ from .tools.workflow_inputs import (
     select_workflow_input,
 )
 from .waits import WAIT_DESCRIPTION
+
+_CUE_PATCHES_SCHEMA = Annotated[
+    list[dict[str, Any]],
+    WithJsonSchema(
+        {
+            "type": "array",
+            "items": CuePatchInput.model_json_schema(),
+        }
+    ),
+]
 
 
 def _tool_failure(error: PandratorMcpError, request_id: str) -> Exception:
@@ -317,10 +327,19 @@ def build_server(runtime: McpRuntime):
         version=__version__,
         extensions=[create_argument_validation_extension(registered_tool_schema, _tool_failure)],
         instructions=(
-            "Use only the configured target and approved roots. Read recommend_next_steps "
-            "for unfamiliar workflows; follow next_actions. In collaboration, use each "
-            "person's enrolled identity and approved workspace IDs. Read the collaboration "
-            "guide for account roles, resource approval and scopes; never share an Owner bearer."
+            "Pandrator makes audiobooks from books and texts, transcribes and translates "
+            "subtitles, and dubs videos. Use these tools to import a source, choose a voice, "
+            "generate narration, correct a passage and export M4B, MP3, SRT or video. Start "
+            "with pandrator_recommend_next_steps, or: pandrator_create_session, "
+            "pandrator_import_local_source, pandrator_configure_tts, pandrator_plan_workflow, "
+            "pandrator_execute_workflow_plan. Follow running work with pandrator_get_work "
+            "(wait_seconds=25), then pandrator_download_artifact.\n\n"
+            "Rules: Before you execute a plan, ask the person about each confirmation it "
+            "lists (costs, text sent to a provider). Check in the plan which text will be "
+            "spoken and in which language, and what will be done again. Use only the "
+            "configured target and approved folders. In a shared workspace use the person's "
+            "own identity; never share an Owner credential. More: pandrator_explain_system, "
+            "topics audiobooks, subtitles, dubbing-voiceover, collaboration."
         ),
     )
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -757,31 +776,40 @@ def build_server(runtime: McpRuntime):
         session_id: str,
         stage: SubtitleStage,
         expected_revision: Annotated[int, Field(ge=1)],
-        cues: list[dict[str, Any]],
+        cues: _CUE_PATCHES_SCHEMA,
         idempotency_key: Annotated[str, Field(min_length=1, max_length=120)],
     ) -> dict[str, Any]:
         """Patch specific subtitle cues by ordinal while preserving all other cues."""
 
         def make_arguments() -> PatchSubtitleCuesInput:
-            parsed_cues = [
-                CuePatchInput.model_validate(
-                    {
-                        "ordinal": item.get("ordinal"),
-                        "text": item.get("text"),
-                        "speaker": item.get("speaker"),
-                        "start_ms": item.get("start_ms"),
-                        "end_ms": item.get("end_ms"),
-                    }
+            parsed_cues = []
+            ignored: list[dict[str, Any]] = []
+            for item in cues:
+                unknown = sorted(set(item) - set(CuePatchInput.model_fields))
+                if unknown:
+                    ignored.append(
+                        {"ordinal": item.get("ordinal"), "fields": unknown}
+                    )
+                parsed_cues.append(
+                    CuePatchInput.model_validate(
+                        {
+                            "ordinal": item.get("ordinal"),
+                            "text": item.get("text"),
+                            "speaker": item.get("speaker"),
+                            "start_ms": item.get("start_ms"),
+                            "end_ms": item.get("end_ms"),
+                        }
+                    )
                 )
-                for item in cues
-            ]
-            return PatchSubtitleCuesInput(
+            arguments = PatchSubtitleCuesInput(
                 session_id=session_id,
                 stage=stage,
                 expected_revision=expected_revision,
                 cues=parsed_cues,
                 idempotency_key=idempotency_key,
             )
+            arguments._ignored_cue_fields = ignored
+            return arguments
 
         return _call_with_input_factory(patch_subtitle_cues, runtime, make_arguments)
 
@@ -799,13 +827,15 @@ def build_server(runtime: McpRuntime):
         filename: NativeNullableString = None,
         translation_of_artifact_id: NativeNullableString = None,
     ) -> dict[str, Any]:
-        """Import reviewed subtitles from raw SRT text or a .srt file.
+        """Import reviewed SRT or WebVTT subtitles from text or a file.
 
-        For stage translation, which reads .vtt files too, the captions are
-        stored exactly as the file has them (text, times, line breaks) and linked to the source-language
-        captions named in translation_of_artifact_id (default: the current
-        correction, or else transcription). The result lists captions that match
-        no source caption and source captions left without a translation.
+        Both formats are read for every stage. Every caption is kept exactly as
+        the file has it (text, times, line breaks), or the file is refused with
+        the number of the caption that cannot be read. For stage translation the
+        captions are also linked to the source-language captions named in
+        translation_of_artifact_id (default: the current correction, or else
+        transcription); the result lists captions that match no source caption
+        and source captions left without a translation.
         """
 
         return _call_with_input_factory(
@@ -941,7 +971,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_import_local_source",
-        title="Import and attach a local source",
+        title="Import a book or media file",
         annotations=write_action,
     )
     def local_source_import_tool(
@@ -963,7 +993,7 @@ def build_server(runtime: McpRuntime):
             description="Source library workspace, matching the target project. Omit for a personal project.",
         )] = None,
     ) -> dict[str, Any]:
-        """Import an approved local file to the personal or selected team library and attach it once."""
+        """Import a book file, document, audio or video from an approved local folder to the personal or selected team library and attach it once."""
 
         return _call_with_input_factory(
             import_local_source,
@@ -1176,7 +1206,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_plan_workflow",
-        title="Create an exact Pandrator workflow plan",
+        title="Plan an audiobook, dub, subtitles or narration",
         annotations=revisioned_write_action,
     )
     def workflow_plan_tool(
@@ -1213,7 +1243,7 @@ def build_server(runtime: McpRuntime):
         view: Literal["summary", "full"] = "summary",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Create an immutable plan snapshot. Use continuation=false for export-only work."""
+        """Plan how to turn text into speech, generate narration audio, make an audiobook, dub a video, translate subtitles or export an output. Creates an immutable plan snapshot; use continuation=false for export-only work."""
 
         envelope = _call_with_input_factory(
             plan_workflow,
@@ -1233,7 +1263,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_plan_orchestrated_workflow",
-        title="Plan a model-orchestrated Pandrator workflow",
+        title="Plan a dub or translation workflow",
         annotations=read_only,
     )
     def orchestrated_workflow_plan_tool(
@@ -1271,7 +1301,7 @@ def build_server(runtime: McpRuntime):
         packet_format: Literal["standard", "compact"] = "compact",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Describe live-inherited passive loops and the deferred native plan.
+        """Plan a model-orchestrated workflow to dub a video into another language, translate or correct subtitles, or prepare speech. Describes live-inherited passive loops and the deferred native plan.
 
         Passive settings are inherited from the live session and safe overrides;
         generated keys identify retries for that resolved procedure. Typed export
@@ -1289,7 +1319,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_plan_export_variant",
-        title="Create an export-only Pandrator plan",
+        title="Plan an export of audio, subtitles or video",
         annotations=revisioned_write_action,
     )
     def export_variant_plan_tool(
@@ -1315,7 +1345,7 @@ def build_server(runtime: McpRuntime):
         view: Literal["summary", "full"] = "summary",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Plan rendering from existing inputs/audio without upstream language or synthesis stages."""
+        """Plan how to export an M4B audiobook file, audio, subtitles or video from existing inputs and audio without upstream language or synthesis stages."""
 
         envelope = _call_with_input_factory(
             plan_export_variant,
@@ -1347,7 +1377,7 @@ def build_server(runtime: McpRuntime):
         accepted_confirmations: tuple[str, ...],
         idempotency_key: str,
     ) -> dict[str, Any]:
-        """Consume an unchanged plan once and return its durable work handle."""
+        """Run a plan to make the audiobook, dub the video, generate narration audio or export the finished file. Consume an unchanged plan once and return its durable work handle."""
 
         return _call_with_input_factory(
             execute_workflow_plan,
@@ -1395,7 +1425,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_download_artifact",
-        title="Download an artifact to the approved output root",
+        title="Download the finished file",
         annotations=write_action,
     )
     def artifact_download_tool(
@@ -1403,7 +1433,7 @@ def build_server(runtime: McpRuntime):
         filename: Annotated[NativeNullableString, Field(max_length=255)] = None,
         wait_seconds: Annotated[int, Field(ge=0, le=50)] = 25,
     ) -> dict[str, Any]:
-        """Resume and verify one immutable artifact without exposing server paths.
+        """Download the finished file to the approved output root: an audiobook, dub or video, subtitles, audio or another immutable artifact without exposing server paths.
 
         A large file keeps transferring after the answer. The file is there only
         when state is completed: otherwise call again with the same arguments.
@@ -1537,7 +1567,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_configure_tts",
-        title="Configure a catalog-backed TTS selection",
+        title="Choose a voice and speech model",
         annotations=write_action,
     )
     def tts_configure_tool(
@@ -1569,7 +1599,7 @@ def build_server(runtime: McpRuntime):
         performance_allow_vocalizations: bool | None = None,
         elevenlabs_voice_settings: ElevenLabsVoiceSettingsInput | None = None,
     ) -> dict[str, Any]:
-        """Validate exact catalog IDs and update only the session's TTS override."""
+        """Choose a voice, speech model and language for narration or dubbing by exact catalog IDs, updating only the session's TTS override."""
 
         return _call_with_input_factory(
             configure_tts,
@@ -1701,7 +1731,7 @@ def build_server(runtime: McpRuntime):
 
     @server.tool(
         name="pandrator_get_work",
-        title="Inspect durable Pandrator work",
+        title="Check progress of a job or why it failed",
         annotations=read_only,
     )
     def work_get_tool(
@@ -1712,7 +1742,7 @@ def build_server(runtime: McpRuntime):
         wait_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 0,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Inspect work, optionally polling until terminal or the wait deadline."""
+        """Check progress of a job, wait for running work to finish or find out why a job failed. Inspect durable work, optionally polling until terminal or the wait deadline."""
 
         envelope = _call_with_input_factory(
             get_work,

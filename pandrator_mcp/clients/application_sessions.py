@@ -10,6 +10,9 @@ from .application_requests import ApplicationRequests
 # Large generation histories need several guarded SQLite cascade rehearsals.
 _PURGE_PREVIEW_TIMEOUT_SECONDS = 300.0
 _PURGE_TIMEOUT_SECONDS = 900.0
+# A two-hour film can hold several thousand cues; the whole document is sent back.
+_SUBTITLE_SAVE_BODY_LIMIT_BYTES = 16 * 1024 * 1024
+_SUBTITLE_SAVE_TIMEOUT_SECONDS = 120.0
 
 
 class ApplicationSessionMethods(ApplicationRequests):
@@ -197,6 +200,8 @@ class ApplicationSessionMethods(ApplicationRequests):
             method="POST",
             body=payload,
             idempotency_key=idempotency_key,
+            maximum_body_bytes=_SUBTITLE_SAVE_BODY_LIMIT_BYTES,
+            request_timeout_seconds=_SUBTITLE_SAVE_TIMEOUT_SECONDS,
         )
 
     def save_subtitle_passage_review(
@@ -217,6 +222,8 @@ class ApplicationSessionMethods(ApplicationRequests):
                 "dry_run": dry_run,
             },
             idempotency_key=idempotency_key,
+            maximum_body_bytes=_SUBTITLE_SAVE_BODY_LIMIT_BYTES,
+            request_timeout_seconds=_SUBTITLE_SAVE_TIMEOUT_SECONDS,
         )
 
     def get_session_settings(
