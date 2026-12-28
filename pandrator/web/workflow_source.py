@@ -332,6 +332,26 @@ def _text_preparation_progress_callback(
     return guarded
 
 
+class _DownloadLog:
+    """Sends what yt-dlp warns about to the job's log, and nothing else.
+
+    It says there when a site has changed and formats are missing, which a
+    person otherwise sees only as a poor or failed download.
+    """
+
+    def debug(self, message: str) -> None:
+        """Leave out yt-dlp's progress; the job reports its own."""
+
+    def info(self, message: str) -> None:
+        """Leave out yt-dlp's progress; the job reports its own."""
+
+    def warning(self, message: str) -> None:
+        logger.warning("yt-dlp: %s", message)
+
+    def error(self, message: str) -> None:
+        logger.error("yt-dlp: %s", message)
+
+
 def download_source_url(
     context: SourceWorkflowContext,
     payload: dict[str, Any],
@@ -439,7 +459,7 @@ def download_source_url(
                 "restrictfilenames": True,
                 "noplaylist": True,
                 "quiet": True,
-                "no_warnings": True,
+                "logger": _DownloadLog(),
                 "progress_hooks": [download_progress],
             }
         ) as downloader:

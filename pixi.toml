@@ -6,7 +6,7 @@ requires-pixi = "==0.83.0"
 
 [dependencies]
 python = "3.11.*"
-ffmpeg = "*"
+ffmpeg = ">=8.1,<9"
 
 [pypi-dependencies]
 pandrator = { path = ".", editable = true, extras = ["dev", "text-normalization"] }
