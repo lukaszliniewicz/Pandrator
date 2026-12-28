@@ -125,6 +125,7 @@ from .pronunciation_identity import (
 )
 from .provider_routes import register_provider_routes
 from .quick_transcription_routes import register_quick_transcription_routes
+from .readiness_routes import register_readiness_routes
 from .rerun_audio_impact import stage_audio_impact
 from .route_context import RouteContext
 from .schemas import (
@@ -407,6 +408,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_google_voice_design_routes(app, context)
     register_quick_transcription_routes(app, context)
     register_transcription_readiness_routes(app, context)
+    register_readiness_routes(app, context)
 
     @app.get("/api/v1/health")
     def health():

@@ -12,7 +12,7 @@
     Square,
     Trash2
   } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { managerApi } from './admin-api';
   import { appState } from './app-state.svelte';
   import ManagerPlanDialog, {
@@ -562,6 +562,19 @@
     }
   }
 
+  /** The browser looked for the linked component before the list was there. */
+  async function showLinkedComponent() {
+    const id = location.hash.slice(1);
+    if (!id.startsWith('component-')) return;
+    compatibilityOpen ||= componentGroups.some(
+      (group) =>
+        group.collapsed &&
+        group.items.some((item) => `component-${item.definition.id}` === id)
+    );
+    await tick();
+    document.getElementById(id)?.scrollIntoView({ block: 'start' });
+  }
+
   async function refreshOperation() {
     if (!operation || MANAGER_TERMINAL_STATES.has(operation.state)) return;
     try {
@@ -891,7 +904,7 @@
       else error = operationNote(current) || 'The changes were not completed.';
       void load();
     });
-    void load();
+    void load().then(showLinkedComponent);
     void pollOperation();
     return () => {
       disconnectOperation();

@@ -52,6 +52,8 @@
   import type SubtitleReview from './SubtitleReview.svelte';
   import type TextOptimizationReview from './TextOptimizationReview.svelte';
   import type { StageArtifact } from './stage-artifacts';
+  import TranscriptionStart from './TranscriptionStart.svelte';
+  import type { TranscriptionAnswer } from './transcription-readiness-api';
 
   const projectContext = useSessionContext();
 
@@ -591,6 +593,31 @@
       ['transcribe', 'prepare_text', 'edit_media'].includes(stage.key)
     )?.key
   );
+
+  let transcriptionAnswer = $state<TranscriptionAnswer | null>(null);
+  let settingsSaved = $state(0);
+
+  /** Before the first transcription, while it can still be prepared. */
+  function asksForTranscription(stage: Stage) {
+    return (
+      stage.included &&
+      !stage.selected_artifact_id &&
+      stage.status !== 'running' &&
+      !hasAttachedCaptions &&
+      !appState.projectLink
+    );
+  }
+
+  async function chooseEngine(id: string) {
+    error = '';
+    try {
+      await persistSection('stt', { stt_engine: id });
+      settingsSaved += 1;
+      await load({ initial: false });
+    } catch (caught) {
+      error = errorMessage(caught);
+    }
+  }
 
   const timedInputs = $derived(
     ['voiceover', 'subtitles', 'media_edit'].includes(session.workflow_kind)
@@ -1268,9 +1295,13 @@
           outputsOnly={outputHasInputPicker(stage.key)}
           onpreviewversion={previewVersion}
           {workspaceMode}
-          runDisabled={stage.key === 'generate_audio' &&
+          runDisabled={(stage.key === 'generate_audio' &&
             workspaceMode === 'review' &&
-            (planBusy || (!simpleMode && !speechPlan?.can_generate))}
+            (planBusy || (!simpleMode && !speechPlan?.can_generate))) ||
+            (stage.key === 'transcribe' &&
+              session.workflow_kind !== 'media_edit' &&
+              asksForTranscription(stage) &&
+              transcriptionAnswer?.state === 'missing')}
           runLabel={stage.key === 'generate_audio' && workspaceMode === 'review'
             ? simpleMode && !speechPlan?.selected_revision_id
               ? 'Prepare speech'
@@ -1308,7 +1339,15 @@
           ondelete={(artifact) => deleteStageArtifact(stage, artifact)}
           onloadmore={() => loadMoreStageArtifacts(stage)}
         >
-          {#snippet languageVersions()}
+          {#snippet extra()}
+            {#if stage.key === 'transcribe' && asksForTranscription(stage)}
+              <TranscriptionStart
+                sessionId={session.id}
+                version={settingsSaved}
+                onuse={(id) => void chooseEngine(id)}
+                bind:answer={transcriptionAnswer}
+              />
+            {/if}
             {#if scope === 'all' && stage.key === 'translate' && stage.included && session.workflow_kind !== 'audiobook'}
               <TranslationVersions sessionId={session.id} />
             {/if}
@@ -1480,7 +1519,10 @@
   {workflowStore}
   bind:stageSettings
   bind:error
-  onrefresh={load}
+  onrefresh={(options) => {
+    settingsSaved += 1;
+    return load(options);
+  }}
   onrun={run}
   ontransform={updateOutcomeTransformations}
 />

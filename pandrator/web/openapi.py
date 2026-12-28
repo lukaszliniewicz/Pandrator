@@ -32,6 +32,7 @@ from .quick_transcription_schemas import (
     TranscriptionSnapshot,
     TranscriptionWait,
 )
+from .readiness_schemas import READINESS_SCHEMAS, extend_readiness_paths
 from .repair_batch_openapi import repair_batch_paths
 from .repair_batch_schemas import RepairBatchUndoRequest
 from .schemas import SCHEMA_MODELS
@@ -77,6 +78,7 @@ def build_openapi_document() -> dict:
         "GoogleVoiceDesignCreate": GoogleVoiceDesignCreate,
         **AUDIOBOOK_SCHEMAS,
         **VOICE_SETUP_SCHEMAS,
+        **READINESS_SCHEMAS,
         **SPEECH_SELECTION_SCHEMAS,
         **SOUND_SCHEMAS,
         **VOICE_CATALOG_SCHEMAS,
@@ -4634,6 +4636,7 @@ def build_openapi_document() -> dict:
         ]
 
     extend_speech_catalogue_paths(paths)
+    extend_readiness_paths(paths)
 
     # Every templated route must expose its parameters to generated clients.
     # Most operations use the same UUID-like string identifiers, while chunk

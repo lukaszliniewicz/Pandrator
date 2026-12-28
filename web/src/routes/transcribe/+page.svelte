@@ -22,6 +22,8 @@
   } from '@lucide/svelte';
   import QuickRecorder from '$lib/QuickRecorder.svelte';
   import QwenTranscriptionControls from '$lib/QwenTranscriptionControls.svelte';
+  import TranscriptionStart from '$lib/TranscriptionStart.svelte';
+  import type { TranscriptionAnswer } from '$lib/transcription-readiness-api';
   import VocalIsolationControl from '$lib/VocalIsolationControl.svelte';
   import {
     quickTranscriptionApi as api,
@@ -76,6 +78,13 @@
         ? qwenTimedLanguageProblem(capabilities, language)
         : '')
   );
+  // What the server says about these choices, before anything is uploaded.
+  let answer = $state<TranscriptionAnswer | null>(null);
+  const checkedSettings = $derived({
+    stt_language: language,
+    ...(engine ? { stt_engine: engine } : {}),
+    ...(isQwen && qwenModel ? { qwen_asr_model: qwenModel } : {})
+  });
   let services = $state<SttService[]>([]);
   let job = $state<QuickTranscription | null>(null);
   let uploading = $state(false);
@@ -207,6 +216,7 @@
 
   async function transcribe() {
     if (!file || busy || recording || languageProblem) return;
+    if (answer?.state === 'missing') return;
     error = '';
     notice = '';
     uploading = true;
@@ -632,6 +642,16 @@
         <LoaderCircle size={15} class="animate-spin" /> Checking which languages the
         recognizers support…
       </p>{/if}
+    <TranscriptionStart
+      settings={checkedSettings}
+      wordTimes={format !== 'txt'}
+      languageSaid={Boolean(languageProblem)}
+      onuse={(id) => {
+        engine = id;
+        attempt = null;
+      }}
+      bind:answer
+    />
     <div class="mt-6 flex flex-wrap items-center gap-4">
       <button
         class="action inline-flex items-center gap-2"
@@ -639,6 +659,7 @@
           busy ||
           recording ||
           capabilitiesPending ||
+          answer?.state === 'missing' ||
           Boolean(languageProblem)}
         onclick={transcribe}
       >

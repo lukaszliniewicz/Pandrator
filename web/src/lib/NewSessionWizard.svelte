@@ -27,6 +27,7 @@
   import { editMatch, showMatch } from './search-highlight';
   import { modalFocus } from './modal-focus';
   import LanguagePicker from './LanguagePicker.svelte';
+  import TranscriptionStart from './TranscriptionStart.svelte';
   import { translationLanguageName } from './translation-project-display';
   let {
     initialKind = 'audiobook',
@@ -68,6 +69,9 @@
   let pastedText = $state('');
   let sourceUrl = $state('');
   let sourceAssetId = $state('');
+  // Chosen here only when the saved engine cannot transcribe.
+  let sttEngine = $state('');
+  let sttEngineName = $state('');
   let reusableSources = $state<SourceAsset[]>([]);
   let sourcesBusy = $state(false);
   let sourcesError = $state('');
@@ -451,7 +455,10 @@
                   language: speechLanguage
                 };
       await Promise.all([
-        updateSettings('stt', { stt_language: sourceLanguage }),
+        updateSettings('stt', {
+          stt_language: sourceLanguage,
+          ...(sttEngine && needsTranscription ? { stt_engine: sttEngine } : {})
+        }),
         updateSettings('translation', {
           source_language: sourceLanguage,
           // Not chosen, not stored: Translate asks for it later.
@@ -755,6 +762,25 @@
               words and timing. With captions, ASR is used as timing evidence.
             </p>
           </div>{/if}
+        {#if needsTranscription && sourceMode !== 'paste'}
+          <TranscriptionStart
+            settings={{
+              stt_language: sourceLanguage,
+              ...(sttEngine ? { stt_engine: sttEngine } : {})
+            }}
+            newTab
+            note={kind !== 'media_edit' && !sourceFile
+              ? 'A subtitle file (SRT) needs none.'
+              : ''}
+            onuse={(id, name) => {
+              sttEngine = id;
+              sttEngineName = name;
+            }}
+          />
+          {#if sttEngine}<p class="muted mt-4 text-sm">
+              {sttEngineName} will transcribe this project.
+            </p>{/if}
+        {/if}
       </div>
     {:else if step === 3}
       {#if kind === 'audiobook'}

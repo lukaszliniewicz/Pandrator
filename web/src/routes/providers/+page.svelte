@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import CredentialManager from '$lib/CredentialManager.svelte';
   import LocalComponentsPanel from '$lib/LocalComponentsPanel.svelte';
@@ -24,24 +25,29 @@
   const providerScopeKey = $derived(
     `${appState.contentKey}:${appState.activeWorkspace?.role ?? ''}:${appState.activeWorkspace?.allowed_actions.join(',') ?? ''}`
   );
-  const initialTab = page.url.searchParams.get('tab');
-  let tab = $state<'llm' | 'speech' | 'credentials'>(
-    initialTab === 'credentials'
-      ? 'credentials'
-      : initialTab === 'llm'
-        ? 'llm'
-        : 'speech'
+  // The address says which tab is open, so that a link works from this page too.
+  const asked = $derived(page.url.searchParams.get('tab'));
+  const tab = $derived<'llm' | 'speech' | 'credentials'>(
+    asked === 'credentials' || asked === 'llm' ? asked : 'speech'
   );
-  let speechTab = $state<'local' | 'external'>(
-    initialTab === 'tts' ||
-      initialTab === 'external' ||
+  const speechTab = $derived<'local' | 'external'>(
+    asked === 'tts' ||
+      asked === 'external' ||
       page.url.searchParams.get('speech') === 'external'
       ? 'external'
       : 'local'
   );
-  let externalSpeechTab = $state<'tts' | 'stt'>(
+  const externalSpeechTab = $derived<'tts' | 'stt'>(
     page.url.searchParams.get('service') === 'stt' ? 'stt' : 'tts'
   );
+
+  function open(address: string) {
+    void goto(`/providers?${address}`, {
+      replaceState: true,
+      keepFocus: true,
+      noScroll: true
+    });
+  }
 </script>
 
 <div class="mx-auto max-w-7xl">
@@ -56,15 +62,15 @@
     <button
       class="top-tab"
       class:active={tab === 'llm'}
-      onclick={() => (tab = 'llm')}>LLM providers</button
+      onclick={() => open('tab=llm')}>LLM providers</button
     ><button
       class="top-tab"
       class:active={tab === 'speech'}
-      onclick={() => (tab = 'speech')}>Speech services</button
+      onclick={() => open('tab=local')}>Speech services</button
     ><button
       class="top-tab"
       class:active={tab === 'credentials'}
-      onclick={() => (tab = 'credentials')}>Other API keys</button
+      onclick={() => open('tab=credentials')}>Other API keys</button
     >
   </div>
   <div class="mt-7">
@@ -74,7 +80,6 @@
       {#if tab === 'llm'}{#key providerScopeKey}<ProviderManager
             {workspaceId}
             {workspaceName}
-            onback={() => history.back()}
           />{/key}{:else if tab === 'speech'}<section>
           <div
             class="inline-flex rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] p-1"
@@ -83,11 +88,11 @@
             <button
               class="speech-tab"
               class:active={speechTab === 'local'}
-              onclick={() => (speechTab = 'local')}>Local</button
+              onclick={() => open('tab=local')}>Local</button
             ><button
               class="speech-tab"
               class:active={speechTab === 'external'}
-              onclick={() => (speechTab = 'external')}>External</button
+              onclick={() => open('tab=external')}>External</button
             >
           </div>
           <div class="mt-6">
@@ -98,12 +103,11 @@
                 <button
                   class="service-tab"
                   class:active={externalSpeechTab === 'tts'}
-                  onclick={() => (externalSpeechTab = 'tts')}
-                  >Text to speech</button
+                  onclick={() => open('tab=external')}>Text to speech</button
                 ><button
                   class="service-tab"
                   class:active={externalSpeechTab === 'stt'}
-                  onclick={() => (externalSpeechTab = 'stt')}
+                  onclick={() => open('tab=external&service=stt')}
                   >Transcription</button
                 >
               </div>

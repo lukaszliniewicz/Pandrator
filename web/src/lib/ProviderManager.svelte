@@ -1,7 +1,6 @@
 <script lang="ts">
   import { errorMessage } from './errors';
   import {
-    ArrowLeft,
     Bot,
     CheckCircle2,
     ChevronDown,
@@ -76,11 +75,9 @@
   };
 
   let {
-    onback,
     workspaceId,
     workspaceName = 'your projects'
   }: {
-    onback: () => void;
     workspaceId?: string;
     workspaceName?: string;
   } = $props();
@@ -723,9 +720,6 @@
   </section>
 {:else}
   <div class="mx-auto max-w-6xl">
-    <button onclick={onback} class="btn btn-quiet mb-6"
-      ><ArrowLeft size={16} /> Workspace</button
-    >
     <header class="mb-7 flex flex-wrap items-end justify-between gap-5">
       <div>
         <h1 class="mt-2 text-4xl font-semibold">LLM connections and models</h1>
