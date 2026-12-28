@@ -4,12 +4,20 @@
     type ManagerOperation
   } from './manager-operation-store.svelte';
 
-  /** What the person chose and has not applied yet; it outlives the page. */
+  /** A choice, and what was saved when it was made: a newer saved one counts. */
+  type Choice = { value: string; saved: string };
+  /**
+   * What the person changed and has not applied yet; it outlives the page. Only
+   * the change is kept: models are added elsewhere too, on the Manager's page or
+   * by an assistant.
+   */
   const choices = $state({
-    compute: {} as Record<string, string>,
-    options: {} as Record<string, Record<string, string>>,
-    models: {} as Record<string, string[]>
+    compute: {} as Record<string, Choice>,
+    options: {} as Record<string, Record<string, Choice>>,
+    models: {} as Record<string, { added: string[]; removed: string[] }>
   });
+  const chosen = (choice: Choice | undefined, saved: string) =>
+    choice?.saved === saved ? choice.value : saved;
   /** The operation that applies the choices for these engines. */
   let applying: { operationId: string; componentIds: string[] } | null = null;
 
@@ -276,8 +284,10 @@
     'auto';
 
   const selectedCompute = (component: Component) =>
-    (choices.compute[component.definition.id] as ComputeVariant | undefined) ??
-    configuredCompute(component);
+    chosen(
+      choices.compute[component.definition.id],
+      configuredCompute(component)
+    ) as ComputeVariant;
 
   const worksOnProcessor = (component: Component) => {
     const selected = selectedCompute(component);
@@ -326,8 +336,10 @@
   };
 
   const selectedInstallOption = (component: Component, option: InstallOption) =>
-    choices.options[component.definition.id]?.[option.key] ??
-    configuredInstallOption(component, option);
+    chosen(
+      choices.options[component.definition.id]?.[option.key],
+      configuredInstallOption(component, option)
+    );
 
   const configuredModelIds = (component: Component) => {
     if (component.definition.id !== 'audio_cpp') return [];
@@ -335,19 +347,37 @@
       (component.definition.models ?? []).map((model) => model.id)
     );
     const inspected = component.inspection.installed_model_ids;
+    // A damaged installation may have lost some: a repair brings them back.
     const raw =
-      Array.isArray(inspected) && inspected.length
+      component.inspection.state === 'present' && inspected?.length
         ? inspected
         : (component.desired?.options?.models ??
-          component.inspection.resolved?.options?.models);
-    const configured = Array.isArray(raw)
+          component.inspection.resolved?.options?.models ??
+          inspected);
+    return Array.isArray(raw)
       ? raw.map(String).filter((modelId) => supported.has(modelId))
       : [];
-    return configured;
   };
 
-  const selectedModels = (component: Component) =>
-    choices.models[component.definition.id] ?? configuredModelIds(component);
+  const selectedModels = (component: Component) => {
+    const saved = configuredModelIds(component);
+    const { added, removed } = choices.models[component.definition.id] ?? {
+      added: [],
+      removed: []
+    };
+    return [
+      ...saved.filter((id) => !removed.includes(id)),
+      ...added.filter((id) => !saved.includes(id))
+    ];
+  };
+
+  function selectModels(component: Component, ids: string[]) {
+    const saved = configuredModelIds(component);
+    choices.models[component.definition.id] = {
+      added: ids.filter((id) => !saved.includes(id)),
+      removed: saved.filter((id) => !ids.includes(id))
+    };
+  }
 
   const modelChanges = (component: Component) => {
     const installed = new Set(configuredModelIds(component));
@@ -380,8 +410,7 @@
   const installChoiceAllowed = (
     component: Component,
     choice: InstallOptionChoice,
-    values: Record<string, string> = choices.options[component.definition.id] ??
-      {}
+    values: Record<string, string> = {}
   ) =>
     Object.entries(choice.requires ?? {}).every(([dependency, allowed]) => {
       const dependencyOption = component.definition.install_options?.find(
@@ -390,7 +419,7 @@
       const selected =
         values[dependency] ??
         (dependencyOption
-          ? configuredInstallOption(component, dependencyOption)
+          ? selectedInstallOption(component, dependencyOption)
           : '');
       return allowed.includes(selected);
     });
@@ -400,17 +429,15 @@
     option: InstallOption,
     value: string
   ) {
-    const values = {
-      ...(choices.options[component.definition.id] ?? {}),
-      [option.key]: value
-    };
     const options = component.definition.install_options ?? [];
+    const values: Record<string, string> = Object.fromEntries(
+      options.map((item) => [item.key, selectedInstallOption(component, item)])
+    );
+    values[option.key] = value;
     for (let pass = 0; pass < options.length; pass += 1) {
       let changed = false;
       for (const candidateOption of options) {
-        const selected =
-          values[candidateOption.key] ??
-          configuredInstallOption(component, candidateOption);
+        const selected = values[candidateOption.key];
         const selectedChoice = candidateOption.choices.find(
           (choice) => choice.value === selected
         );
@@ -435,7 +462,15 @@
       }
       if (!changed) break;
     }
-    choices.options[component.definition.id] = values;
+    choices.options[component.definition.id] = Object.fromEntries(
+      options.map((item) => [
+        item.key,
+        {
+          value: values[item.key],
+          saved: configuredInstallOption(component, item)
+        }
+      ])
+    );
   }
 
   const configurationChanged = (component: Component) =>
@@ -1133,8 +1168,10 @@
                           value={selectedCompute(component)}
                           disabled={busy}
                           onchange={(event) =>
-                            (choices.compute[component.definition.id] =
-                              event.currentTarget.value)}
+                            (choices.compute[component.definition.id] = {
+                              value: event.currentTarget.value,
+                              saved: configuredCompute(component)
+                            })}
                         >
                           <option value="auto">Automatic</option>
                           {#each component.definition.compute_variants as variant}
@@ -1248,9 +1285,7 @@
                             processorOnly: worksOnProcessor(component)
                           }}
                           disabled={busy}
-                          onselect={(ids) => {
-                            choices.models[component.definition.id] = ids;
-                          }}
+                          onselect={(ids) => selectModels(component, ids)}
                         />
                         {#if !modelSelectionValid(component)}
                           <p class="mt-2 text-xs font-semibold text-amber-600">
