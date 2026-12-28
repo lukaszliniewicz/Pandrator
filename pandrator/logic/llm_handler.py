@@ -1575,6 +1575,7 @@ def chat_completion_with_metadata(
             logging.info("LiteLLM chat retry wait was canceled.")
             raise InterruptedError("The language model request was cancelled.")
 
+    assert last_error is not None
     if isinstance(last_error, LLMRequestError):
         raise last_error
     message = _redact_error_message(last_error, request_payload)
