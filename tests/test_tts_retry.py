@@ -233,7 +233,8 @@ def test_retry_after_that_cannot_fit_budget_is_not_announced_or_retried(caplog):
     wait.assert_not_called()
     retry_callback.assert_not_called()
     assert "Retrying TTS generation" not in caplog.text
-    assert "Retry-After" in str(raised.value)
+    assert "rate limit ends in about 5 minutes" in str(raised.value)
+    assert "waits at most 1 minute" in str(raised.value)
     assert "HTTP 429" in str(raised.value)
     assert "after 1 attempt(s)" in str(raised.value)
     assert raised.value.retryable

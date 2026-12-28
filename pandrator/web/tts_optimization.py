@@ -15,7 +15,11 @@ from typing import Any
 from pandrator.logic.dubbing.text_units import clean_text
 from pandrator.logic.llm_handler import (
     ChatCompletionResult,
+    LLMRequestError,
+    carry_completion_usage,
     chat_completion_with_metadata,
+    completion_result_summary,
+    interrupted_error,
 )
 
 UnitCompletedCallback = Callable[[str, dict[str, Any]], None]
@@ -58,13 +62,19 @@ class OptimizationUsage:
     cost_sources: list[str] = field(default_factory=list)
 
     def add(self, result: ChatCompletionResult) -> None:
-        self.response_count += 1
+        raw_usage = result.usage if isinstance(result.usage, dict) else {}
+        try:
+            count = int(raw_usage.get("provider_response_count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        self.response_count += count if count > 0 else 1
         self.cost += float(result.cost or 0.0)
-        for key, value in (result.usage or {}).items():
+        for key, value in raw_usage.items():
             if isinstance(value, (int, float)):
                 self.usage[key] = self.usage.get(key, 0) + int(value)
-        if result.cost_source:
-            self.cost_sources.append(result.cost_source)
+        for source in str(result.cost_source or "").split(","):
+            if source and source not in self.cost_sources:
+                self.cost_sources.append(source)
 
     def merge(self, other: OptimizationUsage) -> None:
         self.response_count += other.response_count
@@ -72,6 +82,27 @@ class OptimizationUsage:
         for key, value in other.usage.items():
             self.usage[key] = self.usage.get(key, 0) + int(value)
         self.cost_sources.extend(other.cost_sources)
+
+
+def own_words_message(count: int) -> str:
+    """Plain wording for passages left in their own words by the model."""
+    if count == 1:
+        return (
+            "1 passage keeps its own words: the model's answer for it "
+            "could not be used"
+        )
+    return (
+        f"{count} passages keep their own words: the model's answer for them "
+        "could not be used"
+    )
+
+
+def replan_passages_message(count: int) -> str:
+    """Plain wording for a pass that plans failed passages again."""
+    return (
+        f"Planning {count} passage{'s' if count != 1 else ''} again "
+        "that the model could not plan before"
+    )
 
 
 def _run_batch_pool(
@@ -422,6 +453,17 @@ def optimize_texts(
             unit_usage = OptimizationUsage()
             for attempt in range(1, structured_attempts + 1):
                 if cancel_event.is_set():
+                    if unit_usage.cost or unit_usage.response_count or unit_usage.usage:
+                        raise interrupted_error(
+                            completion_result_summary(
+                                model=model_name,
+                                cost=unit_usage.cost,
+                                response_count=unit_usage.response_count,
+                                cost_sources=unit_usage.cost_sources,
+                                usage=unit_usage.usage,
+                            ),
+                            "Speech optimization was canceled.",
+                        )
                     return list(current.items()), batch_usage
                 system_prompt = (
                     "You optimize text for speech synthesis without changing meaning. "
@@ -444,20 +486,44 @@ def optimize_texts(
                             ),
                         },
                     ]
-                if completion_func is None:
-                    result = chat_completion_with_metadata(
-                        messages=messages,
-                        model_name=model_name,
-                        llm_settings=llm_settings,
-                        cancel_event=cancel_event,
+                try:
+                    if completion_func is None:
+                        result = chat_completion_with_metadata(
+                            messages=messages,
+                            model_name=model_name,
+                            llm_settings=llm_settings,
+                            cancel_event=cancel_event,
+                        )
+                    else:
+                        result = completion_func(
+                            messages=messages,
+                            model_name=model_name,
+                            llm_settings=llm_settings,
+                        )
+                except (LLMRequestError, InterruptedError) as error:
+                    carry_completion_usage(
+                        error,
+                        completion_result_summary(
+                            model=model_name,
+                            cost=unit_usage.cost,
+                            response_count=unit_usage.response_count,
+                            cost_sources=unit_usage.cost_sources,
+                            usage=unit_usage.usage,
+                        ),
                     )
-                else:
-                    result = completion_func(
-                        messages=messages,
-                        model_name=model_name,
-                        llm_settings=llm_settings,
-                    )
+                    raise
                 unit_usage.add(result)
+                if cancel_event.is_set():
+                    raise interrupted_error(
+                        completion_result_summary(
+                            model=model_name,
+                            cost=unit_usage.cost,
+                            response_count=unit_usage.response_count,
+                            cost_sources=unit_usage.cost_sources,
+                            usage=unit_usage.usage,
+                        ),
+                        "Speech optimization was canceled.",
+                    )
                 try:
                     current = _parse_batch_response(result.content, indexes)
                 except RuntimeError as error:

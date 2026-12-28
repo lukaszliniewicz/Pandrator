@@ -139,7 +139,12 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         apply_reviewed_pronunciations,
         normalize_backend,
     )
-    from .tts_optimization import OptimizationUsage, optimize_texts
+    from .tts_optimization import (
+        OptimizationUsage,
+        optimize_texts,
+        own_words_message,
+        replan_passages_message,
+    )
     from .workflows import WorkflowService
     from .workspace_settings import WorkspaceSettingsService
 
@@ -236,23 +241,31 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         == "safe_fallback"
     )
     if prior_fallbacks:
-        progress(
-            0.04,
-            f"Re-making {prior_fallbacks} speech "
-            f"plan{'s' if prior_fallbacks != 1 else ''} that used the safe fallback",
-        )
+        progress(0.04, replan_passages_message(prior_fallbacks))
     progress(0.05, "Optimizing final speech units")
     usage_settings = {**settings, "tts_optimization_model": model, "llm_provider_configs": llm_settings.provider_configs}
     try:
-        optimized, usage = optimize_texts(
-            texts, settings, llm_settings, model, cancel_event,
-            lambda fraction, detail: progress(0.05 + 0.85 * fraction, detail),
-            on_plan_batch=save_plans,
-            known_pronunciation_resolver=resolve_known if apply_reviewed else None,
-            languages=languages,
-            voice_languages=voice_languages,
-            on_unit_completed=capture_usage,
-        )
+        try:
+            optimized, usage = optimize_texts(
+                texts, settings, llm_settings, model, cancel_event,
+                lambda fraction, detail: progress(0.05 + 0.85 * fraction, detail),
+                on_plan_batch=save_plans,
+                known_pronunciation_resolver=resolve_known if apply_reviewed else None,
+                languages=languages,
+                voice_languages=voice_languages,
+                on_unit_completed=capture_usage,
+            )
+        except Exception as error:
+            partial = getattr(error, "result", None)
+            if partial is not None:
+                handlers._record_usage(
+                    session_id,
+                    "tts_optimization",
+                    usage_settings,
+                    partial,
+                    job_id=job_id,
+                )
+            raise
         handlers._record_usage(session_id, "tts_optimization", usage_settings, usage, job_id=job_id)
         captured_usage.clear()
     finally:
@@ -269,7 +282,7 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
                 request_key=key,
             )
     if cancel_event.is_set():
-        return {}
+        raise InterruptedError("Speech preparation was canceled.")
     if len(optimized) != len(positions):
         raise ValueError("The optimizer returned a different number of speech units.")
     updated = deepcopy(records)
@@ -302,11 +315,11 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         },
     }
     if cancel_event.is_set():
-        return {}
+        raise InterruptedError("Speech preparation was canceled.")
     progress(0.95, "Saving optimized speech plan")
     with handlers.database.immediate_session() as session:
         if cancel_event.is_set():
-            return {}
+            raise InterruptedError("Speech preparation was canceled.")
         result = prepare_speech_plan(
             services, session, session_id,
             expected_revision=int(payload["expected_revision"]),
@@ -322,8 +335,7 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         progress(
             1.0,
             "Optimized speech plan ready for review "
-            f"({fallback_count} plan{'s' if fallback_count != 1 else ''} "
-            "used the safe fallback)",
+            f"({own_words_message(fallback_count)})",
         )
     else:
         progress(1.0, "Optimized speech plan ready for review")

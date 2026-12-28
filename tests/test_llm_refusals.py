@@ -226,8 +226,10 @@ def test_429_with_a_rate_limit_beyond_the_cap_stops_with_its_end():
     assert len(server.requests) == 1
     waited.assert_not_called()
     message = str(raised.value)
-    assert "rate limit" in message
-    assert "ends at" in message
+    assert message == (
+        "The provider's rate limit ends in about 2 hours, and Pandrator waits "
+        "at most 5 minutes. Continue the run after that."
+    )
     assert raised.value.status_code == 429
 
 

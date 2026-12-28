@@ -480,7 +480,7 @@ def _assert_success(case, result):
 def test_pre_cancelled_stage_has_no_operation_or_engine_side_effects(case):
     event = threading.Event()
     event.set()
-    with pytest.raises(RuntimeError, match=f"Subtitle {case.stage} was canceled\\."):
+    with pytest.raises(InterruptedError, match=f"Subtitle {case.stage} was canceled\\."):
         _run(case, event=event)
     case.engine.assert_not_called()
     case.research_runner.assert_not_called()
@@ -497,7 +497,7 @@ def test_progress_cancellation_preserves_previous_output_and_interrupts_run(case
         if current == value:
             event.set()
 
-    with pytest.raises(RuntimeError, match=f"Subtitle {case.stage} was canceled\\."):
+    with pytest.raises(InterruptedError, match=f"Subtitle {case.stage} was canceled\\."):
         _run(case, event=event, progress=progress)
     _assert_preserved(case)
     if case.mode != "deepl-translation":
@@ -532,7 +532,7 @@ def test_cancel_after_native_storage_preserves_previous_output(case):
 
     with (
         patch.object(case.handlers, "_store_srt_document", side_effect=store),
-        pytest.raises(RuntimeError, match=f"Subtitle {case.stage} was canceled\\."),
+        pytest.raises(InterruptedError, match=f"Subtitle {case.stage} was canceled\\."),
     ):
         _run(case, event=event)
     _assert_preserved(case)
@@ -579,7 +579,7 @@ def test_cancel_during_promotion_rolls_back_previous_output(case):
 
     with (
         patch.object(case.handlers.artifacts, "register_in_session", side_effect=register),
-        pytest.raises(RuntimeError, match=f"Subtitle {case.stage} was canceled\\."),
+        pytest.raises(InterruptedError, match=f"Subtitle {case.stage} was canceled\\."),
     ):
         _run(case, event=event)
     _assert_preserved(case)
@@ -608,7 +608,7 @@ def test_engine_failure_retains_accepted_checkpoint_and_native_resume(case):
 @pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
 def test_cancelled_translation_result_does_not_merge_final_glossary(case):
     event = threading.Event()
-    with pytest.raises(RuntimeError, match="Subtitle translation was canceled\\."):
+    with pytest.raises(InterruptedError, match="Subtitle translation was canceled\\."):
         _run(
             case,
             event=event,
@@ -627,7 +627,7 @@ def test_cancelled_research_retains_checkpoint_without_final_knowledge(case, whe
         if when == "completion-progress" and value == 0.2:
             event.set()
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(InterruptedError):
         _run(
             case,
             event=event,
@@ -909,7 +909,7 @@ def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome
                 side_effect=completion,
             )
         )
-        with pytest.raises(RuntimeError):
+        with pytest.raises(InterruptedError if outcome == "cancelled" else RuntimeError):
             case.handlers.translate(
                 {
                     "session_id": case.session.id,

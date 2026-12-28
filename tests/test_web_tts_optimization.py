@@ -1021,7 +1021,11 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             json.loads(plan_path.read_text(encoding="utf-8"))[0]["speech_plan"]["status"],
         )
         final = [detail for value, detail in progress_updates if value == 1.0]
-        self.assertIn("1 plan used the safe fallback", final[-1])
+        self.assertIn(
+            "Speech optimization preview ready (1 passage keeps its own words: "
+            "the model's answer for it could not be used)",
+            final[-1],
+        )
 
 
     def test_standalone_guarded_mode_uses_document_request_batch_size(self):

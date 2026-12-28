@@ -233,7 +233,7 @@ def translate_blocks_deepl(
         _report_progress(progress_callback, 1.0, "No subtitles require translation")
     for request_index, request_text in enumerate(request_texts, start=1):
         if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("DeepL translation was canceled.")
+            raise InterruptedError("DeepL translation was canceled.")
         _report_progress(
             progress_callback,
             (request_index - 1) / request_count,
@@ -1532,7 +1532,7 @@ def translate_srt_content(
             carried_metrics: _TranslationUnitResult | None = None,
         ) -> _TranslationUnitResult:
             if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("LLM translation was canceled.")
+                raise InterruptedError("LLM translation was canceled.")
             restored = _restore_translation_unit(
                 unit,
                 completed_units,
@@ -1618,7 +1618,16 @@ def translate_srt_content(
 
             for attempt in range(1, structured_attempts + 1):
                 if cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("LLM translation was canceled.")
+                    raise llm_handler.interrupted_error(
+                        llm_handler.completion_result_summary(
+                            model=resolved.model_name,
+                            cost=metrics.cost,
+                            response_count=metrics.response_count,
+                            cost_sources=metrics.cost_sources,
+                            usage=metrics.usage,
+                        ),
+                        "LLM translation was canceled.",
+                    )
                 request_number = metrics.response_count + 1
                 with progress_lock:
                     _report_progress(
@@ -1653,7 +1662,20 @@ def translate_srt_content(
                 }
                 if completion_func is None:
                     completion_kwargs["cancel_event"] = cancel_event
-                result = completion(**completion_kwargs)
+                try:
+                    result = completion(**completion_kwargs)
+                except (llm_handler.LLMRequestError, InterruptedError) as error:
+                    llm_handler.carry_completion_usage(
+                        error,
+                        llm_handler.completion_result_summary(
+                            model=resolved.model_name,
+                            cost=metrics.cost,
+                            response_count=metrics.response_count,
+                            cost_sources=metrics.cost_sources,
+                            usage=metrics.usage,
+                        ),
+                    )
+                    raise
                 content, cost, cost_source = _coerce_completion_content_and_cost(result)
                 _merge_completion_usage(metrics.usage, result)
                 metrics.cost += cost

@@ -751,8 +751,10 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         state = self._state(ids[0])
         self.assertEqual("safe_fallback", state["plan"]["status"])
         self.assertEqual("optimized", state["status"])
-        self.assertIn("safe fallback", progress_messages[-1])
-        self.assertIn("1", progress_messages[-1])
+        self.assertIn(
+            "1 passage keeps its own words: the model's answer for it could not be used",
+            progress_messages[-1],
+        )
 
         calls = []
 
@@ -792,7 +794,10 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         state = self._state(ids[0])
         self.assertEqual("valid", state["plan"]["status"])
         self.assertTrue(
-            any("Re-making 1 speech plan that used the safe fallback" in item for item in progress_messages)
+            any(
+                "Planning 1 passage again that the model could not plan before" in item
+                for item in progress_messages
+            )
         )
 
 

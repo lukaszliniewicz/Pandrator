@@ -579,6 +579,46 @@ class ProviderApiTests(unittest.TestCase):
         self.assertIn("Incorrect API key", response.get_json()["error"]["message"])
         self.assertEqual(observed, {"timeout": 30, "attempts": 1})
 
+    def test_provider_test_returns_the_redacted_provider_reason(self):
+        api_key = "sk-secret-test-key-123456"
+        provider = self.client.post(
+            "/api/v1/providers",
+            json={
+                "provider_key": "openai",
+                "label": "Redacted reason",
+                "api_key": api_key,
+            },
+            headers=self.headers,
+        ).get_json()
+        self.client.post(
+            f"/api/v1/providers/{provider['id']}/models",
+            json={"model_id": "test-model", "is_default": True},
+            headers=self.headers,
+        )
+
+        class Refused(RuntimeError):
+            status_code = 401
+
+        def completion(**_kwargs):
+            raise Refused(f"Incorrect API key provided: {api_key}")
+
+        with mock.patch(
+            "pandrator.logic.llm_handler._get_litellm_clients",
+            return_value=(completion, None),
+        ):
+            response = self.client.post(
+                f"/api/v1/providers/{provider['id']}/test",
+                json={},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 422, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["error"]["code"], "provider_test_failed")
+        message = payload["error"]["message"]
+        self.assertIn("Incorrect API key provided", message)
+        self.assertIn("[REDACTED]", message)
+        self.assertNotIn(api_key, message)
+
     def test_provider_test_and_refresh_name_a_broken_key_file(self):
         good = self.client.post(
             "/api/v1/providers",

@@ -579,10 +579,10 @@ def test_fake_server_reset_in_milliseconds_beyond_budget_stops_and_names_limit()
     assert len(server.requests) == 1
     waited.assert_not_called()
     message = str(raised.value)
-    assert "rate limit" in message
+    assert "rate limit ends in about 60 minutes" in message
+    assert "Pandrator waits at most 1 minute" in message
+    assert "Continue the run after that." in message
     assert "HTTP 429" in message
-    assert "Retry-After" in message
-    assert "ends at" in message
 
 
 def test_fake_server_empty_audio_gets_three_tries_and_names_no_audio():

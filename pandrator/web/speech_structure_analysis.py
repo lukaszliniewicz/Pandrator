@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.llm_handler import (
     ChatCompletionResult,
+    LLMRequestError,
     chat_completion_with_metadata,
 )
 from pandrator.logic.speech_markup import (
@@ -383,7 +384,7 @@ def annotate_speech_units(
     results = [""] * len(normalized_texts)
     for batch in _batch_units(normalized_texts, max_units=configured_batch_size):
         if _cancelled(cancel_event):
-            return []
+            raise InterruptedError("Speech structure analysis was canceled.")
         first_id = batch[0][0]
         last_id = batch[-1][0]
         context = {
@@ -400,7 +401,7 @@ def annotate_speech_units(
         last_error = ""
         for attempt in range(2):
             if _cancelled(cancel_event):
-                return []
+                raise InterruptedError("Speech structure analysis was canceled.")
             if unit_guard is None:
                 controls = _controls_snapshot(database, session_id)
             else:
@@ -454,26 +455,34 @@ def annotate_speech_units(
                     + json.dumps(request, ensure_ascii=False),
                 },
             ]
-            if completion_func is None:
-                response = chat_completion_with_metadata(
-                    messages=messages,
-                    model_name=model_name,
-                    llm_settings=llm_settings,
-                    cancel_event=cancel_event,
-                )
-            else:
-                response = completion_func(
-                    messages=messages,
-                    model_name=model_name,
-                    llm_settings=llm_settings,
-                )
+            try:
+                if completion_func is None:
+                    response = chat_completion_with_metadata(
+                        messages=messages,
+                        model_name=model_name,
+                        llm_settings=llm_settings,
+                        cancel_event=cancel_event,
+                    )
+                else:
+                    response = completion_func(
+                        messages=messages,
+                        model_name=model_name,
+                        llm_settings=llm_settings,
+                    )
+            except (LLMRequestError, InterruptedError) as error:
+                partial = getattr(error, "result", None)
+                if isinstance(partial, ChatCompletionResult):
+                    usage.add(partial)
+                    if on_usage is not None:
+                        on_usage(partial)
+                raise
             if isinstance(response, str):
                 response = ChatCompletionResult(content=response)
             usage.add(response)
             if on_usage is not None:
                 on_usage(response)
             if _cancelled(cancel_event):
-                return []
+                raise InterruptedError("Speech structure analysis was canceled.")
             try:
                 xmls, proposals = _parse_response(
                     response.content,

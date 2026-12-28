@@ -1,5 +1,6 @@
 import copy
 import logging
+import math
 import os
 import re
 from dataclasses import asdict, dataclass, field
@@ -11,7 +12,7 @@ from .litellm_word_lists import prepare_litellm_import
 from .retry_utils import (
     MAX_HONOURED_RETRY_AFTER_SECONDS,
     is_timeout_error,
-    rate_limit_end_text,
+    rate_limit_wait_sentence,
     retry_after_seconds,
     retry_delay_seconds,
     retryable_error,
@@ -235,9 +236,16 @@ _litellm_import_lock = Lock()
 class LLMRequestError(RuntimeError):
     """No answer came from the language model provider; the message says why."""
 
-    def __init__(self, message: str, *, status_code: int = 0):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 0,
+        result: "ChatCompletionResult | None" = None,
+    ):
         super().__init__(message)
         self.status_code = int(status_code or 0)
+        self.result = result
 
 
 _SECRET_TOKEN_PATTERNS = (
@@ -276,6 +284,163 @@ class ChatCompletionResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _result_response_count(result: ChatCompletionResult) -> int:
+    usage = result.usage if isinstance(result.usage, dict) else {}
+    try:
+        count = int(usage.get("provider_response_count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    return count if count > 0 else 1
+
+
+def _result_usage_tokens(usage: Any) -> dict[str, Any]:
+    if not isinstance(usage, dict):
+        return {}
+    tokens: dict[str, Any] = {}
+    for key, value in usage.items():
+        if key == "provider_response_count":
+            continue
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(value, float) and not value.is_integer():
+                tokens[key] = float(tokens.get(key) or 0.0) + value
+            else:
+                tokens[key] = int(tokens.get(key) or 0) + int(value)
+    return tokens
+
+
+def _result_cost_sources(result: ChatCompletionResult) -> list[str]:
+    sources: list[str] = []
+    for item in getattr(result, "cost_sources", ()) or ():
+        for source in str(item or "").split(","):
+            if source and source not in sources:
+                sources.append(source)
+    for source in str(result.cost_source or "").split(","):
+        if source and source not in sources:
+            sources.append(source)
+    return sources
+
+
+def _normalize_usage_totals(tokens: dict[str, Any]) -> None:
+    if "prompt_tokens" in tokens:
+        prompt = int(tokens.get("prompt_tokens") or 0)
+        cached = max(0, int(tokens.get("cached_prompt_tokens") or 0))
+        tokens["cached_prompt_tokens"] = min(cached, prompt)
+        tokens["uncached_prompt_tokens"] = max(0, prompt - tokens["cached_prompt_tokens"])
+    if "completion_tokens" in tokens or "prompt_tokens" in tokens:
+        tokens["total_tokens"] = int(tokens.get("prompt_tokens") or 0) + int(
+            tokens.get("completion_tokens") or 0
+        )
+
+
+def completion_result_summary(
+    *,
+    model: str = "",
+    cost: float = 0.0,
+    response_count: int = 0,
+    cost_sources: Any = (),
+    usage: Any = None,
+) -> ChatCompletionResult | None:
+    """Build a partial result from spent totals local to one model call."""
+    try:
+        total_cost = float(cost or 0.0)
+    except (TypeError, ValueError):
+        total_cost = 0.0
+    if not math.isfinite(total_cost):
+        total_cost = 0.0
+    try:
+        total_count = int(response_count or 0)
+    except (TypeError, ValueError):
+        total_count = 0
+    sources: list[str] = []
+    for item in cost_sources or ():
+        for source in str(item or "").split(","):
+            if source and source not in sources:
+                sources.append(source)
+    tokens = _result_usage_tokens(usage)
+    _normalize_usage_totals(tokens)
+    if total_count <= 0 and total_cost == 0.0 and not tokens:
+        return None
+    return ChatCompletionResult(
+        content="",
+        model=model,
+        usage={**tokens, "provider_response_count": max(0, total_count)},
+        cost=total_cost if (sources or total_cost != 0.0) else None,
+        cost_source=",".join(sources),
+    )
+
+
+def sum_completion_results(
+    results: Any,
+    *,
+    model: str = "",
+) -> ChatCompletionResult | None:
+    """Sum spent usage and cost from several provider results."""
+    tokens: dict[str, Any] = {}
+    cost = 0.0
+    count = 0
+    sources: list[str] = []
+    resolved_model = model
+    for item in results or ():
+        if not isinstance(item, ChatCompletionResult):
+            continue
+        resolved_model = item.model or resolved_model
+        count += _result_response_count(item)
+        try:
+            cost += float(item.cost or 0.0)
+        except (TypeError, ValueError):
+            pass
+        for key, value in _result_usage_tokens(item.usage).items():
+            if isinstance(value, float):
+                tokens[key] = float(tokens.get(key) or 0.0) + value
+            else:
+                tokens[key] = int(tokens.get(key) or 0) + int(value)
+        for source in _result_cost_sources(item):
+            if source not in sources:
+                sources.append(source)
+    _normalize_usage_totals(tokens)
+    if count <= 0 and cost == 0.0 and not tokens:
+        return None
+    return ChatCompletionResult(
+        content="",
+        model=resolved_model,
+        usage={**tokens, "provider_response_count": count},
+        cost=cost if (sources or cost != 0.0) else None,
+        cost_source=",".join(sources),
+    )
+
+
+def carry_completion_usage(
+    error: BaseException,
+    summary: ChatCompletionResult | None,
+) -> ChatCompletionResult | None:
+    """Attach the spent totals, including an already carried partial result."""
+    current = getattr(error, "result", None)
+    if current is not None and not isinstance(current, ChatCompletionResult):
+        current = None
+    if summary is None:
+        return current
+    if current is None:
+        combined = summary
+    else:
+        combined = sum_completion_results([summary, current])
+    if combined is not None:
+        try:
+            setattr(error, "result", combined)  # noqa: B010
+        except Exception:
+            pass
+    return combined
+
+
+def interrupted_error(
+    result: ChatCompletionResult | None,
+    message: str = "The language model request was cancelled.",
+) -> InterruptedError:
+    """An interruption that carries usage already spent by provider answers."""
+    error = InterruptedError(message)
+    setattr(error, "result", result)  # noqa: B010
+    return error
 
 
 @dataclass(frozen=True)
@@ -1467,12 +1632,25 @@ def chat_completion_with_metadata(
     provider_response_count = 0
     last_error: BaseException | None = None
     timeout_failures = 0
+
+    def partial_result() -> ChatCompletionResult | None:
+        if provider_response_count <= 0:
+            return None
+        return completion_result_summary(
+            model=resolved_model,
+            cost=accumulated_cost,
+            response_count=provider_response_count,
+            cost_sources=accumulated_cost_sources,
+            usage=accumulated_usage,
+        )
+
     logging.info("LiteLLM chat request model=%s max_attempts=%d", resolved_model, max_attempts)
     for attempt in range(1, max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
             logging.info("LiteLLM chat request canceled before attempt %d/%d", attempt, max_attempts)
-            raise InterruptedError("The language model request was cancelled.")
+            raise interrupted_error(partial_result())
         error: BaseException | None = None
+        cancelled_result: ChatCompletionResult | None = None
         if before_request is not None:
             before_request()
         try:
@@ -1503,25 +1681,31 @@ def chat_completion_with_metadata(
                     }
                     result.cost = accumulated_cost if accumulated_cost_sources else result.cost
                     result.cost_source = ",".join(accumulated_cost_sources) or result.cost_source
-                    return result
-                completion_details = result.usage.get("completion_tokens_details")
-                reasoning_tokens = (
-                    _usage_int(completion_details.get("reasoning_tokens"))
-                    if isinstance(completion_details, dict)
-                    else 0
-                )
-                diagnostic = (
-                    f"finish_reason={result.finish_reason or 'unknown'}, "
-                    f"completion_tokens={_usage_int(result.usage.get('completion_tokens'))}, "
-                    f"reasoning_tokens={reasoning_tokens}"
-                )
-                error = RuntimeError(
-                    "LiteLLM returned neither visible content nor a tool call "
-                    f"({diagnostic})."
-                )
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled_result = partial_result()
+                    else:
+                        return result
+                else:
+                    completion_details = result.usage.get("completion_tokens_details")
+                    reasoning_tokens = (
+                        _usage_int(completion_details.get("reasoning_tokens"))
+                        if isinstance(completion_details, dict)
+                        else 0
+                    )
+                    diagnostic = (
+                        f"finish_reason={result.finish_reason or 'unknown'}, "
+                        f"completion_tokens={_usage_int(result.usage.get('completion_tokens'))}, "
+                        f"reasoning_tokens={reasoning_tokens}"
+                    )
+                    error = RuntimeError(
+                        "LiteLLM returned neither visible content nor a tool call "
+                        f"({diagnostic})."
+                    )
             except Exception as caught:
                 error = caught
 
+        if cancelled_result is not None:
+            raise interrupted_error(cancelled_result)
         assert error is not None
         last_error = error
         status = status_code_from_error(error)
@@ -1549,12 +1733,15 @@ def chat_completion_with_metadata(
             subject = "rate limit" if status == 429 else "Retry-After request"
             last_error = LLMRequestError(
                 _redact_error_message(
-                    f"The provider's {subject} asks for a wait of "
-                    f"{int(retry_after)} seconds; it ends at "
-                    f"{rate_limit_end_text(retry_after)}.",
+                    rate_limit_wait_sentence(
+                        retry_after,
+                        MAX_HONOURED_RETRY_AFTER_SECONDS,
+                        subject=subject,
+                    ),
                     request_payload,
                 ),
                 status_code=status,
+                result=partial_result(),
             )
             break
         delay = retry_delay_seconds(
@@ -1573,10 +1760,18 @@ def chat_completion_with_metadata(
         )
         if not wait_for_retry(delay, cancel_event):
             logging.info("LiteLLM chat retry wait was canceled.")
-            raise InterruptedError("The language model request was cancelled.")
+            raise interrupted_error(partial_result())
 
     assert last_error is not None
+    result = partial_result()
+    if cancel_event is not None and cancel_event.is_set():
+        raise interrupted_error(result)
     if isinstance(last_error, LLMRequestError):
+        last_error.result = result
         raise last_error
     message = _redact_error_message(last_error, request_payload)
-    raise LLMRequestError(message, status_code=status_code_from_error(last_error)) from last_error
+    raise LLMRequestError(
+        message,
+        status_code=status_code_from_error(last_error),
+        result=result,
+    ) from last_error

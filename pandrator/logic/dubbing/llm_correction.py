@@ -1159,7 +1159,7 @@ def correct_srt_content(
     ) -> tuple[list[dict[str, Any]], str, float, int, list[str], dict[str, Any]]:
         nonlocal completed_subtitles
         if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("LLM correction was canceled.")
+            raise InterruptedError("LLM correction was canceled.")
         restored = _restore_correction_unit(
             block,
             completed_units,
@@ -1198,7 +1198,16 @@ def correct_srt_content(
         block_usage: dict[str, Any] = {}
         for attempt in range(1, MAX_CORRECTION_ATTEMPTS + 1):
             if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("LLM correction was canceled.")
+                raise llm_handler.interrupted_error(
+                    llm_handler.completion_result_summary(
+                        model=resolved.model_name,
+                        cost=block_cost,
+                        response_count=block_response_count,
+                        cost_sources=block_cost_sources,
+                        usage=block_usage,
+                    ),
+                    "LLM correction was canceled.",
+                )
             with progress_lock:
                 _report_progress(
                     progress_callback,
@@ -1237,7 +1246,20 @@ def correct_srt_content(
             }
             if completion_func is None:
                 completion_kwargs["cancel_event"] = cancel_event
-            result = completion(**completion_kwargs)
+            try:
+                result = completion(**completion_kwargs)
+            except (llm_handler.LLMRequestError, InterruptedError) as error:
+                llm_handler.carry_completion_usage(
+                    error,
+                    llm_handler.completion_result_summary(
+                        model=resolved.model_name,
+                        cost=block_cost,
+                        response_count=block_response_count,
+                        cost_sources=block_cost_sources,
+                        usage=block_usage,
+                    ),
+                )
+                raise
             content, cost, cost_source = _coerce_completion_content_and_cost(result)
             _merge_completion_usage(block_usage, result)
             block_cost += cost

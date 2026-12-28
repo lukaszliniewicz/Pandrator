@@ -99,6 +99,89 @@ class WebResearchTests(unittest.TestCase):
             any("provider retry budget" in warning for warning in result.warnings)
         )
 
+    def test_failed_completion_records_spent_usage_before_raising(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+        provider = _FakeResearchProvider()
+        partial = ChatCompletionResult(
+            model="local/test",
+            usage={
+                "prompt_tokens": 7,
+                "completion_tokens": 2,
+                "provider_response_count": 1,
+            },
+            cost=0.03,
+            cost_source="fixture",
+        )
+        checkpoints = []
+
+        def completion(**_kwargs):
+            raise LLMRequestError(
+                "The provider refused the request.",
+                status_code=401,
+                result=partial,
+            )
+
+        with self.assertRaises(LLMRequestError):
+            run_web_research_agent(
+                "Nautilus",
+                provider=provider,
+                model_name="local/test",
+                llm_settings=SimpleNamespace(),
+                config=ResearchAgentConfig(stage="correction"),
+                completion_func=completion,
+                on_checkpoint=lambda state: checkpoints.append(
+                    json.loads(json.dumps(state))
+                ),
+            )
+
+        self.assertEqual(1, len(checkpoints))
+        self.assertFalse(checkpoints[0]["completed"])
+        result = checkpoints[0]["result"]
+        self.assertEqual(1, result["response_count"])
+        self.assertAlmostEqual(0.03, result["cost"])
+        self.assertEqual(7, result["usage"]["prompt_tokens"])
+        self.assertEqual(2, result["usage"]["completion_tokens"])
+        self.assertEqual(["fixture"], list(result["cost_sources"]))
+
+    def test_cancellation_after_an_answer_records_usage_and_raises_interruption(self):
+        import threading
+
+        from pandrator.logic.llm_handler import ChatCompletionResult
+
+        provider = _FakeResearchProvider()
+        cancelled = threading.Event()
+        checkpoints = []
+
+        def completion(**_kwargs):
+            cancelled.set()
+            return ChatCompletionResult(
+                content="",
+                model="local/test",
+                usage={"prompt_tokens": 4, "provider_response_count": 1},
+                cost=0.02,
+                cost_source="fixture",
+            )
+
+        with self.assertRaises(InterruptedError):
+            run_web_research_agent(
+                "Nautilus",
+                provider=provider,
+                model_name="local/test",
+                llm_settings=SimpleNamespace(),
+                config=ResearchAgentConfig(stage="correction"),
+                cancel_event=cancelled,
+                completion_func=completion,
+                on_checkpoint=lambda state: checkpoints.append(
+                    json.loads(json.dumps(state))
+                ),
+            )
+
+        self.assertEqual(1, len(checkpoints))
+        result = checkpoints[0]["result"]
+        self.assertEqual(1, result["response_count"])
+        self.assertAlmostEqual(0.02, result["cost"])
+
     def test_native_tool_calls_preserve_assistant_state_and_use_tool_messages(self):
         provider = _FakeResearchProvider()
         calls = []

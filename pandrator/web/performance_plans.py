@@ -2932,7 +2932,10 @@ def preview_segment(
 
 def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
     """Checkpoint each validated batch. No database transaction spans an LLM call."""
-    from pandrator.logic.llm_handler import chat_completion_with_metadata
+    from pandrator.logic.llm_handler import (
+        LLMRequestError,
+        chat_completion_with_metadata,
+    )
 
     from .provider_settings import build_llm_settings
     from .speech_planning import _extract_json
@@ -2988,23 +2991,29 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
             for attempt in range(2):
                 if cancel_event.is_set():
                     return {"performance_plan_id": plan_id, "cancelled": True}
-                response = chat_completion_with_metadata(
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": claimed["batch"].get(
-                                "instructions", PLANNER_INSTRUCTIONS
-                            ),
-                        },
-                        {
-                            "role": "user",
-                            "content": json.dumps(claimed["batch"], ensure_ascii=False),
-                        },
-                    ],
-                    model_name=model_name,
-                    llm_settings=llm_settings,
-                    cancel_event=cancel_event,
-                )
+                try:
+                    response = chat_completion_with_metadata(
+                        messages=[
+                            {
+                                "role": "system",
+                                "content": claimed["batch"].get(
+                                    "instructions", PLANNER_INSTRUCTIONS
+                                ),
+                            },
+                            {
+                                "role": "user",
+                                "content": json.dumps(claimed["batch"], ensure_ascii=False),
+                            },
+                        ],
+                        model_name=model_name,
+                        llm_settings=llm_settings,
+                        cancel_event=cancel_event,
+                    )
+                except (LLMRequestError, InterruptedError) as error:
+                    partial = getattr(error, "result", None)
+                    if partial is not None and usage is not None:
+                        usage.add(partial)
+                    raise
                 usage.add(response)
                 raw = (
                     response

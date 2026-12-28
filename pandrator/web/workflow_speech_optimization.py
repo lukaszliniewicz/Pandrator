@@ -260,27 +260,40 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                 optimized = list(source_texts)
                 usage = OptimizationUsage()
             else:
-                optimized, usage = optimize_texts(
-                    source_texts,
-                    settings,
-                    llm_settings,
-                    model_name,
-                    cancel_event,
-                    context._scaled_progress_callback(progress, 0.05, 0.9),
-                    on_plan_batch=keep_plans if structured_mode else None,
-                    known_pronunciation_resolver=resolve_known if structured_mode else None,
-                    languages=languages,
-                    voice_languages=[voice_language for _ in source_texts],
-                    completed_units=agent_run.completed_units,
-                    on_unit_completed=lambda key, output: persist_checkpoint(
-                        key,
-                        output,
-                        phase="tts_optimization",
-                        usage_stage="tts_optimization",
-                        usage_settings=settings,
-                    ),
-                    **({"completion_func": operation.completion()} if operation is not None else {}),
-                )
+                try:
+                    optimized, usage = optimize_texts(
+                        source_texts,
+                        settings,
+                        llm_settings,
+                        model_name,
+                        cancel_event,
+                        context._scaled_progress_callback(progress, 0.05, 0.9),
+                        on_plan_batch=keep_plans if structured_mode else None,
+                        known_pronunciation_resolver=resolve_known if structured_mode else None,
+                        languages=languages,
+                        voice_languages=[voice_language for _ in source_texts],
+                        completed_units=agent_run.completed_units,
+                        on_unit_completed=lambda key, output: persist_checkpoint(
+                            key,
+                            output,
+                            phase="tts_optimization",
+                            usage_stage="tts_optimization",
+                            usage_settings=settings,
+                        ),
+                        **({"completion_func": operation.completion()} if operation is not None else {}),
+                    )
+                except Exception as error:
+                    partial = getattr(error, "result", None)
+                    if partial is not None and operation is None:
+                        context._record_usage(
+                            session_id,
+                            "tts_optimization",
+                            settings,
+                            partial,
+                            job_id=str(payload.get("_job_id") or "") or None,
+                            agent_run_id=agent_run.id,
+                        )
+                    raise
             if operation is not None:
                 operation.prove()
             if apply_reviewed and not structured_mode and not annotation_only:
@@ -329,7 +342,11 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             return optimized, usage
         except Exception as error:
             if operation is None:
-                run_store.fail(agent_run.id, error)
+                run_store.fail(
+                    agent_run.id,
+                    error,
+                    interrupted=cancel_event.is_set(),
+                )
             raise
 
     segments = None
@@ -636,11 +653,11 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
         if isinstance(plan, dict) and plan.get("status") == "safe_fallback"
     )
     if fallback_count:
+        from .tts_optimization import own_words_message
+
         progress(
             1.0,
-            "Speech optimization preview ready "
-            f"({fallback_count} plan{'s' if fallback_count != 1 else ''} "
-            "used the safe fallback)",
+            f"Speech optimization preview ready ({own_words_message(fallback_count)})",
         )
     else:
         progress(1.0, "Speech optimization preview ready")
@@ -1120,11 +1137,9 @@ def optimize_generation_texts(
     if not pending_texts:
         return output, model_name
     if replanned_fallbacks:
-        progress(
-            0.0,
-            f"Re-making {replanned_fallbacks} speech "
-            f"plan{'s' if replanned_fallbacks != 1 else ''} that used the safe fallback",
-        )
+        from .tts_optimization import replan_passages_message
+
+        progress(0.0, replan_passages_message(replanned_fallbacks))
 
     def persist_batch(items: list[tuple[int, str]]) -> None:
         if cancel_event.is_set() or structured_mode:
@@ -1251,7 +1266,17 @@ def optimize_generation_texts(
             voice_languages=pending_voice_languages,
             on_unit_completed=record_unit_usage,
         )
-    except Exception:
+    except Exception as error:
+        partial = getattr(error, "result", None)
+        if partial is not None:
+            context._record_usage(
+                session_id,
+                "tts_optimization",
+                resolved,
+                partial,
+                job_id=job_id,
+                generation_run_id=generation_run_id,
+            )
         settle_unfinished()
         raise
     if cancel_event.is_set():
@@ -1275,9 +1300,7 @@ def optimize_generation_texts(
             generation_run_id=generation_run_id,
         )
     if planned_fallbacks:
-        progress(
-            1.0,
-            f"{planned_fallbacks} speech plan"
-            f"{'s' if planned_fallbacks != 1 else ''} used the safe fallback",
-        )
+        from .tts_optimization import own_words_message
+
+        progress(1.0, own_words_message(planned_fallbacks))
     return output, model_name

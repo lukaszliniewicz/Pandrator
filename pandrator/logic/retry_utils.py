@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import random
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Iterator, Mapping
 
@@ -169,16 +169,33 @@ def retry_after_seconds(error: BaseException, *, now: datetime | None = None) ->
     return max(0.0, delay) if math.isfinite(delay) else 0.0
 
 
-def rate_limit_end_text(delay_seconds: float, *, now: datetime | None = None) -> str:
-    """When a rate-limit wait ends, in plain UTC for a sentence for people."""
+def _wait_duration_text(seconds: float) -> str:
+    """A rounded-up, readable duration for the rate-limit sentence."""
     try:
-        seconds = max(0.0, float(delay_seconds))
+        value = max(0.0, float(seconds))
     except (TypeError, ValueError):
-        seconds = 0.0
-    if not math.isfinite(seconds):
-        seconds = 0.0
-    end = (now or datetime.now(timezone.utc)) + timedelta(seconds=seconds)
-    return end.strftime("%Y-%m-%d %H:%M UTC")
+        value = 0.0
+    if not math.isfinite(value):
+        value = 0.0
+    minutes = max(1, math.ceil(value / 60.0))
+    if minutes >= 120:
+        hours = max(2, math.ceil(value / 3600.0))
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def rate_limit_wait_sentence(
+    wait_seconds: float,
+    allowed_seconds: float,
+    *,
+    subject: str = "rate limit",
+) -> str:
+    """Say when a provider's rate limit ends and how long Pandrator will wait."""
+    return (
+        f"The provider's {subject} ends in about {_wait_duration_text(wait_seconds)}, "
+        f"and Pandrator waits at most {_wait_duration_text(allowed_seconds)}. "
+        "Continue the run after that."
+    )
 
 
 def _finite_nonnegative(value: Any, fallback: float = 0.0) -> float:

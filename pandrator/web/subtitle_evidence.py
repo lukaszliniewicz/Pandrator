@@ -1696,7 +1696,10 @@ class SubtitleEvidenceService:
         except Exception as error:
             _execution.failure_metadata()
             _execution.cleanup_attempt()
-            if isinstance(error, (AccessDenied, ActorAuthorizationDenied, ProcessCancelled)):
+            if isinstance(
+                error,
+                (AccessDenied, ActorAuthorizationDenied, ProcessCancelled, InterruptedError),
+            ):
                 raise error from None
             raise RuntimeError("Subtitle evidence execution failed.") from None
 
@@ -2266,25 +2269,35 @@ class SubtitleEvidenceService:
                         if isinstance(error, (AccessDenied, ActorAuthorizationDenied)):
                             raise
                         _execution.check()
-                    candidates.append(
-                        {
-                            "id": self._candidate_id("audio_llm"),
-                            "route": "audio_llm",
-                            "status": "failed",
-                            "model": (
-                                str(runtime["model_id"]) if runtime is not None else model_record_id
-                            ),
-                            "provider": (
-                                str(runtime["provider_label"]) if runtime is not None else None
-                            ),
-                            "error": "Evidence route failed."
-                            if _execution is not None
-                            else self._safe_error(error, self.jobs),
-                        }
-                    )
+                    failed_candidate: dict[str, Any] = {
+                        "id": self._candidate_id("audio_llm"),
+                        "route": "audio_llm",
+                        "status": "failed",
+                        "model": (
+                            str(runtime["model_id"]) if runtime is not None else model_record_id
+                        ),
+                        "provider": (
+                            str(runtime["provider_label"]) if runtime is not None else None
+                        ),
+                        "error": "Evidence route failed."
+                        if _execution is not None
+                        else self._safe_error(error, self.jobs),
+                    }
+                    partial = getattr(error, "result", None)
+                    if partial is not None:
+                        failed_candidate["usage"] = deepcopy(
+                            getattr(partial, "usage", {}) or {}
+                        )
+                        failed_candidate["cost"] = self._safe_llm_cost(
+                            getattr(partial, "cost", None),
+                            getattr(partial, "cost_source", None),
+                        )
+                    candidates.append(failed_candidate)
                     self._persist_candidates(
                         evidence_id, candidates, clip_artifact.id, _execution=_execution
                     )
+                    if isinstance(error, InterruptedError):
+                        raise
                     continue
                 candidates.append(candidate)
                 self._persist_candidates(
@@ -2331,7 +2344,7 @@ class SubtitleEvidenceService:
                 raise
             message = (
                 "Evidence transcription was canceled."
-                if isinstance(error, ProcessCancelled)
+                if isinstance(error, (ProcessCancelled, InterruptedError))
                 else self._safe_error(error, self.jobs)
             )
             self._set_failure(

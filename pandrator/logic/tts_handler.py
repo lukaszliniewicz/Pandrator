@@ -63,7 +63,7 @@ from .kobold_qwen_http import (
 )
 from .model_acquisition import ModelAcquisitionDenied
 from .retry_utils import (
-    rate_limit_end_text,
+    rate_limit_wait_sentence,
     retry_after_seconds,
     retry_delay_seconds,
     retryable_error,
@@ -3924,12 +3924,10 @@ def _retry_after_budget_message(
     retry_after: float, remaining: float, status: int
 ) -> str:
     subject = "rate limit" if status == 429 else "Retry-After request"
-    wait = max(0.0, float(retry_after))
-    return (
-        f"The provider's {subject} (Retry-After {wait:.0f} seconds) asks for a "
-        f"wait longer than the remaining TTS retry budget of "
-        f"{max(0.0, float(remaining)):.0f} seconds. "
-        f"The wait ends at {rate_limit_end_text(wait)}."
+    return rate_limit_wait_sentence(
+        max(0.0, float(retry_after)),
+        max(0.0, float(remaining)),
+        subject=subject,
     )
 
 

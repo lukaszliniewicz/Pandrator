@@ -20,6 +20,44 @@ ProgressCallback = Callable[[str], None]
 class SourceCleaningModelError(RuntimeError):
     """The model gave no usable answer, for example a rejected key or a provider outage."""
 
+    def __init__(self, message: str, *, result: Any = None):
+        super().__init__(message)
+        self.result = result
+
+
+def _agent_usage_summary(
+    result: "SourceCleaningAgentResult", model_name: str
+) -> "llm_handler.ChatCompletionResult | None":
+    usage = result.llm_usage
+    try:
+        cost = float(usage.get("cost_usd") or 0.0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    try:
+        call_count = int(usage.get("call_count") or 0)
+    except (TypeError, ValueError):
+        call_count = 0
+    tokens = {
+        key: int(usage.get(key) or 0)
+        for key in (
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "cached_prompt_tokens",
+            "uncached_prompt_tokens",
+        )
+        if usage.get(key) is not None
+    }
+    models = usage.get("models")
+    model = str(models[0]) if isinstance(models, list) and models else model_name
+    return llm_handler.completion_result_summary(
+        model=model,
+        cost=cost,
+        response_count=call_count,
+        cost_sources=usage.get("cost_sources") or (),
+        usage=tokens,
+    )
+
 
 _INSPECTION_ACTIONS = {
     "inspect_document_structure",
@@ -139,19 +177,29 @@ def run_source_cleaning_agent(
             recent_detailed_turns=resolved_config.recent_detailed_turns,
             max_evidence_ledger_chars=resolved_config.max_evidence_ledger_chars,
         )
+        completion_kwargs: dict[str, Any] = {
+            "messages": request_messages,
+            "model_name": resolved_config.model_name,
+            "llm_settings": llm_settings,
+        }
+        if completion_func is None and stop_event is not None:
+            completion_kwargs["cancel_event"] = stop_event
         try:
-            completion_response = completion(
-                messages=request_messages,
-                model_name=resolved_config.model_name,
-                llm_settings=llm_settings,
+            completion_response = completion(**completion_kwargs)
+        except (llm_handler.LLMRequestError, InterruptedError) as error:
+            llm_handler.carry_completion_usage(
+                error,
+                _agent_usage_summary(result, resolved_config.model_name),
             )
-        except llm_handler.LLMRequestError as error:
-            if stop_event is not None and stop_event.is_set():
-                result.warnings.append("Stopped by user request.")
-                break
-            raise SourceCleaningModelError(
-                f"The language model did not answer: {error}"
-            ) from error
+            if isinstance(error, llm_handler.LLMRequestError):
+                if stop_event is not None and stop_event.is_set():
+                    result.warnings.append("Stopped by user request.")
+                    break
+                raise SourceCleaningModelError(
+                    f"The language model did not answer: {error}",
+                    result=getattr(error, "result", None),
+                ) from error
+            raise
         response, call_metadata = _normalize_completion_response(completion_response)
         _record_llm_call(
             result,
@@ -163,7 +211,10 @@ def run_source_cleaning_agent(
             if stop_event is not None and stop_event.is_set():
                 result.warnings.append("Stopped by user request.")
                 break
-            raise SourceCleaningModelError(_empty_reply_message(completion_response))
+            raise SourceCleaningModelError(
+                _empty_reply_message(completion_response),
+                result=_agent_usage_summary(result, resolved_config.model_name),
+            )
 
         command, parse_error = parse_json_command(response)
         correction = (
