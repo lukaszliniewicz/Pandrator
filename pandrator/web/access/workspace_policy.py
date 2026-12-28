@@ -14,6 +14,7 @@ from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.credential_resources import credential_workspace_clause
 from ..accounts.execution_actor import ExecutionActor, UserActor
 from ..accounts.models import Workspace, WorkspaceMembership
+from ..model_base import as_utc
 from .contracts import AccessContext, AccessDenied, ProjectAction, WorkspaceNotFound
 from .project_permissions import workspace_roles_for_action
 
@@ -200,8 +201,8 @@ def workspace_payload(access: WorkspaceAccess) -> dict[str, Any]:
             for action in (WorkspaceAction.READ, WorkspaceAction.EDIT, WorkspaceAction.MANAGE)
             if action in access.allowed_actions
         ],
-        "created_at": access.created_at.isoformat(),
-        "updated_at": access.updated_at.isoformat(),
+        "created_at": as_utc(access.created_at).isoformat(),
+        "updated_at": as_utc(access.updated_at).isoformat(),
     }
 
 

@@ -11,8 +11,9 @@
     Trash2,
     X
   } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { pronunciationApi } from '$lib/admin-api';
+  import { appState } from '$lib/app-state.svelte';
   import type { SessionRecord } from '$lib/api-models';
   import { modalFocus } from '$lib/modal-focus';
   import { sessionApi } from '$lib/domain-api';
@@ -56,11 +57,24 @@
     notes: ''
   });
 
+  const workspaceId = untrack(() =>
+    appState.collaborationEnabled
+      ? appState.activeWorkspaceId || undefined
+      : undefined
+  );
+  const workspaceName = $derived.by(() => {
+    if (!appState.collaborationEnabled) return undefined;
+    return appState.activeWorkspace?.kind === 'personal'
+      ? 'My workspace'
+      : appState.activeWorkspace?.name;
+  });
+  let canEdit = $state(true);
   let items = $state<Pronunciation[]>([]);
   let sessions = $state<SessionRecord[]>([]);
   let loading = $state(true);
   let saving = $state(false);
   let error = $state('');
+  let saveError = $state('');
   let query = $state('');
   let status = $state('');
   let scope = $state('');
@@ -98,8 +112,10 @@
       if (status) parameters.set('status', status);
       if (scope) parameters.set('scope', scope);
       if (language.trim()) parameters.set('language', language.trim());
+      if (workspaceId) parameters.set('workspace_id', workspaceId);
       const result = await pronunciationApi.list<Pronunciation>(parameters);
       items = result.items;
+      canEdit = result.can_edit;
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -110,6 +126,7 @@
   function createEntry() {
     editing = null;
     form = blankForm();
+    saveError = '';
     editorOpen = true;
   }
 
@@ -125,13 +142,16 @@
       status: item.status,
       notes: item.notes ?? ''
     };
+    saveError = '';
     editorOpen = true;
   }
 
   async function save() {
     if (!form.source_form.trim() || !form.phonetic.trim()) return;
     saving = true;
-    error = '';
+    saveError = '';
+    // Another entry may be open by the time the answer comes.
+    const submitted = form;
     const payload = {
       ...form,
       source_form: form.source_form.trim(),
@@ -139,7 +159,8 @@
       language: form.language.trim() || 'und',
       backend: form.backend.trim() || '*',
       session_id: form.scope === 'session' ? form.session_id || null : null,
-      notes: form.notes.trim() || null
+      notes: form.notes.trim() || null,
+      workspace_id: workspaceId ?? null
     };
     try {
       if (editing) {
@@ -151,10 +172,10 @@
       } else {
         await pronunciationApi.create<Pronunciation>(payload);
       }
-      editorOpen = false;
+      if (form === submitted) editorOpen = false;
       await load();
     } catch (caught) {
-      error = errorMessage(caught);
+      if (form === submitted) saveError = errorMessage(caught);
     } finally {
       saving = false;
     }
@@ -164,7 +185,8 @@
     error = '';
     try {
       await pronunciationApi.update<Pronunciation>(item.id, item.revision, {
-        status: next
+        status: next,
+        workspace_id: workspaceId ?? null
       });
       await load();
     } catch (caught) {
@@ -176,7 +198,7 @@
     if (!confirm(`Delete the pronunciation for “${item.source_form}”?`)) return;
     error = '';
     try {
-      await pronunciationApi.remove(item.id, item.revision);
+      await pronunciationApi.remove(item.id, item.revision, workspaceId);
       await load();
     } catch (caught) {
       error = errorMessage(caught);
@@ -185,7 +207,7 @@
 
   onMount(async () => {
     const sessionResult = await sessionApi
-      .list()
+      .list(false, workspaceId)
       .catch(() => ({ items: [] as SessionRecord[] }));
     sessions = sessionResult.items;
     await load();
@@ -216,10 +238,20 @@
         entries are not applied. After changing an entry or the setting, regenerate
         the affected audio.
       </p>
+      {#if workspaceName}
+        <p class="mt-3 max-w-2xl text-sm leading-relaxed">
+          These entries belong to <strong>{workspaceName}</strong> and apply to
+          its projects only.{canEdit
+            ? ''
+            : ' You can read them, but not change them.'}
+        </p>
+      {/if}
     </div>
-    <button onclick={createEntry} class="btn btn-primary"
-      ><Plus size={17} /> Add pronunciation</button
-    >
+    {#if canEdit}
+      <button onclick={createEntry} class="btn btn-primary"
+        ><Plus size={17} /> Add pronunciation</button
+      >
+    {/if}
   </header>
 
   <section class="mt-7 grid gap-3 sm:grid-cols-3">
@@ -265,7 +297,7 @@
       <select bind:value={scope} aria-label="Scope filter"
         ><option value="">All scopes</option><option value="global"
           >Global</option
-        ><option value="project">Project</option></select
+        ><option value="session">Project</option></select
       >
       <input
         bind:value={language}
@@ -347,32 +379,34 @@
                   Suggested by a validated speech plan.
                 </p>{/if}
             </div>
-            <div class="flex flex-wrap justify-end gap-2">
-              {#if item.status === 'proposed'}<button
-                  onclick={() => setStatus(item, 'reviewed')}
-                  class="btn btn-sm btn-primary"
-                  ><Check size={14} /> Approve</button
-                >{/if}
-              {#if item.status === 'reviewed'}<button
-                  onclick={() => setStatus(item, 'disabled')}
-                  class="btn btn-sm btn-secondary">Disable</button
-                >{:else if item.status === 'disabled'}<button
-                  onclick={() => setStatus(item, 'reviewed')}
-                  class="btn btn-sm btn-secondary">Enable</button
-                >{/if}
-              <button
-                onclick={() => editEntry(item)}
-                class="btn btn-sm btn-secondary"
-                aria-label={`Edit ${item.source_form}`}
-                ><Pencil size={14} /></button
-              >
-              <button
-                onclick={() => remove(item)}
-                class="btn btn-sm btn-secondary danger"
-                aria-label={`Delete ${item.source_form}`}
-                ><Trash2 size={14} /></button
-              >
-            </div>
+            {#if canEdit}
+              <div class="flex flex-wrap justify-end gap-2">
+                {#if item.status === 'proposed'}<button
+                    onclick={() => setStatus(item, 'reviewed')}
+                    class="btn btn-sm btn-primary"
+                    ><Check size={14} /> Approve</button
+                  >{/if}
+                {#if item.status === 'reviewed'}<button
+                    onclick={() => setStatus(item, 'disabled')}
+                    class="btn btn-sm btn-secondary">Disable</button
+                  >{:else if item.status === 'disabled'}<button
+                    onclick={() => setStatus(item, 'reviewed')}
+                    class="btn btn-sm btn-secondary">Enable</button
+                  >{/if}
+                <button
+                  onclick={() => editEntry(item)}
+                  class="btn btn-sm btn-secondary"
+                  aria-label={`Edit ${item.source_form}`}
+                  ><Pencil size={14} /></button
+                >
+                <button
+                  onclick={() => remove(item)}
+                  class="btn btn-sm btn-secondary danger"
+                  aria-label={`Delete ${item.source_form}`}
+                  ><Trash2 size={14} /></button
+                >
+              </div>
+            {/if}
           </article>
         {/each}
       </div>
@@ -457,7 +491,7 @@
           >
           <label class="field"
             ><span>Scope</span><select bind:value={form.scope}
-              ><option value="global">Global</option><option value="project"
+              ><option value="global">Global</option><option value="session"
                 >One project</option
               ></select
             ></label
@@ -486,8 +520,14 @@
           >
         </div>
         <footer
-          class="flex justify-end gap-3 border-t border-[var(--line)] px-6 py-4"
+          class="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4"
         >
+          {#if saveError}<p
+              role="alert"
+              class="flex min-w-0 flex-1 items-start gap-2 text-sm text-red-600"
+            >
+              <CircleAlert class="mt-0.5 shrink-0" size={16} />{saveError}
+            </p>{/if}
           <button
             type="button"
             onclick={() => (editorOpen = false)}

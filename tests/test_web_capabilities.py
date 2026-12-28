@@ -122,7 +122,7 @@ GPU1:
         self.assertEqual(["libx264", "h264_vaapi", "hevc_vaapi"], [item["id"] for item in profiles])
         run.assert_called_once_with(
             ["ffmpeg", "-hide_banner", "-encoders"],
-            capture_output=True, text=True, timeout=8, check=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         )
 
     def test_windows_probe_ignores_virtual_display_adapters(self):

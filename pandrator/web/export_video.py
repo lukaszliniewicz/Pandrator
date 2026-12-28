@@ -644,6 +644,10 @@ def render_video_export(
             ]
             burn_path = subtitle_paths[-1]
             if len(subtitle_paths) == 2:
+                from pandrator.logic.dubbing.subtitle_finalization import (
+                    SubtitleFinalizationConfig,
+                )
+
                 intermediates_subtitle_dir.mkdir(
                     parents=True, exist_ok=True
                 )
@@ -657,6 +661,11 @@ def render_video_export(
                                 / "bilingual_subtitles.ass"
                             )
                         ),
+                        frame_width=storage_width,
+                        frame_height=storage_height,
+                        max_lines=SubtitleFinalizationConfig.from_settings(
+                            settings
+                        ).max_lines,
                     )
                 )
                 overlay = publish_output(context,

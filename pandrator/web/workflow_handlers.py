@@ -19,6 +19,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from pandrator.logic.dubbing.settings import normalize_correction_style
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.frozen import copy_sharing_frozen
@@ -1148,6 +1152,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 )
                 if freshness["settings_match"] and freshness["source_match"]:
                     continue
+            if definition.key == "translate":
+                require_distinct_translation_languages(
+                    translation_source_language_from_settings(
+                        settings, record.source_language
+                    ),
+                    str(settings.get("target_language") or record.target_language or ""),
+                )
             job_kind = definition.job_kind
             if job_kind is None:
                 raise RuntimeError("An executable continuation stage requires a job kind.")
@@ -2237,7 +2248,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
         checkpoint_lock = threading.Lock()
         known_keys = set(started.completed_units)
-        next_ordinal = [len(known_keys)]
+        next_ordinal = [started.next_ordinal]
 
         def persist_checkpoint(
             unit_key: str,

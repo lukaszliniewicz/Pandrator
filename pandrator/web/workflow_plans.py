@@ -16,6 +16,11 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, load_only
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
+
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
 from .access.session_policy import require_session_access
 from .accounts.execution_actor import UserActor, actor_from_principal, execution_actor_scope
@@ -1524,6 +1529,37 @@ class WorkflowExecutionPlanService:
             tail["audio_only"] = True
         return tail
 
+    def _document_optimisation_warnings(
+        self,
+        session_id: str,
+        steps: list[dict[str, Any]],
+    ) -> list[str]:
+        """Say that document speech optimisation reads the text, not the plan."""
+        if not any(
+            step.get("stage") == "optimize_tts"
+            and str(step.get("decision") or "")
+            in {"run", "rerun_explicit"}
+            for step in steps
+        ):
+            return []
+        with self.database.snapshot_session() as db_session:
+            record = db_session.get(SessionRecord, session_id)
+            outcome = db_session.scalar(
+                select(OutcomePlan).where(OutcomePlan.session_id == session_id)
+            )
+            if record is None:
+                return []
+            transformations = workflow_transformations(
+                db_session, session_id, outcome, self.database
+            )
+        if not bool(transformations.get("llm_tts_document_optimization")):
+            return []
+        return [
+            "Document speech optimisation reads the text before speech planning, "
+            "not the speech plan, so edits, removals and chapter marks made in the "
+            "speech plan are not part of its input."
+        ]
+
     def _reusable_takes_warnings(
         self,
         steps: list[dict[str, Any]],
@@ -2083,6 +2119,31 @@ class WorkflowExecutionPlanService:
                     stage_freshness=stage_freshness,
                     upstream_reruns=upstream_reruns,
                 )
+            if any(
+                step.get("stage") == "translate" and _step_will_run(step)
+                for step in steps
+            ):
+                translate_settings = {
+                    **((resolved.payload.get("stage_settings") or {}).get("translate") or {}),
+                    **(
+                        (resolved.payload.get("settings") or {})
+                        if target_stage == "translate"
+                        else {}
+                    ),
+                }
+                with self.database.session() as db_session:
+                    record = db_session.get(SessionRecord, session_id)
+                require_distinct_translation_languages(
+                    translation_source_language_from_settings(
+                        translate_settings,
+                        record.source_language if record is not None else "",
+                    ),
+                    str(
+                        translate_settings.get("target_language")
+                        or (record.target_language if record is not None else "")
+                        or ""
+                    ),
+                )
             unusable_reuse = sorted(
                 stage
                 for stage in planned_reuse_stages
@@ -2156,6 +2217,7 @@ class WorkflowExecutionPlanService:
                 target_stage=target_stage,
                 resolved=resolved,
             )
+        warnings.extend(self._document_optimisation_warnings(session_id, steps))
         for step in steps:
             if step["decision"] == "run" and step["stage"] in upstream_reruns:
                 warnings.append(

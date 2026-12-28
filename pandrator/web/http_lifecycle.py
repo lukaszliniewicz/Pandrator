@@ -18,7 +18,7 @@ from typing import Any, Callable, TypeVar
 
 from flask import Flask, g, jsonify, request, session
 from pydantic import ValidationError
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DatabaseError as SQLAlchemyDatabaseError
 from werkzeug.datastructures import ImmutableMultiDict
 from werkzeug.exceptions import HTTPException
 
@@ -42,7 +42,7 @@ from .application_services import ApplicationServices
 from .auth import NetworkZone, Principal
 from .connection_fields import ConnectionScopeDenied
 from .credentials import contains_inline_secret
-from .database import current_write_scope, is_sqlite_busy
+from .database import current_write_scope, database_problem, is_sqlite_busy
 from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .review_holds import ReviewHoldActive
@@ -950,21 +950,30 @@ class ApiGuards:
                 error.code or 500,
             )
 
-        @app.errorhandler(OperationalError)
+        @app.errorhandler(SQLAlchemyDatabaseError)
         def _database_error(error):
-            if not is_sqlite_busy(error):
+            if is_sqlite_busy(error):
+                app.logger.warning(
+                    "Database busy timestamp=%s request_id=%s method=%s route=%s",
+                    *_request_log_context(),
+                )
+                response, status = self.error_response(
+                    "database_busy",
+                    "The database is busy. Check whether your change was saved, then try again.",
+                    503,
+                )
+                response.headers["Retry-After"] = "5"
+                return response, status
+            problem = database_problem(error)
+            if problem is None:
                 return _unexpected_error(error)
-            app.logger.warning(
-                "Database busy timestamp=%s request_id=%s method=%s route=%s",
+            app.logger.error(
+                "Database error %s timestamp=%s request_id=%s method=%s route=%s\n%s",
+                problem.code,
                 *_request_log_context(),
+                self.services.redactor.redact(traceback.format_exc()),
             )
-            response, status = self.error_response(
-                "database_busy",
-                "The database is busy. Check whether your change was saved, then try again.",
-                503,
-            )
-            response.headers["Retry-After"] = "5"
-            return response, status
+            return self.error_response(problem.code, problem.message, problem.status)
 
         @app.errorhandler(Exception)
         def _unexpected_error(error):

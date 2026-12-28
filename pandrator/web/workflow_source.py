@@ -28,6 +28,7 @@ from .accounts.model_acquisition import require_model_acquisition
 from .models import (
     Artifact,
     GenerationPlan,
+    GenerationPlanRevision,
     SourceRecord,
     new_id,
 )
@@ -1041,11 +1042,18 @@ def prepare_text(
             db_session=unit,
             **({"prepared_rows": prepared_rows} if prepared_rows is not None else {}),
         )
+        from .plan_revision_operations import not_carried_counts
         from .speech_plan_audio_reuse import inherit_after_store
 
         audio_reuse = inherit_after_store(
             unit, context.database, session_id, previous_revision_id, generation_revision_id
         )
+        operation = unit.scalar(
+            select(GenerationPlanRevision.operation_json).where(
+                GenerationPlanRevision.id == generation_revision_id
+            )
+        )
+        not_carried = not_carried_counts(operation)
         result = {
             "artifact_id": artifact_id,
             "path": relative_path,
@@ -1054,6 +1062,7 @@ def prepare_text(
             "segmentation": segmentation,
             "segmentation_budget": budget,
             **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
+            **({"not_carried": not_carried} if not_carried else {}),
         }
 
     progress(1.0, "Narration segments ready")
