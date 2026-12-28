@@ -364,6 +364,48 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
         self.assertEqual(stored["options"], state.options)
         self.assertTrue(state.present)
 
+    def test_update_of_pandrator_starts_it_like_the_page_does(self):
+        _client, desired = self._run("update", "--component", "pandrator")
+
+        state = desired["pandrator"]
+        self.assertTrue(state.options["start_after_install"])
+
+    def test_update_overrides_a_stored_stop_after_install_choice_for_pandrator(self):
+        client = _FakeManagerClient()
+        client.items.append(
+            {
+                "definition": {"id": "pandrator"},
+                "desired": {
+                    "present": True,
+                    "compute": "cpu",
+                    "quantization": None,
+                    "options": {"start_after_install": False},
+                },
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=client,
+                ),
+                redirect_stdout(output),
+            ):
+                result = manager_cli_main(
+                    [
+                        "--workspace",
+                        directory,
+                        "--json",
+                        "update",
+                        "--component",
+                        "pandrator",
+                    ]
+                )
+        self.assertEqual(0, result)
+        desired = client.plan_calls[0]["desired"]
+        self.assertTrue(desired["pandrator"].options["start_after_install"])
+
     def test_install_without_stored_state_keeps_the_auto_default(self):
         _client, desired = self._run("install", "--component", "silero")
 

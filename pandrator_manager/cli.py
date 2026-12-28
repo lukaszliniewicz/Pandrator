@@ -354,6 +354,7 @@ def _desired(
     *,
     listed_components_present: bool = True,
     stored: Mapping[str, Mapping[str, Any]] | None = None,
+    kind: OperationKind | None = None,
 ) -> dict[str, DesiredComponentState]:
     """Build the requested state, filling unstated parts from stored settings.
 
@@ -396,6 +397,14 @@ def _desired(
             options.pop("models", None)
             options.pop("add_models", None)
             options["models" if models else "add_models"] = models or added
+        if (
+            component_id == "pandrator"
+            and listed_components_present
+            and kind
+            in {OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.REPAIR}
+        ):
+            # The page starts Pandrator after installing, updating or repairing it.
+            options["start_after_install"] = True
         desired[component_id] = DesiredComponentState(
             present=listed_components_present,
             compute=compute,
@@ -1011,6 +1020,7 @@ def main(argv: list[str] | None = None) -> int:
                     args,
                     listed_components_present=kind != OperationKind.REMOVE,
                     stored=stored,
+                    kind=kind,
                 ),
                 expected_revision=expected_revision,
                 idempotency_key=(
