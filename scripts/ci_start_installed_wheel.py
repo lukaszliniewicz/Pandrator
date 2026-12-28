@@ -26,6 +26,11 @@ def main() -> None:
         response = client.get(address)
         if response.status_code != 200:
             raise SystemExit(f"{address} answered {response.status_code}")
+        if address == "/api/v1/voices" and not any(
+            voice["bundled"] and voice["available_sample_count"]
+            for voice in response.get_json()["items"]
+        ):
+            raise SystemExit("The voice that comes with Pandrator has no sample.")
     print(f"Started from {package.parent}")
 
 
