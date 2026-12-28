@@ -174,7 +174,10 @@ object an explicit `silence_after_ms: null` also clears it; in the
 single-segment tool null leaves the pause as it is. The flag with a pause value
 is refused. A run keeps only which boundary each block ends on; assembling it, and
 the playlist with it chosen, take every pause length from the current audio
-settings, so a pause change needs a new assembly, not new takes.
+settings, so a pause change needs a new assembly, not new takes. One exception:
+a run of selected blocks that started with `audio.voice_change_silence_ms` at 0
+does not know the voices of the cast blocks it kept, so raising that minimum
+later adds no pause beside them. A new run does.
 Fixed subtitle timing receives no added pause. Saved takes and resumed runs
 retain their original pacing; changing an internal gap requires a new take in
 a new generation run.
