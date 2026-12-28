@@ -88,6 +88,8 @@ def _font_path(settings: dict, language: str) -> Path:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         path = Path(result.stdout.strip())
@@ -323,7 +325,13 @@ def render_book_video(
             before_io()
         try:
             run_cancellable(
-                command, cancel_event=cancel_event, check=True, capture_output=True, text=True
+                command,
+                cancel_event=cancel_event,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
         except ProcessCancelled as error:
             raise InterruptedError("Video-book export canceled.") from error
