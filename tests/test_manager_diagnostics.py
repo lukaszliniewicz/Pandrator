@@ -5,6 +5,8 @@ import time
 import unittest
 import uuid
 import zipfile
+from pathlib import PureWindowsPath
+from unittest import mock
 
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
@@ -22,6 +24,14 @@ from pandrator_manager.network import (
     save_network_configuration,
 )
 from pandrator_manager.supervisor import ProcessSupervisor
+
+
+class _FixedWindowsPath(PureWindowsPath):
+    def expanduser(self):
+        return self
+
+    def resolve(self, strict=False):
+        return self
 
 
 class ManagerDiagnosticBundleTests(unittest.TestCase):
@@ -213,6 +223,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
                     "HF_TOKEN=hf_AbCdEf123456",
                     "password: 'two words'",
                     "token=abcdef123456",
+                    "api_key         =private-secret-value",
                     "PANDRATOR_BOOTSTRAP_TOKEN=abcdef123456",
                     "Cookie: session=private-cookie-value; theme=dark",
                     "provider admitted sk-1234567890abcdef1234",
@@ -257,6 +268,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             "two words",
             "abcdef123456",
             "private-cookie-value",
+            "private-secret-value",
             "sk-1234567890abcdef1234",
             "Chapter one",
             "My private diary entry",
@@ -269,6 +281,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         self.assertIn("HF_TOKEN=<redacted>", combined)
         self.assertIn("password: '<redacted>'", combined)
         self.assertIn("token=<redacted>", combined)
+        self.assertIn("api_key         =<redacted>", combined)
         self.assertIn("PANDRATOR_BOOTSTRAP_TOKEN=<redacted>", combined)
         self.assertIn("Cookie: <redacted>", combined)
         self.assertNotIn("[parameters:", combined)
@@ -285,6 +298,91 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             combined,
         )
         self.assertIn("Traceback (most recent call last):", combined)
+
+    def test_redactor_removes_escaped_windows_paths(self):
+        workspace = _FixedWindowsPath(r"C:\Users\person\Pandrator")
+        home = _FixedWindowsPath(r"C:\Users\person")
+        with mock.patch(
+            "pandrator_manager.diagnostics.Path.home",
+            return_value=home,
+        ):
+            redact = DiagnosticRedactor(workspace).text
+        escaped_workspace = str(workspace).replace("\\", "\\\\")
+        escaped_file = str(
+            workspace / "data" / "sessions" / "s1" / "Private.mp4"
+        ).replace("\\", "\\\\")
+        redacted = redact(
+            f"FileNotFoundError: {escaped_file} in {escaped_workspace}"
+        )
+        self.assertNotIn("Private", redacted)
+        self.assertNotIn("person", redacted)
+        self.assertIn("$WORKSPACE", redacted)
+        self.assertIn(".mp4", redacted)
+
+    def test_redactor_continues_past_a_folder_with_a_dot(self):
+        layout = self.application.context.layout
+        redact = DiagnosticRedactor(layout.workspace).text
+        line = (
+            f"open('{layout.workspace}/data/sessions/s1/revision.2024/"
+            "Private hearing.mp4') failed"
+        )
+        redacted = redact(line)
+        self.assertNotIn("Private", redacted)
+        self.assertNotIn("hearing", redacted)
+        self.assertIn("/.2024/.mp4", redacted)
+
+    def test_redactor_replaces_extensionless_names_under_data_folders(self):
+        layout = self.application.context.layout
+        redact = DiagnosticRedactor(layout.workspace).text
+        for name in ("PrivateDiary", ".bashrc", "no-extension"):
+            line = f"open('{layout.workspace}/data/uploads/{name}') failed"
+            redacted = redact(line)
+            self.assertNotIn(name, redacted)
+            self.assertIn("/uploads/<name>", redacted)
+        for kept in (
+            "data/logs/worker.log",
+            "data/models/MyVoice/model.pth",
+        ):
+            self.assertIn(kept, redact(f"{layout.workspace}/{kept}"))
+
+    def test_tray_logs_come_last_and_take_at_most_one_mebibyte(self):
+        layout = self.application.context.layout
+        manager_text = "manager line\n" * 100
+        service_text = "service line\n" * 100
+        layout.logs.mkdir(parents=True, exist_ok=True)
+        (layout.logs / "manager.log").write_text(manager_text, encoding="utf-8")
+        services = layout.logs / "services"
+        services.mkdir(parents=True, exist_ok=True)
+        (services / "tts.log").write_text(service_text, encoding="utf-8")
+        big = b"t" * (1024 * 1024 - 100)
+        for name in ("tray.log", "tray.log.1", "tray.log.2", "tray.log.3"):
+            (layout.logs / name).write_bytes(big)
+
+        response = self.client.get(
+            "/v1/diagnostics/bundle",
+            headers=self.auth,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            names = set(archive.namelist())
+            self.assertIn("logs/manager.log", names)
+            self.assertIn("logs/services/tts.log", names)
+            self.assertEqual(
+                archive.read("logs/manager.log").decode("utf-8"),
+                manager_text,
+            )
+            self.assertEqual(
+                archive.read("logs/services/tts.log").decode("utf-8"),
+                service_text,
+            )
+            tray_bytes = sum(
+                len(archive.read(name))
+                for name in names
+                if name.startswith("logs/tray.log")
+            )
+        self.assertGreater(tray_bytes, 0)
+        self.assertLessEqual(tray_bytes, 1024 * 1024)
 
     def test_bundle_requires_authentication(self):
         response = self.client.get("/v1/diagnostics/bundle")

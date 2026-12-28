@@ -482,7 +482,12 @@ class ManagerClient:
     def services(self) -> list[dict]:
         return self.request("GET", "/v1/services").json()["items"]
 
-    def application(self, action: str | None = None) -> dict:
+    def application(
+        self,
+        action: str | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict:
         if action is None:
             return self.request("GET", "/v1/application").json()
         if action not in {"start", "stop", "restart"}:
@@ -491,11 +496,11 @@ class ManagerClient:
             "POST",
             f"/v1/application/{action}",
             json_payload={},
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=idempotency_key or str(uuid.uuid4()),
             timeout=10 * 60,
         ).json()
 
-    def launch(self) -> str:
+    def launch(self, *, idempotency_key: str | None = None) -> str:
         """Start Pandrator if needed, wait until it answers, and say where it is."""
 
         return str(
@@ -503,7 +508,7 @@ class ManagerClient:
                 "POST",
                 "/v1/application/launch",
                 json_payload={},
-                idempotency_key=str(uuid.uuid4()),
+                idempotency_key=idempotency_key or str(uuid.uuid4()),
                 timeout=10 * 60,
             ).json()["launch_url"]
         )
@@ -637,12 +642,12 @@ class ManagerClient:
             timeout=10 * 60,
         ).json()["items"]
 
-    def recovery_url(self) -> str:
+    def recovery_url(self, *, idempotency_key: str | None = None) -> str:
         return self.request(
             "POST",
             "/v1/recovery-sessions",
             json_payload={},
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=idempotency_key or str(uuid.uuid4()),
         ).json()["url"]
 
     def _wait_for_shutdown_confirmation(
@@ -674,13 +679,13 @@ class ManagerClient:
             time.sleep(0.05)
         return False
 
-    def stop_manager(self) -> None:
+    def stop_manager(self, *, idempotency_key: str | None = None) -> None:
         try:
             self.request(
                 "POST",
                 "/v1/runtime/stop-manager",
                 json_payload={},
-                idempotency_key=str(uuid.uuid4()),
+                idempotency_key=idempotency_key or str(uuid.uuid4()),
             )
         except requests.ConnectionError:
             # The endpoint necessarily closes the server that is carrying its

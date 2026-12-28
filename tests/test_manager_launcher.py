@@ -699,6 +699,10 @@ class StableLauncherTests(unittest.TestCase):
             mock.patch(
                 "pandrator_manager.launcher.open_desktop_url", return_value=True
             ),
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=True,
+            ),
         )
 
     def test_setup_stops_the_tray_before_installing_and_starts_it_again(self):
@@ -721,6 +725,7 @@ class StableLauncherTests(unittest.TestCase):
             patches[4],
             patches[5],
             patches[6],
+            patches[7],
             mock.patch.object(sys, "frozen", False, create=True),
             mock.patch("builtins.print"),
         ):
@@ -738,6 +743,45 @@ class StableLauncherTests(unittest.TestCase):
                     ),
                 )
         self.assertEqual(events, ["stop", "install", "launch"])
+
+    def test_setup_leaves_the_tray_alone_without_a_graphical_session(self):
+        events = []
+        runtime = LauncherRuntime(
+            mode="native_launcher", executable=self.source, sha256="a" * 64
+        )
+        _client, patches = self._setup_patches(
+            stop=lambda _layout: (events.append("stop") or True, ""),
+            install=lambda _layout, **_kwargs: (
+                events.append("install") or runtime
+            ),
+            launch=lambda _layout: (events.append("launch") or True, ""),
+        )
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            patches[3],
+            patches[4],
+            patches[5],
+            patches[6],
+            mock.patch(
+                "pandrator_manager.tray.desktop_session_available",
+                return_value=False,
+            ),
+            mock.patch.object(sys, "frozen", False, create=True),
+        ):
+            self.assertEqual(
+                0,
+                main(
+                    [
+                        "setup",
+                        "--workspace",
+                        str(self.layout.workspace),
+                        "--no-open",
+                    ]
+                ),
+            )
+        self.assertEqual(events, ["install"])
 
     def test_setup_starts_the_tray_again_when_installing_the_launcher_fails(self):
         events = []
@@ -759,6 +803,7 @@ class StableLauncherTests(unittest.TestCase):
             patches[4],
             patches[5],
             patches[6],
+            patches[7],
             mock.patch.object(sys, "frozen", False, create=True),
         ):
             with self.assertRaisesRegex(RuntimeError, "disk full"):
@@ -792,6 +837,7 @@ class StableLauncherTests(unittest.TestCase):
             patches[4],
             patches[5],
             patches[6],
+            patches[7],
             mock.patch.object(sys, "frozen", True, create=True),
             mock.patch("pandrator_manager.tray.configure_tray_autostart"),
             mock.patch("builtins.print"),
@@ -1237,6 +1283,57 @@ class LauncherRenewalTests(unittest.TestCase):
         available.assert_not_called()
         stop.assert_not_called()
         launch.assert_not_called()
+
+    def test_the_daemons_shutdown_ends_the_release_wait_and_restarts_the_tray(
+        self,
+    ):
+        source = self.root / "old-launcher"
+        source.write_bytes(b"old launcher")
+        self._install_launcher_at("0.9.39", source)
+        shutdown = threading.Event()
+        clock = _FakeClock()
+        clock.on_sleep = lambda _count: shutdown.set()
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch(
+                "pandrator_manager.tray.tray_available",
+                return_value=(True, ""),
+            ),
+            mock.patch(
+                "pandrator_manager.tray.launch_tray_background",
+                return_value=(True, ""),
+            ) as launch,
+            mock.patch.object(
+                tray_lifecycle, "tray_process_running", return_value=True
+            ),
+            mock.patch.object(
+                tray_lifecycle, "tray_ends_with_this_process", return_value=False
+            ),
+            mock.patch.object(
+                tray_lifecycle,
+                "stop_tray_background",
+                return_value=(True, ""),
+            ) as stop,
+            mock.patch.object(
+                daemon,
+                "_launcher_is_running",
+                side_effect=lambda _layout, *, include_tray=True: include_tray,
+            ),
+            mock.patch.object(
+                daemon, "refresh_stable_launcher", return_value=None
+            ),
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(),
+                shutdown,
+                clock=clock,
+            )
+        self.assertFalse(renewed)
+        self.assertTrue(shutdown.is_set())
+        stop.assert_called_once_with(self.layout)
+        launch.assert_called_once_with(self.layout)
+        self.assertEqual(clock.sleeps, [0.5, 5.0])
 
     def test_the_daemons_shutdown_ends_the_wait(self):
         source = self.root / "old-launcher"

@@ -1095,6 +1095,23 @@ def main(argv: list[str] | None = None) -> int:
                 return 3
             if payload.state in {OperationState.FAILED, OperationState.CANCELLED}:
                 return 2
+            if (
+                payload.kind
+                in {
+                    OperationKind.INSTALL,
+                    OperationKind.UPDATE,
+                    OperationKind.REPAIR,
+                }
+                and getattr(args, "wait", False)
+                and payload.state == OperationState.SUCCEEDED
+                and isinstance(payload.recovery.get("failed_start"), dict)
+            ):
+                print(
+                    "Pandrator did not start; run 'pandrator-manager start' "
+                    "to try again or open the setup and recovery page.",
+                    file=sys.stderr,
+                )
+                return 1
         if isinstance(payload, dict):
             outcome = str(payload.get("status") or "")
             if outcome == "recovery_required":

@@ -16,7 +16,7 @@ import requests
 
 from ..context import CancellationSignal, CancellationToken
 from ..failures import RETRY_DELAYS, IncompleteDownload, is_transient, name_download
-from ..file_lock import FileLock
+from ..file_lock import FileLock, is_locked
 from ..tls import select_ca_bundle
 
 
@@ -188,11 +188,22 @@ class ArtifactDownloader:
         except OSError:
             return
         for candidate in candidates:
+            lock_path = candidate.with_name(candidate.name + ".lock")
+            try:
+                if not lock_path.is_file() or is_locked(lock_path):
+                    continue
+            except OSError:
+                continue
+            lock = FileLock(lock_path)
+            if not lock.acquire():
+                continue
             try:
                 if candidate.is_file() and candidate.stat().st_mtime < cutoff:
                     candidate.unlink()
             except OSError:
                 continue
+            finally:
+                lock.release()
 
     def _hash_part(self, part: Path) -> tuple[int, hashlib._Hash]:
         digest = hashlib.sha256()

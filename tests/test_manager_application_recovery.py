@@ -872,6 +872,118 @@ class ApplicationRecoveryTests(unittest.TestCase):
             assert spec is not None
             self.assertEqual(str(original_slot), spec.cwd)
 
+    def test_resumed_update_keeps_the_database_revision_from_the_first_start(self):
+        self.fixture_application = True
+        layout = self.application.context.layout
+        database = layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "create table alembic_version (version_num varchar(32) not null)"
+            )
+            connection.execute("insert into alembic_version values ('old')")
+        installed = self._submit(OperationKind.INSTALL)
+        self._engine(self.application, self.supervisor)._execute(installed.id)
+        self.assertEqual(
+            self.application.store.get_operation(installed.id).state,
+            OperationState.SUCCEEDED,
+        )
+        original_slot = active_component_path(layout, "pandrator")
+        assert original_slot is not None
+
+        self._commit("two")
+        (self.base / "disk-full").write_text("bump-db")
+        update = self._submit(OperationKind.UPDATE)
+        start = self.supervisor.start
+
+        def fail_after_migration(service_id, **options):
+            try:
+                return start(service_id, **options)
+            except Exception as error:
+                raise _StartupCut() from error
+
+        engine = self._engine(self.application, self.supervisor)
+        with (
+            mock.patch.object(
+                self.supervisor,
+                "start",
+                side_effect=fail_after_migration,
+            ),
+            self.assertRaises(_StartupCut),
+        ):
+            engine._execute(update.id)
+        self.assertEqual(
+            self.application.store.get_operation(update.id).state,
+            OperationState.RUNNING,
+        )
+        with closing(sqlite3.connect(database)) as connection:
+            revision = connection.execute(
+                "select version_num from alembic_version"
+            ).fetchone()[0]
+        self.assertEqual("new", revision)
+
+        application, supervisor = self._reopen()
+        resumed = self._engine(application, supervisor)
+        resumed._recover_interrupted()
+        resumed._execute(update.id)
+
+        record = application.store.get_operation(update.id)
+        self.assertEqual(OperationState.SUCCEEDED, record.state)
+        self.assertIn("failed_start", record.recovery)
+        new_slot = active_component_path(application.context.layout, "pandrator")
+        assert new_slot is not None
+        self.assertNotEqual(original_slot, new_slot)
+
+    def test_a_running_but_unhealthy_core_service_is_restarted(self):
+        self.fixture_application = True
+        installed = self._submit(OperationKind.INSTALL)
+        engine = self._engine(self.application, self.supervisor)
+        engine._execute(installed.id)
+        self.assertEqual(
+            self.application.store.get_operation(installed.id).state,
+            OperationState.SUCCEEDED,
+        )
+        self.assertTrue(self._capture(self.supervisor))
+        again = self._submit(OperationKind.INSTALL)
+        self.assertEqual(
+            ["pandrator:start"],
+            [
+                task.task.id
+                for task in self.application.store.operation_tasks(again.id)
+            ],
+        )
+        real_snapshot = self.supervisor.snapshot
+
+        def unhealthy_snapshot(*args, **kwargs):
+            selected = []
+            for service in real_snapshot(*args, **kwargs):
+                if service.id == PANDRATOR_WORKER_SERVICE:
+                    assert service.health is not None
+                    service = service.model_copy(
+                        update={
+                            "health": service.health.model_copy(
+                                update={"state": HealthState.UNHEALTHY}
+                            )
+                        }
+                    )
+                selected.append(service)
+            return selected
+
+        stop = self.supervisor.stop
+        with (
+            mock.patch.object(
+                self.supervisor,
+                "snapshot",
+                side_effect=unhealthy_snapshot,
+            ),
+            mock.patch.object(self.supervisor, "stop", wraps=stop) as stopped,
+        ):
+            engine._execute(again.id)
+        self.assertTrue(stopped.called)
+        self.assertTrue(
+            self._start_record(self.application, again.id).result["started"]
+        )
+
     def test_update_whose_start_fails_after_a_database_change_does_not_go_back(self):
         self.fixture_application = True
         layout = self.application.context.layout

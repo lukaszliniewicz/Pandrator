@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import uuid
 from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -85,6 +86,16 @@ def _configure_tray_logging(layout: WorkspaceLayout) -> None:
         root.setLevel(logging.INFO)
 
 
+def desktop_session_available() -> bool:
+    """Whether this computer has a graphical session the tray can use."""
+
+    if sys.platform.startswith("linux"):
+        return bool(
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        )
+    return True
+
+
 def tray_available() -> tuple[bool, str]:
     if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         try:
@@ -97,9 +108,7 @@ def tray_available() -> tuple[bool, str]:
     # pystray selects and initializes its X11 backend during import.  Check
     # session availability first so a headless Linux host gets a normal
     # optional-feature result instead of an Xlib traceback.
-    if sys.platform.startswith("linux") and not (
-        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-    ):
+    if not desktop_session_available():
         return False, "No graphical desktop session is available."
     try:
         import pystray
@@ -267,8 +276,13 @@ class TrayApplication:
         icon=None,
     ) -> None:
         try:
+            idempotency_key = str(uuid.uuid4())
             self._with_reconnect(
-                lambda client: client.runtime(action, (service_id,))
+                lambda client: client.runtime(
+                    action,
+                    (service_id,),
+                    idempotency_key=idempotency_key,
+                )
             )
         finally:
             self.engine_snapshot()
@@ -426,11 +440,16 @@ class TrayApplication:
     def _open_pandrator(self) -> None:
         """Start Pandrator if it is installed and stopped, then open it."""
 
+        idempotency_key = str(uuid.uuid4())
         application = self._with_reconnect(lambda client: client.application())
         if not application.get("installed"):
             self._open_recovery_now()
             return
-        open_desktop_url(self._with_reconnect(lambda client: client.launch()))
+        open_desktop_url(
+            self._with_reconnect(
+                lambda client: client.launch(idempotency_key=idempotency_key)
+            )
+        )
 
     def _in_background(
         self,
@@ -462,11 +481,16 @@ class TrayApplication:
                 with self._busy_guard:
                     self._busy.discard(service)
 
-        threading.Thread(
-            target=run,
-            name=f"pandrator-tray-action-{service}",
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=run,
+                name=f"pandrator-tray-action-{service}",
+                daemon=True,
+            ).start()
+        except Exception:
+            with self._busy_guard:
+                self._busy.discard(service)
+            raise
 
     def notify(self, title: str, message: str) -> None:
         # pystray shows notifications itself where its backend can.
@@ -488,8 +512,13 @@ class TrayApplication:
         )
 
     def _open_recovery_now(self) -> None:
+        idempotency_key = str(uuid.uuid4())
         open_desktop_url(
-            self._with_reconnect(lambda client: client.recovery_url())
+            self._with_reconnect(
+                lambda client: client.recovery_url(
+                    idempotency_key=idempotency_key
+                )
+            )
         )
 
     def start_pandrator(self, _icon=None, _item=None) -> None:
@@ -500,17 +529,29 @@ class TrayApplication:
         )
 
     def _start_pandrator(self) -> None:
-        self._with_reconnect(lambda client: client.application("start"))
+        idempotency_key = str(uuid.uuid4())
+        self._with_reconnect(
+            lambda client: client.application(
+                "start",
+                idempotency_key=idempotency_key,
+            )
+        )
 
     def stop_pandrator(self, _icon=None, _item=None) -> None:
         self._in_background(
             "Pandrator could not be stopped",
             self._stop_pandrator,
-            service="pandrator",
+            service="pandrator-stop",
         )
 
     def _stop_pandrator(self) -> None:
-        self._with_reconnect(lambda client: client.application("stop"))
+        idempotency_key = str(uuid.uuid4())
+        self._with_reconnect(
+            lambda client: client.application(
+                "stop",
+                idempotency_key=idempotency_key,
+            )
+        )
 
     def quit_tray(self, icon=None, _item=None) -> None:
         self._menu_refresh_stop.set()

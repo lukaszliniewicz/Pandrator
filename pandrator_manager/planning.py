@@ -587,10 +587,7 @@ class Planner:
             and pandrator_desired.present
             and bool(pandrator_desired.options.get("start_after_install", False))
         )
-        if start_requested and (
-            task_groups.get("pandrator")
-            or not tasks
-        ):
+        if start_requested:
             pandrator_inspection = inspections["pandrator"]
             first_installation = (
                 kind == OperationKind.INSTALL

@@ -254,6 +254,53 @@ def test_a_command_that_waited_ends_like_its_operation(tmp_path, state, code):
         )
 
 
+@pytest.mark.parametrize("as_json", [False, True])
+def test_a_waited_install_whose_start_failed_says_so_and_exits_one(
+    tmp_path, capsys, as_json
+):
+    failed = {
+        "code": "port_in_use",
+        "message": "Port 8097 is in use.",
+        "retry": True,
+    }
+    record = OperationRecord(
+        id="o",
+        plan_id="p",
+        kind=OperationKind.INSTALL,
+        state=OperationState.SUCCEEDED,
+        recovery={"failed_start": failed},
+    )
+    client = SimpleNamespace(
+        status=lambda: {"configuration_revision": 1},
+        components=lambda: [],
+        create_plan=lambda *a, **k: SimpleNamespace(confirmations=()),
+        submit_operation=lambda *a, **k: record,
+    )
+    arguments = [
+        "--workspace",
+        str(tmp_path),
+        "install",
+        "--component",
+        "audio_cpp",
+        "--yes",
+        "--wait",
+    ]
+    if as_json:
+        arguments.append("--json")
+    with mock.patch(
+        "pandrator_manager.cli.ManagerClient.ensure_running",
+        return_value=client,
+    ):
+        code = cli.main(arguments)
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "pandrator-manager start" in captured.err
+    assert "recovery page" in captured.err
+    assert json.loads(captured.out)["recovery"] == {
+        "failed_start": failed
+    }
+
+
 def test_an_older_program_can_read_an_operation(application):
     plan = application.plan(
         kind=OperationKind.INSTALL,
@@ -516,16 +563,16 @@ class _TrayClient:
     def __init__(self, *, installed, fail=False):
         self.installed, self.fail, self.launched = installed, fail, threading.Event()
 
-    def application(self, action=None):
+    def application(self, action=None, *, idempotency_key=None):
         return {"installed": self.installed}
 
-    def launch(self):
+    def launch(self, *, idempotency_key=None):
         self.launched.wait(10)
         if self.fail:
             raise ManagerError("application_start_failed", "Port 8097 is in use.")
         return "http://127.0.0.1:8097/#signed-in"
 
-    def recovery_url(self):
+    def recovery_url(self, *, idempotency_key=None):
         return "http://127.0.0.1:8098/recovery"
 
 

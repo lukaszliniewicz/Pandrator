@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import subprocess
@@ -96,11 +97,16 @@ def _user_service(pid: int | str) -> str | None:
         groups = Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8")
     except OSError:
         return None
+    named = None
     for line in groups.splitlines():
         unit = line.rpartition("/")[2]
-        if line.startswith("0::") and unit.endswith(".service"):
+        if not unit.endswith(".service"):
+            continue
+        if line.startswith("0::"):
             return unit
-    return None
+        if line.split(":", 2)[1:2] == ["name=systemd"]:
+            named = unit
+    return named
 
 
 def tray_ends_with_this_process(layout: WorkspaceLayout) -> bool:
@@ -166,6 +172,7 @@ def stop_tray_background(
             path.unlink(missing_ok=True)
         return False, ""
 
+    starter: list[psutil.Process] = []
     try:
         starter = _starter(process)
         process.terminate()
@@ -182,12 +189,18 @@ def stop_tray_background(
             )
             if still_alive:
                 return False, "The desktop tray did not exit before uninstall."
-        # Windows does not let go of the launcher's file before this one ends.
-        psutil.wait_procs(starter, timeout=max(0.1, timeout_seconds))
     except psutil.NoSuchProcess:
         pass
     except (OSError, psutil.Error) as error:
         return False, f"The desktop tray could not be stopped: {error}"
+    try:
+        # Windows does not let go of the launcher's file before this one ends.
+        psutil.wait_procs(starter, timeout=max(0.1, timeout_seconds))
+    except Exception as error:
+        logging.warning(
+            "The desktop tray stopped, but waiting for its launcher failed: %s",
+            error,
+        )
     path.unlink(missing_ok=True)
     return True, ""
 

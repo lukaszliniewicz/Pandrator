@@ -341,6 +341,7 @@ _LAUNCHER_IDLE_POLL_SECONDS = 2.0
 _LAUNCHER_RELEASE_TIMEOUT_SECONDS = 15.0
 _LAUNCHER_RELEASE_POLL_SECONDS = 0.5
 _TRAY_SETTLE_SECONDS = 5.0
+_RENEWAL_SHUTDOWN_TIMEOUT_SECONDS = 20.0
 
 
 def _launcher_renewal_needed(layout: WorkspaceLayout) -> bool:
@@ -379,9 +380,14 @@ def _wait_for_launcher_release(
     layout: WorkspaceLayout,
     clock: _RenewalClock,
     timeout: float,
+    shutdown: threading.Event | None = None,
 ) -> None:
     deadline = clock.monotonic() + timeout
-    while _launcher_is_running(layout):
+    while True:
+        if shutdown is not None and shutdown.is_set():
+            return
+        if not _launcher_is_running(layout):
+            return
         if clock.monotonic() >= deadline:
             return
         clock.sleep(_LAUNCHER_RELEASE_POLL_SECONDS)
@@ -463,7 +469,12 @@ def _renew_launcher_and_tray(
                 )
                 return False
             stopped_tray = stopped
-            _wait_for_launcher_release(layout, clock, release_timeout)
+            _wait_for_launcher_release(
+                layout,
+                clock,
+                release_timeout,
+                shutdown,
+            )
         if stopped_tray:
             try:
                 return refresh_stable_launcher(layout) is not None
@@ -556,6 +567,7 @@ def run_daemon(
     supervisor = None
     operation_engine = None
     restoration_thread: threading.Thread | None = None
+    renewal_thread: threading.Thread | None = None
     api_shutdown = threading.Event()
     try:
         secret = ensure_client_secret(layout.credential)
@@ -736,12 +748,13 @@ def run_daemon(
         )
         # The instance lock above already keeps a second Manager from doing
         # the same renewal at once.
-        threading.Thread(
+        renewal_thread = threading.Thread(
             target=_renew_launcher_and_tray,
             args=(layout, application.store, api_shutdown),
             name="manager-launcher-renewal",
             daemon=True,
-        ).start()
+        )
+        renewal_thread.start()
         server.run()
         return 0
     finally:
@@ -771,6 +784,12 @@ def run_daemon(
                 logging.exception("Could not close manager API server")
         if supervisor is not None:
             supervisor.shutdown(stop_children=False)
+        if renewal_thread is not None and renewal_thread.ident is not None:
+            renewal_thread.join(timeout=_RENEWAL_SHUTDOWN_TIMEOUT_SECONDS)
+            if renewal_thread.is_alive():
+                logging.warning(
+                    "The launcher renewal did not finish before the Manager exited."
+                )
         _remove_descriptor(layout.descriptor, lock.instance_id)
         lock.release()
 
