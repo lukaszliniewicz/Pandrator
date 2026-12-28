@@ -5404,7 +5404,7 @@ packages:
   - pytest-xdist==3.8.0 ; extra == 'dev'
   - ruff==0.17.3 ; extra == 'dev'
   - vulture==2.16 ; extra == 'dev'
-  requires_python: '>=3.11,<3.12'
+  requires_python: '>=3.11,<3.13'
 - pypi: ./packaging/cdifflib
   name: cdifflib
   requires_python: '>=3.11'

@@ -7,7 +7,7 @@ name = "pandrator"
 version = "0.21.3"
 description = "Browser-based audiobook, subtitle, and voiceover production workspace"
 readme = "README.md"
-requires-python = ">=3.11,<3.12"
+requires-python = ">=3.11,<3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
