@@ -10,6 +10,7 @@ import os
 from collections.abc import Callable, Mapping
 from typing import Protocol, cast
 
+from dbus_next import Message, MessageType
 from dbus_next.aio.message_bus import MessageBus
 from dbus_next.constants import BusType, PropertyAccess, RequestNameReply
 from dbus_next.service import ServiceInterface, dbus_property, method
@@ -47,6 +48,76 @@ class StatusNotifierUnavailable(RuntimeError):
     """The desktop does not provide a usable StatusNotifier host."""
 
 
+_WATCHER_NAME = "org.kde.StatusNotifierWatcher"
+_WATCHER_PATH = "/StatusNotifierWatcher"
+_WATCHER_INTERFACE = "org.kde.StatusNotifierWatcher"
+
+
+async def _watcher_owner(bus: MessageBus) -> str | None:
+    reply = await bus.call(
+        Message(
+            destination="org.freedesktop.DBus",
+            path="/org/freedesktop/DBus",
+            interface="org.freedesktop.DBus",
+            member="GetNameOwner",
+            signature="s",
+            body=[_WATCHER_NAME],
+        )
+    )
+    if reply is None or reply.message_type == MessageType.ERROR:
+        return None
+    return str(reply.body[0]) if reply.body else None
+
+
+async def _register_with_watcher(bus: MessageBus, service_name: str) -> None:
+    introspection = await bus.introspect(_WATCHER_NAME, _WATCHER_PATH)
+    watcher = bus.get_proxy_object(
+        _WATCHER_NAME,
+        _WATCHER_PATH,
+        introspection,
+    ).get_interface(_WATCHER_INTERFACE)
+    await cast(_StatusNotifierWatcher, watcher).call_register_status_notifier_item(
+        service_name
+    )
+
+
+async def _watch_status_notifier_watcher(
+    bus: MessageBus,
+    service_name: str,
+    watcher_event: asyncio.Event,
+    quit_event: asyncio.Event,
+) -> None:
+    registered_owner: str | None = None
+    last_error: str | None = None
+    while not quit_event.is_set():
+        watcher_event.clear()
+        try:
+            owner = await _watcher_owner(bus)
+        except Exception:
+            owner = None
+        if owner is not None and owner != registered_owner:
+            try:
+                await _register_with_watcher(bus, service_name)
+            except Exception as error:
+                message = str(error)
+                if message != last_error:
+                    logging.warning(
+                        "Could not register the tray icon with the desktop "
+                        "tray host: %s",
+                        message,
+                    )
+                last_error = message
+            else:
+                registered_owner = owner
+                last_error = None
+        elif owner is None:
+            registered_owner = None
+        try:
+            await asyncio.wait_for(watcher_event.wait(), timeout=1.0)
+        except TimeoutError:
+            pass
+
+
 def _argb_bytes(image: Image.Image) -> bytes:
     rgba = image.tobytes()
     argb = bytearray(len(rgba))
@@ -75,6 +146,7 @@ class _ActionDispatcher:
         self.actions = dict(actions)
         self.quit_event = quit_event
         self.engine_action = engine_action
+        self._tasks: set[asyncio.Task] = set()
 
     async def _invoke(self, action: str | tuple[str, str]) -> None:
         try:
@@ -87,8 +159,8 @@ class _ActionDispatcher:
                     )
             else:
                 await asyncio.to_thread(self.actions[action])
-        except Exception:
-            logging.exception("Desktop tray action %s failed.", action)
+        except Exception as error:
+            logging.warning("Desktop tray action %s failed: %s", action, error)
 
     def dispatch(self, action: str | tuple[str, str]) -> None:
         if action == "quit":
@@ -98,7 +170,9 @@ class _ActionDispatcher:
             isinstance(action, tuple)
             and self.engine_action is not None
         ) or action in self.actions:
-            asyncio.create_task(self._invoke(action))
+            task = asyncio.create_task(self._invoke(action))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
 
 class StatusNotifierItem(ServiceInterface):
@@ -478,16 +552,32 @@ async def _poll_engine_status(
     notifier: StatusNotifierItem,
     quit_event: asyncio.Event,
 ) -> None:
+    last_error: str | None = None
     while not quit_event.is_set():
         try:
             snapshot = await asyncio.to_thread(provider)
             if not isinstance(snapshot, EngineMenuSnapshot):
                 raise TypeError("Engine provider returned an invalid snapshot.")
-        except Exception:
-            logging.exception("Could not refresh native tray engine status.")
+        except Exception as error:
+            message = str(error)
+            if message != last_error:
+                logging.warning(
+                    "Could not refresh native tray engine status: %s", error
+                )
+            last_error = message
             snapshot = unavailable_engine_snapshot()
-        menu.update_engine_snapshot(snapshot)
-        notifier.update_engine_snapshot(snapshot)
+        else:
+            last_error = None
+        try:
+            menu.update_engine_snapshot(snapshot)
+            notifier.update_engine_snapshot(snapshot)
+        except Exception as error:
+            message = str(error)
+            if message != last_error:
+                logging.warning(
+                    "Could not update the native tray icon: %s", error
+                )
+            last_error = message
         try:
             await asyncio.wait_for(quit_event.wait(), timeout=2.5)
         except TimeoutError:
@@ -522,6 +612,9 @@ async def _serve(
     notifier.update_engine_snapshot(initial_snapshot, emit=False)
     service_name = f"org.freedesktop.StatusNotifierItem-{os.getpid()}-1"
     poll_task = None
+    watcher_task = None
+    watcher_event = asyncio.Event()
+    watcher_handler = None
     try:
         bus.export("/StatusNotifierItem", notifier)
         bus.export("/MenuBar", menu)
@@ -533,16 +626,44 @@ async def _serve(
             raise StatusNotifierUnavailable(
                 "The desktop tray service name is already in use."
             )
-        introspection = await bus.introspect(
-            "org.kde.StatusNotifierWatcher",
-            "/StatusNotifierWatcher",
+
+        def watcher_name_changed(message) -> bool:
+            if (
+                message.message_type == MessageType.SIGNAL
+                and message.interface == "org.freedesktop.DBus"
+                and message.member == "NameOwnerChanged"
+                and len(message.body) == 3
+                and message.body[0] == _WATCHER_NAME
+            ):
+                watcher_event.set()
+            return False
+
+        watcher_handler = watcher_name_changed
+        bus.add_message_handler(watcher_handler)
+        with contextlib.suppress(Exception):
+            await bus.call(
+                Message(
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="AddMatch",
+                    signature="s",
+                    body=[
+                        "type='signal',sender='org.freedesktop.DBus',"
+                        "interface='org.freedesktop.DBus',"
+                        "path='/org/freedesktop/DBus',"
+                        "member='NameOwnerChanged'"
+                    ],
+                )
+            )
+        watcher_task = asyncio.create_task(
+            _watch_status_notifier_watcher(
+                bus,
+                service_name,
+                watcher_event,
+                quit_event,
+            )
         )
-        watcher = bus.get_proxy_object(
-            "org.kde.StatusNotifierWatcher",
-            "/StatusNotifierWatcher",
-            introspection,
-        ).get_interface("org.kde.StatusNotifierWatcher")
-        await cast(_StatusNotifierWatcher, watcher).call_register_status_notifier_item(service_name)
         if engine_provider is not None:
             poll_task = asyncio.create_task(
                 _poll_engine_status(
@@ -555,15 +676,21 @@ async def _serve(
         await quit_event.wait()
     except StatusNotifierUnavailable:
         raise
+    except asyncio.CancelledError:
+        raise
     except Exception as error:
         raise StatusNotifierUnavailable(
             f"The desktop StatusNotifier host is unavailable: {error}"
         ) from error
     finally:
-        if poll_task is not None:
-            poll_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await poll_task
+        for task in (poll_task, watcher_task):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        if watcher_handler is not None:
+            with contextlib.suppress(Exception):
+                bus.remove_message_handler(watcher_handler)
         bus.disconnect()
 
 

@@ -140,6 +140,22 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             "access_token=<redacted>",
         )
 
+    def test_bundle_includes_the_tray_log_and_its_rotated_copy(self):
+        logs = self.application.context.layout.logs
+        (logs / "tray.log").write_text("tray current line\n", encoding="utf-8")
+        (logs / "tray.log.1").write_text("tray older line\n", encoding="utf-8")
+        response = self.client.get(
+            "/v1/diagnostics/bundle",
+            headers=self.auth,
+        )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            names = set(archive.namelist())
+            self.assertIn("logs/tray.log", names)
+            self.assertIn("logs/tray.log.1", names)
+            self.assertIn(b"tray current line", archive.read("logs/tray.log"))
+            self.assertIn(b"tray older line", archive.read("logs/tray.log.1"))
+
     def test_redactor_keeps_what_explains_an_error(self):
         layout = self.application.context.layout
         redact = DiagnosticRedactor(layout.workspace).text

@@ -427,6 +427,15 @@ def _release_payload(application: ManagerApplication) -> dict[str, Any]:
 def _log_files(layout) -> list[tuple[str, Path, int]]:
     selected: list[tuple[str, Path, int]] = []
     for name in (
+        "tray.log",
+        "tray.log.1",
+        "tray.log.2",
+        "tray.log.3",
+    ):
+        selected.append(
+            (f"logs/{name}", layout.logs / name, _MAX_MANAGER_LOG_BYTES)
+        )
+    for name in (
         "manager.log",
         "manager.log.1",
         "manager.log.2",
