@@ -437,7 +437,7 @@ class WorkflowPrerequisiteService:
                 stored, current = preparation
                 changed_fields = sorted(
                     key
-                    for key in set(stored) & set(current)
+                    for key in set(stored) | set(current)
                     if stored.get(key) != current.get(key)
                 )
                 if changed_fields:

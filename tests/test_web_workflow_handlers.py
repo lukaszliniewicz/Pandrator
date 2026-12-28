@@ -391,10 +391,6 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 **stored,
                 "enable_sentence_splitting": False,
                 "disable_paragraph_detection": True,
-                "llm_multi_stage": True,
-                "combined_prompt": "Older prompt",
-                "use_external_server": True,
-                "mix_audio_bitrate": "320k",
             }
             row.metadata_json = metadata
 
@@ -3978,6 +3974,87 @@ A single reviewed cue.
                 self.progress,
             )
         self.assertEqual(["An egzistenszial fret."], optimized)
+
+    def test_legacy_rewrites_reuse_unplanned_blocks_with_pronunciations(self):
+        PronunciationLibrary(self.database).create(
+            {
+                "source_form": "existential threat",
+                "phonetic": "egzistenszial fret",
+                "language": "en",
+                "status": "reviewed",
+            }
+        )
+        for stored_mode in ("legacy", ""):
+            with self.subTest(stored_mode=stored_mode):
+                session = self.sessions.create(
+                    f"Legacy rewrite {stored_mode or 'default'}"
+                )
+                _revision_id, segment_ids = self.handlers._store_generation_plan(
+                    session.id,
+                    [
+                        {"text": "An existential threat.", "language": "en"},
+                        {"text": "A plain second line.", "language": "en"},
+                    ],
+                    settings={},
+                )
+                with self.database.session() as db_session:
+                    segment = plan_blocks.block_by_id(db_session, segment_ids[0])
+                    segment.optimized_text = (
+                        "An old rewrite of an existential threat."
+                    )
+                    segment.optimization_source_hash = (
+                        self.handlers._optimization_text_hash(
+                            "An existential threat."
+                        )
+                    )
+                    segment.optimization_status = "optimized"
+                    segment.optimization_model = "local/test"
+                    segment.speech_plan_json = {}
+                hydrated = {
+                    "llm_tts_optimization": True,
+                    "speech_optimization_mode": stored_mode,
+                    "speech_plan_save_proposals": False,
+                    "apply_reviewed_pronunciations": True,
+                    "llm_provider_configs": [],
+                    "llm_default_model": "local/test",
+                    "request_timeout_seconds": 30,
+                    "tts_optimization_model": "local/test",
+                    "service": "XTTS",
+                    "language": "en",
+                }
+                received = {}
+
+                def optimize(texts, *_args, received=received, **_kwargs):
+                    received["texts"] = list(texts)
+                    return ["A guarded second line."], OptimizationUsage()
+
+                with (
+                    mock.patch.object(
+                        self.handlers,
+                        "_with_database_llm_settings",
+                        return_value=hydrated,
+                    ),
+                    mock.patch(
+                        "pandrator.web.tts_optimization.optimize_texts",
+                        side_effect=optimize,
+                    ),
+                ):
+                    optimized, _model = self.handlers._optimize_generation_texts(
+                        session.id,
+                        segment_ids,
+                        ["An existential threat.", "A plain second line."],
+                        hydrated,
+                        threading.Event(),
+                        self.progress,
+                    )
+                self.assertEqual(
+                    [
+                        "An old rewrite of an egzistenszial fret.",
+                        "A guarded second line.",
+                    ],
+                    optimized,
+                )
+                self.assertEqual(["A plain second line."], received["texts"])
 
     def test_manual_spoken_override_is_used_without_llm_or_saved_plan_reuse(self):
         _revision_id, segment_ids = self.handlers._store_generation_plan(

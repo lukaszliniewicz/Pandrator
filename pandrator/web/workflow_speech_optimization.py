@@ -946,6 +946,8 @@ def optimize_generation_texts(
         request_timeout_seconds=resolved["request_timeout_seconds"],
     )
     model_name = str(resolved.get("tts_optimization_model") or resolved["llm_default_model"])
+    stored_mode = str(resolved.get("speech_optimization_mode") or "").strip().lower()
+    legacy_rewrites = stored_mode in {"", "legacy"}
     speech_mode = speech_optimization_mode(resolved)
     from .speech_planning import SPEECH_PROMPT_REVISION
 
@@ -1039,7 +1041,12 @@ def optimize_generation_texts(
             and state.get("optimization_status") in {"optimized", "reviewed"}
         )
         if reusable and state.get("optimization_status") != "reviewed":
-            reusable = bool(
+            legacy_rewritten = bool(
+                legacy_rewrites
+                and not _plan_with_current_block_end(plan, {})
+                and state.get("optimization_model") == model_name
+            )
+            reusable = legacy_rewritten or bool(
                 plan
                 and plan.get("source_hash") == plan_source_hash
                 and plan.get("mode_requested") == speech_mode
@@ -1050,6 +1057,11 @@ def optimize_generation_texts(
             )
         if reusable:
             revised = str(state["optimized_text"])
+            if apply_reviewed and legacy_rewrites:
+                revised = apply_reviewed_pronunciations(
+                    revised,
+                    known_by_position.get(position, []),
+                )
             output[position] = revised
             continue
         pending_positions.append(position)
