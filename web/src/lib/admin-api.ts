@@ -6,7 +6,6 @@ import type {
   SttCatalogue,
   TtsCatalogue,
   TtsDiscovery,
-  TtsService
 } from './api-models';
 import { artifactApi } from './domain-api';
 import {
