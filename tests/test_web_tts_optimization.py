@@ -235,7 +235,11 @@ class TtsOptimizationResumeTests(unittest.TestCase):
             side_effect=respond,
         ), self.assertRaisesRegex(LLMRequestError, "provider refused"):
             optimize_texts(
-                [f"A {'very ' * index}long line." for index in range(30)],
+                [
+                    f"The {colour} {thing} fell."
+                    for colour in ("red", "green", "blue")
+                    for thing in "cup plate bowl spoon fork knife lamp chair book coat".split()
+                ],
                 {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
                 SimpleNamespace(),
                 "provider/model",
