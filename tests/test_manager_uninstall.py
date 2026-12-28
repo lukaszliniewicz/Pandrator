@@ -109,8 +109,10 @@ class ManagerUninstallTests(unittest.TestCase):
         self.environment_patch = mock.patch.dict(
             os.environ,
             {
+                "HOME": str(Path(self.temporary.name) / "home"),
                 "APPDATA": str(Path(self.temporary.name) / "appdata"),
                 "XDG_CONFIG_HOME": str(Path(self.temporary.name) / "xdg-config"),
+                "XDG_DATA_HOME": str(Path(self.temporary.name) / "xdg-data"),
             },
         )
         self.environment_patch.start()
@@ -1022,6 +1024,33 @@ class ManagerUninstallTests(unittest.TestCase):
         start.assert_not_called()
         self.assertFalse(layout.root.exists())
         self.assertFalse(control.exists())
+
+    def test_uninstall_removes_the_menu_entry(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            linux_desktop_entry_path,
+            linux_icon_path,
+        )
+
+        data_home = Path(os.environ["XDG_DATA_HOME"])
+        executable = self.layout.bin / "pandrator-manager-launcher"
+        install_desktop_entry(self.layout, executable, system="linux")
+        entry = linux_desktop_entry_path(environ=os.environ)
+        icon = linux_icon_path(environ=os.environ)
+        self.assertTrue(entry.is_file())
+        self.assertTrue(icon.is_file())
+        operation = self._pending_operation(self._plan())
+        with mock.patch.object(
+            uninstall_module, "_wait_for_old_manager"
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(entry.exists())
+        self.assertFalse(icon.exists())
+        self.assertTrue(entry.is_relative_to(data_home.resolve()))
 
     def test_external_helper_success_preserves_data_and_removes_software(self):
         operation = self._pending_operation(self._plan())

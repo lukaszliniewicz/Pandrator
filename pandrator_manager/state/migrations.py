@@ -275,6 +275,13 @@ def migrate(connection: sqlite3.Connection) -> int:
             "SELECT version FROM schema_migrations ORDER BY version"
         )
     }
+    known = {version for version, _migration in MIGRATIONS}
+    newer = sorted(applied - known)
+    if newer:
+        raise RuntimeError(
+            "This Pandrator installation was made by a newer Manager. "
+            "Open the newer Manager instead."
+        )
     current = max(applied, default=0)
     for version, migration in MIGRATIONS:
         if version in applied:

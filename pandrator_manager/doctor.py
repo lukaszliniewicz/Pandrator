@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .autostart import autostart_adapter
+from .autostart import autostart_adapter, read_start_at_login_preference
 from .components import ComponentRegistry
 from .components.slots import active_component_path
 from .context import ManagerContext
@@ -39,6 +39,7 @@ from .state import ManagerStore
 from .state.migrations import MIGRATIONS
 from .supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 from .tls import CA_ENVIRONMENT_KEYS, select_ca_bundle
+from .tray_autostart import tray_autostart_status
 
 _STALE_TRANSACTION_SECONDS = 24 * 60 * 60
 _STALE_OPERATION_SECONDS = 60 * 60
@@ -741,23 +742,48 @@ class ManagerDoctor:
                 reason=str(error),
             )
             return
+        preference = read_start_at_login_preference(layout)
+        tray = tray_autostart_status(layout)
+        tray_installed = bool(tray.get("installed"))
+        start_enabled = (
+            preference if preference is not None else tray_installed
+        )
+        if preference is True and not (tray_installed or status.installed):
+            check_status = "warning"
+            message = (
+                "Pandrator is set to start when you log in, but the login "
+                "entry is missing."
+            )
+            repairable = True
+        elif start_enabled and tray_installed:
+            check_status = "pass"
+            message = "Pandrator starts when you log in."
+            repairable = False
+        elif status.installed:
+            check_status = "pass"
+            message = "Per-user manager autostart is installed."
+            repairable = False
+        else:
+            check_status = "pass"
+            message = "Pandrator does not start when you log in."
+            repairable = False
         yield _check(
             "integration.autostart",
             "integration",
-            "pass" if status.installed else "warning",
-            (
-                "Per-user manager autostart is installed."
-                if status.installed
-                else "Per-user manager autostart is not installed."
-            ),
-            repairable=not status.installed and status.supported,
-            repair_target="autostart",
+            check_status,
+            message,
+            repairable=repairable,
+            repair_target="autostart" if repairable else None,
             supported=status.supported,
             installed=status.installed,
             enabled=status.enabled,
             active=status.active,
             path=status.path,
             platform_message=status.message,
+            start_at_login=start_enabled,
+            start_at_login_saved=preference,
+            tray_installed=tray_installed,
+            tray_path=tray.get("path"),
         )
 
     def _transaction_checks(self) -> Iterable[DoctorCheck]:

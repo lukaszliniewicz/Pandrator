@@ -67,6 +67,10 @@ class AutomationTokenRequest(StrictModel):
     manager_instance_id: str = Field(min_length=1, max_length=120)
 
 
+class AutostartRequest(StrictModel):
+    enabled: bool | None = None
+
+
 class ApplicationNetworkRequest(StrictModel):
     exposure: EndpointExposure
     owner_password: SecretStr | None = None
