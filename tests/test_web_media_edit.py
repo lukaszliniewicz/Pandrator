@@ -53,14 +53,16 @@ def _long_span_native_transcript():
 class MediaEditServiceTests(unittest.TestCase):
     def test_native_asr_prepare_shares_composer_timing_and_preserves_all_four_outliers(self):
         from pandrator.logic.dubbing.srt_utils import compose_srt
-        from pandrator.logic.dubbing.subtitle_finalization import compose_transcript_segments
+        from pandrator.logic.dubbing.subtitle_finalization import (
+            compose_transcript_segments_with_ownership,
+        )
 
         transcript = _long_span_native_transcript()
         raw = json.dumps(transcript.to_dict())
         media = self._register("native.mp4", "upload", b"native", "video")
         self._attach(media, "primary", "video")
         with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
-            srt = compose_srt(compose_transcript_segments(transcript))
+            srt = compose_srt(compose_transcript_segments_with_ownership(transcript).segments)
         captions = self._register("native.srt", "transcription", srt, "srt", parent_ids=[media.id])
         timing = self._register("native.json", "word_timestamps", raw, "json", parent_ids=[media.id])
         service = MediaEditService(self.database, self.artifacts, lambda _sid: self.paths.sessions,

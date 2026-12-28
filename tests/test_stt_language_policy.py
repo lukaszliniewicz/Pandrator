@@ -59,30 +59,6 @@ class STTLanguagePolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported language 'tlh'"):
             validate_stt_language("whisper", "tlh")
 
-    def test_backend_language_options_use_the_same_exact_tables(self):
-        self.assertEqual(
-            tuple(option.code for option in stt_backends.language_options_for_backend("parakeet")),
-            PARAKEET_V3_LANGUAGE_CODES,
-        )
-        self.assertEqual(
-            tuple(option.code for option in stt_backends.language_options_for_backend("whisper")),
-            WHISPER_LARGE_V3_LANGUAGE_CODES,
-        )
-        self.assertEqual(
-            stt_backends.normalize_stt_language_for_backend("whisper", "ptBR").code,
-            "pt",
-        )
-        self.assertEqual(
-            stt_backends.normalize_stt_language_for_backend("whisper", "nn").code,
-            "nn",
-        )
-        cloud_options = stt_backends.language_options_for_backend(
-            "azure_mai_transcribe_2"
-        )
-        self.assertEqual(cloud_options[0].code, "auto")
-        self.assertIn("yue", {option.code for option in cloud_options})
-        self.assertNotIn("haw", {option.code for option in cloud_options})
-
     def test_moss_command_keeps_explicit_unknown_language_and_no_whisper_flag(self):
         command = crispasr.build_command(
             "audio.wav",

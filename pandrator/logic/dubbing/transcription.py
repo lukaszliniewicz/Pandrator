@@ -15,7 +15,6 @@ import pandrator.logic.dubbing.cloud_stt as cloud_stt
 
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
-from ..source_media import is_audio_source
 from .crispasr import CrispASRTranscriptionResult, _BeforeIoOptions, transcribe
 from .srt_utils import renumber_subtitles
 from .subtitle_finalization import compose_from_transcript_json
@@ -24,11 +23,8 @@ logger = logging.getLogger(__name__)
 
 
 def _vocal_isolation_choice(settings: dict) -> str:
-    try:
-        from .qwen_asr import normalize_vocal_isolation
-    except ImportError:
-        raw = str(settings.get("transcription_vocal_isolation") or "off").strip().lower()
-        return "off" if raw in {"", "off", "none", "disabled"} else raw
+    from .qwen_asr import normalize_vocal_isolation
+
     return normalize_vocal_isolation(settings.get("transcription_vocal_isolation"))
 
 
@@ -98,15 +94,7 @@ def apply_vocal_isolation(
         return str(audio_path), None
     if cancel_event is not None and cancel_event.is_set():
         raise ProcessCancelled("Transcription was canceled.")
-    try:
-        from ..audio_cpp_processing import isolate_vocals
-    except ImportError as error:
-        raise QwenASRError(
-            "transcription_vocal_isolation="
-            f"{choice} was explicitly selected, but the shared native helper "
-            "(pandrator.logic.audio_cpp_processing.isolate_vocals) is not "
-            "installed yet. Refusing to silently transcribe the unprocessed mix."
-        ) from error
+    from ..audio_cpp_processing import isolate_vocals
     session_path = Path(session_dir)
     session_path.mkdir(parents=True, exist_ok=True)
     raw_output = session_path / f"{source_name}_vocals_raw.wav"
@@ -642,8 +630,6 @@ def transcribe_source_file_with_metadata(
         )
     if progress_callback is not None:
         progress_callback(0.18, "Source audio normalized")
-    if is_audio_source(str(source_path)):
-        logger.info("Normalized audio source for transcription: %s", audio_path)
     # Optional vocal isolation runs on a derivative only; the normalized
     # original above is retained for playback/export.
     if before_io is not None:
@@ -728,10 +714,6 @@ def transcribe_source_file_with_metadata(
         progress_callback(0.22, "Running speech recognition")
     if cancel_event is not None and cancel_event.is_set():
         raise ProcessCancelled("Transcription was canceled.")
-    # A request/session alias keeps compatibility with callers that already
-    # inject a transport function while making the cloud boundary explicit.
-    cloud_request_func = cloud_request_func or _legacy_kwargs.pop("request_func", None)
-    cloud_session = cloud_session or _legacy_kwargs.pop("session", None)
     if before_io is not None:
         before_io()
     if cloud_stt.is_cloud_stt_engine(configured_engine):
@@ -882,15 +864,12 @@ def transcribe_source_file(*args, **kwargs) -> str:
     return transcribe_source_file_with_metadata(*args, **kwargs).srt_path
 
 
-def postprocess_transcribed_srt(
-    srt_path: str | os.PathLike[str], *, merge_threshold: int = 250
-) -> str:
+def postprocess_transcribed_srt(srt_path: str | os.PathLike[str]) -> str:
     """Normalize cue numbering without applying TTS-oriented merge heuristics.
 
-    ``merge_threshold`` remains accepted for compatibility with callers from the
-    Qt application. CrispASR word timings are composed directly into final
-    reading-oriented cues, so merging them afterwards could violate line and
-    reading-speed limits.
+    CrispASR word timings are composed directly into final reading-oriented
+    cues, so merging them afterwards could violate line and reading-speed
+    limits.
     """
     path = Path(srt_path)
     content = path.read_text(encoding="utf-8-sig")

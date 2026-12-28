@@ -145,9 +145,6 @@ def test_settings_hash_stable_and_described():
         sps.source_passage_settings_hash({"min_chars": 61})
         != sps.source_passage_settings_hash({})
     )
-    assert set(sps.describe_source_passage_settings()) == set(
-        sps.SOURCE_PASSAGE_DEFAULTS
-    )
 
 
 def test_workspace_defaults_and_aliases():

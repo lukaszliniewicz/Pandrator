@@ -69,7 +69,7 @@ DEFAULT_PHASE_MAX_ITERATIONS = {
 MIN_PHASE_MAX_ITERATIONS = 1
 MAX_PHASE_MAX_ITERATIONS = 100
 
-# Operations each phase may propose (None = unrestricted, for legacy "full" mode)
+# Operations each phase may propose
 _PHASE_ALLOWED_OPS: dict[str, frozenset[str] | None] = {
     "metadata": frozenset({"set_metadata"}),
     "navigation": frozenset({"delete_range", "delete_blocks", "delete_by_selector"}),
@@ -116,7 +116,6 @@ class SourceCleaningPipelineConfig:
 
     model_name: str = "default"
     remove_footnotes: bool = False
-    filter_citations: bool = True
 
     # Total LLM turns across all phases; distributed proportionally
     total_max_iterations: int = 53
@@ -183,7 +182,11 @@ def run_cleaning_pipeline(
         _emit(progress_callback, f"Phase {idx + 1}/{len(phase_names)}: {description}...")
         logger.debug("Starting phase %s (%s), budget=%d", idx + 1, phase_name, budgets[phase_name])
 
-        working_doc = _filtered_document(document, accumulated_deleted_ids)
+        working_doc = (
+            document.excluding_blocks(accumulated_deleted_ids)
+            if accumulated_deleted_ids
+            else document
+        )
 
         # Finish review budget per phase:
         #   chapter_marking → 2 chapter-completeness reviews
@@ -205,7 +208,6 @@ def run_cleaning_pipeline(
             recent_detailed_turns=resolved.recent_detailed_turns,
             max_batch_commands=resolved.max_batch_commands,
             remove_footnotes=resolved.remove_footnotes,
-            filter_citations=resolved.filter_citations,
             allowed_op_types=_PHASE_ALLOWED_OPS.get(phase_name),
             previous_phase_summaries=list(previous_summaries),
             source_overview_components=_PHASE_OVERVIEW_COMPONENTS.get(
@@ -332,28 +334,6 @@ def resolve_phase_max_iterations(
         lowest = MIN_PHASE_MAX_ITERATIONS if values is not None else 0
         resolved[name] = max(lowest, min(value, MAX_PHASE_MAX_ITERATIONS))
     return resolved
-
-
-def _filtered_document(document: SourceDocument, excluded_block_ids: set[str]) -> SourceDocument:
-    """Return a view of the document with already-deleted blocks removed.
-
-    Block IDs and line numbers are stable — no re-indexing occurs.
-    All structural metadata (href, classes, tags, etc.) is preserved.
-    """
-    if not excluded_block_ids:
-        return document
-    return SourceDocument(
-        source_type=document.source_type,
-        source_path=document.source_path,
-        filename=document.filename,
-        blocks=[b for b in document.blocks if b.block_id not in excluded_block_ids],
-        metadata_candidates=document.metadata_candidates,
-        language=document.language,
-        nav_titles=document.nav_titles,
-        navigation_entries=document.navigation_entries,
-        warnings=document.warnings,
-        attributes=document.attributes,
-    )
 
 
 def _merge_llm_usage(totals: dict[str, Any], phase_usage: dict[str, Any]) -> None:

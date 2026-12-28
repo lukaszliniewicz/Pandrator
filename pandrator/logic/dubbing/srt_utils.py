@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from dataclasses import replace
 from typing import Any, Literal, cast
 
 from pandrator.logic.speaker_labels import (
@@ -28,17 +27,7 @@ _SPEAKER_RE = re.compile(
     r"^\[(?P<speaker>SPEAKER(?:[\s_-]+)[^\]]+)\][ \t\r\n]*:?[ \t\r\n]*(?P<text>.*)",
     re.IGNORECASE | re.DOTALL,
 )
-_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff]")
 _EMPTY_LINE_RUN = re.compile(r"\n(?:[ \t]*\n)+")
-_SENTENCE_ENDERS = {
-    ".",
-    "!",
-    "?",
-    "\u3002",
-    "\uff01",
-    "\uff1f",
-    "\u2026",
-}
 
 TimingContextMode = Literal["full", "overlap_only", "none"]
 TIMING_CONTEXT_MODES: tuple[TimingContextMode, ...] = (
@@ -337,68 +326,6 @@ def close_empty_lines(text: str) -> str:
     """
 
     return _EMPTY_LINE_RUN.sub("\n", str(text or ""))
-
-
-def _speaker_and_text(text: str) -> tuple[str | None, str]:
-    """Backward-compatible private alias for older internal callers."""
-
-    return split_speaker_label(text)
-
-
-def _last_significant_char(text: str) -> str:
-    for char in reversed(str(text or "").strip()):
-        if char not in " )]\"'":
-            return char
-    return ""
-
-
-def _contains_cjk(text: str) -> bool:
-    return bool(_CJK_RE.search(text or ""))
-
-
-def merge_subtitles_with_speaker_awareness(
-    srt_content: str,
-    merge_threshold: int,
-) -> tuple[str, bool]:
-    """Merge short adjacent subtitles when timing and speaker labels allow it."""
-    segments = parse_srt(srt_content)
-    if not segments:
-        return srt_content, False
-
-    has_diarization = any(bool(segment.speaker) for segment in segments)
-    merged: list[SubtitleSegment] = []
-
-    for segment in segments:
-        current_speaker, current_text = segment.speaker or None, segment.text
-        if not merged:
-            merged.append(segment)
-            continue
-
-        previous = merged[-1]
-        previous_speaker, previous_text = previous.speaker or None, previous.text
-        gap_ms = segment.start_ms - previous.end_ms
-        current_limit = 5 if _contains_cjk(current_text) else 30
-        can_merge = (
-            21 <= gap_ms <= merge_threshold
-            and current_speaker == previous_speaker
-            and len(current_text.strip()) <= current_limit
-            and _last_significant_char(previous_text) not in _SENTENCE_ENDERS
-        )
-
-        if not can_merge:
-            merged.append(segment)
-            continue
-
-        merged_text = f"{previous_text.strip()} {current_text.strip()}".strip()
-        merged[-1] = replace(previous, end_ms=segment.end_ms, text=merged_text)
-
-    return compose_srt(merged), has_diarization
-
-
-def remove_speaker_labels(srt_content: str) -> str:
-    """Normalize legacy labelled SRT into clean viewer-facing subtitle text."""
-
-    return compose_srt(parse_srt(srt_content))
 
 
 def subtitle_prompt_context(

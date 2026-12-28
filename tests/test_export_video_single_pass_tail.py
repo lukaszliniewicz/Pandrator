@@ -46,7 +46,7 @@ class TailFilterBuilderTests(unittest.TestCase):
     def test_burned_tail_runs_before_subtitles(self):
         command = build_add_subtitles_command(
             "in.mp4", "sub.srt", "out.mp4",
-            subtitle_mode="burned", tail_extension_seconds=0.44,
+            tail_extension_seconds=0.44,
         )
         vf = _vf_value(command)
         self.assertIn("tpad=stop_mode=clone", vf)
@@ -264,7 +264,7 @@ class SinglePassTailExportTests(unittest.TestCase):
         )
         settings = dict(self.base_settings, subtitle_mode="burned")
         with mock.patch(
-            "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles",
+            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
             return_value="ffmpeg",
         ):
             result = self.export(settings)
@@ -287,7 +287,7 @@ class SinglePassTailExportTests(unittest.TestCase):
         # Burned single-pass order is enforced at the builder level (tpad
         # BEFORE subtitles) so captions during the extended tail render.
         with mock.patch(
-            "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles",
+            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
             return_value="ffmpeg",
         ), mock.patch(
             "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}

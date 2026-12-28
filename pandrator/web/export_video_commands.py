@@ -220,7 +220,7 @@ def render_burned_subtitle_video(
     before_io: Callable[[], None] | None = None,
 ) -> None:
     from pandrator.logic.dubbing.video_muxing import build_add_subtitles_command
-    from pandrator.logic.dubbing_handler import resolve_ffmpeg_for_burned_subtitles
+    from pandrator.logic.ffmpeg_subtitles import resolve_ffmpeg_for_burned_subtitles
 
     burn_ffmpeg = resolve_ffmpeg_for_burned_subtitles()
     if not burn_ffmpeg:
@@ -230,8 +230,8 @@ def render_burned_subtitle_video(
     burn_options = replace(options, ffmpeg_executable=burn_ffmpeg)
     _require_encoder(burn_options)
     command = build_add_subtitles_command(
-        str(source), str(subtitle), str(destination), subtitle_mode="burned",
-        subtitle_language=language, tail_extension_seconds=tail_extension_seconds,
+        str(source), str(subtitle), str(destination),
+        tail_extension_seconds=tail_extension_seconds,
         drop_chapters=True, **_encoding_kwargs(burn_options),
     )
     progress(0.65, "Rendering burned subtitles into video")

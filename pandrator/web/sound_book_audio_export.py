@@ -19,7 +19,6 @@ from .audio_assembly import (
     assemble_audio_plan,
     build_audio_assembly_plan,
     preferred_pcm_format,
-    resolve_assembly_backend,
 )
 from .export_publication import publish_video_export
 from .job_execution import current_job_lease
@@ -285,8 +284,6 @@ def export_mixed_book_audio(
         sample_rate_hz=rate,
         channels=channels,
     )
-    backend = resolve_assembly_backend()
-
     exports_dir = context._session_dir(session_id) / "exports"
     staging_parent = exports_dir / ".staging"
     check_output_io(context)
@@ -317,7 +314,6 @@ def export_mixed_book_audio(
         result = assemble_audio_plan(
             plan,
             scratch_output,
-            backend=backend,
             work_dir=Path(temp),
             cancel_event=cancel_event,
             progress=lambda fraction, detail: progress(0.1 + 0.62 * fraction, detail),

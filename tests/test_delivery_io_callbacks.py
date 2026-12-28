@@ -23,7 +23,7 @@ def test_book_render_denial_prevents_the_next_file_or_process_boundary(
     layout = cast(book_video.BookLayout, SimpleNamespace(width=320, height=200, font_path=font))
     command = Mock(side_effect=AssertionError("Denied book render launched a process"))
     monkeypatch.setattr(
-        "pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles", lambda: "ffmpeg"
+        "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles", lambda: "ffmpeg"
     )
     monkeypatch.setattr(book_video, "run_cancellable", command)
     monkeypatch.setattr(book_video, "write_book_ass", lambda _c, path, *_a: path.write_text("ASS"))

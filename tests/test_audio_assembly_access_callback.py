@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import wave
-from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
@@ -10,8 +9,6 @@ import pytest
 
 from pandrator.web import audio_assembly
 from pandrator.web.audio_assembly import (
-    PYDUB_BACKEND,
-    STREAMING_BACKEND,
     AudioAssemblyPart,
     assemble_audio_plan,
     build_audio_assembly_plan,
@@ -306,74 +303,11 @@ def test_encoding_denial_prevents_media_process_launch(tmp_path: Path) -> None:
     process.assert_not_called()
 
 
-def test_pydub_late_denial_prevents_second_source_read(tmp_path: Path) -> None:
-    first = _write_pcm(tmp_path / "first.wav")
-    second = _write_pcm(tmp_path / "second.wav")
-    denial = RuntimeError("second Pydub read denied")
-    calls = 0
-    source_reads: list[Path] = []
-    real_load = audio_assembly.load_local_audio_segment
-
-    def tracked_load(file, *args, **kwargs):
-        source_reads.append(Path(file))
-        return real_load(file, *args, **kwargs)
-
-    def before_io() -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 3:
-            raise denial
-
-    with mock.patch.object(audio_assembly, "load_local_audio_segment", side_effect=tracked_load):
-        with pytest.raises(RuntimeError) as caught:
-            assemble_audio_plan(
-                _plan((first, second)),
-                tmp_path / "output.wav",
-                backend=PYDUB_BACKEND,
-                before_io=before_io,
-            )
-
-    assert caught.value is denial
-    assert calls == 3
-    assert source_reads == [first]
-
-
-def test_pydub_export_denial_prevents_export_call(tmp_path: Path) -> None:
-    source = _write_pcm(tmp_path / "source.wav")
-    denial = RuntimeError("Pydub export denied")
-    calls = 0
-
-    def before_io() -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 3:  # Outer check, source read, then export.
-            raise denial
-
-    with mock.patch.object(audio_assembly.AudioSegment, "export") as export:
-        with pytest.raises(RuntimeError) as caught:
-            assemble_audio_plan(
-                _plan((source,)),
-                tmp_path / "output.wav",
-                backend=PYDUB_BACKEND,
-                before_io=before_io,
-            )
-
-    assert caught.value is denial
-    assert calls == 3
-    export.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("backend", "denial_call"),
-    ((STREAMING_BACKEND, 6), (PYDUB_BACKEND, 4)),
-)
 def test_final_replacement_denial_preserves_existing_destination(
     tmp_path: Path,
-    backend: str,
-    denial_call: int,
 ) -> None:
     source = _write_pcm(tmp_path / "source.wav")
-    destination = tmp_path / f"{backend}-output.wav"
+    destination = tmp_path / "streaming-output.wav"
     destination.write_bytes(b"existing destination")
     denial = PermissionError("final replacement denied")
     calls = 0
@@ -383,48 +317,22 @@ def test_final_replacement_denial_preserves_existing_destination(
     def before_io() -> None:
         nonlocal calls
         calls += 1
-        if calls == denial_call:
+        if calls == 6:
             raise denial
 
     def tracked_replace(source_path, destination_path):
         replacements.append((Path(source_path), Path(destination_path)))
         return real_replace(source_path, destination_path)
 
-    def fake_export(_audio, out_f=None, **_kwargs):
-        assert out_f is not None
-        Path(out_f).write_bytes(b"encoded temporary")
-        return BytesIO()
-
-    patches = [mock.patch.object(audio_assembly.os, "replace", side_effect=tracked_replace)]
-    if backend == PYDUB_BACKEND:
-        patches.append(
-            mock.patch.object(
-                audio_assembly.AudioSegment,
-                "export",
-                autospec=True,
-                side_effect=fake_export,
+    with mock.patch.object(audio_assembly.os, "replace", side_effect=tracked_replace):
+        with pytest.raises(PermissionError) as caught:
+            assemble_audio_plan(
+                _plan((source,)),
+                destination,
+                before_io=before_io,
             )
-        )
-
-    with patches[0]:
-        if backend == PYDUB_BACKEND:
-            export_patch = patches[1]
-        else:
-            export_patch = mock.patch.object(audio_assembly.AudioSegment, "export")
-        with export_patch as export:
-            with pytest.raises(PermissionError) as caught:
-                assemble_audio_plan(
-                    _plan((source,)),
-                    destination,
-                    backend=backend,
-                    before_io=before_io,
-                )
 
     assert caught.value is denial
-    assert calls == denial_call
+    assert calls == 6
     assert destination.read_bytes() == b"existing destination"
     assert all(target != destination for _, target in replacements)
-    if backend == PYDUB_BACKEND:
-        export.assert_called_once()
-    else:
-        export.assert_not_called()

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import threading
 import wave
 from collections.abc import Callable, Sequence
@@ -11,11 +10,10 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from pydub import AudioSegment
 
-from pandrator.logic import audio_cpp_processing, book_timing, book_video, dubbing_handler
+from pandrator.logic import audio_cpp_processing, book_timing, book_video, ffmpeg_subtitles
 from pandrator.logic.book_video import BookLayout
-from pandrator.logic.dubbing import audio_sync, manual_timing, transcription, video_muxing
+from pandrator.logic.dubbing import audio_sync, transcription, video_muxing
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 
 _MEDIA_A = "source audio 'one' (original).mov"
@@ -47,30 +45,6 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
     ("command_factory", "inputs", "output_suffix"),
     [
         pytest.param(
-            lambda: audio_sync.build_extract_original_audio_command(_MEDIA_A, _AUDIO_OUTPUT),
-            [_MEDIA_A],
-            ["-acodec", "pcm_s16le", "-ar", "44100", "-ac", "2", _AUDIO_OUTPUT],
-            id="audio-sync-extract",
-        ),
-        pytest.param(
-            lambda: audio_sync.build_volume_analysis_command(_MEDIA_A),
-            [_MEDIA_A],
-            ["-sn", "-dn", "-f", "null", os.devnull],
-            id="audio-sync-analysis",
-        ),
-        pytest.param(
-            lambda: audio_sync.build_amplify_audio_command(_MEDIA_A, _AUDIO_OUTPUT, 3.5),
-            [_MEDIA_A],
-            ["-af", "volume=3.5dB", _AUDIO_OUTPUT],
-            id="audio-sync-amplify",
-        ),
-        pytest.param(
-            lambda: audio_sync.build_normalize_dubbed_audio_command(_MEDIA_A, _AUDIO_OUTPUT),
-            [_MEDIA_A],
-            ["-ar", "48000", "-ac", "2", _AUDIO_OUTPUT],
-            id="audio-sync-normalize",
-        ),
-        pytest.param(
             lambda: audio_sync.build_mix_audio_command(_MEDIA_A, _MEDIA_B, _AUDIO_OUTPUT),
             [_MEDIA_A, _MEDIA_B],
             ["-ar", "48000", "-ac", "2", _AUDIO_OUTPUT],
@@ -81,18 +55,6 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
             [_MEDIA_A, _MEDIA_B],
             ["-c:a", "pcm_s16le", _AUDIO_OUTPUT],
             id="audio-sync-mix-preview",
-        ),
-        pytest.param(
-            lambda: audio_sync.build_mix_video_audio_command(_MEDIA_A, _MEDIA_B, _OUTPUT),
-            [_MEDIA_A, _MEDIA_B],
-            ["-movflags", "+faststart", "-shortest", _OUTPUT],
-            id="audio-sync-mix-video",
-        ),
-        pytest.param(
-            lambda: audio_sync.build_mux_mixed_audio_command(_MEDIA_A, _MEDIA_B, _OUTPUT),
-            [_MEDIA_A, _MEDIA_B],
-            ["-movflags", "+faststart", "-shortest", _OUTPUT],
-            id="audio-sync-mux",
         ),
         pytest.param(
             lambda: video_muxing.build_video_transcode_command(_MEDIA_A, _OUTPUT),
@@ -116,15 +78,7 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
         ),
         pytest.param(
             lambda: video_muxing.build_add_subtitles_command(
-                _MEDIA_A, _SUBTITLE_A, _OUTPUT, subtitle_mode="soft"
-            ),
-            [_MEDIA_A, _SUBTITLE_A],
-            ["-movflags", "+faststart", _OUTPUT],
-            id="soft-subtitle-inputs",
-        ),
-        pytest.param(
-            lambda: video_muxing.build_add_subtitles_command(
-                _MEDIA_A, _SUBTITLE_A, _OUTPUT, subtitle_mode="burned"
+                _MEDIA_A, _SUBTITLE_A, _OUTPUT
             ),
             [_MEDIA_A],
             ["-movflags", "+faststart", _OUTPUT],
@@ -155,14 +109,6 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
             ["-movflags", "+faststart", _OUTPUT],
             id="multi-soft-subtitle-inputs",
         ),
-        pytest.param(
-            lambda: manual_timing.build_segment_preview_command(
-                _MEDIA_A, _AUDIO_OUTPUT, start_ms=200, end_ms=1200
-            ),
-            [_MEDIA_A],
-            ["-acodec", "pcm_s16le", _AUDIO_OUTPUT],
-            id="manual-timing-preview",
-        ),
     ],
 )
 def test_media_command_builders_restrict_each_file_input(
@@ -178,42 +124,13 @@ def test_media_command_builders_restrict_each_file_input(
 
 def test_audio_sync_speedup_commands_restrict_inputs(tmp_path, monkeypatch):
     captured: list[list[str]] = []
-    timeouts: list[float | None] = []
-    marker = object()
-
-    class FakeAudioSegment:
-        def __len__(self) -> int:
-            return 2000
-
-        def export(self, _path: Path, *, format: str) -> None:
-            assert format == "wav"
-
-    monkeypatch.setattr(AudioSegment, "from_wav", lambda _path: marker)
-
-    def capture_audio_segment(command, **kwargs):
-        captured.append(list(command))
-        timeouts.append(kwargs.get("timeout"))
-        return SimpleNamespace()
-
-    result = audio_sync._speed_up_audio_segment(
-        FakeAudioSegment(),
-        1.25,
-        tmp_path,
-        ffmpeg_executable="ffmpeg-test",
-        run_func=capture_audio_segment,
-    )
-    assert result is marker
-    assert timeouts == [602.0]
-    _assert_local_inputs(captured[0], [str(tmp_path / "temp_speedup_input.wav")])
-    assert captured[0][-1] == str(tmp_path / "temp_speedup_output.wav")
-
-    from pandrator.web import media_process
-
     streaming_source = tmp_path / _MEDIA_A
     streaming_output = tmp_path / "speedup output.wav"
 
     def capture_streaming(command, **_kwargs):
         captured.append(list(command))
+
+    from pandrator.web import media_process
 
     monkeypatch.setattr(media_process, "run_media_process", capture_streaming)
     audio_sync._speed_up_wav_streaming(
@@ -225,8 +142,8 @@ def test_audio_sync_speedup_commands_restrict_inputs(tmp_path, monkeypatch):
         ffmpeg_executable="ffmpeg-test",
         cancel_event=None,
     )
-    _assert_local_inputs(captured[1], [str(streaming_source)])
-    assert captured[1][-1] == str(streaming_output)
+    _assert_local_inputs(captured[0], [str(streaming_source)])
+    assert captured[0][-1] == str(streaming_output)
 
 
 def test_audio_sync_ffprobe_restricts_positional_file_input():
@@ -401,7 +318,7 @@ def test_book_video_keeps_lavfi_literal_and_restricts_audio_input(tmp_path, monk
     monkeypatch.setattr(book_video, "write_book_ass", lambda *_args: None)
     monkeypatch.setattr(book_video, "run_cancellable", capture)
     monkeypatch.setattr(
-        dubbing_handler, "resolve_ffmpeg_for_burned_subtitles", lambda: "ffmpeg-test"
+        ffmpeg_subtitles, "resolve_ffmpeg_for_burned_subtitles", lambda: "ffmpeg-test"
     )
     book_video.render_book_video(
         tmp_path / _MEDIA_A,
@@ -434,40 +351,6 @@ def test_book_video_keeps_lavfi_literal_and_restricts_audio_input(tmp_path, monk
     assert list(command[audio_input_index - len(options) : audio_input_index]) == options
     assert command[audio_input_index + 1] == str(tmp_path / _MEDIA_A)
     assert command[-1] == str(tmp_path / _OUTPUT)
-
-
-def test_manual_correction_extraction_command_restricts_input(tmp_path, monkeypatch):
-    video = tmp_path / _MEDIA_A
-    video.write_bytes(b"synthetic video placeholder")
-    session = tmp_path / "manual correction"
-    captured: list[list[str]] = []
-
-    class FakeProcess:
-        stdout = None
-        returncode = 0
-
-        def wait(self):
-            return 0
-
-    def fake_popen(command, **_kwargs):
-        captured.append(list(command))
-        Path(command[-1]).write_bytes(b"synthetic audio placeholder")
-        return FakeProcess()
-
-    monkeypatch.setattr(dubbing_handler.subprocess, "Popen", fake_popen)
-    output = dubbing_handler.extract_audio_for_manual_correction(str(video), str(session))
-
-    _assert_local_inputs(captured[0], [str(video)])
-    _assert_output_suffix(
-        captured[0],
-        [
-            "-ac",
-            "1",
-            "-af",
-            "aresample,loudnorm",
-            str(output),
-        ],
-    )
 
 
 def test_video_transcode_keeps_input_device_before_local_policy():

@@ -382,15 +382,8 @@ class CloudSTTTests(unittest.TestCase):
         self.assertEqual(65, len(profile["supported_locales"]))
         self.assertIn("eastus", profile["regions"])
         self.assertNotIn("eastus2", profile["regions"])
-        self.assertEqual(
-            "cy", stt_backends.normalize_stt_language_for_backend(engine, "Welsh").code
-        )
         for language in ("Javanese", "jv", "jv-ID", "jw"):
             with self.subTest(language=language):
-                self.assertEqual(
-                    "jv",
-                    stt_backends.normalize_stt_language_for_backend(engine, language).code,
-                )
                 definition = cloud_stt.build_azure_definition(
                     {"stt_engine": engine, "stt_language": language}
                 )
@@ -421,8 +414,6 @@ class CloudSTTTests(unittest.TestCase):
         for engine in ("azure_mai_transcribe_2", "azure_mai_transcribe_2_5"):
             for language, base in (("ptBR", "pt"), ("zhcn", "zh"), ("iw", "he"), ("pt-BR", "pt")):
                 with self.subTest(engine=engine, language=language):
-                    code = stt_backends.normalize_stt_language_for_backend(engine, language).code
-                    self.assertEqual(base, code.split("-", 1)[0])
                     definition = cloud_stt.build_azure_definition(
                         {"stt_engine": engine, "stt_language": language}
                     )

@@ -73,12 +73,6 @@ class AudiobookSegmentationPreviewRequest(StrictModel):
     text: dict[str, Any] = Field(default_factory=dict)
 
 
-# Keep the endpoint-oriented short name available to callers that treat the
-# setup body as the resource request; the OpenAPI schema retains the explicit
-# configure name above.
-AudiobookSetupRequest = AudiobookSetupConfigureRequest
-
-
 AUDIOBOOK_SCHEMAS = {
     AudiobookSetupConfigureRequest.__name__: AudiobookSetupConfigureRequest,
     SpeechPlanPreviewRequest.__name__: SpeechPlanPreviewRequest,
@@ -94,7 +88,6 @@ VOICE_SETUP_SCHEMAS = {
 __all__ = [
     "AUDIOBOOK_SCHEMAS",
     "VOICE_SETUP_SCHEMAS",
-    "AudiobookSetupRequest",
     "AudiobookSetupConfigureRequest",
     "VoiceSetupConfigureRequest",
     "SpeechPlanPreviewRequest",

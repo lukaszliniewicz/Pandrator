@@ -13,7 +13,6 @@ from pandrator.logic.dubbing.caption_alignment import (
     normalize_alignment_settings,
     parse_ctc_words,
     parse_vad_export,
-    validate_ctc_words,
     validate_cue_words,
 )
 from pandrator.logic.dubbing.crispasr import CrispASRError
@@ -128,10 +127,7 @@ def test_large_overlap_cluster_still_aligns_each_bounded_cue_once(tmp_path):
     )
     assert result.diagnostics.first_pass_batch_count == 2
     assert result.diagnostics.ctc_request_count == 2
-    assert result.diagnostics.oversized_cluster_count == 0
     assert result.diagnostics.oversized_cue_count == 0
-    assert result.diagnostics.cluster_retries == 0
-    assert result.diagnostics.individual_retries == 0
     assert len(calls) == 2
     assert all(len(tokens) == 81 for tokens in calls)
     assert result.diagnostics.accepted_cue_count == 2
@@ -317,8 +313,6 @@ def test_align_caption_cues_keeps_one_bad_cue_from_poisoning_neighbours(tmp_path
     assert result.diagnostics.first_pass_batch_count == 3
     assert result.diagnostics.ctc_request_count == 3
     assert result.diagnostics.overlap_cluster_count == 2
-    assert result.diagnostics.cluster_retries == 0
-    assert result.diagnostics.individual_retries == 0
     assert result.diagnostics.accepted_cue_count == 2
     assert result.diagnostics.accepted_token_count == 2
     assert result.diagnostics.alignment_coverage == 2 / 3
@@ -442,7 +436,7 @@ def test_alignment_language_resolution_is_explicit_hint_or_unresolved(tmp_path, 
     assert result.language_resolution["source"] == source
 
 
-@pytest.mark.parametrize("validator", [validate_cue_words, validate_ctc_words])
+@pytest.mark.parametrize("validator", [validate_cue_words])
 @pytest.mark.parametrize("representation", ["records", "objects", "mixed"])
 @pytest.mark.parametrize("text, surfaces", [
     ("Hello world.", ("Hello", "world.")),

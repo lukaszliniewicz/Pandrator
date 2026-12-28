@@ -165,18 +165,6 @@ def _strip_caption_markup(payload_lines: Sequence[str]) -> tuple[str | None, str
     return speaker, payload
 
 
-def _clean_caption_payload(
-    payload_lines: Sequence[str],
-    repeated_speakers: set[str] | frozenset[str] = frozenset(),
-) -> tuple[str | None, str]:
-    speaker, payload = _strip_caption_markup(payload_lines)
-    if not payload:
-        return speaker, ""
-    if speaker is None:
-        speaker, payload = normalize_speaker_label(payload, repeated_speakers)
-    return speaker, payload
-
-
 def parse_caption_text(text: str) -> tuple[MediaCue, ...]:
     """Parse SRT or WebVTT content by inspecting its contents.
 

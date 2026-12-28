@@ -29,7 +29,6 @@ from .audio_assembly import (
     assemble_audio_plan,
     build_audio_assembly_plan,
     preferred_pcm_format,
-    resolve_assembly_backend,
 )
 from .comparison_exports import (
     COMPARISON_EXPORT_JOB_KIND,
@@ -418,12 +417,10 @@ def render_comparison_export(
             sample_rate_hz=sample_rate_hz,
             channels=channels,
         )
-        backend = resolve_assembly_backend()
         progress(0.03, "Preparing selected speech takes")
         result = assemble_audio_plan(
             plan,
             scratch_audio,
-            backend=backend,
             work_dir=scratch,
             cancel_event=cancel_event,
             progress=lambda fraction, detail: progress(0.08 + 0.70 * fraction, detail),

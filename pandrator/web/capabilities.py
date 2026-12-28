@@ -172,7 +172,7 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
     ffmpeg = shutil.which("ffmpeg")
     gpu = probe_gpu()
     try:
-        from pandrator.logic.dubbing_handler import resolve_ffmpeg_for_burned_subtitles
+        from pandrator.logic.ffmpeg_subtitles import resolve_ffmpeg_for_burned_subtitles
 
         burn_ffmpeg = resolve_ffmpeg_for_burned_subtitles() or ffmpeg
     except (ImportError, OSError):

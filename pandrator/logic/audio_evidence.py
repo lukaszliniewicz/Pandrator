@@ -25,24 +25,6 @@ class AudioEvidenceResult:
     completion: llm_handler.ChatCompletionResult
     transport_metadata: dict[str, str]
 
-    @property
-    def result(self) -> llm_handler.ChatCompletionResult:
-        """Compatibility-friendly alias for the underlying completion result."""
-
-        return self.completion
-
-    @property
-    def metadata(self) -> dict[str, str]:
-        """Compatibility-friendly alias for non-secret transport metadata."""
-
-        return self.transport_metadata
-
-    @property
-    def audio_consumption(self) -> AudioConsumption:
-        """Return the provider-reported audio token accounting state."""
-
-        return cast(AudioConsumption, self.transport_metadata["audio_consumption"])
-
 
 def _audio_format(audio_path: Path) -> str:
     suffix = audio_path.suffix.casefold()

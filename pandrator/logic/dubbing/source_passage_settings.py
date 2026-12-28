@@ -61,7 +61,6 @@ SOURCE_PASSAGE_DESCRIPTIONS: dict[str, str] = {
 
 # Flattened runtime keys used in job/dispatch payloads. Prefixed to avoid any
 # collision with generic names from other sections.
-RUNTIME_PREFIX = "source_passage_"
 WEB_TO_RUNTIME: dict[str, str] = {
     "min_chars": "source_passage_min_chars",
     "preferred_chars": "source_passage_preferred_chars",
@@ -94,7 +93,6 @@ __all__ = [
     "to_runtime_keys",
     "from_runtime_keys",
     "source_passage_settings_hash",
-    "describe_source_passage_settings",
 ]
 
 
@@ -198,16 +196,3 @@ def source_passage_settings_hash(effective: dict[str, Any]) -> str:
     normalized = normalize_source_passage_settings(effective)
     encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
-
-
-def describe_source_passage_settings() -> dict[str, dict[str, Any]]:
-    return {
-        key: {
-            "default": SOURCE_PASSAGE_DEFAULTS[key],
-            "minimum": SOURCE_PASSAGE_RANGES[key][0],
-            "maximum": SOURCE_PASSAGE_RANGES[key][1],
-            "type": "integer",
-            "description": SOURCE_PASSAGE_DESCRIPTIONS[key],
-        }
-        for key in SOURCE_PASSAGE_DEFAULTS
-    }

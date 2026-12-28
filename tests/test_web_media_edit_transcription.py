@@ -874,7 +874,9 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
 
     def test_native_long_span_words_survive_unchanged_and_cut_subtitle_render(self):
         from pandrator.logic.dubbing.srt_utils import compose_srt
-        from pandrator.logic.dubbing.subtitle_finalization import compose_transcript_segments
+        from pandrator.logic.dubbing.subtitle_finalization import (
+            compose_transcript_segments_with_ownership,
+        )
         from tests.test_web_media_edit import _long_span_native_transcript
 
         transcript = _long_span_native_transcript()
@@ -883,7 +885,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         timing_path.write_text(raw)
         caption_path = self.paths.root / "long-spans.srt"
         with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
-            caption_path.write_text(compose_srt(compose_transcript_segments(transcript)))
+            caption_path.write_text(compose_srt(compose_transcript_segments_with_ownership(transcript).segments))
         cues, _evidence = self.handlers.media_edit._parse_editorial(
             caption_path, timing_path, 40000, external=False
         )
