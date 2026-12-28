@@ -154,9 +154,10 @@ artifact ownership.
 
 Dispatch is a passive pull loop for correction and translation. Create a run,
 then claim one batch at a time. Only the claim response discloses that batch's
-canonical `task`, actionable `batch.cues`, bounded boundary context, and
-short-lived `lease_token`; list/get calls return metadata only. Cue text occurs
-once. Timing is nested once per actionable cue in `full` mode, limited to
+canonical `task`, compact `batch.cue_rows` (decode with `cue_columns` and
+`turns`, or request `packet_format="standard"` for `batch.cues`), bounded
+boundary context, and short-lived `lease_token`; list/get calls return metadata
+only. Cue text occurs once. Timing is nested once per actionable cue in `full` mode, limited to
 positive overlap in `overlap_only`, and absent in `none` mode. Stable
 source-revision `cue_id` values are used for submission; `batch_ordinal` is
 presentation only. Claim reports `run_status` and `batch_status` separately so
@@ -264,8 +265,6 @@ budgets. Defaults are 20,000 characters and 100 units; supported maxima are
 subdivide a claimed batch internally. The final accepted batch materializes a
 normal `tts_optimized` artifact, pinned against source, selection, and output
 changes. Finish this stage before starting speech generation.
-
-Guidance remains available even when no target can be reached.
 
 ### MCP protocol compatibility
 
@@ -540,7 +539,9 @@ scopes later, use `target login team --scope ...` with the **complete desired
 set**, including scopes still needed, then review the new browser approval.
 Use `pandrator_get_target_status` to inspect granted and missing requested scopes;
 it currently does not display the account's name/instance role. Check that in
-the enrollment browser.
+the enrollment browser. An enrolled application credential lasts 30 days by
+default; `target login NAME --expires-in-days N` selects 1 to 90 days. After it
+expires, run `target login NAME` again to replace it.
 
 Use `pandrator_list_workspaces` and explicitly supply `workspace_id` on creation
 tools that advertise it. There is no persistent MCP workspace selection,
@@ -824,9 +825,9 @@ and capabilities. It never prints a token or credential reference.
 
 Server-side revocation and local removal are distinct:
 
-- rotate an application credential by running `target login NAME` again; the
-  same client ID is retained, the old server token is revoked, and the native
-  keyring value is replaced;
+- rotate or replace an expired application credential by running
+  `target login NAME` again; the same client ID is retained, the old server
+  token is revoked, and the native keyring value is replaced;
 - list and revoke application clients on the target host with
   `pandrator --data-dir DATA --json auth automation-client list` and
   `pandrator --data-dir DATA --json auth automation-client revoke CLIENT_ID

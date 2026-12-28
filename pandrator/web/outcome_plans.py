@@ -14,6 +14,29 @@ from .models import OutcomePlan, OutcomePlanHistory, SessionRecord, utcnow
 from .settings_policy import RevisionConflict
 
 WORKFLOW_INPUT_CONSUMERS = frozenset({"translation", "generation"})
+SPEECH_OPTIMIZATION_KEYS = ("llm_tts_optimization", "llm_tts_document_optimization")
+
+
+def resolved_transformations(
+    database: Database, session: Session, session_id: str, stored: dict[str, Any]
+) -> dict[str, Any]:
+    """Fill in speech optimization where a stored plan leaves it to the settings.
+
+    ``None`` in a plan says that nobody chose: the text settings decide, now
+    and after they change. ``False`` and ``True`` are choices.
+    """
+    value = dict(stored)
+    undecided = [
+        key for key in SPEECH_OPTIMIZATION_KEYS if key in value and value[key] is None
+    ]
+    if undecided:
+        from .workspace_settings import WorkspaceSettingsService
+
+        effective = WorkspaceSettingsService(database).get_in_session(
+            session, session_id, "text"
+        )["effective"]
+        value.update({key: bool(effective.get(key)) for key in undecided})
+    return value
 
 
 def derive_legacy_outcome(record: SessionRecord) -> dict[str, Any]:
@@ -53,6 +76,31 @@ def derive_legacy_outcome(record: SessionRecord) -> dict[str, Any]:
             "subtitles": "translation" if "translate" in included else "source",
         },
     }
+
+
+def remember_completed_translation_for_generation(
+    session: Session, session_id: str
+) -> bool:
+    """Use a finished translation for speech when no input was chosen yet.
+
+    A stored outcome plan is an explicit choice, even when it holds the old
+    default, so it stays as it is. The new one chooses the input alone; speech
+    optimization still follows the settings.
+    """
+    if session.get(OutcomePlan, session_id) is not None:
+        return False
+    record = session.get(SessionRecord, session_id)
+    if record is None or record.workflow_kind != "voiceover":
+        return False
+    value = derive_legacy_outcome(record)
+    inputs = dict(value.get("inputs") or {})
+    inputs["generation"] = "translation"
+    value["inputs"] = inputs
+    value["transformations"].update(dict.fromkeys(SPEECH_OPTIMIZATION_KEYS))
+    OutcomePlanService.update_in_session(
+        session, session_id, 0, value, sync_session=False
+    )
+    return True
 
 
 def resolve_workflow_inputs(
@@ -137,20 +185,16 @@ class OutcomePlanService:
                 raise KeyError(session_id)
             plan = session.get(OutcomePlan, session_id)
             if plan is None:
-                from .workspace_settings import WorkspaceSettingsService
-
-                effective = WorkspaceSettingsService(self.database).get_in_session(
-                    session, session_id, "text"
-                )["effective"]
                 value = derive_legacy_outcome(record)
-                value["transformations"].update({
-                    key: bool(effective.get(key))
-                    for key in ("llm_tts_optimization", "llm_tts_document_optimization")
-                })
+                value["transformations"].update(dict.fromkeys(SPEECH_OPTIMIZATION_KEYS))
                 revision = 0
             else:
                 value = deepcopy(plan.value_json)
                 revision = plan.revision
+            if isinstance(value.get("transformations"), dict):
+                value["transformations"] = resolved_transformations(
+                    self.database, session, session_id, value["transformations"]
+                )
         return {
             "value": value,
             "revision": revision,

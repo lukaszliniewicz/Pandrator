@@ -70,7 +70,7 @@ forking preserve variant pins; ambiguous internal boundaries become **Needs
 placement**. An included unresolved cue blocks mixing. Explicitly exclude it or
 change its placement rather than expecting it to disappear from the output.
 
-**Render mix** builds a derived output from a base assembly. Generation keeps
+**Render sound mix** builds a derived output from a base assembly. Generation keeps
 the dry assembly ID and returns a separate mixed artifact ID. The assembly
 player/download uses a current mix when one exists; sequential **Play speech**
 auditions the speech takes. Output's `include_sounds` option defaults to true.
@@ -79,7 +79,7 @@ unchanged. Missing/stale mixes are not presented as current outputs.
 
 ## Word resolution and acoustic safety
 
-**Resolve placement** is a durable job, with at most 20 word cues per batch.
+**Resolve word placements** is a durable job, with at most 20 word cues per batch.
 Default selection processes pending cues first, then ready cues whose take or
 transcript pins became stale. Current ready pins are skipped. Re-read the plan
 after completion and continue if `remaining_count` is nonzero.

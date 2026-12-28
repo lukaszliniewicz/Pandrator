@@ -108,9 +108,9 @@ instead of installing a broken slot.
 The Linux archives need glibc 2.38 on CPU and Vulkan and 2.35 on CUDA, measured
 from their symbol versions. Before it downloads anything the Manager compares
 that floor with the system's C library and stops the plan when the system is
-older, naming both versions; Ubuntu 24.04, Debian 13 and Fedora 39 or newer pass,
-Ubuntu 22.04 and Debian 12 do not. On a system whose version it cannot read it
-warns and continues.
+older, naming both versions; Ubuntu 24.04, Debian 13 and Fedora 39 or newer pass
+on CPU or Vulkan, and Ubuntu 22.04 and Debian 12 pass with an NVIDIA card using
+the CUDA archive. On a system whose version it cannot read it warns and continues.
 
 Kokoro, Piper, KittenTTS, Kale, Inflect, sanoTTS and ZipVoice turn text into
 phonemes with eSpeak NG, which audio.cpp's builds leave out. The Manager adds
@@ -141,8 +141,8 @@ alone. VoxCPM2 uses the transcript only with its new ultimate cloning setting
 on, which continues from the reference recording itself. KugelAudio keeps its
 built-in voices: audio.cpp can clone with it, but the published model files leave
 out the reference encoder that needs. MioTTS decodes through a separate MioCodec
-file; the Manager now installs it with the model (299 MB) and removes it with
-the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
+file; the Manager installs it with the model (299 MB) and removes it with
+the last MioTTS package.
 
 Fish Audio S2 Pro, Breeze and Drama 3 also need the transcript when they clone, so
 Pandrator asks for it before sending the recording, as it does for F5-TTS, GLM-TTS
@@ -153,13 +153,11 @@ cast or narrator, or the next run, replaces it with the reviewed voice. Every ot
 saved copy stays as it is.
 
 MagpieTTS voices keep their per-language names in the voice list, but requests
-now carry the speaker's own name (Aria, Jason, John, Leo or Sofia): audio.cpp
-0.9.6 refuses the full name, so Magpie could not speak on it before 0.16.1.
+carry the speaker's own name (Aria, Jason, John, Leo or Sofia).
 OmniVoice lists each tuning option once.
 
-VibeVoice never spoke through Pandrator before 0.16.1: it reads only lines that
-name a speaker ("Speaker 1: ..."), and Pandrator sent plain text. Each block now
-goes as one such line. VibeVoice has no built-in voices, so it is now a cloning
+VibeVoice reads only lines that name a speaker ("Speaker 1: ..."), so each block
+goes as one such line. VibeVoice has no built-in voices, so it is a cloning
 model: Pandrator asks for a reference recording (10 to 20 seconds is plenty) and
 no transcript, and that recording keeps one voice through a book.
 
@@ -321,7 +319,7 @@ request format:
 
 An omitted hint does not add language support to a model. These contracts were
 checked against the pinned audio.cpp runtime and its
-[model specifications](https://github.com/0xShug0/audio.cpp/tree/v0.9.2/model_specs).
+[model specifications](https://github.com/0xShug0/audio.cpp/tree/v0.9.9/model_specs).
 
 Generation failures retain the provider's explanation, model, and HTTP status.
 The number of attempts fits the error, and a lower limit set for the project
@@ -469,11 +467,9 @@ dialogue API's reliability recommendation. The v4 model itself advertises a
 10,000-character limit. Existing older models keep their native REST route.
 
 ElevenLabs' API list prices are $80 per million characters for v4, v3 and
-Multilingual v2, and $40 for v4 Turbo and Flash/Turbo v2.5. Through 12 October
-2026, the advertised v4/v4 Turbo launch rates are $22/$11 per million characters.
-Pandrator's default cost estimates switch to regular prices after that date;
-explicit account pricing overrides still apply. Subscription allowances, taxes
-and Voice Library multipliers can change the actual bill. See
+Multilingual v2, and $40 for v4 Turbo and Flash/Turbo v2.5. Explicit account
+pricing overrides still apply. Subscription allowances, taxes and Voice Library
+multipliers can change the actual bill. See
 [API pricing](https://elevenlabs.io/pricing/api).
 
 Use your ElevenLabs API key and a voice ID available to that account. Existing

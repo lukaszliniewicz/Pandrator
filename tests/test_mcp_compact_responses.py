@@ -505,7 +505,7 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
 
         self.assertEqual("job-1", executed.work.id)
         self.assertEqual(
-            ("plan-1", "a" * 64, ["provider"], "workflow-plan:plan-1"),
+            ("plan-1", "a" * 64, [], "workflow-plan:plan-1"),
             self.application.calls[-1][1],
         )
 

@@ -66,7 +66,7 @@ as `[en]…[/en]` are normally sent literally and are not a portable
 code-switching protocol.
 
 When practical, isolate a foreign phrase as its own segment and use a
-per-segment language/voice override or **Generate alternate take**. The
+per-segment language/voice override or **Create alternate take**. The
 alternate take can select provider, model, voice, language, speech prompt, and
 RVC settings when the service supports them. A compatible multilingual voice
 may work across the selected languages; otherwise choose an appropriate voice

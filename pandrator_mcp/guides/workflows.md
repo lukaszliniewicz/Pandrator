@@ -48,7 +48,10 @@ inspect-first sequence:
    service, model, and voice IDs to the current TTS settings revision. User
    examples are not guaranteed catalog identifiers.
 7. Preview an exact workflow plan, including provider disclosures.
-8. Ask the user to approve every confirmation required by that exact plan.
+8. Ask the user to approve every confirmation listed in the plan's
+   `required_confirmations` and in the execute action's
+   `needs_your_users_consent`. The action leaves `accepted_confirmations` empty
+   on purpose; pass the approved values yourself before executing.
 9. Execute once and poll the returned durable work reference to terminal.
 10. Review generation runs and artifacts. Create one typed export plan per
     requested output variant, execute it, and poll it to terminal.

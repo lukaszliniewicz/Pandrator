@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.llm_handler import BUILTIN_PROVIDER_CONFIGS, _normalize_provider_id
 
 from ..models import Provider, ProviderModel, SessionRecord
-from ..outcome_plans import derive_legacy_outcome, resolve_pipeline
+from ..outcome_plans import SPEECH_OPTIMIZATION_KEYS, derive_legacy_outcome, resolve_pipeline
 from ..provider_identity import NONINITIAL_LLM_PROVIDER_KEYS, provider_namespace
 from .copy_contracts import CONNECTION_BOUND_VERSIONS, project_copy_error
 
@@ -164,14 +164,23 @@ def collect_requirements(
             outcome["transformations"].update(
                 {
                     key: bool(text.get(key))
-                    for key in (
-                        "llm_tts_optimization",
-                        "llm_tts_document_optimization",
-                    )
+                    for key in SPEECH_OPTIMIZATION_KEYS
                 }
             )
+        stored = outcome.get("transformations")
+        stored = stored if isinstance(stored, dict) else {}
+        decided = {
+            # None leaves speech optimization to the text settings.
+            key: bool(text.get(key))
+            for key in SPEECH_OPTIMIZATION_KEYS
+            if key in stored and stored[key] is None
+        }
         active = {
-            _STAGE[item["key"]] for item in resolve_pipeline(outcome) if item["key"] in _STAGE
+            _STAGE[item["key"]]
+            for item in resolve_pipeline(
+                {**outcome, "transformations": {**stored, **decided}}
+            )
+            if item["key"] in _STAGE
         }
         for purpose, (section, field, aliases) in _PURPOSES.items():
             values = settings.get((sid, section))

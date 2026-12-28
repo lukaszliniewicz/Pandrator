@@ -34,6 +34,8 @@ For the retired Qt desktop interface, use an
 
 Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.21.2 / Manager 0.9.40
 
+Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NVIDIA card Ubuntu 22.04 and Debian 12 also work. Reserve about 5 GB of free disk space for a first setup; a graphics card is optional.
+
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
@@ -281,7 +283,7 @@ XTTS training benefits strongly from an NVIDIA GPU.
 | Runtime / provider | Models and capabilities |
 | --- | --- |
 | **CrispASR (local)** | **Whisper large-v3** for multilingual transcription, **Parakeet TDT 0.6B v3** with native word timing, and **MOSS Transcribe-Diarize 0.9B** with speaker diarization. |
-| **Qwen3 ASR / ForcedAligner through audio.cpp (local)** | Multilingual transcription and alignment of accepted captions; selectable model packages and language controls. |
+| **Qwen3 ASR (local, through CrispASR) / Qwen3 ForcedAligner through audio.cpp** | Multilingual transcription through CrispASR with Qwen3 ASR model packages, plus alignment of accepted captions through the separate Qwen3 forced aligner on audio.cpp. |
 | **Canary CTC (local)** | Forced alignment for existing captions and MOSS word timing; aligns text to audio. |
 | **Azure Speech (cloud)** | **MAI-Transcribe-2.5**, **MAI-Transcribe-2** and **MAI-Transcribe-1.5**, with word timing; these profiles do not provide diarization. |
 
@@ -355,7 +357,8 @@ Stuck on setup? Start with [troubleshooting](docs/operations/troubleshooting.md)
 Found a bug or have an idea? [Open an issue](https://github.com/lukaszliniewicz/Pandrator/issues)
 with your operating system, engine/provider, and steps to reproduce it. For
 installation or service failures, the Manager's **Download diagnostics** bundle
-can help; inspect it before sharing.
+can help; inspect it before sharing. Report security faults privately through
+[SECURITY.md](SECURITY.md), not as a public issue.
 
 ## License
 
