@@ -18,12 +18,12 @@ With the Manager, everything is under one folder: `<parent folder>/Pandrator`.
 | `state/` | The Manager's own database, settings and keys. Leave it alone |
 | `cache/`, `downloads/` | Can be fetched again |
 
-A log can hold file names and pieces of text. **Download diagnostics** in the Manager makes
-one file with the parts that help to find a fault.
+A log can hold file names and pieces of text. **Save a report for support** in the Manager,
+under **Maintenance**, makes one file with the parts that help to find a fault.
 
 Without the Manager, the data folder is the one named with `--data-dir` or
-`PANDRATOR_DATA_DIR`, otherwise `~/.local/share/pandrator` on Linux and
-`%LOCALAPPDATA%\Pandrator` on Windows. The logs then go to the terminal, or to the journal
+`PANDRATOR_DATA_DIR`, otherwise `~/.local/share/pandrator` on Linux (in
+`XDG_DATA_HOME`, if that is set) and `%LOCALAPPDATA%\Pandrator` on Windows. The logs then go to the terminal, or to the journal
 of the service that you make.
 
 ## Ports
@@ -72,8 +72,9 @@ cd /srv/Pandrator/app/versions/<version>
 .pixi/envs/default/bin/pandrator --data-dir /srv/Pandrator/data session list
 ```
 
-The next two sections write only `pandrator --data-dir …` for it. `pandrator --help` lists
-what else it does.
+The next two sections write only `pandrator` for it. The data folder must be that of the
+running installation: with another one the command answers just as well, but for another
+library. `pandrator --help` lists what else it does.
 
 ## A forgotten password
 
@@ -85,10 +86,12 @@ what else it does.
 - Or on the command line, which asks for the new password:
 
   ```bash
-  pandrator --data-dir /srv/pandrator/data auth init --replace
+  pandrator --data-dir /srv/Pandrator/data auth init --replace
   ```
 
-Both sign out every browser and end every API token, so scripts need a new one.
+Both sign this account out of every browser and end its API tokens, so its scripts need new
+ones. Other accounts stay signed in; turn one off, or give it a new password, to end its
+access.
 
 **Somebody else's:** an Administrator makes a new password link in
 **Settings**, under **Accounts and security**.
@@ -98,7 +101,7 @@ Both sign out every browser and end every API token, so scripts need a new one.
 Scripts sign in with a token:
 
 ```bash
-pandrator --data-dir /srv/pandrator/data auth token create \
+pandrator --data-dir /srv/Pandrator/data auth token create \
   --label "nightly transcription" --expires-in-days 90 \
   --scope app.read --scope app.write --scope app.run --scope app.cancel
 ```
@@ -113,16 +116,25 @@ An assistant does not need this: it [asks for its own access](agent-connections.
 ## Without the Manager
 
 Install the package (`python -m pip install pandrator`) and FFmpeg, then run two programs on
-the same data folder: one serves the pages, the other does the work.
+the same data folder: one serves the pages, the other does the work. Both keep running, so
+each needs a terminal of its own.
 
 ```bash
-pandrator --data-dir /srv/pandrator/data auth init
-pandrator --data-dir /srv/pandrator/data serve --no-open-browser
-pandrator --data-dir /srv/pandrator/data worker
+pandrator --data-dir ~/pandrator-data auth init
+pandrator --data-dir ~/pandrator-data serve --no-open-browser
+```
+
+```bash
+pandrator --data-dir ~/pandrator-data worker
 ```
 
 As systemd services, with an account `pandrator` and the package in
-`/srv/pandrator/venv`:
+`/srv/pandrator/venv`, set the password as that account, so that the files are its own:
+
+```bash
+sudo install -d -o pandrator -g pandrator /srv/pandrator/data
+sudo -u pandrator /srv/pandrator/venv/bin/pandrator --data-dir /srv/pandrator/data auth init
+```
 
 ```ini
 # /etc/systemd/system/pandrator-web.service
@@ -161,7 +173,7 @@ Stop both services before you install a newer version, and save the data folder 
 | `PANDRATOR_WORKSPACE` | The parent folder of the installation, for the Manager |
 | `PANDRATOR_OWNER_PASSWORD` | The first password of the Administrator, read once at the first start of an installation that others can reach |
 | `PANDRATOR_CA_BUNDLE` | A file with certificates (PEM) for downloads behind a company's proxy |
-| `PANDRATOR_WORKER_COUNT` | How many jobs run beside each other ([when it helps](troubleshooting.md#independent-jobs-wait-behind-a-long-generation)) |
+| `PANDRATOR_WORKER_COUNT` | With the Manager: how many jobs run beside each other. Without it, start a second worker service ([when it helps](troubleshooting.md#independent-jobs-wait-behind-a-long-generation)) |
 | `PANDRATOR_SLOW_WRITE_MS` | From how many milliseconds a write to the database is named in the log as slow; 500 without it |
 
 With the Manager, set them for the program that starts it: with systemd,

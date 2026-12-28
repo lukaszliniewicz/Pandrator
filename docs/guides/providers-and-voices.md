@@ -94,9 +94,10 @@ starting generation.
 ## Voices of your own: which models need a transcript
 
 Most models copy a voice from a recording alone. Fish Audio S2 Pro, Breeze, Drama 3,
-F5-TTS, GLM-TTS, ZipVoice, VoxMel, Reverb-TTS and LongCat also need the exact words spoken
-in it: Pandrator asks for them, and the voice lists mark a voice whose transcript is still
-missing. A project keeps its own copy of a saved voice. If that copy was made before you
+F5-TTS, GLM-TTS, ZipVoice, OuteTTS, KittenTTS2, OmniVoice, M5-TTS VoiceClone, VoxMel,
+Reverb-TTS and LongCat also need the exact words spoken in it, and so does VoxCPM2 with
+ultimate cloning. Pandrator asks for them, and the voice lists mark a voice whose transcript
+is still missing. A project keeps its own copy of a saved voice. If that copy was made before you
 reviewed the transcript, the next run that needs it takes the reviewed voice.
 
 [audio.cpp: versions, models and what they need](../reference/audio-cpp-models.md) has the
