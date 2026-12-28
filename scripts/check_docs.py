@@ -25,6 +25,17 @@ _FORBIDDEN_PUBLIC_DOCUMENTS = frozenset(
     }
 )
 _REQUIRED_INDEX = Path("docs/README.md")
+# PyPI shows these pages as the packages' descriptions and resolves no relative link.
+_PACKAGE_PAGES = frozenset(
+    {
+        Path("README.md"),
+        Path("pandrator_manager/README.md"),
+        Path("pandrator_mcp/README.md"),
+    }
+)
+_OWN_PAGE_RE = re.compile(
+    r"^https://github\.com/lukaszliniewicz/Pandrator/(?:blob|tree)/main/(?P<path>.+)$"
+)
 _PRIVATE_ROOTS = frozenset({".local-notes", "review-notes", "reviews"})
 _PRIVATE_DOC_SECTIONS = frozenset({"development", "plans", "research", "reports"})
 
@@ -104,6 +115,16 @@ def _local_target(
     root: Path,
 ) -> tuple[Path, str] | None:
     cleaned = target[1:-1] if target.startswith("<") and target.endswith(">") else target
+    if own_page := _OWN_PAGE_RE.match(cleaned):
+        # The same file in this checkout: an address of our own is checked like a path.
+        source, cleaned = root / "README.md", own_page.group("path")
+    elif source.relative_to(root) in _PACKAGE_PAGES and not (
+        cleaned.startswith("#") or urlsplit(cleaned).scheme
+    ):
+        raise ValueError(
+            "this page is also shown on PyPI: link to "
+            "https://github.com/lukaszliniewicz/Pandrator/blob/main/..."
+        )
     parsed = urlsplit(cleaned)
     if parsed.scheme.casefold() == "file":
         raise ValueError("local workstation file links are not public documentation")
