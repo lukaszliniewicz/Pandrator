@@ -569,7 +569,7 @@ test('XTTS model management lists, installs, selects, removes, and guides legacy
   ]);
   await dialog.getByRole('button', { name: /Upload and select/ }).click();
   await expect(dialog.getByRole('alert')).toContainText(
-    'upload connection was interrupted'
+    'The upload was interrupted'
   );
   await expect(dialog.getByLabel('Model ID')).toHaveValue('custom/new-voice');
   await expect
