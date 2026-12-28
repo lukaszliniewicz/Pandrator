@@ -14,6 +14,7 @@ from sqlalchemy import Connection, event, func, select
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
+from .block_content import PAUSE_BEFORE_OVERRIDE_KEY
 from .credentials import redact_inline_secrets
 from .database import Database
 from .model_base import new_id
@@ -461,7 +462,9 @@ _SPOKEN_FORM_FIELDS = (
     "optimization_model",
 )
 # What a block's speech plan holds beside its spoken form.
-_NOT_SPOKEN_FORM_KEYS = frozenset({"pause_kind", "silence_override_ms", "speech_xml"})
+_NOT_SPOKEN_FORM_KEYS = frozenset(
+    {"pause_kind", "silence_override_ms", PAUSE_BEFORE_OVERRIDE_KEY, "speech_xml"}
+)
 # What it says about the blocks it was cut from or joined out of. A new block
 # made in its place was not made from those.
 _EARLIER_BLOCK_KEYS = frozenset(
@@ -612,37 +615,53 @@ def _with_carried_edits(
 
     A removal and a node_kind set by hand follow the exact source text and
     are not carried onto a row that supplies its own spoken form or markup.
-    A pause is not carried: nothing tells one set by hand from one the source
-    supplied.
+
+    A pause set by hand goes onto a row without a supplied pause. Only the
+    segment edit notes the pause the block had before it, which is what tells a
+    manual pause from one the source supplied. A row written as another block
+    notes its own prepared pause there, so clearing the manual pause gives that
+    one back.
     """
 
     speech_plan = dict(row["speech_plan_json"] or {})
-    if row["optimized_text"] or speech_plan.get("speech_xml"):
-        return row, row
-    text = block.text if text_edited else row["text"]
-    carried: dict[str, Any] = {"text": text}
-    if hand_edited_node_kind:
-        carried["node_kind"] = block.node_kind
-    if removed:
-        carried["removed"] = True
+    carried: dict[str, Any] = {}
     earlier_plan = block.speech_plan_json or {}
-    if (
-        block.optimized_text
-        and block.optimization_status == "reviewed"
-        and block.optimization_source_hash == hashlib.sha256(text.encode("utf-8")).hexdigest()
-        and not earlier_plan.get("speech_xml")
-    ):
-        carried.update({field: getattr(block, field) for field in _SPOKEN_FORM_FIELDS})
-        speech_plan.update(
-            {
-                key: value
-                for key, value in earlier_plan.items()
-                if key not in _NOT_SPOKEN_FORM_KEYS
-            }
-        )
+    if not row["optimized_text"] and not speech_plan.get("speech_xml"):
+        text = block.text if text_edited else row["text"]
+        carried["text"] = text
+        if hand_edited_node_kind:
+            carried["node_kind"] = block.node_kind
+        if removed:
+            carried["removed"] = True
+        if (
+            block.optimized_text
+            and block.optimization_status == "reviewed"
+            and block.optimization_source_hash == hashlib.sha256(text.encode("utf-8")).hexdigest()
+            and not earlier_plan.get("speech_xml")
+        ):
+            carried.update({field: getattr(block, field) for field in _SPOKEN_FORM_FIELDS})
+            speech_plan.update(
+                {
+                    key: value
+                    for key, value in earlier_plan.items()
+                    if key not in _NOT_SPOKEN_FORM_KEYS
+                }
+            )
     new_plan = {
         key: value for key, value in speech_plan.items() if key not in _EARLIER_BLOCK_KEYS
     }
+    if (
+        "silence_override_ms" in earlier_plan
+        and PAUSE_BEFORE_OVERRIDE_KEY in earlier_plan
+        and "silence_override_ms" not in speech_plan
+    ):
+        manual = earlier_plan["silence_override_ms"]
+        carried["silence_after_ms"] = block.silence_after_ms
+        speech_plan["silence_override_ms"] = new_plan["silence_override_ms"] = manual
+        speech_plan[PAUSE_BEFORE_OVERRIDE_KEY] = earlier_plan[PAUSE_BEFORE_OVERRIDE_KEY]
+        new_plan[PAUSE_BEFORE_OVERRIDE_KEY] = row["silence_after_ms"]
+    if not carried:
+        return row, row
     return (
         {**row, **carried, "speech_plan_json": speech_plan},
         {**row, **carried, "speech_plan_json": new_plan},
@@ -698,6 +717,7 @@ def _kept_rows_and_lineage(
             blocks.c.voice,
             blocks.c.voice_id,
             blocks.c.marked,
+            blocks.c.silence_after_ms,
             blocks.c.speech_plan_json,
             blocks.c.node_kind,
             listing.c.removed,

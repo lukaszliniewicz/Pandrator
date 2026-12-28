@@ -408,8 +408,7 @@ def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
     assert [block.text for block in active_blocks()] == lines
     assert count() == counted(0, 0, 0)
 
-    # A reviewed spoken form stays with its block; a manual pause is dropped,
-    # and its block is written again with the words it had.
+    # A reviewed spoken form and a manual pause stay with their blocks.
     generation = GenerationService(case.database, case.jobs, case.settings)
     spoken, paused, *_ = active_blocks()
     generation.update_segment(
@@ -418,7 +417,13 @@ def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
     generation.update_segment(paused.id, paused.revision, {"silence_after_ms": 2000})
     # The last block has no audio to lose.
     _stamp_blocks(case, active_blocks()[:3])
-    assert count() == counted(3, 1, 1)
+    assert count() == counted(3, 0, 0)
+    # Another paragraph pause writes the blocks again with the words they had.
+    current = case.settings.get(case.record.id, "audio")
+    case.settings.patch(
+        case.record.id, "audio", current["revision"], {"paragraph_silence_ms": 800}
+    )
+    assert count() == counted(3, 2, 2)
     # Voice-converted audio is lost as well, and is not taken over afterwards,
     # also when it replaced a plain take that is still there.
     with case.database.session() as unit:
@@ -426,11 +431,11 @@ def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
         unit.commit()
     assert count() == counted(0, 0, 0)
     _stamp_blocks(case, active_blocks()[:3])
-    for kind, same_words in (("rvc", 0), ("tts_rvc", 0), ("tts", 1)):
+    for kind, same_words in (("rvc", 0), ("tts_rvc", 0), ("tts", 2)):
         with case.database.session() as unit:
             unit.execute(update(m.AudioTake).where(m.AudioTake.is_active).values(kind=kind))
             unit.commit()
-        assert count() == counted(3, 1, same_words)
+        assert count() == counted(3, 2, same_words)
 
     lines[2] = "The third passage now follows a stranger across the bridge."
     lines[3] = "The fourth passage closes with the village awake all night."

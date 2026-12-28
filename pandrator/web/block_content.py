@@ -20,6 +20,20 @@ from sqlalchemy import event, inspect, select
 from . import models as m
 from .settings_policy import stable_hash
 
+# A block's manual pause is ``silence_override_ms`` in its speech plan. When the
+# first one is set, the block's stored pause before it is kept under this key,
+# so clearing the manual pause gives the block back the pause it had.
+PAUSE_BEFORE_OVERRIDE_KEY = "silence_before_override_ms"
+
+# What a block's speech plan keeps about the block's end, whatever else rewrites the plan: its
+# manual pause and the pause it had before one. A split, a merge, a segment edit and speech
+# optimization all keep these keys.
+BLOCK_END_PLAN_KEYS = (
+    "silence_override_ms",
+    "pause_kind",
+    PAUSE_BEFORE_OVERRIDE_KEY,
+)
+
 CONTENT_FIELDS = (
     "text",
     "optimized_text",

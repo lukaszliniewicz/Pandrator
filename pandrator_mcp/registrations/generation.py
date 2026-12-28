@@ -28,7 +28,12 @@ from ..schemas import (
     UpdateGenerationSegmentInput,
     UpdateGenerationSegmentsInput,
 )
-from ..schemas.generation import GenerationTopologyEdit
+from ..schemas.generation import (
+    CLEAR_SEGMENT_PAUSE_DESCRIPTION,
+    MAX_SEGMENT_PAUSE_MS,
+    SEGMENT_PAUSE_DESCRIPTION,
+    GenerationTopologyEdit,
+)
 from ..schemas.generation_fields import GenerationSegmentField
 from ..tools import (
     assemble_generation_run,
@@ -402,7 +407,7 @@ def register_generation_execution_tools(
 
     @server.tool(
         name="pandrator_update_generation_segment",
-        title="Update generation segment text or voice overrides",
+        title="Update generation segment text, voice overrides or pause",
         annotations=write_action,
     )
     def generation_segment_update_tool(
@@ -422,9 +427,21 @@ def register_generation_execution_tools(
             bool,
             Field(description="Set true to inherit the project voice. Leave voice and voice_id unset; null by itself keeps the existing value."),
         ] = False,
+        silence_after_ms: Annotated[
+            int | None,
+            Field(ge=0, le=MAX_SEGMENT_PAUSE_MS, description=SEGMENT_PAUSE_DESCRIPTION),
+        ] = None,
+        clear_silence_after: Annotated[
+            bool, Field(description=CLEAR_SEGMENT_PAUSE_DESCRIPTION)
+        ] = False,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Update a generation segment's text or voice override with revision guard."""
+        """Update a generation segment's text, voice override or manual pause with revision guard.
+
+        A manual pause change alone (silence_after_ms or clear_silence_after) keeps the segment,
+        its speech-plan revision and its audio: the audio needs only re-assembly, and a reviewed
+        speech plan reads as unreviewed until it is reviewed again.
+        """
 
         return response(_call(
             update_generation_segment,
@@ -441,6 +458,8 @@ def register_generation_execution_tools(
                 voice=voice,
                 language=language,
                 clear_voice_override=clear_voice_override,
+                silence_after_ms=silence_after_ms,
+                clear_silence_after=clear_silence_after,
             ),
         ), response_mode)
 
@@ -458,7 +477,7 @@ def register_generation_execution_tools(
         ],
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Atomically update reviewed speech text or exclude/restore blocks. All supplied segment revisions must match; retained source subtitles and audio history are unchanged."""
+        """Atomically update reviewed speech text, exclude/restore blocks or set manual pauses. All supplied segment revisions must match; retained source subtitles and audio history are unchanged. changes.silence_after_ms sets a block's manual pause (0-60000 ms); changes.clear_silence_after=true or an explicit silence_after_ms null clears it, and the flag cannot be combined with a pause value; pause-only changes keep the speech-plan revision and its audio, so the audio needs only re-assembly; a reviewed speech plan reads as unreviewed until it is reviewed again."""
 
         return response(_call_with_validated_input(
             update_generation_segments,

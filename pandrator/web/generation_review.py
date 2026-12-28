@@ -25,7 +25,7 @@ from .models import (
     GenerationSegment,
     SessionRecord,
 )
-from .plan_revision_operations import PREPARE_ACTION
+from .plan_revision_operations import PREPARE_ACTION, not_carried_counts
 
 COMPACT_SEGMENT_FIELDS = (
     "id", "ordinal", "revision", "text", "source_segment_ids", "status", "removed",
@@ -292,6 +292,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
             if batch:
                 summary += f" (batch {batch.get('index')}/{batch.get('count')})"
             values = counts.get(revision.id, _reuse_counts())
+            not_carried = not_carried_counts(operation)
             if include_audio_reuse:
                 settings_changed = (
                     values["generation_settings_changed"]
@@ -349,6 +350,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                 "restored_from_revision_id": operation.get("target_revision_id"),
                 "segment_count": values["total"], "active_segment_count": values["active"],
                 **reuse_fields,
+                **({"not_carried": not_carried} if not_carried else {}),
                 "created_at": revision.created_at.isoformat(),
                 "speech_block_settings": {key: value for key, value in (revision.settings_json or {}).items() if key.startswith("speech_block_")},
             })

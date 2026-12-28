@@ -5,7 +5,12 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from .settings_policy import BUILTIN_DEFAULTS, RUNTIME_SETTING_ALIASES, stable_hash
+from .settings_policy import (
+    BUILTIN_DEFAULTS,
+    RUNTIME_SETTING_ALIASES,
+    stable_hash,
+    without_zero_chapter_pauses,
+)
 
 OUTPUT_SETTINGS_SNAPSHOT_VERSION = 1
 OUTPUT_SETTINGS_SECTIONS = ("output", "audio", "subtitles")
@@ -31,6 +36,8 @@ def build_output_settings_snapshot(
                 values[key] = deepcopy(flattened[runtime_key])
             elif key in flattened:
                 values[key] = deepcopy(flattened[key])
+        if section == "audio":
+            values = without_zero_chapter_pauses(values)
         if values or has_resolved_section:
             sections[section] = values
 

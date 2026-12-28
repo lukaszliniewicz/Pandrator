@@ -473,8 +473,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     workspace_id = initial_personal_workspace(writer).id
                     writer.add_all([
                         SessionSetting(session_id=session_id, section="text", value_json={"max_sentence_length": 999}),
-                        SessionSetting(session_id=session_id, section="audio", value_json={"sentence_silence_ms": 999}),
                     ])
+                    audio = writer.get(SessionSetting, (session_id, "audio"))
+                    audio.value_json = {**audio.value_json, "sentence_silence_ms": 999}
                     connection = writer.get(WorkspaceSetting, (workspace_id, "services.tts"))
                     connection.value_json = {"service": "silero"}
                     connection.revision += 1

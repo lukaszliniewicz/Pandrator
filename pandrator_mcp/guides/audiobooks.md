@@ -114,6 +114,12 @@ earlier revision still lists the block, so the edit wrote a successor in the
 same revision. The speaker plan is judged on its own: its entry follows the
 edited block, and the plan stays current when every edited block still fits.
 
+A block's manual pause is set with `silence_after_ms` (0 to 60000 ms) and cleared
+with `clear_silence_after=true`, in a batch too (an explicit `silence_after_ms:
+null` in a batch also clears), so the pause rules apply again. A pause-only change
+keeps the block ID, the revision and its audio: re-assemble the run to hear it. A
+reviewed plan still reads as unreviewed until it is reviewed again.
+
 For dependent split/merge edits, use `pandrator_revise_speech_block_plan_batch`
 with references to preceding results. If an application response times out,
 inspect speech-plan status, then replay the exact original request with the
