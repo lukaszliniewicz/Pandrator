@@ -199,6 +199,9 @@ def run_reviewable_generation(
     }
     snapshot["source_artifact_id"] = source_artifact.id
     snapshot["speech_plan_revision_id"] = plan_revision_id
+    # A workflow run always voices the whole plan, so a later "Continue
+    # unfinished audio" completes one voiceover and gets its timing repair.
+    snapshot["generation_selection_scope"] = "plan"
     frozen_hash = hashlib.sha256(
         json.dumps(
             snapshot,

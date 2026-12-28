@@ -1710,6 +1710,41 @@ class VoiceoverRepairTests(unittest.TestCase):
             [operation["repair_status"] for operation in self.pass_revisions()],
         )
 
+    def test_automatic_pass_lease_loss_under_a_workflow_job_keeps_root_completed(self):
+        self.plan(groups=2)
+        job = self.handlers.jobs.enqueue(
+            "workflow.continue",
+            {"session_id": self.record.id, "target_stage": "export"},
+            session_id=self.record.id,
+        )
+        claimed = self.handlers.jobs.claim("workflow-repair-worker", lease_seconds=300)
+        self.assertEqual(job.id, claimed.id)
+        with self.database.session() as session:
+            session.get(GenerationRun, self.run_id).job_id = job.id
+        event = threading.Event()
+        observed = {}
+
+        def lose_lease():
+            self.handlers.jobs.fail(
+                job.id,
+                "workflow-repair-worker",
+                "worker_lease_lost",
+                "The worker stopped before this job completed.",
+                lease_generation=claimed.lease_generation,
+            )
+            with self.database.session() as session:
+                observed["root"] = session.get(GenerationRun, self.run_id).status
+            event.set()
+
+        with self.after_next_acceptance(lose_lease):
+            self.generate(event=event)
+
+        self.assertEqual("completed", observed["root"])
+        with self.database.session() as session:
+            self.assertEqual(
+                "completed", session.get(GenerationRun, self.run_id).status
+            )
+
     def test_plan_edited_after_the_stop_refuses_and_skips(self):
         self.interrupted_explicit_pass()
         other_revision, _ = self.handlers._store_generation_plan(

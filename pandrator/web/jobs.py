@@ -103,6 +103,16 @@ DATABASE_BUSY_MESSAGE = (
     "The database stayed busy for too long, so this job had to stop. "
     "What it had already saved is kept. Run it again to continue."
 )
+# The job kinds that may own a generation run. The repair at start and the
+# reaper both read this one set.
+GENERATION_RUN_OWNER_JOB_KINDS = frozenset(
+    {
+        "generation.run",
+        "workflow.continue",
+        "outputs.refresh",
+        "generation.repair-existing",
+    }
+)
 # A paused parent whose release failed after its replacement ended is tried
 # again from the reaper's pass, first after this many seconds, then at twice
 # the interval after each failed round, up to the maximum.
@@ -779,11 +789,13 @@ class JobQueue:
 
     @staticmethod
     def _is_generation_owner(run: GenerationRun, job: Job) -> bool:
+        if job.kind not in GENERATION_RUN_OWNER_JOB_KINDS:
+            return False
         payload = job.payload_json if isinstance(job.payload_json, dict) else {}
         root_id = str(payload.get("generation_run_id") or "")
         if job.kind == "generation.run":
             return bool(job.session_id == run.session_id and root_id == run.id)
-        if job.kind == "outputs.refresh":
+        if job.kind in {"outputs.refresh", "workflow.continue"}:
             return bool(job.session_id == run.session_id and run.job_id == job.id)
         if job.kind == "generation.repair-existing":
             snapshot = (
@@ -811,12 +823,16 @@ class JobQueue:
         status = self.GENERATION_JOB_TERMINAL_STATUS.get(str(job.status or ""))
         if status is None or not self._is_generation_owner(run, job):
             return False
-        if job.kind == "generation.repair-existing" and status == "completed":
-            # A successful repair worker finalizes each staged child itself.
-            # A terminal queue success cannot fabricate missing audio for a
-            # child that is still queued or running; fail that orphan instead.
+        if job.kind in {"generation.repair-existing", "workflow.continue"} and status == "completed":
+            # A successful repair worker or workflow finalizes each run it
+            # owns itself. A terminal queue success cannot fabricate missing
+            # audio for a run that is still queued or running; fail that
+            # orphan instead.
             status = "failed"
-        if job.kind == "generation.run" and status == "failed":
+        if (
+            job.kind in {"generation.run", "workflow.continue"}
+            and str(job.status or "") == "failed"
+        ):
             # The optional second pass runs inside the generation job after the
             # first pass finished. Losing that job (dead worker, expired lease)
             # says nothing about the finished audio, so the first pass's own
@@ -854,7 +870,7 @@ class JobQueue:
             for child in children:
                 self._apply_generation_job_status(child, job)
             return
-        if job.kind == "outputs.refresh":
+        if job.kind in {"outputs.refresh", "workflow.continue"}:
             runs = session.scalars(
                 select(GenerationRun).where(
                     GenerationRun.job_id == job.id,
@@ -2565,7 +2581,7 @@ class Worker:
     def _record_cancellation(self, job: Job, lease_generation: int) -> None:
         self._record_outcome(
             lambda: self._update_agent_run_status(
-                job, "canceled", lease_generation, accept_expired_lease=True
+                job, "interrupted", lease_generation, accept_expired_lease=True
             )
         )
         self._record_outcome(
