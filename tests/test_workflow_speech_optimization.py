@@ -637,11 +637,14 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
         state = self._state(ids[0])
-        self.assertEqual("failed", state["status"])
-        self.assertEqual({"pause_kind": "paragraph", "silence_override_ms": 1200}, state["plan"])
-
-        # A cancelled pass gives the block back its plan from before the pass, with the pause
+        # A pass that ends early gives the block back its plan from before, with the pause
         # set meanwhile.
+        self.assertEqual("failed", state["status"])
+        self.assertEqual(
+            {"prior": "retained", "pause_kind": "paragraph", "silence_override_ms": 1200},
+            state["plan"],
+        )
+
         self._set_plan(ids[0], {"prior": "retained", "pause_kind": "paragraph"})
 
         def cancelled(texts, _settings, _llm, _model, event, _progress, **_callbacks):
