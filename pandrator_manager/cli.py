@@ -96,8 +96,6 @@ def _parser() -> argparse.ArgumentParser:
         help="Show accepted application and manager release slots.",
     )
     subparsers.add_parser("list", help="List component definitions and state.")
-    probe = subparsers.add_parser("probe", help="Inspect component state.")
-    probe.add_argument("components", nargs="*")
 
     models = subparsers.add_parser(
         "models", help="List the speech models that can be installed."
@@ -985,16 +983,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             opened = open_desktop_url(url)
             payload = {"url": url, "browser_opened": bool(opened)}
-        elif args.command in {"list", "probe"}:
-            items = client.components()
-            if args.command == "probe" and args.components:
-                selected = set(args.components)
-                items = [
-                    item
-                    for item in items
-                    if item["definition"]["id"] in selected
-                ]
-            payload = items
+        elif args.command == "list":
+            payload = client.components()
         elif args.command in {"plan", "install", "update", "repair", "remove"}:
             kind = args.operation_kind or OperationKind(args.kind)
             stored: dict[str, Mapping[str, Any]] | None = None

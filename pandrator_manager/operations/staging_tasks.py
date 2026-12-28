@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import json
 import os
 import shutil
@@ -48,6 +47,7 @@ from ..components.kept_downloads import drop as drop_kept_download
 from ..components.kept_downloads import keep_packages, kept_slot
 from ..components.slots import active_component_path
 from ..computer import free_bytes
+from ..control_files import atomic_json as _atomic_json
 from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
 from ..planning import _approximate_size
@@ -56,7 +56,7 @@ from ..runtime_specs import application_pixi_environment, python_command
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
-from .task_files import _atomic_json
+from .task_files import _sha256_file
 
 # Stands in for a runtime archive's size in plans made before it was recorded.
 _UNKNOWN_ARCHIVE_BYTES = 100 * 1024 * 1024
@@ -353,14 +353,6 @@ class ComponentStagingTasks(ComponentSourceTasks):
             )
 
     @staticmethod
-    def _sha256_file(path: Path) -> str:
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            while chunk := handle.read(1024 * 1024):
-                digest.update(chunk)
-        return digest.hexdigest()
-
-    @staticmethod
     def _run_download(
         execution: OperationTaskContext,
         command: CommandSpec,
@@ -493,7 +485,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             if all(
                 package.marker_path(target / "models").is_file()
                 and all(
-                    path.is_file() and self._sha256_file(path) == expected_sha256
+                    path.is_file() and _sha256_file(path) == expected_sha256
                     for path, expected_sha256 in zip(
                         package.required_paths(target / "models"),
                         package.sha256,
@@ -522,7 +514,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         )
         if staging_root.exists():
             # An attempt the Manager was stopped in may hold finished models.
-            keep_packages(execution.context.layout, target, digest=self._sha256_file)
+            keep_packages(execution.context.layout, target, digest=_sha256_file)
             shutil.rmtree(staging_root)
         staging_root.mkdir(parents=True, exist_ok=True)
         unpacked = staging_root / "unpacked"
@@ -677,7 +669,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             ):
                 reuse_mode = reuse_verified_package(
                     source_slot, models_root, package,
-                    self._sha256_file, execution.check_cancelled,
+                    _sha256_file, execution.check_cancelled,
                     disposable=disposable,
                 )
                 if reuse_mode is not None:
@@ -761,7 +753,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             for path, expected_sha256 in zip(
                 package.required_paths(models_root), package.sha256, strict=True
             ):
-                actual_sha256 = self._sha256_file(path)
+                actual_sha256 = _sha256_file(path)
                 if actual_sha256 != expected_sha256:
                     raise RuntimeError(
                         f"audio.cpp model package {package.id} failed SHA-256 "

@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..audio_cpp_inventory import load_audio_cpp_packages
 from ..audio_cpp_packages import (
     AUDIO_CPP_MODEL_REPOSITORY as AUDIO_CPP_MODEL_REPOSITORY,
 )
@@ -30,7 +31,6 @@ AUDIO_CPP_RELEASE_BASE = (
     f"https://github.com/0xShug0/audio.cpp/releases/download/v{AUDIO_CPP_VERSION}"
 )
 AUDIO_CPP_MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
-AUDIO_CPP_DEFAULT_MODEL = "qwen3_tts_1_7b_base_q8_0"
 AUDIO_CPP_PORT = 8060
 # Soprano only exposes its splitter size at session creation. Pandrator's
 # narration UI caps authored segments at 8192 characters; allow compiled text
@@ -229,14 +229,7 @@ MODEL_PACKAGES: dict[str, AudioCppModelPackage] = {
 }
 
 
-try:
-    from ..audio_cpp_inventory import load_audio_cpp_packages
-
-    _INVENTORY_PACKAGES = load_audio_cpp_packages()
-except (ImportError, OSError, ValueError):
-    # The manager remains usable with its reviewed built-in packages when a
-    # mirrored inventory is absent from a source checkout or an older wheel.
-    _INVENTORY_PACKAGES = ()
+_INVENTORY_PACKAGES = load_audio_cpp_packages()
 
 for _package in _INVENTORY_PACKAGES:
     if _package.id not in MODEL_PACKAGES:
@@ -403,16 +396,6 @@ def resolve_assets(
     if selected is not None and not selected["available"]:
         raise ValueError(f"audio.cpp cannot use {effective.value.upper()}: {selected['reason']}")
     return assets, effective
-
-
-def resolve_asset(
-    context: ManagerContext,
-    requested: ComputeVariant,
-    definition,
-) -> tuple[tuple[AudioCppAsset, ...], ComputeVariant]:
-    """Backward-compatible singular helper returning all required archives."""
-
-    return resolve_assets(context, requested, definition)
 
 
 def host_runs_tools(asset: AudioCppAsset) -> bool:

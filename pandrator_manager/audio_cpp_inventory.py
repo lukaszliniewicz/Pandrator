@@ -741,9 +741,3 @@ def load_audio_cpp_packages(path: str | Path | None = None) -> tuple[Any, ...]:
             )
         )
     return tuple(packages)
-
-
-# Concise aliases for callers/tests that want the raw or validated view.
-load_inventory = load_audio_cpp_inventory
-inventory_packages = validated_inventory_packages
-eligible_packages = validated_inventory_packages

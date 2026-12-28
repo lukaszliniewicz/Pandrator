@@ -9,9 +9,7 @@ import certifi
 from dulwich.client import default_urllib3_manager
 
 from pandrator_manager.errors import ManagerError
-from pandrator_manager.operations.handlers import (
-    _is_tls_verification_error,
-)
+from pandrator_manager.operations.source_errors import _is_tls_verification_error
 from pandrator_manager.tls import (
     dulwich_config_with_ca,
     select_ca_bundle,

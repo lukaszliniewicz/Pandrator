@@ -421,7 +421,6 @@ def pandrator_runtime_specs(
                 ),
                 startup_timeout_seconds=60,
                 restart=RestartPolicy(maximum_restarts=3),
-                required=False,
             )
         )
     for index, service_id in enumerate(PANDRATOR_WORKER_SERVICES[:int(worker_count)], 1):

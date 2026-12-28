@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..components.slots import component_container
+from ..control_files import atomic_json as _atomic_json
 from ..models import ManagedProcessSpec, TaskSpec
 from ..runtime_specs import (
     PANDRATOR_CORE_SERVICES,
@@ -16,7 +17,6 @@ from ..runtime_specs import (
 )
 from ..supervisor import ProcessSupervisor
 from .contracts import OperationTaskContext
-from .task_files import _atomic_json
 
 _INVALID_JOURNAL = "The application startup journal is invalid or does not match this operation task."
 

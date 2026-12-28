@@ -38,7 +38,6 @@ def build_openapi() -> dict:
         "/v1/operations/{operation_id}/retry": ("post", "retryManagerOperation"),
         "/v1/computer": ("get", "getManagerComputer"),
         "/v1/updates": ("get", "getManagerUpdates"),
-        "/v1/events": ("get", "streamManagerEvents"),
         "/v1/activity": ("get", "listManagerActivity"),
         "/v1/logs": ("get", "getManagerLogs"),
         "/v1/runtime/start": ("post", "startManagedServices"),

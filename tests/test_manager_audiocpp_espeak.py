@@ -19,7 +19,8 @@ from pandrator_manager.components import audiocpp_espeak as espeak
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 from pandrator_manager.context import CancellationToken
 from pandrator_manager.models import ComputeVariant, DesiredComponentState, OperationKind
-from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
 DATA = {"phontab": b"phonemes", "voices/!v/anika": b"voice", "en_dict": b"dictionary"}
 

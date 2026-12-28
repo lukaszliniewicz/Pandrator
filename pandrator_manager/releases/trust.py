@@ -51,7 +51,6 @@ class VerifiedReleaseManifest:
     payload: ReleasePayload
     digest: str
     verified_key_ids: tuple[str, ...]
-    raw_signed: dict[str, Any]
 
     def select_artifact(
         self,
@@ -122,7 +121,6 @@ class TrustStore:
         if not set(self.last_sequences) <= set(keys):
             raise ValueError("A key limit names a key that is not trusted.")
         parsed: dict[str, Ed25519PublicKey] = {}
-        encoded: dict[str, str] = {}
         for key_id, value in keys.items():
             try:
                 raw = base64.b64decode(value, validate=True)
@@ -131,9 +129,7 @@ class TrustStore:
                 raise ValueError(
                     f"Release key {key_id!r} is not a raw Ed25519 public key."
                 ) from error
-            encoded[key_id] = value
         self.keys = parsed
-        self.encoded_keys = encoded
         self.threshold = int(threshold)
         self.activation_sequence = int(activation_sequence)
 
@@ -220,7 +216,6 @@ class TrustStore:
             payload=payload,
             digest=digest,
             verified_key_ids=tuple(sorted(set(verified))),
-            raw_signed=signed,
         )
 
     def rotated(self, manifest: VerifiedReleaseManifest) -> "TrustStore":
