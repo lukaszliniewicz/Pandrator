@@ -2723,9 +2723,6 @@ def build_openapi_document() -> dict:
                     },
                 }
             },
-            "/api/v1/parity": {
-                "get": operation("getParityRegistry", "Qt-to-web parity registry")
-            },
             "/api/v1/defaults/{section}": {
                 "get": operation(
                     "getGlobalDefaults", "Built-in and configured global defaults"
@@ -3193,9 +3190,6 @@ def build_openapi_document() -> dict:
             "/api/v1/manager/services": {
                 "get": operation("listManagerServices", "Manager service inventory")
             },
-            "/api/v1/manager/computer": {
-                "get": operation("getManagerComputer", "What this computer has")
-            },
             "/api/v1/manager/updates": {
                 "get": operation("getManagerUpdates", "Whether something newer is available")
             },
@@ -3523,9 +3517,6 @@ def build_openapi_document() -> dict:
                     "listSessionDocuments", "Document and subtitle revisions"
                 )
             },
-            "/api/v1/document-revisions/{revisionId}/words": {
-                "get": operation("listTimedWords", "Immutable timed words")
-            },
             "/api/v1/artifacts/{artifactId}/waveform": {
                 "get": artifact_preview_operation("getArtifactWaveform", prepare=False, waveform=True),
                 "post": artifact_preview_operation("prepareArtifactWaveform", prepare=True, waveform=True),
@@ -3600,9 +3591,6 @@ def build_openapi_document() -> dict:
             },
             "/api/v1/generation-segments/{segmentId}/takes/{takeId}/select": {
                 "post": operation("selectGenerationTake", "Active audio take selected")
-            },
-            "/api/v1/sessions/{sessionId}/generation-runs/latest": {
-                "get": operation("getLatestGenerationRun", "Latest generation run")
             },
             "/api/v1/sessions/{sessionId}/generation/summary": {
                 "get": {
@@ -4187,7 +4175,6 @@ def build_openapi_document() -> dict:
         ("/api/v1/manager/components", "get", "manager.read"),
         ("/api/v1/manager/doctor", "get", "manager.read"),
         ("/api/v1/manager/services", "get", "manager.read"),
-        ("/api/v1/manager/computer", "get", "manager.read"),
         ("/api/v1/manager/updates", "get", "manager.read"),
         ("/api/v1/manager/releases", "get", "manager.read"),
         ("/api/v1/manager/plans", "post", "manager.read"),
@@ -4425,7 +4412,6 @@ def build_openapi_document() -> dict:
     )
     # Subtitle-first media and immutable speech-plan review operations.
     extra_operations = [
-        ("/api/v1/sessions/{sessionId}/sources/subtitle-status", "get", "subtitleSourceStatus", None, "200"),
         ("/api/v1/sessions/{sessionId}/sources/adopt-subtitles", "post", "adoptSubtitleSource", "SourceAttachRequest", "201"),
         ("/api/v1/sessions/{sessionId}/sources/align-subtitles", "post", "alignSubtitleSource", "SubtitleAlignRequest", "202"),
         ("/api/v1/sessions/{sessionId}/generation-plan/revisions", "get", "listSpeechPlanRevisions", None, "200"),

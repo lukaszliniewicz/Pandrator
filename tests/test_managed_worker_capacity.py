@@ -237,12 +237,32 @@ def test_release_stop_and_rollback_restore_actual_worker_set(tmp_path):
 def test_worker_presence_advisory_distinguishes_expected_companion(
     tmp_path, capsys, expected, prefix
 ):
+    import hashlib
+    import socket
+
+    import psutil
+
     from pandrator.runtime import DataPaths
     from pandrator.web.cli import command_worker
+    from pandrator.web.process_guard import worker_liveness_dir
 
     paths = DataPaths.from_value(tmp_path).ensure()
-    paths.worker_presence.write_text(
-        json.dumps({"pid": os.getpid(), "worker_id": "primary", "token": "fixture"})
+    directory = worker_liveness_dir(paths.database)
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(b"primary").hexdigest()[:32]
+    other_pid = os.getppid()
+    created = psutil.Process(other_pid).create_time()
+    (directory / f"{digest}-{other_pid}.json").write_text(
+        json.dumps(
+            {
+                "token": "other-worker-token",
+                "worker_id": "primary",
+                "host": socket.gethostname(),
+                "pid": other_pid,
+                "process_create_time": created,
+                "process_started_after_boot": created - psutil.boot_time(),
+            }
+        )
     )
     with mock.patch.dict(os.environ, {"PANDRATOR_EXPECTED_WORKERS": expected}):
         assert (

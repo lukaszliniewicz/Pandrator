@@ -19,7 +19,6 @@ from pandrator.runtime import DataPaths
 from pandrator.web.cli import command_worker
 from pandrator.web.process_guard import (
     WorkerLiveness,
-    WorkerPresence,
     worker_is_alive,
     worker_liveness_dir,
 )
@@ -44,46 +43,16 @@ def write_liveness_record(directory: Path, worker_id: str, **fields) -> Path:
     return path
 
 
-class WorkerPresenceTests(unittest.TestCase):
-    def test_second_live_worker_is_reported_without_replacing_owner(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "worker.json"
-            with WorkerPresence(marker, "first") as first:
-                self.assertTrue(first.acquired)
-                with WorkerPresence(marker, "second") as second:
-                    self.assertFalse(second.acquired)
-                    self.assertEqual(os.getpid(), second.conflict["pid"])
-                    self.assertEqual("first", second.conflict["worker_id"])
-                self.assertTrue(marker.is_file())
-                self.assertEqual("first", json.loads(marker.read_text(encoding="utf-8"))["worker_id"])
-            self.assertFalse(marker.exists())
-
-    def test_stale_worker_record_is_replaced_and_released(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "worker.json"
-            marker.write_text(
-                json.dumps({"pid": 999999999, "worker_id": "stale", "token": "stale"}),
-                encoding="utf-8",
-            )
-            with WorkerPresence(marker, "replacement") as presence:
-                self.assertTrue(presence.acquired)
-                self.assertIsNone(presence.conflict)
-                payload = json.loads(marker.read_text(encoding="utf-8"))
-                self.assertEqual("replacement", payload["worker_id"])
-                self.assertEqual(os.getpid(), payload["pid"])
-            self.assertFalse(marker.exists())
-
-    def test_data_paths_places_presence_record_at_data_root(self):
-        with tempfile.TemporaryDirectory() as directory:
-            paths = DataPaths.from_value(directory)
-            self.assertEqual(paths.root / "pandrator.worker.presence.json", paths.worker_presence)
-
+class WorkerWarningTests(unittest.TestCase):
     def test_worker_command_warns_when_another_live_worker_is_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = DataPaths.from_value(directory).ensure()
-            paths.worker_presence.write_text(
-                json.dumps({"pid": os.getpid(), "worker_id": "existing", "token": "existing"}),
-                encoding="utf-8",
+            other_pid = os.getppid()
+            record = write_liveness_record(
+                worker_liveness_dir(paths.database),
+                "existing",
+                pid=other_pid,
+                process_create_time=psutil.Process(other_pid).create_time(),
             )
             arguments = SimpleNamespace(
                 data_dir=directory,
@@ -98,7 +67,8 @@ class WorkerPresenceTests(unittest.TestCase):
 
             self.assertEqual(0, result)
             self.assertIn("Another Pandrator worker appears to be active", stderr.getvalue())
-            self.assertEqual("existing", json.loads(paths.worker_presence.read_text(encoding="utf-8"))["worker_id"])
+            self.assertEqual("existing", json.loads(record.read_text(encoding="utf-8"))["worker_id"])
+
 
 class WorkerLivenessTests(unittest.TestCase):
     def test_record_proves_this_process_while_its_context_is_held(self):

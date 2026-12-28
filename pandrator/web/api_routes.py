@@ -118,7 +118,6 @@ from .models import (
 )
 from .openapi import build_openapi_document
 from .parameter_definitions import describe_parameters
-from .parity_registry import build_registry
 from .pronunciation_identity import (
     PronunciationScopeInvalid,
     require_pronunciation_workspace,
@@ -174,6 +173,7 @@ from .training_routes import register_training_routes
 from .transcription_readiness_routes import register_transcription_readiness_routes
 from .upload_publication import publish_multipart_upload
 from .uploads import (
+    DEFAULT_MAX_UPLOAD_SIZE,
     cleanup_initialized_directories,
     safe_upload_filename,
     upload_display_name,
@@ -798,11 +798,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload["application"] = {"version": PANDRATOR_VERSION}
         return jsonify(payload)
 
-    @app.get("/pandrator-logo.png")
-    def pandrator_logo_png():
-        """Retain the legacy application-mark URL for older cached shells."""
-        return send_from_directory(static_dir, "pandrator-logo.png")
-
     @app.get("/pandrator-logo.webp")
     def pandrator_logo_webp():
         """Serve the web-sized application mark used by the SPA shell."""
@@ -816,11 +811,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def pandrator_favicon():
         """Serve the browser icon without requiring authentication."""
         return send_from_directory(static_dir, "favicon-32.png")
-
-    @app.get("/api/v1/parity")
-    @require_auth
-    def parity_registry():
-        return jsonify(build_registry())
 
     register_service_routes(app, context, idempotency=idempotency)
 
@@ -2003,12 +1993,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         workspace_id=payload.workspace_id,
                         expected_hash=payload.sha256,
                         chunk_size=payload.chunk_size,
-                        max_size=int(
-                            app.config.get(
-                                "MAX_UPLOAD_SIZE",
-                                100 * 1024 * 1024 * 1024,
-                            )
-                        ),
+                        max_size=DEFAULT_MAX_UPLOAD_SIZE,
                         upload_id=upload_id,
                         created_directories=created_directories,
                     )
@@ -2045,9 +2030,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 workspace_id=payload.workspace_id,
                 expected_hash=payload.sha256,
                 chunk_size=payload.chunk_size,
-                max_size=int(
-                    app.config.get("MAX_UPLOAD_SIZE", 100 * 1024 * 1024 * 1024)
-                ),
+                max_size=DEFAULT_MAX_UPLOAD_SIZE,
             )
         except KeyError:
             return error_response("not_found", "Session not found.", 404)

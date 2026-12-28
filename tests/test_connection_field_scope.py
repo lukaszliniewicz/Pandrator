@@ -39,7 +39,6 @@ from pandrator.web.connection_fields import (
     HostFieldDenied,
     HostFieldRefused,
     WorkspaceManagerRequired,
-    connection_field_paths,
     reach_fields,
     require_inline_reach,
     require_stored_reach,
@@ -51,6 +50,12 @@ from tests.test_audio_cpp_contract_fixes import _inventory_path_option_names
 from tests.test_evidence_access_routes import body
 from tests.test_provider_workspace_access import promote, scoped_token
 from tests.test_settings_workspace_access import put as put_setting
+
+
+def connection_field_paths(value):
+    found = reach_fields(value)
+    return found.connection + found.host
+
 
 CREDENTIALS = "app.credentials.write"
 PLAIN_SCOPES = frozenset({"app.read", "app.write", "app.run"})

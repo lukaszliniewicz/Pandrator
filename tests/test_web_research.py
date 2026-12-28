@@ -10,8 +10,6 @@ from pandrator.web.web_research import (
     PersistentResearchCache,
     ResearchAgentConfig,
     _safe_public_url,
-    batch_research_source,
-    research_source_token_budget,
     run_web_research_agent,
 )
 from tests.web_test_support import prepare_web_test_data_root
@@ -316,26 +314,6 @@ class WebResearchTests(unittest.TestCase):
                 http.calls[0][1]["headers"]["X-Max-Tokens"],
             )
             database.dispose()
-
-    def test_context_batches_cover_every_character_within_budget(self):
-        source = ("A paragraph with ordinary ASCII words.\n\n" * 300) + (
-            "Zażółć gęślą jaźń.\n" * 100
-        )
-        batches = batch_research_source(
-            source,
-            context_window_tokens=16_384,
-            input_fraction=0.8,
-            reserved_prompt_tokens=1_000,
-        )
-
-        self.assertEqual(source, "".join(batch.text for batch in batches))
-        self.assertEqual(list(range(len(batches))), [batch.index for batch in batches])
-        budget = research_source_token_budget(
-            16_384,
-            input_fraction=0.8,
-            reserved_prompt_tokens=1_000,
-        )
-        self.assertTrue(all(batch.estimated_tokens <= budget for batch in batches))
 
     def test_research_resumes_after_a_persisted_tool_turn(self):
         provider = _FakeResearchProvider()

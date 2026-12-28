@@ -417,9 +417,11 @@ def test_revoke_copy_and_user_revoke_rollback_are_transactional(
     assert store.resolve(copied_token) is None
 
     user_session = issue_session(case, subject="second-session")
-    store.revoke_user(case.user_id)
+    with case.database.immediate_session() as session:
+        store.revoke_user_in_session(session, case.user_id)
     assert store.resolve(user_session.raw_token) is None
-    store.revoke_user(case.user_id)
+    with case.database.immediate_session() as session:
+        store.revoke_user_in_session(session, case.user_id)
 
 
 def test_concurrent_revoke_and_resolve_cannot_resurrect_session(

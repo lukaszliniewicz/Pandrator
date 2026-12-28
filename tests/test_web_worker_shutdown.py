@@ -16,6 +16,7 @@ from pandrator.runtime import DataPaths
 from pandrator.web.database import Database
 from pandrator.web.jobs import JobQueue
 from pandrator.web.legacy_migration import import_legacy_data
+from pandrator.web.process_guard import worker_liveness_dir
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -88,7 +89,7 @@ class WorkerShutdownTests(unittest.TestCase):
         self.assertEqual(finished.result_json["echo"], "finish current")
         deferred = self.queue.get(following.id)
         self.assertEqual((deferred.status, deferred.attempts), ("queued", 0))
-        self.assertFalse(self.paths.worker_presence.exists())
+        self.assertFalse(list(worker_liveness_dir(self.paths.database).glob("*.json")))
 
     def test_delivery_lane_claims_an_export_while_the_main_loop_is_busy(self):
         busy = self.queue.enqueue("noop", {"duration": 3, "echo": "long job"})
@@ -142,7 +143,7 @@ raise SystemExit(cli.main(sys.argv[1:]))
         self.assertEqual(self.queue.get(current.id).status, "succeeded")
         deferred = self.queue.get(following.id)
         self.assertEqual((deferred.status, deferred.attempts), ("queued", 0))
-        self.assertFalse(self.paths.worker_presence.exists())
+        self.assertFalse(list(worker_liveness_dir(self.paths.database).glob("*.json")))
 
     def test_sigterm_wakes_idle_worker_with_long_poll_interval(self):
         warmup = self.queue.enqueue("noop")
@@ -151,7 +152,7 @@ raise SystemExit(cli.main(sys.argv[1:]))
         time.sleep(0.1)
         child.send_signal(signal.SIGTERM)
         self.assertEqual(child.wait(timeout=5), 0)
-        self.assertFalse(self.paths.worker_presence.exists())
+        self.assertFalse(list(worker_liveness_dir(self.paths.database).glob("*.json")))
 
     def test_signal_handler_defers_stop_outside_interrupted_event_lock(self):
         # A signal callback must not reacquire a lock held by its own thread.

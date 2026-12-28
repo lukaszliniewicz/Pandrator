@@ -10,7 +10,6 @@ from sqlalchemy import func, select
 
 from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext, AccessDenied
-from pandrator.web.accounts import installation_mode
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
@@ -45,7 +44,6 @@ EXPORT = {
 def protected_case(team_case, monkeypatch):
     case = team_case
     # Exercise the production opt-in command in this disposable installation.
-    monkeypatch.setattr(installation_mode, "COLLABORATION_AVAILABLE", True)
     case.services.auth.initialize_owner("disposable workflow acceptance password")
     response = case.client.post(
         "/api/v1/admin/installation/collaboration",

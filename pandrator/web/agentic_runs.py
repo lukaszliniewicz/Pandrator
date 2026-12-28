@@ -326,14 +326,6 @@ class AgenticRunStore:
             run.error_message = str(error)[:8000]
             run.updated_at = utcnow()
 
-    def prepare_resume(self, run_id: str) -> tuple[AgentRun, Job]:
-        """Atomically claim a failed run and return snapshots for requeueing."""
-        with self.database.immediate_session() as session:
-            run, job = self.prepare_resume_in_session(session, run_id)
-            session.expunge(run)
-            session.expunge(job)
-            return run, job
-
     def prepare_resume_in_session(self, session: Session, run_id: str) -> tuple[AgentRun, Job]:
         """Claim a failed run within the caller's atomic queue handoff."""
         run = session.get(AgentRun, run_id)

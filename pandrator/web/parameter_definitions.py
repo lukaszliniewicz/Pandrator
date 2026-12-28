@@ -47,8 +47,6 @@ WORKFLOW_SECTIONS = {
         }
     ),
 }
-VALUE_TYPES = frozenset({"boolean", "integer", "number", "string", "object", "array"})
-
 _WEB_RESEARCH_DESCRIPTIONS = {
     "web_research_enabled": "Runs a bounded web-research pass before the LLM transformation so uncertain names and terminology can be grounded in cited evidence.",
     "web_research_provider": "Selects the web-research provider; the current runtime supports Jina and rejects other values.",
@@ -1189,7 +1187,6 @@ _REGISTRY = _build_registry()
 # Public inspection copy: mutating it cannot alter the source used by
 # describe_parameters.  Consumers should use describe_parameters for output.
 PARAMETER_DEFINITIONS = deepcopy(_REGISTRY)
-PARAMETER_DEFINITION_REGISTRY = PARAMETER_DEFINITIONS
 
 
 def _filter_values(value: Any) -> list[str]:
@@ -1305,7 +1302,6 @@ def describe_parameters(
 __all__ = [
     "DOCUMENTED_SECTIONS",
     "PARAMETER_DEFINITIONS",
-    "PARAMETER_DEFINITION_REGISTRY",
     "WORKFLOW_SECTIONS",
     "describe_parameters",
 ]

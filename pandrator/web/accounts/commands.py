@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Callable, NoReturn
 
 from sqlalchemy import or_, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import Database
@@ -276,9 +275,6 @@ class AccountCommands:
             is not None
         )
 
-    def list_users(self, actor: AccountActor) -> list[AccountSummary]:
-        with self.database.immediate_session() as session:
-            return self.list_users_in_session(session, actor)
 
     def list_users_in_session(
         self, session: Session, actor: AccountActor
@@ -291,27 +287,6 @@ class AccountCommands:
         ).all()
         return [_summary(user, credential) for user, credential in rows]
 
-    def create_user(
-        self,
-        actor: AccountActor,
-        *,
-        login_name: str,
-        display_name: str,
-        role: str = "user",
-    ) -> AccountSummary:
-        try:
-            with self.database.immediate_session() as session:
-                return self.create_user_in_session(
-                    session,
-                    actor,
-                    login_name=login_name,
-                    display_name=display_name,
-                    role=role,
-                )
-        except IntegrityError:
-            raise AccountCommandError(
-                "login_name_taken", "That login name is already in use.", 409
-            ) from None
 
     def create_user_in_session(
         self,
@@ -377,26 +352,6 @@ class AccountCommands:
         session.flush()
         return _summary(user, credential)
 
-    def update_user(
-        self,
-        actor: AccountActor,
-        target_user_id: str,
-        *,
-        expected_auth_revision: int,
-        display_name: str | None = None,
-        role: str | None = None,
-        is_active: bool | None = None,
-    ) -> AccountSummary:
-        with self.database.immediate_session() as session:
-            return self.update_user_in_session(
-                session,
-                actor,
-                target_user_id,
-                expected_auth_revision=expected_auth_revision,
-                display_name=display_name,
-                role=role,
-                is_active=is_active,
-            )
 
     def update_user_in_session(
         self,
@@ -458,22 +413,6 @@ class AccountCommands:
         session.flush()
         return _summary(user, credential)
 
-    def issue_password_reset(
-        self,
-        actor: AccountActor,
-        target_user_id: str,
-        *,
-        expected_auth_revision: int,
-        ttl_seconds: int = 1800,
-    ) -> IssuedResetGrant:
-        with self.database.immediate_session() as session:
-            return self.issue_password_reset_in_session(
-                session,
-                actor,
-                target_user_id,
-                expected_auth_revision=expected_auth_revision,
-                ttl_seconds=ttl_seconds,
-            )
 
     def issue_password_reset_in_session(
         self,

@@ -34,7 +34,7 @@ from pandrator.web.media_process import (
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.trailing_breath import apply_tail, detect_tail
-from pandrator.web.waveform import WaveformCancelled, generate_waveform_peaks
+from pandrator.web.waveform import generate_waveform_peaks
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -429,11 +429,10 @@ class BoundedWaveformTests(unittest.TestCase):
             canceled = threading.Event()
             canceled.set()
 
-            with self.assertRaises(WaveformCancelled):
+            with self.assertRaises(MediaProcessCancelled):
                 generate_waveform_peaks(
                     source,
                     max_points=128,
-                    work_dir=root,
                     cancel_event=canceled,
                 )
 

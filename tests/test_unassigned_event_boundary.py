@@ -123,4 +123,5 @@ def test_assigned_event_keeps_job_scope_and_trusted_diagnostics(case):
         assert page.items[0].data["session_id"] == case.a.id
         assert page.next_cursor == unassigned
     # Existing trusted operator diagnostic path retains historical rows for recovery.
-    assert {row.id for row in case.services.jobs.events_after(0)} == {assigned, unassigned}
+    with case.database.snapshot_session() as session:
+        assert set(session.scalars(select(JobEvent.id))) == {assigned, unassigned}

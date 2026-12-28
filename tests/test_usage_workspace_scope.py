@@ -34,7 +34,6 @@ from pandrator.web.models import (
     ResearchCacheEntry,
     SessionRecord,
     UsageEvent,
-    WorkflowRun,
     Workspace,
     utcnow,
 )
@@ -165,7 +164,7 @@ def test_sessionless_preview_accounting_uses_its_job_and_artifact(
 
 @pytest.mark.parametrize(
     "reference",
-    ("session_id", "workflow_run_id", "job_id", "artifact_id", "generation_run_id", "agent_run_id"),
+    ("session_id", "job_id", "artifact_id", "generation_run_id", "agent_run_id"),
 )
 def test_each_typed_root_supplies_the_same_owner(usage_case: UsageCase, reference: str) -> None:
     case = usage_case
@@ -174,9 +173,8 @@ def test_each_typed_root_supplies_the_same_owner(usage_case: UsageCase, referenc
     reusable = case.artifact("alpha_second", bound=False)
     job = JobQueue(case.database).enqueue("synthetic", {}, session_id=record.id)
     with case.database.immediate_session() as session:
-        workflow = WorkflowRun(session_id=record.id, preset="synthetic")
         plan = GenerationPlan(session_id=record.id)
-        session.add_all([workflow, plan])
+        session.add(plan)
         session.flush()
         revision = GenerationPlanRevision(plan_id=plan.id, revision_number=1, content_hash="f" * 64)
         session.add(revision)
@@ -189,7 +187,6 @@ def test_each_typed_root_supplies_the_same_owner(usage_case: UsageCase, referenc
         session.flush()
         ids = dict(
             session_id=record.id,
-            workflow_run_id=workflow.id,
             job_id=job.id,
             artifact_id=artifact.id,
             generation_run_id=generation.id,
@@ -392,14 +389,7 @@ def test_actual_hard_purge_retains_cost_owner_while_nulling_deleted_links(
     artifact = ArtifactService(case.database, case.paths).register(
         path, kind="text", session_id=record.id
     )
-    with case.database.immediate_session() as session:
-        workflow = WorkflowRun(session_id=record.id, preset="synthetic", status="completed")
-        session.add(workflow)
-        session.flush()
-        workflow_id = workflow.id
-    job = JobQueue(case.database).enqueue(
-        "synthetic", {}, session_id=record.id, workflow_run_id=workflow_id
-    )
+    job = JobQueue(case.database).enqueue("synthetic", {}, session_id=record.id)
     with case.database.immediate_session() as session:
         plan = GenerationPlan(session_id=record.id)
         session.add(plan)
@@ -431,7 +421,6 @@ def test_actual_hard_purge_retains_cost_owner_while_nulling_deleted_links(
     event = case.rows()[0]
     with case.database.immediate_session() as session:
         stored = session.get_one(UsageEvent, event.id)
-        stored.workflow_run_id = workflow_id
         bind_usage_ownership(session, stored)
         session.add(
             ResearchCacheEntry(

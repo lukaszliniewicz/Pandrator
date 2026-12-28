@@ -36,7 +36,6 @@ from pandrator.logic.media_edit import (
     validate_retime_word_coverage,
 )
 from pandrator.logic.media_edit_proposals import (
-    boundary_payload,
     keep_range_payload,
     prepare_media_edit_proposal,
 )
@@ -1330,8 +1329,6 @@ class MediaEditService:
             ),
             timing_source=str(item.get("timing_source") or "caption"),
         )
-
-    _boundary_payload = staticmethod(boundary_payload)
 
     @staticmethod
     def _cut_reason_records(revision: MediaEditPlanRevision) -> list[dict[str, Any]]:

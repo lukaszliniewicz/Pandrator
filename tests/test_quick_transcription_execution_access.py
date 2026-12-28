@@ -21,7 +21,7 @@ from pandrator.web.access.private_transcription_execution_policy import (
     require_private_transcription_execution,
 )
 from pandrator.web.accounts.auth_models import BrowserAuthSession
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import (
     ExecutionActor,
@@ -40,7 +40,7 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.quick_transcription_execution import prepare_private_transcription_execution
 from pandrator.web.sessions import SessionService
 from pandrator.web.stt_resources import stt_resource_keys
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def _identity(f, user_id, *, token=False):
     )
 
 
-def _work(f, *, user_id=None, token=False, captured=True):
+def _work(f, *, user_id=None, token=False):
     actor, home, raw = _identity(f, user_id or f.alice.user_id, token=token)
     value = b"owned source bytes"
     with f.database.immediate_session() as unit:
@@ -123,7 +123,7 @@ def _work(f, *, user_id=None, token=False, captured=True):
     directory.mkdir(parents=True)
     source = directory / "source.wav"
     source.write_bytes(value)
-    with execution_actor_scope(actor if captured else None):
+    with execution_actor_scope(actor):
         job = JobQueue(f.database).enqueue(
             "transcription.quick", {"transcription_id": identifier}, workspace_id=home
         )
@@ -390,15 +390,6 @@ def test_final_writer_allows_only_captured_finished_and_refreshes_ttl(private):
                 require_private_transcription_execution(unit, work.payload, allow_finished=True)
         with pytest.raises(KeyError):
             _prepare(f, work)
-    legacy = _work(f, captured=False)
-    with f.database.immediate_session() as unit:
-        unit.execute(
-            text("UPDATE quick_transcriptions SET settings_json = :bad WHERE id = :id"),
-            {"bad": "{uncaptured-private", "id": legacy.identifier},
-        )
-    with _bound(legacy, actor=None, use_original=False):
-        assert _prepare(f, legacy) is None
-
 
 @pytest.mark.parametrize("change", ["key", "connection", "environment"])
 def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(

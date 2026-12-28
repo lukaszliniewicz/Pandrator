@@ -245,17 +245,16 @@ class ManagerProxyRouteTests(unittest.TestCase):
             timeout=30,
         )
 
-    def test_computer_and_updates_are_passed_on(self):
+    def test_updates_are_passed_on(self):
         with mock.patch.object(
             LocalManagerProxy, "request_json", return_value=({"ok": True}, 200)
         ) as request_json:
-            for path in ("computer", "updates", "updates?refresh=1", "updates?x=/v1/plans"):
+            for path in ("updates", "updates?refresh=1", "updates?x=/v1/plans"):
                 response = self.client.get(f"/api/v1/manager/{path}")
                 self.assertEqual(response.get_json(), {"ok": True})
         self.assertEqual(
             [item.args for item in request_json.call_args_list],
             [
-                ("GET", "/v1/computer"),
                 ("GET", "/v1/updates"),
                 ("GET", "/v1/updates?refresh=1"),
                 ("GET", "/v1/updates"),

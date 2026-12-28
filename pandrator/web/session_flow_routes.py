@@ -103,7 +103,6 @@ def session_flow_paths():
             "startNewSourceSession",
             SourceChangeRequest,
         ),
-        ("sources/cleanup", "post", "cleanupResetSourceFiles", None),
         (
             "sources/confirm-timing",
             "post",
@@ -144,7 +143,7 @@ def session_flow_paths():
                 "422": {"description": "Invalid action"},
             },
         }
-        if write and suffix != "sources/cleanup":
+        if write:
             operation["parameters"] = [
                 {
                     "name": "Idempotency-Key",
@@ -288,16 +287,6 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
                 services, session, session_id, **payload
             ),
         )
-
-    @app.post("/api/v1/sessions/<session_id>/sources/cleanup")
-    @require_auth
-    @require_session_action(context, ProjectAction.EDIT)
-    def session_source_cleanup(session_id):
-        # Only pre-existing tombstones are eligible; this never removes live data.
-        try:
-            return jsonify(cleanup_reset_files(services, session_id))
-        except (KeyError, ValueError) as error:
-            return failure(error)
 
     @app.post("/api/v1/sessions/<session_id>/sources/confirm-timing")
     @require_auth

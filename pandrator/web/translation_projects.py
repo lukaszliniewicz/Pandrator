@@ -40,10 +40,10 @@ from .projects.identity import session_project, sync_project_name
 from .review_holds import live_holds_for_branch
 from .session_forks import SessionForkService
 from .settings_policy import RevisionConflict, stable_hash
+from .source_management import ACTIVE_JOB
 from .workspace_settings import WorkspaceSettingsService
 
 TRANSLATION_PROJECT_CREATE_JOB_KIND = "translation_project.create"
-ACTIVE_CREATION_JOB_STATUSES = ("queued", "running", "retrying")
 
 
 class TranslationProjectConflict(RevisionConflict):
@@ -58,7 +58,7 @@ def pending_creation_job_id(session: Session, session_id: str) -> str | None:
         .where(
             Job.kind == TRANSLATION_PROJECT_CREATE_JOB_KIND,
             Job.session_id == session_id,
-            Job.status.in_(ACTIVE_CREATION_JOB_STATUSES),
+            Job.status.in_(ACTIVE_JOB),
         )
         .order_by(Job.created_at.desc(), Job.id.desc())
         .limit(1)
@@ -308,8 +308,8 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         raise TranslationProjectConflict("A language session is missing.")
     checkpoint = session.get(Artifact, branch.source_checkpoint_artifact_id)
     selected = selected_translation_artifact(session, branch)
-    current = session.scalar(
-        select(Artifact)
+    current_id = session.scalar(
+        select(Artifact.id)
         .where(
             Artifact.session_id == branch.session_id,
             Artifact.role == "translation",
@@ -346,7 +346,7 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "running"
         if active_run or active_job
         else "completed"
-        if current
+        if current_id
         else "stale"
         if historical
         else "ready"
@@ -363,12 +363,8 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "source_content_hash": branch.source_content_hash,
         "status": record.status,
         "trashed_at": record.trashed_at.isoformat() if record.trashed_at else None,
-        "translation_artifact_id": (
-            selected.id if selected is not None else current.id if current else None
-        ),
-        "selected_translation": selected_translation_payload(
-            session, selected if selected is not None else current
-        ),
+        "translation_artifact_id": selected.id if selected is not None else None,
+        "selected_translation": selected_translation_payload(session, selected),
         "holds": live_holds_for_branch(session, branch.id),
         "translation_status": translation_status,
         "active_translation_run_id": active_run.id if active_run else None,

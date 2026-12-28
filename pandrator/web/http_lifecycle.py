@@ -157,7 +157,6 @@ _AMBIENT_READ_ENDPOINTS = frozenset(
         "frontend_asset",
         "manager_status",
         "pandrator_favicon",
-        "pandrator_logo_png",
         "pandrator_logo_webp",
         "spa",
         "static",

@@ -41,18 +41,10 @@ _WORKSPACE_ROLES = frozenset(WORKSPACE_ROLES)
 _PROJECT_ROLES = frozenset(PROJECT_ROLE_ACTIONS)
 
 
-def _validate_context(context: object) -> AccessContext:
+def _fresh_actor(session: Session, context: object):
     if type(context) is not AccessContext:
         raise TypeError("An access context is required.")
-    return cast(AccessContext, context)
-
-
-def _validate_action(action: object) -> ProjectAction:
-    return validate_project_action(action)
-
-
-def _fresh_actor(session: Session, context: object):
-    validated = _validate_context(context)
+    validated = cast(AccessContext, context)
     try:
         with session.no_autoflush:
             require_actor_in_session(
@@ -63,13 +55,6 @@ def _fresh_actor(session: Session, context: object):
     except PermissionError:
         raise AccessDenied() from None
     return validated.actor
-
-
-def _visible_project_ids_statement(
-    user_id: str,
-    action: ProjectAction,
-) -> Select[tuple[str]]:
-    return project_ids_for_user(user_id, action=action)
 
 
 def _allowed_actions(
@@ -86,7 +71,7 @@ def require_project_access(
     action: ProjectAction = ProjectAction.READ,
 ) -> ProjectAccess:
     """Return current project access or a fixed, non-disclosing denial."""
-    validated_action = _validate_action(action)
+    validated_action = validate_project_action(action)
     actor = _fresh_actor(session, context)
     with session.no_autoflush:
         row = session.execute(
@@ -165,11 +150,11 @@ def visible_project_ids_statement(
     action: ProjectAction = ProjectAction.READ,
 ) -> Select[tuple[str]]:
     """Build a SQL-scoped project visibility query for this transaction."""
-    validated_action = _validate_action(action)
+    validated_action = validate_project_action(action)
     actor = _fresh_actor(session, context)
     if not ACTION_SCOPES[validated_action] <= actor.scopes:
         raise AccessDenied()
-    return _visible_project_ids_statement(actor.user_id, validated_action).where(
+    return project_ids_for_user(actor.user_id, action=validated_action).where(
         credential_project_clause(actor)
     )
 

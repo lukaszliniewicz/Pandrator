@@ -16,12 +16,12 @@ from pandrator.web.accounts.auth_models import (
 )
 from pandrator.web.accounts.commands import (
     AccountActor,
-    AccountCommands,
     IssuedResetGrant,
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.database import Database
 from pandrator.web.model_base import Base
+from tests.web_test_support import AccountCommands
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)

@@ -19,7 +19,7 @@ from pandrator.web import comparison_export_render as render_module
 from pandrator.web import models as m
 from pandrator.web.access.comparison_export_policy import require_comparison_export_access
 from pandrator.web.access.contracts import AccessContext, AccessDenied
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
@@ -35,7 +35,7 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.media_process import MediaProcessCancelled
 from pandrator.web.projects.models import ProjectMembership
 from pandrator.web.sessions import SessionService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.run", "app.write", "app.workspaces.enroll"})
 

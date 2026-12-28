@@ -356,40 +356,6 @@ class JobQueue:
         session.add(event)
         return event
 
-    def log(
-        self,
-        job_id: str,
-        level: str,
-        message: str,
-        *,
-        logger: str = "",
-        trace: str = "",
-        worker_id: str | None = None,
-        lease_generation: int | None = None,
-    ) -> None:
-        """Persist a worker log record beside the durable job timeline."""
-        with self.database.session() as session:
-            job = session.get(Job, job_id)
-            if job is None:
-                return
-            if worker_id is not None and (
-                lease_generation is None
-                or job.lease_owner != worker_id
-                or job.lease_generation != lease_generation
-            ):
-                return
-            self._event(
-                session,
-                job_id,
-                "job.log",
-                {
-                    "level": str(level or "INFO").upper(),
-                    "message": self.secret_redactor.redact(message),
-                    "logger": str(logger or ""),
-                    **({"trace": self.secret_redactor.redact(trace)} if trace else {}),
-                },
-            )
-
     @staticmethod
     def _stale_candidate_filter(now):
         """Running jobs whose last beat is old enough to be judged for staleness.
@@ -1188,7 +1154,6 @@ class JobQueue:
             ownership = job_creation_ownership(
                 session,
                 session_id=session_id,
-                workflow_run_id=workflow_run_id,
                 project_id=project_id,
                 workspace_id=workspace_id,
             )
@@ -1509,11 +1474,6 @@ class JobQueue:
                 raise KeyError(job_id)
             session.expunge(job)
             return job
-
-    def waiting_for_jobs(self, records: list[Job]) -> dict[str, dict[str, Any]]:
-        """Return blockers for trusted internal callers."""
-        with self.database.session() as session:
-            return self.waiting_for_jobs_in_session(session, records)
 
     def waiting_for_jobs_in_session(
         self, session: Session, records: list[Job], *,
@@ -1896,30 +1856,6 @@ class JobQueue:
                 self._event(session, job.id, "job.progress", payload)
             return True
 
-    def owns_lease(
-        self,
-        job_id: str,
-        worker_id: str,
-        *,
-        lease_generation: int,
-    ) -> bool:
-        with self.database.session() as session:
-            return self._owns_lease(
-                session.get(Job, job_id),
-                worker_id,
-                lease_generation,
-            )
-
-    def is_current_generation(
-        self,
-        job_id: str,
-        *,
-        lease_generation: int,
-    ) -> bool:
-        with self.database.session() as session:
-            job = session.get(Job, job_id)
-            return bool(job and job.lease_generation == lease_generation)
-
     def should_cancel(
         self,
         job_id: str,
@@ -2197,31 +2133,6 @@ class JobQueue:
                 return False
             self._finish_owned_cancellation_locked(session, job)
             return True
-
-    def events_after(self, event_id: int = 0, limit: int = 250) -> list[JobEvent]:
-        with self.database.session() as session:
-            events = list(
-                session.scalars(
-                    select(JobEvent)
-                    .where(JobEvent.id > max(0, event_id))
-                    .order_by(JobEvent.id.asc())
-                    .limit(limit)
-                ).all()
-            )
-            for event in events:
-                session.expunge(event)
-            return events
-
-    def event_bounds(self) -> dict[str, int]:
-        """Return the retained event window without loading event payloads."""
-        with self.database.session() as session:
-            oldest, latest = session.execute(
-                select(func.min(JobEvent.id), func.max(JobEvent.id))
-            ).one()
-        return {
-            "oldest": int(oldest or 0),
-            "latest": int(latest or 0),
-        }
 
     def events_for(self, job_id: str, limit: int = 1000) -> list[JobEvent]:
         with self.database.session() as session:

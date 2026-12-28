@@ -37,7 +37,6 @@ from .access.private_transcription_policy import (
     PrivateTranscriptionNotFound,
     PrivateWorkAction,
     get_private_transcription,
-    private_job_visibility_clause,
     require_private_workspace,
 )
 from .accounts.execution_actor import UserActor, actor_from_principal, current_execution_actor
@@ -45,11 +44,10 @@ from .accounts.private_work_models import QuickTranscriptionOwner
 from .auth import Principal
 from .connection_fields import HostFieldRefused, reach_fields
 from .credential_identity import credential_namespace
-from .credentials import SecretRedactor, hydrate_stt_settings
+from .credentials import SecretRedactor
 from .database import Database
 from .host_field_trust import require_trusted_host_fields
 from .idempotency import IdempotencyService
-from .job_identity import job_ownership
 from .jobs import JobQueue
 from .maintenance_threads import MaintenanceThread
 from .media_process import resolve_ffmpeg_executable
@@ -394,15 +392,6 @@ class QuickTranscriptionService:
     def _directory(self, identifier: str) -> Path:
         # Identifiers come from a database record, never a caller's path.
         return self.root / identifier
-
-    def hidden_job_ids(self, context: AccessContext, identifiers) -> set[str]:
-        """Compatibility for bounded callers; external lists filter before their limit."""
-        candidates = [identifier for identifier in identifiers if identifier]
-        if not candidates:
-            return set()
-        with self.database.snapshot_session() as session:
-            allowed = private_job_visibility_clause(session, context)
-            return set(session.scalars(select(Job.id).where(Job.id.in_(candidates), ~allowed)))
 
     @staticmethod
     def _context(principal: Principal) -> AccessContext:
@@ -952,37 +941,17 @@ class QuickTranscriptionService:
         execution = prepare_private_transcription_execution(
             self.database, self.paths, payload, cancel_event
         )
-        if execution is None:
-            with self.database.session() as session:
-                record = session.get(QuickTranscription, identifier)
-                if (
-                    not record
-                    or record.job_id is None
-                    or record.job_id != payload.get("_job_id")
-                    or record.state != "submitted"
-                ):
-                    raise ProcessCancelled("This transcription is no longer active.")
-                settings = copy.deepcopy(record.settings_json)
-                job = session.get(Job, record.job_id)
-                if job is None:
-                    raise ProcessCancelled("This transcription has no retained job.")
-                workspace_id = job_ownership(session, job).workspace_id
-                source_suffix = record.source_suffix
-                transcript_format = record.format
-            generation = payload.get("_lease_generation", 0)
-        else:
-            header = execution.header
-            identifier = header.transcription_id
-            settings = copy.deepcopy(execution.settings)
-            workspace_id = header.workspace_id
-            source_suffix = header.source_suffix
-            transcript_format = header.format
-            generation = header.lease[2]
+        header = execution.header
+        identifier = header.transcription_id
+        settings = copy.deepcopy(execution.settings)
+        source_suffix = header.source_suffix
+        transcript_format = header.format
+        generation = header.lease[2]
         initial_selection = settings.pop(_SELECTION_KEY, None)
         settings.pop(_WARNINGS_KEY, None)
         require_word_timestamps = transcript_format != "txt"
         directory = self._directory(identifier)
-        suffix = f"-{new_id()}" if execution is not None else ""
+        suffix = f"-{new_id()}"
         scratch = directory / f"attempt-{generation}{suffix}"
         scratch_owned = False
         committed = False
@@ -990,43 +959,37 @@ class QuickTranscriptionService:
         original_progress = progress
 
         def report_progress(value, detail=None):
-            if execution is not None:
-                if committed:
-                    with self.database.snapshot_session() as unit:
-                        execution.check_in_session(unit, allow_finished=True)
-                else:
-                    execution.before_io()
+            if committed:
+                with self.database.snapshot_session() as unit:
+                    execution.check_in_session(unit, allow_finished=True)
+            else:
+                execution.before_io()
             original_progress(value, detail)
 
-        if execution is not None:
-            progress = report_progress
+        progress = report_progress
 
         def output_path(value):
             path = Path(value)
-            if execution is not None:
-                execution.before_io()
-                resolved = path.resolve()
-                if (
-                    path.is_symlink()
-                    or not resolved.is_relative_to(scratch.resolve())
-                    or not resolved.is_file()
-                ):
-                    raise ValueError(
-                        "The transcription output is missing or outside its temporary directory."
-                    )
-                path = resolved
-            return path
+            execution.before_io()
+            resolved = path.resolve()
+            if (
+                path.is_symlink()
+                or not resolved.is_relative_to(scratch.resolve())
+                or not resolved.is_file()
+            ):
+                raise ValueError(
+                    "The transcription output is missing or outside its temporary directory."
+                )
+            return resolved
 
         try:
-            if execution is not None:
-                execution.check_source()
-                execution.before_io()
-            scratch.mkdir(mode=0o700, exist_ok=execution is None)
+            execution.check_source()
+            execution.before_io()
+            scratch.mkdir(mode=0o700)
             scratch_owned = True
             progress(0.05, "Preparing audio")
             normalized = scratch / "audio.wav"
-            if execution is not None:
-                execution.before_io()
+            execution.before_io()
             run_cancellable(
                 [
                     resolve_ffmpeg_executable(),
@@ -1052,53 +1015,34 @@ class QuickTranscriptionService:
                 check=True,
                 capture_output=True,
             )
-            if execution is not None:
-                execution.before_io()
+            execution.before_io()
             with wave.open(str(normalized), "rb") as audio:
                 if audio.getnframes() / audio.getframerate() > 7200:
                     raise TranscriptionError(
                         "media_too_long",
                         "Quick transcription supports media up to two hours.",
                     )
-            if execution is not None:
-                settings = execution.runtime_settings(settings)
-            else:
-                settings = hydrate_stt_settings(
-                    self.database, self.paths, settings, workspace_id=workspace_id
-                )
+            settings = execution.runtime_settings(settings)
 
             def report(value, _detail=None):
                 progress(0.15 + 0.8 * value, "Transcribing audio")
 
-            if execution is not None:
-                execution.before_io()
-                output = transcribe_source_file_with_metadata(
-                    scratch,
-                    normalized,
-                    settings,
-                    source_is_normalized=True,
-                    require_word_timestamps=require_word_timestamps,
-                    cancel_event=cancel_event,
-                    progress_callback=report,
-                    before_io=execution.before_io,
-                    cloud_request_func=execution.cloud_request,
-                )
-            else:
-                output = transcribe_source_file_with_metadata(
-                    scratch,
-                    normalized,
-                    settings,
-                    source_is_normalized=True,
-                    require_word_timestamps=require_word_timestamps,
-                    cancel_event=cancel_event,
-                    progress_callback=report,
-                )
+            execution.before_io()
+            output = transcribe_source_file_with_metadata(
+                scratch,
+                normalized,
+                settings,
+                source_is_normalized=True,
+                require_word_timestamps=require_word_timestamps,
+                cancel_event=cancel_event,
+                progress_callback=report,
+                before_io=execution.before_io,
+                cloud_request_func=execution.cloud_request,
+            )
             words_path = output_path(output.word_timestamps_path)
-            if execution is not None:
-                execution.before_io()
+            execution.before_io()
             native_payload = json.loads(words_path.read_text(encoding="utf-8-sig"))
-            if execution is not None:
-                execution.before_io()
+            execution.before_io()
             transcript = load_transcript(words_path)
             canonical = transcript.to_dict()
             canonical["engine"] = output.engine
@@ -1122,39 +1066,24 @@ class QuickTranscriptionService:
             )
             canonical["selection"] = selection
             warnings = _transcription_warnings(canonical.get("metadata"))
-            if execution is not None:
-                execution.before_io()
+            execution.before_io()
             (scratch / "result.json").write_text(
                 json.dumps(canonical, ensure_ascii=False, indent=2), encoding="utf-8"
             )
-            if execution is not None:
-                execution.before_io()
+            execution.before_io()
             (scratch / "result.txt").write_text(canonical["text"], encoding="utf-8")
             available_formats = self._available_formats(transcript_format)
             if require_word_timestamps:
                 srt_path = output_path(output.srt_path)
-                if execution is not None:
-                    execution.before_io()
+                execution.before_io()
                 shutil.copyfile(srt_path, scratch / "result.srt")
             with self.database.immediate_session() as session:
-                if execution is not None:
-                    execution.check_in_session(session)
+                execution.check_in_session(session)
                 record = session.get(QuickTranscription, identifier)
-                if execution is None:
-                    job = session.get(Job, payload["_job_id"])
-                    if (
-                        cancel_event.is_set()
-                        or not record
-                        or record.state != "submitted"
-                        or not job
-                        or job.status != "running"
-                        or job.lease_generation != payload.get("_lease_generation")
-                    ):
-                        raise ProcessCancelled("Transcription was canceled.")
-                elif cancel_event.is_set():
+                if cancel_event.is_set():
                     raise ProcessCancelled("Transcription was canceled.")
                 assert record is not None
-                if execution is not None and any(
+                if any(
                     (directory / f"result.{format}").exists()
                     for format in available_formats
                 ):
@@ -1172,27 +1101,25 @@ class QuickTranscriptionService:
                 record.settings_json = saved_settings
                 record.expires_at = utcnow() + timedelta(hours=1)
                 record.state = "finished"
-                if execution is not None:
-                    if cancel_event.is_set():
-                        raise ProcessCancelled("Transcription was canceled.")
-                    execution.check_in_session(session, allow_finished=True)
+                if cancel_event.is_set():
+                    raise ProcessCancelled("Transcription was canceled.")
+                execution.check_in_session(session, allow_finished=True)
             committed = True
             progress(1, "Transcript ready")
             return {}  # Transcript content is deliberately absent from generic job/event history.
         except ProcessCancelled:
             raise
         except Exception:
-            if execution is not None:
-                execution.raise_if_failed()
-                if cancel_event.is_set():
-                    raise ProcessCancelled("Transcription was canceled.") from None
+            execution.raise_if_failed()
+            if cancel_event.is_set():
+                raise ProcessCancelled("Transcription was canceled.") from None
             raise RuntimeError(
                 "Transcription failed. Check the media and configured STT service."
             ) from None
         finally:
             if scratch_owned:
                 shutil.rmtree(scratch, ignore_errors=True)
-            if execution is not None and moved_outputs and not committed:
+            if moved_outputs and not committed:
                 retain = True
                 try:
                     with self.database.snapshot_session() as unit:
@@ -1202,20 +1129,10 @@ class QuickTranscriptionService:
                 if not retain:
                     for path in moved_outputs:
                         path.unlink(missing_ok=True)
-            if execution is not None:
-                try:
-                    with self.database.immediate_session() as unit:
-                        if execution.may_cleanup_inputs(unit):
-                            self._remove_inputs(identifier)
-                except Exception:
-                    # Uncertain ownership cannot authorize removing uploaded inputs.
-                    pass
-            else:
-                # Do not delete a source still in use by a newer worker lease.
-                with self.database.immediate_session() as session:
-                    job = session.get(Job, payload.get("_job_id"))
-                    current = job and job.lease_generation == payload.get(
-                        "_lease_generation"
-                    )
-                    if current:
+            try:
+                with self.database.immediate_session() as unit:
+                    if execution.may_cleanup_inputs(unit):
                         self._remove_inputs(identifier)
+            except Exception:
+                # Uncertain ownership cannot authorize removing uploaded inputs.
+                pass

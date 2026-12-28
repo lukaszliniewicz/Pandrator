@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Select, and_, exists, false, not_, or_, select
+from sqlalchemy import Select, and_, exists, false, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.models import Workspace, WorkspaceMembership
@@ -10,18 +10,14 @@ from ..models import SessionRecord
 from ..projects.models import Project, ProjectMembership
 from .contracts import ProjectAction
 from .project_permissions import (
-    GOVERNANCE_ACTIONS,
-    PROJECT_ROLES,
+    WORKSPACE_ROLES as _WORKSPACE_ROLES,
+)
+from .project_permissions import (
     project_roles_for_action,
     validate_project_action,
     workspace_roles_for_action,
 )
-from .project_permissions import (
-    WORKSPACE_ROLES as _WORKSPACE_ROLES,
-)
 
-# Compatibility exports for existing consumers.
-READABLE_PROJECT_ROLES = PROJECT_ROLES
 WORKSPACE_ROLES = _WORKSPACE_ROLES
 
 
@@ -92,15 +88,6 @@ def project_ids_for_user(
         if project_roles
         else false()
     )
-    if validated_action in GOVERNANCE_ACTIONS:
-        workspace_member = exists(
-            select(WorkspaceMembership.user_id).where(
-                WorkspaceMembership.workspace_id == Workspace.id,
-                WorkspaceMembership.user_id == user_id,
-                WorkspaceMembership.role == "member",
-            )
-        )
-        project_membership = and_(project_membership, not_(workspace_member))
     return (
         select(Project.id)
         .join(Workspace, Workspace.id == Project.workspace_id)
@@ -143,7 +130,6 @@ def creatable_workspace_ids_for_user(user_id: str) -> Select[tuple[str]]:
 
 
 __all__ = [
-    "READABLE_PROJECT_ROLES",
     "WORKSPACE_ROLES",
     "creatable_workspace_ids_for_user",
     "project_ids_for_user",

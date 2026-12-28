@@ -32,7 +32,7 @@ from pandrator.runtime.windows_paths import warn_if_data_root_too_long
 from .api import create_app, static_directory
 from .api_server import ApiShutdownIncomplete
 from .api_server import serve_api as waitress_serve
-from .artifacts import ArtifactService, sha256_file
+from .artifacts import ArtifactService
 from .auth import (
     ALL_SCOPES,
     AuthService,
@@ -57,7 +57,7 @@ from .models import (
     utcnow,
 )
 from .openapi import build_openapi_document
-from .process_guard import WorkerPresence
+from .process_guard import another_live_worker, worker_liveness_dir
 from .schemas import TrainingCreateRequest
 from .sessions import SessionService
 from .sound_project_service import ProjectSoundService
@@ -638,103 +638,83 @@ def command_worker(args) -> int:
         artifacts = ArtifactService(database, paths)
         worker_id = args.worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
-        def hash_artifact(payload, progress, cancel_event):
-            artifact_id = str(payload.get("artifact_id") or "")
-            artifact, path = artifacts.resolve(artifact_id)
-            progress(0.1, "Reading artifact")
-            digest = sha256_file(path)
-            if cancel_event.is_set():
-                return {}
-            with database.session() as session:
-                managed = session.get(type(artifact), artifact.id)
-                if managed is None or managed.state == "deleted":
-                    raise KeyError(artifact_id)
-                managed.content_hash = digest
-            progress(1.0, "Artifact hash updated")
-            return {"artifact_id": artifact_id, "sha256": digest}
-
-        with WorkerPresence(paths.worker_presence, worker_id) as presence:
-            if presence.conflict:
-                conflict_pid = int(presence.conflict.get("pid") or 0)
-                conflict_worker = str(presence.conflict.get("worker_id") or "unknown")
-                expected_companion = os.environ.get("PANDRATOR_EXPECTED_WORKERS") == "2"
-                print(
-                    ("INFO: " if expected_companion else "WARNING: ")
-                    + "Another Pandrator worker appears to be active for this data root "
-                    f"(PID {conflict_pid}, worker {conflict_worker}). Concurrent queue "
-                    "processing is supported; ensure this additional worker is intentional.",
-                    file=sys.stderr,
-                )
-            handler_registry = JobHandlerRegistry()
-            handler_registry.register("noop", noop_handler, domain="system")
+        conflict = another_live_worker(worker_liveness_dir(paths.database))
+        if conflict:
+            conflict_pid = int(conflict.get("pid") or 0)
+            conflict_worker = str(conflict.get("worker_id") or "unknown")
+            expected_companion = os.environ.get("PANDRATOR_EXPECTED_WORKERS") == "2"
+            print(
+                ("INFO: " if expected_companion else "WARNING: ")
+                + "Another Pandrator worker appears to be active for this data root "
+                f"(PID {conflict_pid}, worker {conflict_worker}). Concurrent queue "
+                "processing is supported; ensure this additional worker is intentional.",
+                file=sys.stderr,
+            )
+        handler_registry = JobHandlerRegistry()
+        handler_registry.register("noop", noop_handler, domain="system")
+        tts_providers = TtsProviderRegistry()
+        workflow_handlers = WorkflowHandlers(database, paths, tts_providers=tts_providers, jobs=queue)
+        for registration in workflow_handlers.handler_registry.registrations():
             handler_registry.register(
-                "artifact.hash",
-                hash_artifact,
-                domain="artifacts",
+                registration.kind,
+                registration.handler,
+                domain=registration.domain,
+                payload_contract=registration.payload_contract,
             )
-            tts_providers = TtsProviderRegistry()
-            workflow_handlers = WorkflowHandlers(database, paths, tts_providers=tts_providers, jobs=queue)
-            for registration in workflow_handlers.handler_registry.registrations():
-                handler_registry.register(
-                    registration.kind,
-                    registration.handler,
-                    domain=registration.domain,
-                    payload_contract=registration.payload_contract,
-                )
-            project_sounds = ProjectSoundService(database, artifacts)
-            register_sound_jobs(
-                handler_registry,
-                SoundService(database, paths, artifacts, queue),
-                workflow_handlers.sound_mixes,
-                SoundResolutionService(
-                    database, paths, artifacts, queue,
-                    WorkspaceSettingsService(database), project_sounds,
-                ),
-            )
-            worker = Worker(queue, worker_id, handler_registry, data_root=paths.root)
-            lane = None
-            if not args.once and os.environ.get("PANDRATOR_DELIVERY_LANE", "1") != "0":
-                lane = _delivery_lane(database, paths, queue, tts_providers, worker_id)
-            lanes = [worker] if lane is None else [worker, lane]
+        project_sounds = ProjectSoundService(database, artifacts)
+        register_sound_jobs(
+            handler_registry,
+            SoundService(database, paths, artifacts, queue),
+            workflow_handlers.sound_mixes,
+            SoundResolutionService(
+                database, paths, artifacts, queue,
+                WorkspaceSettingsService(database), project_sounds,
+            ),
+        )
+        worker = Worker(queue, worker_id, handler_registry, data_root=paths.root)
+        lane = None
+        if not args.once and os.environ.get("PANDRATOR_DELIVERY_LANE", "1") != "0":
+            lane = _delivery_lane(database, paths, queue, tts_providers, worker_id)
+        lanes = [worker] if lane is None else [worker, lane]
 
-            def stop_all() -> None:
-                for item in lanes:
-                    item.stop()
+        def stop_all() -> None:
+            for item in lanes:
+                item.stop()
 
-            with worker_termination(stop_all) as termination_requested:
-                lane_thread = None
-                try:
-                    if lane is not None:
-                        lane_thread = threading.Thread(
-                            target=lane.run_forever,
-                            args=(args.poll_interval,),
-                            kwargs={"stop_requested": termination_requested},
-                            name="pandrator-delivery-lane",
-                        )
-                        lane_thread.start()
-                    if args.once:
-                        # A one-shot worker proves its life as the loop does.
-                        with worker.serving():
-                            worker.run_once()
-                            if worker.claims_blocked:
-                                print(
-                                    "The jobs an earlier worker left under this worker id "
-                                    "could not be ended, so nothing was claimed.",
-                                    file=sys.stderr,
-                                )
-                                exit_code = 1
-                    else:
-                        worker.run_forever(
-                            args.poll_interval,
-                            stop_requested=termination_requested,
-                        )
-                except KeyboardInterrupt:
-                    stop_all()
-                finally:
-                    stop_all()
-                    if lane_thread is not None:
-                        # The lane finishes its current job before stopping.
-                        lane_thread.join()
+        with worker_termination(stop_all) as termination_requested:
+            lane_thread = None
+            try:
+                if lane is not None:
+                    lane_thread = threading.Thread(
+                        target=lane.run_forever,
+                        args=(args.poll_interval,),
+                        kwargs={"stop_requested": termination_requested},
+                        name="pandrator-delivery-lane",
+                    )
+                    lane_thread.start()
+                if args.once:
+                    # A one-shot worker proves its life as the loop does.
+                    with worker.serving():
+                        worker.run_once()
+                        if worker.claims_blocked:
+                            print(
+                                "The jobs an earlier worker left under this worker id "
+                                "could not be ended, so nothing was claimed.",
+                                file=sys.stderr,
+                            )
+                            exit_code = 1
+                else:
+                    worker.run_forever(
+                        args.poll_interval,
+                        stop_requested=termination_requested,
+                    )
+            except KeyboardInterrupt:
+                stop_all()
+            finally:
+                stop_all()
+                if lane_thread is not None:
+                    # The lane finishes its current job before stopping.
+                    lane_thread.join()
     finally:
         try:
             if tts_providers is not None:

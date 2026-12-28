@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
-import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
@@ -45,8 +44,6 @@ class ResearchAgentConfig:
     max_tool_result_chars: int = 10_000
     preferred_domains: tuple[str, ...] = ()
     blocked_domains: tuple[str, ...] = ()
-    context_window_tokens: int = 262_144
-    context_input_fraction: float = 0.8
 
 
 @dataclass(slots=True)
@@ -66,90 +63,7 @@ class WebResearchResult:
         return asdict(self)
 
 
-@dataclass(frozen=True, slots=True)
-class ResearchSourceBatch:
-    index: int
-    start_char: int
-    end_char: int
-    text: str
-    estimated_tokens: int
-
-
 ResearchCheckpointCallback = Callable[[dict[str, Any]], None]
-
-
-def estimate_research_tokens(value: str) -> int:
-    """Conservatively estimate mixed-language prompt tokens without model imports."""
-    text = str(value or "")
-    if not text:
-        return 0
-    ascii_chars = sum(1 for char in text if ord(char) < 128)
-    non_ascii_chars = len(text) - ascii_chars
-    return max(1, math.ceil(ascii_chars / 4) + non_ascii_chars)
-
-
-def research_source_token_budget(
-    context_window_tokens: int = 262_144,
-    *,
-    input_fraction: float = 0.8,
-    reserved_prompt_tokens: int = 8_192,
-) -> int:
-    """Return the source budget while keeping prompts/tools inside the 80% cap."""
-    context = max(16_384, int(context_window_tokens or 262_144))
-    fraction = max(0.1, min(0.8, float(input_fraction or 0.8)))
-    return max(1_000, int(context * fraction) - max(1_000, reserved_prompt_tokens))
-
-
-def batch_research_source(
-    source_text: str,
-    *,
-    context_window_tokens: int = 262_144,
-    input_fraction: float = 0.8,
-    reserved_prompt_tokens: int = 8_192,
-) -> list[ResearchSourceBatch]:
-    """Partition all source text into deterministic, paragraph-aware context batches."""
-    source = str(source_text or "")
-    if not source:
-        return []
-    budget = research_source_token_budget(
-        context_window_tokens,
-        input_fraction=input_fraction,
-        reserved_prompt_tokens=reserved_prompt_tokens,
-    )
-    batches: list[ResearchSourceBatch] = []
-    cursor = 0
-    source_length = len(source)
-    while cursor < source_length:
-        low = cursor + 1
-        high = source_length
-        best = low
-        while low <= high:
-            midpoint = (low + high) // 2
-            if estimate_research_tokens(source[cursor:midpoint]) <= budget:
-                best = midpoint
-                low = midpoint + 1
-            else:
-                high = midpoint - 1
-        end = best
-        if end < source_length:
-            minimum_boundary = cursor + max(1, int((end - cursor) * 0.6))
-            paragraph_boundary = source.rfind("\n\n", minimum_boundary, end)
-            line_boundary = source.rfind("\n", minimum_boundary, end)
-            chosen = paragraph_boundary if paragraph_boundary >= 0 else line_boundary
-            if chosen > cursor:
-                end = chosen + (2 if chosen == paragraph_boundary else 1)
-        text = source[cursor:end]
-        batches.append(
-            ResearchSourceBatch(
-                index=len(batches),
-                start_char=cursor,
-                end_char=end,
-                text=text,
-                estimated_tokens=estimate_research_tokens(text),
-            )
-        )
-        cursor = end
-    return batches
 
 
 def merge_web_research_results(
