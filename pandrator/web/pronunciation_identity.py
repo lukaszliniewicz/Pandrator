@@ -7,6 +7,13 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .access.contracts import AccessContext, ProjectAction, WorkspaceNotFound
+from .access.session_policy import require_session_access
+from .access.workspace_policy import (
+    WorkspaceAccess,
+    WorkspaceAction,
+    require_workspace_access,
+)
 from .job_identity import job_creation_ownership
 from .models import PronunciationEntry, SessionRecord
 
@@ -15,6 +22,50 @@ from .models import PronunciationEntry, SessionRecord
 class PronunciationOwnership:
     workspace_id: str
     project_id: str | None
+
+
+class PronunciationScopeInvalid(ValueError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Choose a valid pronunciation workspace or session scope."
+        )
+
+
+def _scope_identifier(value: str | None) -> str | None:
+    if value is not None and (
+        type(value) is not str
+        or not value
+        or value != value.strip()
+        or len(value) > 80
+    ):
+        raise PronunciationScopeInvalid()
+    return value
+
+
+def require_pronunciation_workspace(
+    session: Session,
+    context: AccessContext,
+    workspace_id: str | None = None,
+    *,
+    session_id: str | None = None,
+    write: bool = False,
+) -> WorkspaceAccess:
+    """Resolve one caller-authorized workspace for dictionary access."""
+    workspace_id = _scope_identifier(workspace_id)
+    session_id = _scope_identifier(session_id)
+    if session_id is not None:
+        root = require_session_access(
+            session, context, session_id, ProjectAction.READ
+        )
+        if workspace_id is not None and workspace_id != root.workspace_id:
+            raise WorkspaceNotFound()
+        workspace_id = root.workspace_id
+    return require_workspace_access(
+        session,
+        context,
+        workspace_id,
+        action=WorkspaceAction.EDIT if write else WorkspaceAction.READ,
+    )
 
 
 def pronunciation_creation_ownership(
@@ -82,6 +133,8 @@ def pronunciation_ownership(
 
 __all__ = [
     "PronunciationOwnership",
+    "PronunciationScopeInvalid",
     "pronunciation_creation_ownership",
     "pronunciation_ownership",
+    "require_pronunciation_workspace",
 ]

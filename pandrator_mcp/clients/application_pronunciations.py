@@ -9,8 +9,10 @@ from urllib.parse import quote
 
 from .application_requests import ApplicationRequests
 
-_LIST_FIELDS = frozenset({"query", "language", "status", "scope", "session_id", "limit"})
-_CREATE_FIELDS = frozenset(
+_LIST_FIELDS = frozenset(
+    {"query", "language", "status", "scope", "session_id", "workspace_id", "limit"}
+)
+_ENTRY_FIELDS = frozenset(
     {
         "source_form",
         "phonetic",
@@ -24,8 +26,22 @@ _CREATE_FIELDS = frozenset(
         "metadata",
     }
 )
-_UPDATE_FIELDS = _CREATE_FIELDS
+_CREATE_FIELDS = _ENTRY_FIELDS | {"workspace_id"}
+_UPDATE_FIELDS = _ENTRY_FIELDS
 _NULLABLE_UPDATE_FIELDS = frozenset({"session_id", "notes", "metadata"})
+
+
+def _workspace_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or (
+        not value or value != value.strip() or len(value) > 80
+    ):
+        raise ValueError(
+            "workspace_id must be a nonblank string of at most 80 characters "
+            "without surrounding whitespace."
+        )
+    return value
 
 
 def _json_value(value: Any) -> None:
@@ -89,8 +105,10 @@ def _arguments(action: str, arguments: dict[str, Any]) -> dict[str, Any]:
     fields = {
         "list": _LIST_FIELDS,
         "create": _CREATE_FIELDS,
-        "update": frozenset({"entry_id", "expected_revision", "changes"}),
-        "delete": frozenset({"entry_id", "expected_revision"}),
+        "update": frozenset(
+            {"entry_id", "expected_revision", "changes", "workspace_id"}
+        ),
+        "delete": frozenset({"entry_id", "expected_revision", "workspace_id"}),
     }.get(action)
     if fields is None:
         raise ValueError("Unknown pronunciation action.")
@@ -122,6 +140,7 @@ def _validate_create(values: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Global pronunciations cannot include a session_id.")
     if "metadata" in values:
         _metadata(values["metadata"])
+    _workspace_id(values.get("workspace_id"))
     _encode_body(values)
     return values
 
@@ -171,6 +190,9 @@ class ApplicationPronunciationMethods(ApplicationRequests):
                 if field == "scope" and value not in {"global", "session"}:
                     raise ValueError("Unknown pronunciation scope filter.")
                 parameters["q" if field == "query" else field] = value
+            workspace_id = _workspace_id(values.get("workspace_id"))
+            if workspace_id is not None:
+                parameters["workspace_id"] = workspace_id
             return self._request_json("/api/v1/pronunciations", parameters=parameters)
 
         if action == "create":
@@ -186,19 +208,27 @@ class ApplicationPronunciationMethods(ApplicationRequests):
             entry_id = quote(_entry_id(values.get("entry_id")), safe="")
             expected_revision = _revision(values.get("expected_revision"))
             changes = _validate_changes(values.get("changes"))
+            workspace_id = _workspace_id(values.get("workspace_id"))
+            body = (
+                {**changes, "workspace_id": workspace_id}
+                if workspace_id is not None
+                else changes
+            )
             return self._request_json(
                 f"/api/v1/pronunciations/{entry_id}",
                 method="PATCH",
-                body=changes,
+                body=body,
                 if_match_revision=expected_revision,
                 maximum_body_bytes=32 * 1024,
             )
 
         entry_id = quote(_entry_id(values.get("entry_id")), safe="")
         expected_revision = _revision(values.get("expected_revision"))
+        workspace_id = _workspace_id(values.get("workspace_id"))
         return self._request_json(
             f"/api/v1/pronunciations/{entry_id}",
             method="DELETE",
+            parameters={"workspace_id": workspace_id} if workspace_id else None,
             if_match_revision=expected_revision,
         )
 

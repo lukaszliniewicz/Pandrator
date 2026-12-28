@@ -560,6 +560,7 @@ def command_serve(args) -> int:
                 secure_cookies=network.public_scheme == "https",
                 bootstrap_tokens=bootstrap,
                 public_origin=network.browser_url,
+                remote_mode=network.remote,
             )
         except Exception as error:
             # The process stays up showing this: a restart would only run the

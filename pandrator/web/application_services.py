@@ -69,6 +69,8 @@ class ApplicationServices:
     auth: AuthService
     automation_enrollment: AutomationEnrollmentService
     login_throttle: LoginThrottle
+    account_login_throttle: LoginThrottle
+    remote_mode: bool
     capabilities: CapabilityService
     redactor: SecretRedactor
     audit: AuditService
@@ -119,6 +121,7 @@ class ApplicationServices:
         bootstrap_tokens: BootstrapTokenStore | None = None,
         capability_ttl_seconds: int | None = None,
         public_origin: str | None = None,
+        remote_mode: bool = False,
         background_checkpoints: bool = False,
     ) -> ApplicationServices:
         """Build services once, in dependency order, without Flask request state."""
@@ -155,6 +158,9 @@ class ApplicationServices:
             auth = AuthService(database)
             automation_enrollment = AutomationEnrollmentService(database, auth)
             login_throttle = LoginThrottle()
+            account_login_throttle = LoginThrottle(
+                max_attempts=20, initial_block_seconds=30
+            )
             capabilities = CapabilityService(
                 database,
                 paths,
@@ -286,6 +292,8 @@ class ApplicationServices:
                 auth=auth,
                 automation_enrollment=automation_enrollment,
                 login_throttle=login_throttle,
+                account_login_throttle=account_login_throttle,
+                remote_mode=remote_mode,
                 capabilities=capabilities,
                 redactor=redactor,
                 audit=audit,
@@ -363,6 +371,8 @@ class ApplicationServices:
             "auth": self.auth,
             "automation_enrollment": self.automation_enrollment,
             "login_throttle": self.login_throttle,
+            "account_login_throttle": self.account_login_throttle,
+            "remote_mode": self.remote_mode,
             "capabilities": self.capabilities,
             "redactor": self.redactor,
             "audit": self.audit,
