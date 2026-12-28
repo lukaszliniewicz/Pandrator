@@ -2377,6 +2377,24 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             before.estimated_disk_bytes - size,
         )
 
+    def test_a_plan_counts_a_same_size_copy_without_reading_contents(self):
+        legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
+        legacy.mkdir(parents=True)
+        payload = b"legacy audio" * 100
+        (legacy / "chapter.wav").write_bytes(payload)
+        copy = self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"x" * len(payload))
+        with mock.patch(
+            "pandrator_manager.legacy_data._digest",
+            side_effect=AssertionError("a plan read file contents"),
+        ):
+            plan = self._plan()
+        reconcile = next(
+            task for task in plan.tasks if task.id == "release:legacy-data"
+        )
+        self.assertEqual(0, reconcile.estimated_disk_bytes)
+
     def test_handoff_lock_closes_and_unlinks_after_owner_write_failures(self):
         for action in ("write", "fsync"):
             with self.subTest(action=action):

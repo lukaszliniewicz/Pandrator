@@ -144,7 +144,11 @@ class ReleasePlanner:
                     estimated_disk_bytes=sum(
                         item.size_bytes
                         for item in legacy_inventory.items
-                        if not legacy_item_copied(self.context.layout, item)
+                        if not legacy_item_copied(
+                            self.context.layout,
+                            item,
+                            compare_contents=False,
+                        )
                     ),
                     inputs={"inventory": legacy_inventory.as_dict()},
                     expected_outputs=(

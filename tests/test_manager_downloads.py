@@ -31,6 +31,7 @@ from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 from pandrator_manager.components.slots import active_component_path
 from pandrator_manager.context import CancellationToken
 from pandrator_manager.errors import CancellationRequested
+from pandrator_manager.file_lock import FileLock
 from pandrator_manager.models import (
     ComputeVariant,
     DesiredComponentState,
@@ -507,6 +508,8 @@ def test_old_parts_are_removed_when_a_download_in_the_same_folder_starts(
     recent = tmp_path / ".recent.0123456789abcdef.part"
     old.write_bytes(b"old")
     recent.write_bytes(b"recent")
+    for part in (old, recent):
+        part.with_name(part.name + ".lock").write_bytes(b"")
     aged = time.time() - 15 * 24 * 60 * 60
     os.utime(old, (aged, aged))
     spec = ArtifactSpec(
@@ -519,6 +522,50 @@ def test_old_parts_are_removed_when_a_download_in_the_same_folder_starts(
     )
     assert not old.exists()
     assert recent.is_file()
+
+
+def test_an_old_part_whose_lock_is_held_is_left_alone(tmp_path):
+    part = tmp_path / ".old.deadbeefdeadbeef.part"
+    lock_path = part.with_name(part.name + ".lock")
+    part.write_bytes(b"old")
+    aged = time.time() - 15 * 24 * 60 * 60
+    os.utime(part, (aged, aged))
+    held = FileLock(lock_path)
+    assert held.acquire()
+    try:
+        ArtifactDownloader._cleanup_stale_parts(tmp_path / "program")
+        assert part.is_file()
+    finally:
+        held.release()
+
+
+def test_an_old_part_without_a_lock_is_left_alone(tmp_path):
+    part = tmp_path / ".fallback.0123456789abcdef.part"
+    part.write_bytes(b"old")
+    aged = time.time() - 15 * 24 * 60 * 60
+    os.utime(part, (aged, aged))
+    ArtifactDownloader._cleanup_stale_parts(tmp_path / "program")
+    assert part.is_file()
+
+
+def test_a_part_is_checked_for_age_again_while_its_lock_is_held(tmp_path):
+    part = tmp_path / ".old.deadbeefdeadbeef.part"
+    lock_path = part.with_name(part.name + ".lock")
+    part.write_bytes(b"old")
+    lock_path.write_bytes(b"")
+    aged = time.time() - 15 * 24 * 60 * 60
+    os.utime(part, (aged, aged))
+    original_acquire = FileLock.acquire
+
+    def acquire(self, *, timeout=0.0):
+        acquired = original_acquire(self, timeout=timeout)
+        if acquired:
+            os.utime(part, None)
+        return acquired
+
+    with mock.patch.object(FileLock, "acquire", acquire):
+        ArtifactDownloader._cleanup_stale_parts(tmp_path / "program")
+    assert part.is_file()
 
 
 # Stands in for audio.cpp's model manager: like it, it writes into a hidden

@@ -272,6 +272,13 @@ def _same_file(first: Path, second: Path) -> bool:
     )
 
 
+def _same_size(first: Path, second: Path) -> bool:
+    try:
+        return first.stat().st_size == second.stat().st_size
+    except OSError:
+        return False
+
+
 def _copy_sqlite(source: Path, destination: Path) -> None:
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.",
@@ -390,21 +397,52 @@ def _item_files(item: LegacyDataItem) -> list[tuple[Path, Path]]:
     return files
 
 
-def legacy_item_copied(layout: WorkspaceLayout, item: LegacyDataItem) -> bool:
+def legacy_item_copied(
+    layout: WorkspaceLayout,
+    item: LegacyDataItem,
+    *,
+    compare_contents: bool = True,
+) -> bool:
     """True when every file of ``item`` already has an equal copy in ``layout.data``.
 
     A file that changed after the first import has its copy among the
     conflicts. A link in the data folder that leads out of it is no copy.
+    With ``compare_contents`` false only the sizes are compared, so a plan
+    can estimate space without reading the files.
     """
 
+    same = _same_file if compare_contents else _same_size
     for source, relative in _item_files(item):
         copy = item.destination if item.source.is_file() else item.destination / relative
-        if not any(
-            layout.contains(layout.data, kept) and kept.is_file() and _same_file(source, kept)
-            for kept in (
-                copy.resolve(strict=False),
-                _conflict_destination(layout, item, relative, source).resolve(strict=False),
+        kept_paths = [copy.resolve(strict=False)]
+        if compare_contents:
+            kept_paths.append(
+                _conflict_destination(layout, item, relative, source).resolve(
+                    strict=False
+                )
             )
+        else:
+            base = (
+                layout.data
+                / "legacy-conflicts"
+                / item.origin
+                / item.relative_name
+                / relative
+            )
+            prefix = base.name + ".legacy-"
+            try:
+                siblings = list(base.parent.iterdir())
+            except OSError:
+                siblings = []
+            kept_paths.append(base.resolve(strict=False))
+            kept_paths.extend(
+                candidate.resolve(strict=False)
+                for candidate in siblings
+                if candidate.name.startswith(prefix)
+            )
+        if not any(
+            layout.contains(layout.data, kept) and kept.is_file() and same(source, kept)
+            for kept in kept_paths
         ):
             return False
     return True
