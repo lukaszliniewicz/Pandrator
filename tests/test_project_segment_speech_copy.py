@@ -226,18 +226,16 @@ def test_registered_segment_copy_keeps_review_and_member_generation_after_depart
     assert patched["retained_voice"] == c.saved["retained_voice"]
 
 
-def test_forged_current_segment_graph_and_old_format_fail_before_staging(design, monkeypatch):
+def test_forged_segment_graph_fails_before_staging(design, monkeypatch):
     c = source_choice(design, pinned=True)
     snapshot = capture_source(c.f, c.source)
     assert snapshot.ready, snapshot.blockers
     state = json.loads(snapshot.state_json)
-    for defect in ("old_format", "foreign_slot", "foreign_session", "duplicate", "selector", "model", "pin", "live_fk"):
+    for defect in ("foreign_slot", "foreign_session", "duplicate", "selector", "model", "pin", "live_fk"):
         forged = deepcopy(state)
         refs = forged["rows"]["project_speech_references"]
         reference = next(row for row in refs if row["slot_key"].startswith("segment:"))
-        if defect == "old_format":
-            forged["schema_version"] = 11
-        elif defect == "foreign_slot":
+        if defect == "foreign_slot":
             reference["slot_key"] = "segment:" + new_id()
         elif defect == "foreign_session":
             reference["session_id"] = new_id()

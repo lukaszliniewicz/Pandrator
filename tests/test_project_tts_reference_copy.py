@@ -20,11 +20,9 @@ from pandrator.web.projects import copy_publication as publisher
 from pandrator.web.projects.copy_contracts import (
     COPY_STATE_VERSION,
     ProjectCopyError,
-    ProjectCopySnapshot,
 )
 from pandrator.web.projects.copy_files import StagedProjectFiles
 from pandrator.web.projects.copy_snapshot import capture_current_project
-from pandrator.web.projects.copy_sound import SOUND_FAMILIES
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -37,33 +35,6 @@ from tests.test_voice_crud_workspace_access import create, sample
 
 def _canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
-@pytest.mark.parametrize("forged_new_family", [False, True])
-def test_legacy_copy_formats_keep_exact_bytes_and_reject_a_new_family(version, forged_new_family):
-    families = set(publisher._FIELDS) - SOUND_FAMILIES - {"performance_plans"} - {"project_speech_references", "audio_takes"}
-    families -= {"generation_plans", "generation_plan_revisions", "generation_segments", "speech_plan_reviews"}
-    if version == 1:
-        families -= {"knowledge_ledgers", "subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 2:
-        families -= {"subtitle_evidence", "media_edit_plans", "media_edit_plan_revisions"}
-    elif version == 3:
-        families -= {"media_edit_plans", "media_edit_plan_revisions"}
-    rows = {name: [] for name in sorted(families)}
-    if forged_new_family:
-        rows["project_speech_references"] = []
-    state = _canonical({"schema_version": version, "rows": rows, "binding_fields": {}, "unsupported_counts": {}})
-    snapshot = ProjectCopySnapshot("source", "destination", "Legacy", state,
-        hashlib.sha256(state.encode()).hexdigest(), (), (), 0)
-    if forged_new_family:
-        with pytest.raises(ProjectCopyError, match="incomplete or inconsistent"):
-            publisher._decode(snapshot)
-    else:
-        decoded, _identities, _ids = publisher._decode(snapshot)
-        assert decoded["project_speech_references"] == []
-        assert snapshot.state_json == state
-        assert snapshot.fingerprint == hashlib.sha256(state.encode()).hexdigest()
 
 
 def test_public_copy_of_saved_private_narrator_runs_for_member_without_source_access(design, monkeypatch):
@@ -180,8 +151,8 @@ def test_public_copy_of_saved_private_narrator_runs_for_member_without_source_ac
         pytest.fail("Copied narrator consulted the original voice library")
     monkeypatch.setattr("pandrator.web.project_speech_reference_capture.capture_speech_input", no_library)
     monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
-    preview = body(users.alice.get(f"/api/v1/projects/{source['project_id']}/copy-preview",
-        query_string={"workspace_id": users.workspace_id}))
+    preview = body(users.alice.post(f"/api/v1/projects/{source['project_id']}/copy-preview",
+        json={"destination_workspace_id": users.workspace_id}, headers=users.ah))
     assert preview["ready"] and preview["file_count"] == 2, preview["blockers"]
     assert preview["fingerprint"] == snapshot.fingerprint
     queued = body(users.alice.post(f"/api/v1/projects/{source['project_id']}/copy", json={

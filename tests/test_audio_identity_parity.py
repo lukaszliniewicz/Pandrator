@@ -20,7 +20,6 @@ from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
-    _hash,
     _material_settings,
     identity_for_storage,
     identity_matches,
@@ -28,7 +27,7 @@ from pandrator.web.generation_audio_identity import (
     stored_take_reuse_reason,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
+from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings, stable_hash
 from pandrator.web.speech_plan_audio_reuse import inherit_rebuilt_plan_audio
 from pandrator.web.tts_providers import TtsCapabilities
 
@@ -78,8 +77,8 @@ class AudioIdentitySettingsParityTests(unittest.TestCase):
         run_material = _material_settings(run)
         self.assertEqual(preview_material, run_material)
         self.assertEqual(
-            _hash({"tts": preview_material, "rvc": {}}),
-            _hash({"tts": run_material, "rvc": {}}),
+            stable_hash({"tts": preview_material, "rvc": {}}),
+            stable_hash({"tts": run_material, "rvc": {}}),
         )
 
     def test_no_derived_section_key_survives_material_settings(self):

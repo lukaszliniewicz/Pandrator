@@ -383,8 +383,10 @@ def test_named_users_copy_video_cuts_and_continue_after_creator_leaves(
     before = _source_state(case, root)
     destination_provider, destination_model = seed_copy_model(case, team["id"])
     preview = _body(
-        editor.get(
-            f"/api/v1/projects/{root}/copy-preview", query_string={"workspace_id": team["id"]}
+        editor.post(
+            f"/api/v1/projects/{root}/copy-preview",
+            json={"destination_workspace_id": team["id"]},
+            headers=editor_csrf,
         )
     )
     assert not preview["ready"]

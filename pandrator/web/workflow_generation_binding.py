@@ -648,11 +648,6 @@ def refresh_generation_plan(
         return None
     source_artifact, source_path = context._resolve_input(source_artifact.id)
 
-    resolved_snapshot["source_artifact_id"] = source_artifact.id
-    resolved_snapshot["text"] = {
-        **dict(resolved_snapshot.get("text") or {}),
-        "use_existing_speech_plans": source_artifact.role == "tts_optimized",
-    }
     if source_path.suffix.lower() != ".srt":
         with context.database.session() as session:
             record = session.get(SessionRecord, session_id)
@@ -677,6 +672,13 @@ def refresh_generation_plan(
                             "The selected audiobook text differs from the speech plan. "
                             "Prepare the speech plan again before generating."
                         )
+
+    resolved_snapshot["source_artifact_id"] = source_artifact.id
+    resolved_snapshot["text"] = {
+        **dict(resolved_snapshot.get("text") or {}),
+        "use_existing_speech_plans": source_artifact.role == "tts_optimized",
+    }
+    if source_path.suffix.lower() != ".srt":
         return None
 
     from .settings_policy import adapt_runtime_settings

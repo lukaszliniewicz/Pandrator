@@ -16,7 +16,6 @@ from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
-    _hash,
     plan_audio_identities,
     source_cast_reference_hashes,
     take_reuse_reason,
@@ -25,6 +24,7 @@ from pandrator.web.generation_cast_runtime import segment_render_parts
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 from pandrator.web.jobs import Worker
+from pandrator.web.settings_policy import stable_hash
 from pandrator.web.speech_input_contracts import (
     JSON_LIMIT,
     PROJECT_SPEECH_BINDING_KEY,
@@ -411,7 +411,7 @@ def test_targeted_capture_index_reads_only_actual_voice_and_checks_prepared_samp
     assert len(prepared["_speech_preparation"]._cast_indexes) == 2
     original_sources = source_nodes(prepared["frozen_snapshot"])
     assert all(source.get("cast_reference_hashes") for source in original_sources)
-    material_hashes = {_hash(source["reference_identity"]) for source in original_sources}
+    material_hashes = {stable_hash(source["reference_identity"]) for source in original_sources}
     g.service.cleanup_prepared_start(prepared)
 
     def mismatch(*args, **kwargs):
@@ -429,7 +429,7 @@ def test_targeted_capture_index_reads_only_actual_voice_and_checks_prepared_samp
     prepared = freeze(g)
     mismatched_sources = source_nodes(prepared["frozen_snapshot"])
     assert all("cast_reference_hashes" not in source for source in mismatched_sources)
-    assert {_hash(source["reference_identity"]) for source in mismatched_sources} == material_hashes
+    assert {stable_hash(source["reference_identity"]) for source in mismatched_sources} == material_hashes
     assert all(
         value.get("source_voice_reference_hash") and "legacy_voice_reference_hash" not in value
         for value in prepared["frozen_snapshot"]["generation_audio_identities"].values()
@@ -623,7 +623,7 @@ def test_mixed_old_v2_new_and_saved_parts_omit_incomplete_legacy_alternate(run_p
         hashes = source_cast_reference_hashes(part["settings"])
         if hashes is None:
             hashes = [
-                _hash(
+                stable_hash(
                     {
                         "retained_content_hash": part["settings"][PROJECT_SPEECH_INPUT_KEY][
                             "content_hash"
@@ -632,7 +632,7 @@ def test_mixed_old_v2_new_and_saved_parts_omit_incomplete_legacy_alternate(run_p
                 )
             ]
         legacy_parts.append(hashes)
-    assert identity["legacy_voice_reference_hash"] == _hash(legacy_parts)
+    assert identity["legacy_voice_reference_hash"] == stable_hash(legacy_parts)
 
 
 def test_explicit_managed_material_does_not_follow_ambiguous_alias(run_project, monkeypatch):
@@ -734,10 +734,10 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
     )
     segment = m.GenerationSegment(id="segment", plan_revision_id="revision", text="First.Second.")
     identity = context._with_performance(segment, {"voice_reference_hash": "baseline"}, settings)
-    assert identity["voice_reference_hash"] == _hash(
+    assert identity["voice_reference_hash"] == stable_hash(
         [
-            [_hash({"legacy": "available"})],
-            [_hash({"legacy": "missing"})],
+            [stable_hash({"legacy": "available"})],
+            [stable_hash({"legacy": "missing"})],
         ]
     )
     assert "source_voice_reference_hash" not in identity

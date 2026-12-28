@@ -954,13 +954,14 @@ def create_plan(
         chars += estimate
     if group:
         groups.append(group)
-    if request.mode != "manual":
-        for index, ids in enumerate(groups):
-            session.add(
-                m.PerformanceBatch(
-                    performance_plan_id=plan.id, ordinal=index, segment_ids_json=ids
-                )
+    # A manual draft has them too: an assistant may claim them, or have the rest
+    # analysed, after a person has begun.
+    for index, ids in enumerate(groups):
+        session.add(
+            m.PerformanceBatch(
+                performance_plan_id=plan.id, ordinal=index, segment_ids_json=ids
             )
+        )
     session.flush()
     return plan
 

@@ -122,6 +122,20 @@ class GenerationSearchTests(unittest.TestCase):
         self.assertEqual(80, filtered["total"])
         self.assertEqual([5], [item["ordinal"] for item in filtered["items"]])
 
+    def test_the_list_searches_whole_words_and_takes_punctuation_literally(self):
+        self.create_plan(
+            [
+                {"text": "Straße foo% [x]"},
+                {"text": "caféteria"},
+                {"text": "un CAFÉ"},
+            ]
+        )
+        response = self.list_segments(q="STRASSE", whole_word="true").get_json()
+        self.assertEqual([0], [item["ordinal"] for item in response["items"]])
+        response = self.list_segments(q="foo%", match_case="true").get_json()
+        self.assertEqual([0], [item["ordinal"] for item in response["items"]])
+        response = self.list_segments(q="café", whole_word="true").get_json()
+        self.assertEqual([2], [item["ordinal"] for item in response["items"]])
 
     def test_literal_matches_return_utf16_spans_without_cutting_casefold_expansions(self):
         self.assertEqual(

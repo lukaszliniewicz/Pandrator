@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from copy import deepcopy
 from dataclasses import replace
-from typing import cast
 
 import pytest
 from sqlalchemy import func, select
@@ -17,10 +15,8 @@ from pandrator.web.accounts.execution_actor import actor_from_principal, executi
 from pandrator.web.generation_cast_runtime import resolve_project_cast_binding
 from pandrator.web.jobs import Worker
 from pandrator.web.project_tts_settings import bind_project_tts_reference
-from pandrator.web.projects import copy_publication as publisher
 from pandrator.web.projects import copy_snapshot as capture
-from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_files import StagedProjectFiles
+from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION
 from tests.project_copy_test_support import capture_with_connections, seed_copy_model
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
@@ -203,37 +199,6 @@ def test_registered_null_selection_copy_remains_owned_after_creator_departure(
             assert resolved["voice"] == "saved-null-cast"
 
 
-def test_format10_cannot_publish_explicit_null_inputs_even_with_valid_current_rows(
-    design, monkeypatch
-):
-    f = design
-    source = null_source(f)
-    snapshot = capture_source(f, source)
-    state = json.loads(snapshot.state_json)
-    state["schema_version"] = 10
-    encoded = json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    legacy = replace(
-        snapshot, state_json=encoded, fingerprint=hashlib.sha256(encoded.encode()).hexdigest()
-    )
-
-    def no_stage(*_args, **_kwargs):
-        raise AssertionError("Legacy null graph passed its version validation boundary")
-
-    monkeypatch.setattr(publisher, "_staging", no_stage)
-    with f.case.database.immediate_session() as session:
-        before = session.scalar(select(func.count()).select_from(m.Project))
-        with pytest.raises(ProjectCopyError) as caught:
-            publisher.publish_project_copy_rows(
-                session,
-                legacy,
-                cast(StagedProjectFiles, object()),
-                copy_id="00000000-0000-0000-0000-000000000099",
-                created_by_user_id=f.users.alice_id,
-            )
-        assert caught.value.code == "copy_graph_invalid"
-        assert session.scalar(select(func.count()).select_from(m.Project)) == before
-
-
 def test_absent_narrator_reference_is_not_manufactured_by_copy_capture(design):
     f = design
     source = null_source(f)
@@ -245,17 +210,13 @@ def test_absent_narrator_reference_is_not_manufactured_by_copy_capture(design):
     assert snapshot.files == ()
 
 
-@pytest.mark.parametrize("version", [10, 11, 12, 13, 14])
-def test_already_admitted_legacy_copy_runs_from_its_frozen_state(design, monkeypatch, version):
+def test_a_copy_queued_by_0_16_is_refused_and_leaves_nothing(design, monkeypatch):
     f, users = design, design.users
     source = null_source(f)
-    if version == 10:
-        with f.case.database.immediate_session() as session:
-            session.delete(session.get_one(m.ProjectSpeechReference, (source["id"], "tts")))
     with monkeypatch.context() as earlier:
-        earlier.setattr(capture, "COPY_STATE_VERSION", version)
+        earlier.setattr(capture, "COPY_STATE_VERSION", 15)
         snapshot = capture_source(f, source)
-        assert snapshot.ready and json.loads(snapshot.state_json)["schema_version"] == version
+        assert snapshot.ready and json.loads(snapshot.state_json)["schema_version"] == 15
         queued = body(
             users.alice.post(
                 f"/api/v1/projects/{source['project_id']}/copy",
@@ -264,22 +225,21 @@ def test_already_admitted_legacy_copy_runs_from_its_frozen_state(design, monkeyp
                     "expected_fingerprint": snapshot.fingerprint,
                     "name": snapshot.name,
                 },
-                headers=headers(users.ah, f"queued-format{version}-copy"),
+                headers=headers(users.ah, "queued-by-0-16"),
             ),
             202,
         )
-    assert capture.COPY_STATE_VERSION == 16
-    worker = Worker(
-        f.services.jobs, f"queued-format{version}-copy-worker", f.services.workflow_handlers.handlers()
-    )
-    assert worker.run_once()
-    result = body(users.alice.get(f"/api/v1/project-copies/{queued['id']}"))
-    assert result["state"] == "succeeded", result
-    copied_sid = result["result"]["source_session_id"]
     with f.case.database.snapshot_session() as session:
-        reference = session.get(m.ProjectSpeechReference, (copied_sid, "tts"))
-        if version == 10:
-            assert reference is None
-        else:
-            assert reference is not None
-            assert reference.input_artifact_id is None and reference.input_content_hash is None
+        before = session.scalar(select(func.count()).select_from(m.Project))
+    worker = Worker(f.services.jobs, "queued-by-0-16", f.services.workflow_handlers.handlers())
+    # Every copy may be tried twice; the second refusal is the answer.
+    for _attempt in range(2):
+        with f.case.database.immediate_session() as session:
+            session.get_one(m.Job, queued["id"]).available_at = None
+        assert worker.run_once()
+    result = body(users.alice.get(f"/api/v1/project-copies/{queued['id']}"))
+    assert result["state"] == "failed", result
+    assert "Refresh the copy preview" in json.dumps(result)
+    with f.case.database.snapshot_session() as session:
+        assert session.scalar(select(func.count()).select_from(m.Project)) == before
+

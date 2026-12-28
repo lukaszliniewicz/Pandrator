@@ -22,7 +22,6 @@ from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import (
     AudioIdentityContext,
-    _hash,
     _material_settings,
     identity_for_storage,
 )
@@ -40,6 +39,7 @@ from pandrator.web.models import (
     VoiceSample,
 )
 from pandrator.web.sessions import SessionService
+from pandrator.web.settings_policy import stable_hash
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -184,8 +184,8 @@ def test_identity_initializes_before_cache_and_keeps_legacy_hash_shape(case):
         assert len(identity["legacy_settings_hashes"]) == 2
         assert identity_for_storage(identity) == {
             "schema_version": 1,
-            "settings_hash": _hash({"tts": _material_settings({"tts": settings}), "rvc": {}}),
-            "voice_reference_hash": _hash([]),
+            "settings_hash": stable_hash({"tts": _material_settings({"tts": settings}), "rvc": {}}),
+            "voice_reference_hash": stable_hash([]),
         }
         assert context.cache
         with pytest.raises(ValueError, match="workspace"):
