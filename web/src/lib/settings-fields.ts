@@ -616,6 +616,9 @@ const OUTPUT_MIX_KEYS = new Set([
  * Values remain stored while hidden, so turning a feature back on restores its
  * previously chosen defaults.
  */
+/** What names one book: never a default, which would name every later one. */
+export const SINGLE_WORK_OUTPUT_KEYS = ['title', 'album', 'cover_artifact_id'];
+
 export function settingApplies(
   section: string,
   key: string,

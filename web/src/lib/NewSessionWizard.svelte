@@ -124,7 +124,17 @@
   let subtitleExport = $state<'srt' | 'vtt' | 'text'>('srt');
   let normalizeText = $state(true);
   let optimizeTts = $state(false);
-  let audiobookFormat = $state<'m4b' | 'mp3' | 'opus' | 'flac' | 'wav'>('m4b');
+  // The format of the workspace, and another one if somebody chooses it here.
+  let usualFormat = $state('');
+  let chosenFormat = $state('');
+  const audiobookFormat = $derived(chosenFormat || usualFormat || 'm4b');
+  void sessionApi
+    .defaults('output', { workspaceId })
+    .then((defaults) => {
+      usualFormat = String(defaults.value?.format || 'm4b');
+    })
+    // Not known: the project keeps the format that is shown.
+    .catch(() => {});
   let creating = $state(false);
   let progress = $state(0);
   let progressDetail = $state('');
@@ -424,7 +434,12 @@
         : 'source';
       const outputSettings =
         kind === 'audiobook'
-          ? { format: audiobookFormat, language: speechLanguage }
+          ? {
+              ...(audiobookFormat === usualFormat
+                ? {}
+                : { format: audiobookFormat }),
+              language: speechLanguage
+            }
           : kind === 'subtitles'
             ? {
                 export_mode: subtitleExport === 'text' ? 'text' : 'subtitles',
@@ -813,7 +828,9 @@
           >
           <label class="text-sm font-semibold"
             >Audiobook format<select
-              bind:value={audiobookFormat}
+              bind:value={
+                () => audiobookFormat, (next) => (chosenFormat = next)
+              }
               class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
               ><option value="m4b">M4B · chapters, metadata, and cover</option
               ><option value="mp3">MP3</option><option value="opus">Opus</option

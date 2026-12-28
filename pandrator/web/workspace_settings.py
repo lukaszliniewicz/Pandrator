@@ -62,6 +62,7 @@ from .settings_policy import (
     clamp_mix_levels,
     normalize_stt_engine_aliases,
     normalize_subtitle_limit_override,
+    output_builtin_defaults,
     split_legacy_stt_settings,
     stable_hash,
     validate_audio_pause_settings,
@@ -73,6 +74,7 @@ from .settings_policy import (
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
     without_chapter_pause_marker,
+    without_single_work_details,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .source_resolution import classify_source, resolve_media_source
@@ -959,7 +961,8 @@ class WorkspaceSettingsService:
             global_value = without_chapter_pause_marker(global_value)
             override_value = without_chapter_pause_marker(override_value)
         elif section == "output":
-            global_value = clamp_mix_levels(global_value)
+            builtin = output_builtin_defaults(session_record.workflow_kind)
+            global_value = without_single_work_details(clamp_mix_levels(global_value))
             override_value = clamp_mix_levels(override_value or {})
         elif section == "subtitles":
             if read_context is None:
