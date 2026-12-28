@@ -1,5 +1,6 @@
 import base64
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ from pandrator_manager.application import create_application
 from pandrator_manager.auth import ensure_client_secret
 from pandrator_manager.errors import ConflictError, ManagerError
 from pandrator_manager.launcher_runtime import install_stable_launcher
+from pandrator_manager.legacy_data import reconcile_legacy_data
 from pandrator_manager.models import (
     ComponentState,
     ComputeVariant,
@@ -2312,6 +2314,68 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             )
         self.assertFalse(handoff_module.manager_helpers_root(self.layout).exists())
         self.assertEqual(launched.call_args.args[0][0], str(installed.executable.resolve()))
+
+    def test_the_handoff_lock_appears_only_with_its_owner_written(self):
+        lock = self.layout.state / "atomic-owner.lock"
+        real_link = os.link
+        seen = []
+
+        def link(source, target):
+            self.assertFalse(Path(target).exists())
+            seen.append(json.loads(Path(source).read_text(encoding="ascii")))
+            real_link(source, target)
+
+        with mock.patch.object(handoff_module.os, "link", side_effect=link):
+            descriptor = handoff_module._acquire_handoff_lock(lock)
+        try:
+            self.assertIsNotNone(descriptor)
+            self.assertEqual(seen[0]["pid"], os.getpid())
+            self.assertEqual(
+                json.loads(lock.read_text(encoding="ascii"))["pid"],
+                os.getpid(),
+            )
+        finally:
+            os.close(descriptor)
+            lock.unlink(missing_ok=True)
+
+    def test_the_handoff_lock_falls_back_when_links_do_not_work(self):
+        lock = self.layout.state / "fallback-owner.lock"
+        with mock.patch.object(
+            handoff_module.os,
+            "link",
+            side_effect=OSError(errno.EPERM, "hard links are not supported"),
+        ):
+            descriptor = handoff_module._acquire_handoff_lock(lock)
+        try:
+            self.assertIsNotNone(descriptor)
+            self.assertEqual(
+                json.loads(lock.read_text(encoding="ascii"))["pid"],
+                os.getpid(),
+            )
+        finally:
+            os.close(descriptor)
+            lock.unlink(missing_ok=True)
+
+    def test_an_update_does_not_count_legacy_data_that_was_already_copied(self):
+        legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
+        legacy.mkdir(parents=True)
+        (legacy / "chapter.wav").write_bytes(b"legacy audio" * 100)
+        size = (legacy / "chapter.wav").stat().st_size
+        before = self._plan()
+        before_reconcile = next(
+            task for task in before.tasks if task.id == "release:legacy-data"
+        )
+        self.assertEqual(before_reconcile.estimated_disk_bytes, size)
+        reconcile_legacy_data(self.layout)
+        after = self._plan()
+        after_reconcile = next(
+            task for task in after.tasks if task.id == "release:legacy-data"
+        )
+        self.assertEqual(after_reconcile.estimated_disk_bytes, 0)
+        self.assertEqual(
+            after.estimated_disk_bytes,
+            before.estimated_disk_bytes - size,
+        )
 
     def test_handoff_lock_closes_and_unlinks_after_owner_write_failures(self):
         for action in ("write", "fsync"):

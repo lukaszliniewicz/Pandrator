@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -1171,65 +1172,114 @@ def _cleanup_success(
         shutil.rmtree(operation_staging)
 
 
-def _acquire_handoff_lock(path: Path) -> int | None:
-    for _attempt in range(2):
+def _create_handoff_lock_direct(path: Path, payload: bytes) -> int:
+    descriptor = os.open(
+        path,
+        os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+        0o600,
+    )
+    try:
+        os.write(descriptor, payload)
+        os.fsync(descriptor)
+        protect_path(path)
+    except Exception:
+        os.close(descriptor)
         try:
-            descriptor = os.open(
-                path,
-                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                0o600,
-            )
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+    return descriptor
+
+
+def _create_handoff_lock(path: Path, payload: bytes) -> int | None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+    temporary = Path(temporary_name)
+    closed = False
+    try:
+        os.write(descriptor, payload)
+        os.fsync(descriptor)
+        protect_path(temporary)
+        try:
+            os.link(temporary, path)
         except FileExistsError:
-            try:
-                raw_owner = path.read_text(encoding="ascii").strip()
-                try:
-                    lock_owner = json.loads(raw_owner)
-                    owner = int(lock_owner["pid"])
-                    create_time = float(lock_owner["create_time"])
-                except (json.JSONDecodeError, KeyError, TypeError):
-                    # Compatibility with the first lock format, which stored
-                    # only a PID. A live legacy owner remains conservatively
-                    # authoritative because its identity cannot be proven.
-                    owner = int(raw_owner)
-                    create_time = None
-                if create_time is None:
-                    alive = psutil.pid_exists(owner)
-                else:
-                    process = psutil.Process(owner)
-                    alive = abs(process.create_time() - create_time) <= 0.01
-            except (OSError, TypeError, ValueError):
-                alive = False
-            except psutil.NoSuchProcess:
-                alive = False
-            except psutil.AccessDenied:
-                alive = True
-            if alive:
-                return None
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
-            continue
+            os.close(descriptor)
+            closed = True
+            return None
+        except OSError:
+            # Some filesystems have no hard links; use the old exclusive create.
+            os.close(descriptor)
+            closed = True
+            return _create_handoff_lock_direct(path, payload)
         try:
-            owner_payload = json.dumps(
-                {
-                    "pid": os.getpid(),
-                    "create_time": psutil.Process().create_time(),
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            os.write(descriptor, owner_payload.encode("ascii"))
-            os.fsync(descriptor)
             protect_path(path)
         except Exception:
-            os.close(descriptor)
             try:
                 path.unlink()
             except FileNotFoundError:
                 pass
             raise
         return descriptor
+    except Exception:
+        if not closed:
+            os.close(descriptor)
+        raise
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _acquire_handoff_lock(path: Path) -> int | None:
+    owner_payload = json.dumps(
+        {
+            "pid": os.getpid(),
+            "create_time": psutil.Process().create_time(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("ascii")
+    for _attempt in range(2):
+        try:
+            descriptor = _create_handoff_lock(path, owner_payload)
+        except FileExistsError:
+            descriptor = None
+        if descriptor is not None:
+            return descriptor
+        try:
+            raw_owner = path.read_text(encoding="ascii").strip()
+            try:
+                lock_owner = json.loads(raw_owner)
+                owner = int(lock_owner["pid"])
+                create_time = float(lock_owner["create_time"])
+            except (json.JSONDecodeError, KeyError, TypeError):
+                # Compatibility with the first lock format, which stored
+                # only a PID. A live legacy owner remains conservatively
+                # authoritative because its identity cannot be proven.
+                owner = int(raw_owner)
+                create_time = None
+            if create_time is None:
+                alive = psutil.pid_exists(owner)
+            else:
+                process = psutil.Process(owner)
+                alive = abs(process.create_time() - create_time) <= 0.01
+        except (OSError, TypeError, ValueError):
+            alive = False
+        except psutil.NoSuchProcess:
+            alive = False
+        except psutil.AccessDenied:
+            alive = True
+        if alive:
+            return None
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
     return None
 
 
