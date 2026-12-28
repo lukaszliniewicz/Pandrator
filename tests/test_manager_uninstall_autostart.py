@@ -253,6 +253,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         self.assertIn(f'"{layout.workspace}"', content)
         self.assertIn('"start-manager"', content)
 
+    @unittest.skipIf(os.name == "nt", "the login entry of Linux")
     def test_linux_unit_does_not_read_a_folder_name_as_a_variable(self):
         workspace = Path(self.temporary.name) / "50% ca$h"
         workspace.mkdir()
