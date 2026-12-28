@@ -55,8 +55,13 @@ def validate_source(
     if target_language is not None:
         raise ValueError("Multilingual source cannot have a target language.")
     if source_language and source_language.strip().lower() != "auto":
+        from .workflow_prerequisites import translation_language_conflict
+
         language = canonical_language(source_language)
-        if language in setup.target_languages:
+        if any(
+            translation_language_conflict(language, target)
+            for target in setup.target_languages
+        ):
             raise ValueError("A target language repeats the source language.")
     return [stage for stage in included_stages if stage not in _DEFERRED_STAGES]
 

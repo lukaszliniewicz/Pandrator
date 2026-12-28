@@ -11,6 +11,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import (
+    LANGUAGE_CODE_ALIASES,
+    normalize_language_code,
+)
 from pandrator.runtime import DataPaths
 
 from .artifact_selection import selected_artifacts
@@ -37,6 +41,98 @@ from .workflow_inputs import workflow_transformations
 
 # Saved reviews of one stage form a chain; a longer one is not plausible.
 _REVISION_CHAIN_LIMIT = 50
+_UNKNOWN_LANGUAGE_VALUES = frozenset({"", "auto", "und", "unknown"})
+
+
+class TranslationLanguageConflict(ValueError):
+    """A translation asks for the same language it reads."""
+
+    code = "validation_error"
+
+
+def _normalised_language_tag(value: object) -> str:
+    text = str(value or "").strip().lower().replace("_", "-")
+    if text in _UNKNOWN_LANGUAGE_VALUES:
+        return ""
+    if text in LANGUAGE_CODE_ALIASES:
+        return LANGUAGE_CODE_ALIASES[text]
+    parts = [part for part in text.split("-") if part]
+    if not parts:
+        return ""
+    base = parts[0]
+    if base in LANGUAGE_CODE_ALIASES:
+        base = LANGUAGE_CODE_ALIASES[base]
+    else:
+        mapped = normalize_language_code(base, default="")
+        if mapped:
+            base = mapped
+    if not base or base in _UNKNOWN_LANGUAGE_VALUES:
+        return ""
+    return "-".join([base, *parts[1:]])
+
+
+def translation_language_conflict(
+    source_language: object, target_language: object
+) -> str | None:
+    """Return the refusal sentence when both sides name the same language.
+
+    Equal tags are refused. A target without a region or script is refused
+    when its base language matches the source, while a target that names a
+    region or script the source does not have is allowed. An unknown source
+    language never refuses.
+    """
+
+    source = _normalised_language_tag(source_language)
+    target = _normalised_language_tag(target_language)
+    if not source or not target:
+        return None
+    if source == target:
+        return _translation_language_message(source, target)
+    source_base, _, source_rest = source.partition("-")
+    target_base, _, target_rest = target.partition("-")
+    if source_base != target_base:
+        return None
+    target_subtags = {part for part in target_rest.split("-") if part}
+    source_subtags = {part for part in source_rest.split("-") if part}
+    if target_subtags - source_subtags:
+        return None
+    return _translation_language_message(source, target)
+
+
+def _translation_language_message(source: str, target: str) -> str:
+    return (
+        f"The target language '{target}' is the same language as the source '{source}'. "
+        "Choose a different target language, or a regional or script variant such as "
+        "pt-BR or zh-Hant."
+    )
+
+
+def require_distinct_translation_languages(
+    source_language: object, target_language: object
+) -> None:
+    message = translation_language_conflict(source_language, target_language)
+    if message is not None:
+        raise TranslationLanguageConflict(message)
+
+
+def translation_source_language_from_settings(
+    settings: dict[str, Any], fallback: object = ""
+) -> str:
+    """The source language the translation settings name, without assuming one."""
+
+    values = [
+        str(settings.get(key) or "").strip()
+        for key in ("original_language", "stt_language", "whisper_language")
+        if str(settings.get(key) or "").strip()
+    ]
+    if not values and str(settings.get("source_language") or "").strip():
+        values = [str(settings.get("source_language")).strip()]
+    for value in values:
+        if value.lower() not in _UNKNOWN_LANGUAGE_VALUES - {""}:
+            return value
+    if values:
+        return values[0]
+    return str(fallback or "")
 
 
 def _settings_hash(settings: dict[str, Any]) -> str:

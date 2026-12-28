@@ -45,6 +45,7 @@ from .translation_refresh import (
     video_tail_decision_message,
 )
 from .workflow_plans import WorkflowPlanError
+from .workflow_prerequisites import TranslationLanguageConflict
 
 
 class ProjectOperationError(RevisionConflict):
@@ -894,6 +895,10 @@ class TranslationProjectOperationService:
                     child["preview"] = captures[branch_id]["public"]
                 except (PermissionError, ProjectNotFound):
                     raise
+                except TranslationLanguageConflict as error:
+                    raise ProjectOperationError(
+                        "validation_error", str(error), 422
+                    ) from error
                 except (RevisionConflict, WorkflowPlanError, ValueError, KeyError) as error:
                     if action == "refresh_outputs" and isinstance(
                         error, ProjectOperationError

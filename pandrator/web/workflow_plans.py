@@ -62,7 +62,11 @@ from .outcome_plans import resolve_workflow_inputs
 from .provider_identity import provider_namespace
 from .work import WorkService
 from .workflow_inputs import workflow_transformations
-from .workflow_prerequisites import WorkflowPrerequisiteService
+from .workflow_prerequisites import (
+    WorkflowPrerequisiteService,
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from .workflow_resolution import STAGE_SETTING_SECTIONS
 from .workflow_stage_types import stage_key_from_input, stage_settings_from_input
 from .workflows import (
@@ -2082,6 +2086,27 @@ class WorkflowExecutionPlanService:
                     mismatched_stages=mismatched_stages,
                     stage_freshness=stage_freshness,
                     upstream_reruns=upstream_reruns,
+                )
+            if any(
+                step.get("stage") == "translate" and _step_will_run(step)
+                for step in steps
+            ):
+                translate_settings = (
+                    (resolved.payload.get("stage_settings") or {}).get("translate")
+                    or {}
+                )
+                with self.database.session() as db_session:
+                    record = db_session.get(SessionRecord, session_id)
+                require_distinct_translation_languages(
+                    translation_source_language_from_settings(
+                        translate_settings,
+                        record.source_language if record is not None else "",
+                    ),
+                    str(
+                        translate_settings.get("target_language")
+                        or (record.target_language if record is not None else "")
+                        or ""
+                    ),
                 )
             unusable_reuse = sorted(
                 stage

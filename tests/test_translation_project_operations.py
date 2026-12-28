@@ -913,6 +913,26 @@ def _add_project_branches(case, languages):
     return case.project
 
 
+def test_translation_operation_refuses_a_target_equal_to_the_source(case):
+    branch = case.branches[0]
+    with case.database.immediate_session() as db:
+        branch_row = db.get(m.TranslationProjectBranch, branch["id"])
+        record = db.get(m.SessionRecord, branch["session_id"])
+        record.target_language = "en"
+        branch_row.target_language = "en"
+        setting = db.get(m.SessionSetting, (branch["session_id"], "translation"))
+        setting.value_json = {
+            **dict(setting.value_json or {}),
+            "source_language": "en",
+            "target_language": "en",
+        }
+    with pytest.raises(ProjectOperationError) as caught:
+        preview(case)
+    assert caught.value.status_code == 422
+    assert "Choose a different target language" in str(caught.value)
+    assert jobs(case) == []
+
+
 def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_language(case):
     _add_project_branches(case, ["es", "it"])
     assert len(case.branches) == 5

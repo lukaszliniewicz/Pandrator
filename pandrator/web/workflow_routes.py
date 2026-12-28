@@ -20,6 +20,7 @@ from .schemas import StageSelectionUpdate
 from .sessions import SessionService
 from .subtitle_selection import SubtitleSelectionUnavailable
 from .workflow_handlers import WorkflowHandlers
+from .workflow_prerequisites import TranslationLanguageConflict
 from .workflow_resolution import stage_requested_sections
 from .workflow_stage_types import stage_key_from_input
 from .workflows import StageAlreadyRunning, WorkflowService
@@ -266,6 +267,8 @@ def register_workflow_session_routes(
             )
         except SpeechVoiceNotChosen as error:
             return error_response(error.code, str(error), 409, error.details)
+        except TranslationLanguageConflict as error:
+            return error_response("validation_error", str(error), 422)
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
         return context.jsonify(context.job_payload(job)), 202

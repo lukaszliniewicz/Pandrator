@@ -29,6 +29,10 @@ from .models import (
 from .outcome_plans import resolve_workflow_inputs
 from .plan_revision_operations import written_by_an_edit
 from .source_resolution import PrimarySourceResolution
+from .workflow_prerequisites import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from .workflow_resolution_types import ResolvedWorkflowStage
 from .workflow_stage_types import StageDefinition, stage_settings_from_input
 
@@ -354,6 +358,11 @@ def resolve_workflow_stage_in_session(
     record = session.get(SessionRecord, session_id)
     if record is None:
         raise KeyError(session_id)
+    if stage_key == "translate":
+        require_distinct_translation_languages(
+            translation_source_language_from_settings(flattened, record.source_language),
+            str(flattened.get("target_language") or record.target_language or ""),
+        )
     if stage_key == "export" and record.workflow_kind == "audiobook" and flattened.get("export_mode") in {"video_book", "subtitles"}:
         from .settings_policy import BUILTIN_DEFAULTS, stable_hash, validate_output_settings
 

@@ -303,6 +303,20 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
         ).encode("utf-8")
     ).hexdigest()
     settings = requested_settings
+    from .models import SessionRecord
+    from .workflow_prerequisites import (
+        require_distinct_translation_languages,
+        translation_source_language_from_settings,
+    )
+
+    with context.database.session() as record_session:
+        record = record_session.get(SessionRecord, session_id)
+        record_source = record.source_language if record is not None else ""
+        record_target = record.target_language if record is not None else ""
+    require_distinct_translation_languages(
+        translation_source_language_from_settings(settings, record_source),
+        str(settings.get("target_language") or record_target or ""),
+    )
     research_result = None
     run_store = None
     agent_run = None

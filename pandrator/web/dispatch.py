@@ -987,6 +987,20 @@ class DispatchRunService:
                 "Translation dispatch requires a nonblank target language.",
                 422,
             )
+        if kind == "translation":
+            from .workflow_prerequisites import (
+                TranslationLanguageConflict,
+                require_distinct_translation_languages,
+            )
+
+            try:
+                require_distinct_translation_languages(
+                    selected_source_language, selected_target_language
+                )
+            except TranslationLanguageConflict as error:
+                raise DispatchError(
+                    "validation_error", str(error), 422
+                ) from error
         from pandrator.logic.dubbing.source_passage_settings import (
             SOURCE_PASSAGE_POLICY_VERSION,
             normalize_source_passage_settings,
