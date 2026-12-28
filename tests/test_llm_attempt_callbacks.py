@@ -212,21 +212,19 @@ def test_cancellation_before_attempt_skips_both_hooks_and_native_call(monkeypatc
     cancel_event = Event()
     cancel_event.set()
 
-    result = llm_handler.chat_completion_with_metadata(
-        messages=[{"role": "user", "content": "cancelled"}],
-        model_name="openai/attempt-test",
-        cancel_event=cancel_event,
-        before_request=before,
-        response_callback=observe,
-    )
+    with pytest.raises(InterruptedError):
+        llm_handler.chat_completion_with_metadata(
+            messages=[{"role": "user", "content": "cancelled"}],
+            model_name="openai/attempt-test",
+            cancel_event=cancel_event,
+            before_request=before,
+            response_callback=observe,
+        )
 
     before.assert_not_called()
     observe.assert_not_called()
     completion.assert_not_called()
     wait.assert_not_called()
-    assert result.content == ""
-    assert result.model == "openai/attempt-test"
-    assert result.usage["provider_response_count"] == 0
 
 
 def test_omitted_hooks_preserve_empty_response_retry_and_aggregate_result(monkeypatch: Any):

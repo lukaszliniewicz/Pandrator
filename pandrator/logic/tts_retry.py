@@ -13,7 +13,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
-from .retry_utils import status_code_from_error
+from .retry_utils import is_timeout_error, status_code_from_error
+
+
+class TtsConfigurationError(ValueError):
+    """A speech setting cannot work; repeating the request will not help."""
 
 
 class TtsNoAudioError(RuntimeError):
@@ -32,6 +36,10 @@ DEFAULT_TTS_RETRY_TIMEOUT_SECONDS = 900
 # An empty audio response without a stated reason is retried this many times
 # at most: repeating it usually means the provider declined the text.
 NO_AUDIO_MAX_ATTEMPTS = 3
+# A service that does not answer gets a few quick tries, not the full budget.
+UNREACHABLE_MAX_ATTEMPTS = 3
+# The shared gate never stays closed longer than the longest retry budget.
+MAX_SHARED_COOLDOWN_SECONDS = 3600.0
 
 # What audio.cpp says, as HTTP 500, about failures that call for different
 # handling. Every other answer gets the ordinary attempts.
@@ -81,6 +89,7 @@ TTS_FAILURE_LABELS = {
     "rate_limited": "rate limited",
     "provider_unavailable": "provider unavailable",
     "timeout": "timed out",
+    "unreachable": "the service is not answering",
     "provider_error": "provider error",
 }
 # A run skips a segment that failed for one of these reasons instead of failing.
@@ -94,6 +103,31 @@ def _error_chain(error: BaseException) -> Iterator[BaseException]:
         seen.add(id(current))
         yield current
         current = current.__cause__
+
+
+_UNREACHABLE_ERROR_NAMES = frozenset({
+    "connectionerror",
+    "connectionrefusederror",
+    "maxretryerror",
+    "nameresolutionerror",
+    "newconnectionerror",
+})
+_UNREACHABLE_TEXT = re.compile(
+    r"Failed to establish a new connection|Connection refused|actively refused"
+    r"|NameResolutionError|Failed to resolve|getaddrinfo failed"
+    r"|Name or service not known|Temporary failure in name resolution"
+    r"|Network is unreachable|No route to host",
+    re.IGNORECASE,
+)
+
+
+def _service_not_answering(error: BaseException) -> bool:
+    for item in _error_chain(error):
+        if type(item).__name__.lower() in _UNREACHABLE_ERROR_NAMES:
+            return True
+        if isinstance(item, ConnectionError) or _UNREACHABLE_TEXT.search(str(item)):
+            return True
+    return False
 
 
 def tts_failure_reason(error: BaseException | None) -> str:
@@ -115,8 +149,10 @@ def tts_failure_reason(error: BaseException | None) -> str:
         return "rate_limited"
     if status in {502, 503, 504}:
         return "provider_unavailable"
-    if status == 408 or isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower():
+    if status == 408 or is_timeout_error(error):
         return "timeout"
+    if _service_not_answering(error):
+        return "unreachable"
     for item in _error_chain(error):
         if isinstance(item, TtsNoAudioError):
             return "content_refused" if item.refusal_reason else "no_audio"
@@ -310,7 +346,7 @@ class TtsRetryGate:
     def publish_429(self, scope_key: str, delay: float) -> int:
         """Extend a shared cooldown and start a fresh recovery generation."""
         now = self._clock()
-        cooldown = self._safe_delay(delay)
+        cooldown = min(self._safe_delay(delay), MAX_SHARED_COOLDOWN_SECONDS)
         with self._lock:
             state = self._states.setdefault(scope_key, _GateState())
             state.generation += 1

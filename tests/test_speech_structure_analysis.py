@@ -229,7 +229,7 @@ def test_cancellation_after_model_call_does_not_merge_proposals(database_and_ses
         "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
         side_effect=complete,
     ):
-        assert (
+        with pytest.raises(InterruptedError, match="canceled"):
             annotate_speech_units(
                 database,
                 session_id,
@@ -239,10 +239,47 @@ def test_cancellation_after_model_call_does_not_merge_proposals(database_and_ses
                 model_name="test/model",
                 cancel_event=cancelled,
             )
-            == []
-        )
     with database.session() as session:
         assert get_generation_controls(session, session_id)["characters"] == []
+
+
+def test_failed_model_request_passes_spent_usage_to_the_callback(
+    database_and_session,
+):
+    from pandrator.logic.llm_handler import LLMRequestError
+
+    database, session_id = database_and_session
+    partial = ChatCompletionResult(
+        model="test/model",
+        usage={
+            "prompt_tokens": 5,
+            "completion_tokens": 1,
+            "provider_response_count": 1,
+        },
+        cost=0.02,
+        cost_source="test",
+    )
+    seen = []
+
+    def refused(**_kwargs):
+        raise LLMRequestError("provider refused", status_code=401, result=partial)
+
+    with mock.patch(
+        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        side_effect=refused,
+    ):
+        with pytest.raises(LLMRequestError):
+            annotate_speech_units(
+                database,
+                session_id,
+                ["Hello"],
+                mode="dialogue",
+                llm_settings={},
+                model_name="test/model",
+                cancel_event=threading.Event(),
+                on_usage=seen.append,
+            )
+    assert seen == [partial]
 
 
 def test_authored_voice_is_preserved(database_and_session):

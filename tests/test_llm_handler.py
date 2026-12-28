@@ -217,12 +217,13 @@ class LlmHandlerTests(unittest.TestCase):
         with patch("pandrator.logic.llm_handler._get_litellm_clients", return_value=(completion, None)), patch(
             "pandrator.logic.llm_handler.wait_for_retry"
         ) as wait:
-            result = llm_handler.chat_completion_with_metadata(
-                messages=[{"role": "user", "content": "do not retry"}],
-                model_name="openai/gpt-5.4-mini",
-            )
+            with self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid key") as raised:
+                llm_handler.chat_completion_with_metadata(
+                    messages=[{"role": "user", "content": "do not retry"}],
+                    model_name="openai/gpt-5.4-mini",
+                )
 
-        self.assertEqual("", result.content)
+        self.assertEqual(401, raised.exception.status_code)
         self.assertEqual(1, completion.call_count)
         wait.assert_not_called()
 
@@ -290,6 +291,7 @@ class LlmHandlerTests(unittest.TestCase):
         self.assertEqual(result.content, "Corrected text")
         self.assertEqual(captured_payload["temperature"], 0.1)
         self.assertEqual(captured_payload["timeout"], 30)
+        self.assertEqual(captured_payload["max_retries"], 0)
         self.assertEqual(captured_payload["reasoning_effort"], "medium")
         self.assertEqual(captured_payload["organization"], "pandrator-test")
         for key in ("MAX-TOKENS", "max_completion_tokens", "MaxOutputTokens"):
@@ -600,11 +602,14 @@ class ProviderRequestAddressTests(unittest.TestCase):
             )
 
         with patch.object(httpx.Client, "send", send):
-            llm_handler.chat_completion_with_metadata(
-                messages=[{"role": "user", "content": "Hello"}],
-                model_name=model_name,
-                llm_settings={"provider_configs": provider_configs},
-            )
+            try:
+                llm_handler.chat_completion_with_metadata(
+                    messages=[{"role": "user", "content": "Hello"}],
+                    model_name=model_name,
+                    llm_settings={"provider_configs": provider_configs},
+                )
+            except llm_handler.LLMRequestError:
+                pass
         return seen
 
     def test_only_the_path_of_an_anthropic_address_loses_its_version(self):

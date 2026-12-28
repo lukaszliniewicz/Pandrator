@@ -11,6 +11,7 @@ from unittest import mock
 
 from sqlalchemy import event, insert, select
 
+from pandrator.logic import llm_handler
 from pandrator.logic.llm_handler import ChatCompletionResult
 from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
@@ -656,6 +657,146 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(
             {"prior": "retained", "pause_kind": "sentence", "silence_override_ms": 1200},
             self._state(ids[0])["plan"],
+        )
+
+
+
+    def test_inline_refusal_stops_the_job_with_the_provider_message(self):
+        ids = self._segments(5)
+        calls = []
+
+        def refused(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError(
+                "AuthenticationError: invalid API key", status_code=401
+            )
+
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=refused,
+        ), self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid API key"):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        self.assertEqual(1, len(calls))
+
+    def test_inline_rate_limit_is_named_without_a_safe_fallback(self):
+        ids = self._segments(2)
+        calls = []
+
+        def limited(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError("insufficient quota", status_code=429)
+
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=limited,
+        ), self.assertRaisesRegex(llm_handler.LLMRequestError, "insufficient quota"):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        self.assertEqual(1, len(calls))
+
+    def test_inline_submits_only_as_many_batches_as_workers_on_failure(self):
+        ids = self._segments(10)
+        calls = []
+
+        def refused(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError("AuthenticationError: bad key")
+
+        hydrated = {
+            **self._hydrate({}, "tts_optimization"),
+            "speech_optimization_mode": "guarded",
+            "llm_concurrent_calls": 3,
+            "llm_tts_batch_size": 1,
+        }
+        with (
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", return_value=hydrated
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=refused,
+            ),
+            self.assertRaises(llm_handler.LLMRequestError),
+        ):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        self.assertEqual(3, len(calls))
+
+    def test_safe_fallback_expected_is_counted_before_and_at_the_end_of_the_job(self):
+        _revision, ids = self.handlers._store_generation_plan(
+            self.session.id,
+            [{"text": "Hello there.", "language": "en"}],
+            settings={},
+        )
+        settings = self._settings(
+            speech_optimization_mode="guarded",
+            speech_plan_structured_max_attempts=1,
+        )
+
+        def invalid(**_kwargs):
+            return ChatCompletionResult(content="not a plan")
+
+        progress_messages: list[str] = []
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=invalid,
+        ):
+            self.handlers._optimize_generation_texts(
+                self.session.id,
+                ids,
+                ["Hello there."],
+                settings,
+                threading.Event(),
+                lambda _value, detail=None: progress_messages.append(str(detail)),
+            )
+        state = self._state(ids[0])
+        self.assertEqual("safe_fallback", state["plan"]["status"])
+        self.assertEqual("optimized", state["status"])
+        self.assertIn(
+            "1 passage keeps its own words: the model's answer for it could not be used",
+            progress_messages[-1],
+        )
+
+        calls = []
+
+        def valid(*, messages, **_kwargs):
+            calls.append(1)
+            payload = json.loads(
+                messages[-1]["content"].split(
+                    "Plan this single speech sentence:\n", 1
+                )[1]
+            )
+            return ChatCompletionResult(
+                content=json.dumps(
+                    {
+                        "case_id": payload["case_id"],
+                        "decisions": [],
+                        "discoveries": [],
+                        "prosody": [],
+                    }
+                )
+            )
+
+        progress_messages.clear()
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=valid,
+        ):
+            output, _model = self.handlers._optimize_generation_texts(
+                self.session.id,
+                ids,
+                ["Hello there."],
+                settings,
+                threading.Event(),
+                lambda _value, detail=None: progress_messages.append(str(detail)),
+            )
+        self.assertEqual(["Hello there."], output)
+        self.assertEqual(1, len(calls))
+        state = self._state(ids[0])
+        self.assertEqual("valid", state["plan"]["status"])
+        self.assertTrue(
+            any(
+                "Planning 1 passage again that the model could not plan before" in item
+                for item in progress_messages
+            )
         )
 
 

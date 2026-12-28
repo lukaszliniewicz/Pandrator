@@ -63,6 +63,7 @@ from .kobold_qwen_http import (
 )
 from .model_acquisition import ModelAcquisitionDenied
 from .retry_utils import (
+    rate_limit_wait_sentence,
     retry_after_seconds,
     retry_delay_seconds,
     retryable_error,
@@ -148,6 +149,9 @@ from .tts_retry import (
     DEFAULT_TTS_MAX_ATTEMPTS,
     DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
     NO_AUDIO_MAX_ATTEMPTS,
+    UNREACHABLE_MAX_ATTEMPTS,
+    TtsConfigurationError,
+    TtsNoAudioError,
     TtsRetryBudgetExceeded,
     TtsRetryGate,
     classify_audio_cpp_error,
@@ -429,10 +433,36 @@ def _announce_retry(
         callback(attempt, total, delay)
 
 
+def _provider_reason_text(value: Any) -> str:
+    """Read a provider's explanation from string, object and list shapes."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        for key in ("message", "msg", "detail", "error"):
+            if key in value:
+                text = _provider_reason_text(value[key])
+                if text:
+                    return text
+        return ""
+    if isinstance(value, list):
+        parts = []
+        for item in value:
+            if isinstance(item, dict):
+                text = _provider_reason_text(item.get("msg") or item.get("message"))
+            else:
+                text = _provider_reason_text(item)
+            if text:
+                parts.append(text)
+        return "; ".join(parts)
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
 def _tts_error_detail(error: Exception) -> str:
     """Extract a bounded explanation without dumping the request or response JSON."""
     response = getattr(error, "response", None)
-    detail: Any = ""
+    detail = ""
     if response is not None:
         try:
             body = response.json()
@@ -441,12 +471,14 @@ def _tts_error_detail(error: Exception) -> str:
         if isinstance(body, dict):
             provider_error = body.get("error")
             if isinstance(provider_error, dict):
-                detail = provider_error.get("message")
+                detail = _provider_reason_text(provider_error.get("message"))
             elif isinstance(provider_error, str):
-                detail = provider_error
-            if not isinstance(detail, str) or not detail.strip():
-                detail = body.get("detail") or body.get("message")
-        if not isinstance(detail, str) or not detail.strip():
+                detail = provider_error.strip()
+            if not detail:
+                detail = _provider_reason_text(body.get("detail"))
+            if not detail:
+                detail = _provider_reason_text(body.get("message"))
+        if not detail:
             raw = getattr(response, "text", "")
             # Proxy HTML and structured responses without an explanation aren't
             # useful diagnostics and can contain unrelated data.
@@ -1788,7 +1820,7 @@ def _request_elevenlabs_audio(
         url += "/with-timestamps"
         _timing_sink["provider_text"] = compiled.input
         _timing_sink["output_format"] = output_format
-    return _native_speech_http.post_native_speech(
+    response = _native_speech_http.post_native_speech(
         url,
         request_label="ElevenLabs speech",
         request_options=lambda: {
@@ -1798,6 +1830,13 @@ def _request_elevenlabs_audio(
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         },
     )
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        try:
+            headers["X-Pandrator-Audio-Format"] = output_format
+        except (TypeError, KeyError):
+            pass
+    return response
 
 
 def get_elevenlabs_model_catalog(
@@ -2871,16 +2910,39 @@ def _build_audio_cpp_audio_payload(
 
 
 
+def _validate_openai_compatible_endpoint(endpoint: Mapping[str, object]) -> None:
+    """Report a generic endpoint with no request text field or speech route."""
+    if _normalize_custom_adapter(endpoint.get("adapter")) != GENERIC_JSON_ADAPTER:
+        return
+    request_fields = endpoint.get("request_fields", {})
+    if not isinstance(request_fields, Mapping):
+        request_fields = {}
+    name = str(endpoint.get("name") or "")
+    if not str(request_fields.get("text") or "").strip():
+        raise TtsConfigurationError(
+            f"Endpoint '{name}' has no configured text request field."
+        )
+    if not str(endpoint.get("speech_path") or "").strip():
+        raise TtsConfigurationError(
+            f"Endpoint '{name}' has no configured speech route."
+        )
+
+
 def _request_openai_compatible_audio(
     text: str,
     tts_settings: dict,
     *,
     request_session: requests.Session | None = None,
     _timing_sink: dict | None = None,
+    _endpoint: dict[str, object] | None = None,
 ) -> requests.Response:
-    endpoint, error = resolve_openai_audio_endpoint(tts_settings)
-    if endpoint is None:
-        raise RuntimeError(error)
+    if _endpoint is None:
+        endpoint, error = resolve_openai_audio_endpoint(tts_settings)
+        if endpoint is None:
+            raise TtsConfigurationError(error)
+    else:
+        endpoint = _endpoint
+    _validate_openai_compatible_endpoint(endpoint)
 
     if _normalize_custom_adapter(endpoint.get("adapter")) == AUDIO_CPP_ADAPTER:
         payload = _build_audio_cpp_audio_payload(text, tts_settings, endpoint)
@@ -2914,8 +2976,8 @@ def _request_openai_compatible_audio(
 
         text_field = str(request_fields.get("text") or "").strip()
         if not text_field:
-            raise RuntimeError(
-                f"Endpoint '{endpoint['name']}' has no configured text request field."
+            raise TtsConfigurationError(
+                f"Endpoint '{endpoint.get('name', '')}' has no configured text request field."
             )
         payload[text_field] = text
 
@@ -2936,8 +2998,8 @@ def _request_openai_compatible_audio(
 
         speech_path = str(endpoint.get("speech_path") or "").strip()
         if not speech_path:
-            raise RuntimeError(
-                f"Endpoint '{endpoint['name']}' has no configured speech route."
+            raise TtsConfigurationError(
+                f"Endpoint '{endpoint.get('name', '')}' has no configured speech route."
             )
         return _native_speech_http.post_prepared_speech(
             lambda: _configured_endpoint_url(str(endpoint["base_url"]), speech_path),
@@ -2992,10 +3054,13 @@ def _vertex_access_token(
 
     try:
         import google.auth
+        from google.auth.exceptions import GoogleAuthError
         from google.auth.transport.requests import Request as GoogleAuthRequest
         from google.oauth2 import service_account
     except ImportError as error:  # pragma: no cover - dependency guard
-        raise RuntimeError("Vertex AI TTS requires the google-auth package.") from error
+        raise TtsConfigurationError(
+            "Vertex AI TTS requires the google-auth package."
+        ) from error
 
     guarded_request: Callable[..., Any] | None = None
     if before_io is not None:
@@ -3008,39 +3073,46 @@ def _vertex_access_token(
         guarded_request = guarded_transport
 
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-    if credential_json:
-        try:
-            credential_info = json.loads(credential_json)
-        except json.JSONDecodeError as error:
-            raise ValueError(
-                "Vertex credentials must be valid service-account JSON."
-            ) from error
-        credentials = service_account.Credentials.from_service_account_info(
-            credential_info,
-            scopes=scopes,
-        )
-        project_id = str(credential_info.get("project_id") or "").strip()
-    else:
-        if before_io is not None:
-            before_io()
-            credentials, detected_project = google.auth.default(
-                scopes=scopes, request=guarded_request
+    try:
+        if credential_json:
+            try:
+                credential_info = json.loads(credential_json)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    "Vertex credentials must be valid service-account JSON."
+                ) from error
+            credentials = service_account.Credentials.from_service_account_info(
+                credential_info,
+                scopes=scopes,
             )
+            project_id = str(credential_info.get("project_id") or "").strip()
         else:
-            credentials, detected_project = google.auth.default(scopes=scopes)
-        project_id = str(detected_project or "").strip()
+            if before_io is not None:
+                before_io()
+                credentials, detected_project = google.auth.default(
+                    scopes=scopes, request=guarded_request
+                )
+            else:
+                credentials, detected_project = google.auth.default(scopes=scopes)
+            project_id = str(detected_project or "").strip()
 
-    configured_project = str(service.get("vertex_project") or "").strip()
-    project_id = configured_project or project_id
-    if not project_id:
-        raise ValueError("Vertex AI TTS requires a Google Cloud project ID.")
-    if not credentials.valid or not credentials.token:
-        if before_io is not None:
-            before_io()
-        credentials.refresh(guarded_request if before_io is not None else GoogleAuthRequest())
-    token = str(credentials.token or "").strip()
+        configured_project = str(service.get("vertex_project") or "").strip()
+        project_id = configured_project or project_id
+        if not project_id:
+            raise ValueError("Vertex AI TTS requires a Google Cloud project ID.")
+        if not credentials.valid or not credentials.token:
+            if before_io is not None:
+                before_io()
+            credentials.refresh(
+                guarded_request if before_io is not None else GoogleAuthRequest()
+            )
+        token = str(credentials.token or "").strip()
+    except GoogleAuthError as error:
+        raise TtsConfigurationError(
+            "Google Vertex AI credentials are not configured or were refused."
+        ) from error
     if not token:
-        raise RuntimeError(
+        raise TtsConfigurationError(
             "Google authentication did not return a Vertex access token."
         )
     return token, project_id
@@ -3258,10 +3330,47 @@ def _request_vertex_ai_audio(text: str, tts_settings: dict) -> requests.Response
     return _google_tts_pcm_response(response, endpoint, "Vertex AI")
 
 
+_PCM_AUDIO_FORMAT = re.compile(
+    r"pcm_(8000|16000|22050|24000|32000|44100|48000)"
+)
+_TELEPHONY_AUDIO_FORMATS = frozenset({"ulaw_8000", "alaw_8000"})
+
+
+def _decode_native_audio_format(
+    audio: bytes, native_format: str
+) -> AudioSegment | None:
+    """Decode raw ElevenLabs PCM or telephony audio without ffmpeg."""
+    match = _PCM_AUDIO_FORMAT.fullmatch(native_format)
+    if match:
+        if len(audio) % 2:
+            raise ValueError("ElevenLabs returned an incomplete PCM sample.")
+        return AudioSegment(
+            data=audio,
+            sample_width=2,
+            frame_rate=int(match.group(1)),
+            channels=1,
+        )
+    if native_format in _TELEPHONY_AUDIO_FORMATS:
+        import audioop
+
+        decode = audioop.ulaw2lin if native_format == "ulaw_8000" else audioop.alaw2lin
+        return AudioSegment(
+            data=decode(audio, 2), sample_width=2, frame_rate=8000, channels=1
+        )
+    return None
+
+
+def _native_audio_format_hint(native_format: str) -> str:
+    codec = native_format.partition("_")[0].lower()
+    return {"mp3": "mp3", "opus": "ogg", "wav": "wav", "flac": "flac"}.get(
+        codec, ""
+    )
+
+
 def _decode_audio_response(response: requests.Response) -> AudioSegment:
     content_type = (response.headers.get("Content-Type") or "").lower()
     if not response.content:
-        raise RuntimeError(
+        raise TtsNoAudioError(
             "The speech service returned an empty response instead of audio."
         )
     if "json" in content_type or content_type.startswith("text/"):
@@ -3270,39 +3379,36 @@ def _decode_audio_response(response: requests.Response) -> AudioSegment:
         except ValueError:
             payload = response.text.strip()
         if isinstance(payload, dict):
-            detail = (
+            detail_value = (
                 payload.get("detail")
                 or payload.get("error")
                 or payload.get("message")
                 or payload
             )
         else:
-            detail = payload
+            detail_value = payload
+        detail = _provider_reason_text(detail_value) or str(detail_value)
         raise RuntimeError(
             f"The speech service returned an error instead of audio: {detail}"
         )
-    # Native dialogue transports annotate the requested format because raw PCM
-    # and telephony codecs have no container for ffmpeg to detect. ElevenLabs
-    # PCM is signed 16-bit little-endian, mono.
-    native_format = response.headers.get("X-Pandrator-Audio-Format", "")
-    if re.fullmatch(r"pcm_(8000|16000|22050|24000|32000|44100|48000)", native_format):
-        if len(response.content) % 2:
-            raise ValueError("ElevenLabs returned an incomplete PCM sample.")
-        return AudioSegment(data=response.content, sample_width=2, frame_rate=int(native_format.split("_")[1]), channels=1)
-    if native_format in {"ulaw_8000", "alaw_8000"}:
-        import audioop
-
-        decode = audioop.ulaw2lin if native_format == "ulaw_8000" else audioop.alaw2lin
-        return AudioSegment(data=decode(response.content, 2), sample_width=2, frame_rate=8000, channels=1)
-    format_hint = "wav"
-    if "mpeg" in content_type or "mp3" in content_type:
-        format_hint = "mp3"
-    elif "ogg" in content_type or "opus" in content_type:
-        format_hint = "ogg"
-    elif "flac" in content_type:
-        format_hint = "flac"
-    elif "aac" in content_type:
-        format_hint = "aac"
+    # Native transports annotate the requested format because raw PCM and
+    # telephony codecs have no container for ffmpeg to detect. ElevenLabs PCM
+    # is signed 16-bit little-endian, mono.
+    native_format = response.headers.get("X-Pandrator-Audio-Format", "") or ""
+    decoded = _decode_native_audio_format(response.content, native_format)
+    if decoded is not None:
+        return decoded
+    format_hint = _native_audio_format_hint(native_format)
+    if not format_hint:
+        format_hint = "wav"
+        if "mpeg" in content_type or "mp3" in content_type:
+            format_hint = "mp3"
+        elif "ogg" in content_type or "opus" in content_type:
+            format_hint = "ogg"
+        elif "flac" in content_type:
+            format_hint = "flac"
+        elif "aac" in content_type:
+            format_hint = "aac"
 
     audio_data = io.BytesIO(response.content)
     try:
@@ -3314,12 +3420,16 @@ def _decode_audio_response(response: requests.Response) -> AudioSegment:
 
 def _decode_audio_bytes(audio: bytes, *, format_hint: str = "wav") -> AudioSegment:
     if not audio:
-        raise RuntimeError(
+        raise TtsNoAudioError(
             "The speech service returned an empty response instead of audio."
         )
+    decoded = _decode_native_audio_format(audio, format_hint)
+    if decoded is not None:
+        return decoded
+    hint = _native_audio_format_hint(format_hint) or format_hint or "wav"
     audio_data = io.BytesIO(audio)
     try:
-        return AudioSegment.from_file(audio_data, format=format_hint)
+        return AudioSegment.from_file(audio_data, format=hint)
     except Exception:
         audio_data.seek(0)
         return AudioSegment.from_file(audio_data)
@@ -3810,6 +3920,17 @@ def _retry_budget_failure(
     return failure
 
 
+def _retry_after_budget_message(
+    retry_after: float, remaining: float, status: int
+) -> str:
+    subject = "rate limit" if status == 429 else "Retry-After request"
+    return rate_limit_wait_sentence(
+        max(0.0, float(retry_after)),
+        max(0.0, float(remaining)),
+        subject=subject,
+    )
+
+
 # Audio Generation
 @_with_tts_retry_budget
 def text_to_audio(
@@ -3902,6 +4023,26 @@ def text_to_audio(
     if budget is None:  # The public wrapper always installs the lazy scope.
         raise RuntimeError("TTS retry budget context was not initialized.")
 
+    resolved_openai_endpoint = None
+    uses_openai_endpoint = service_hint == AUDIO_CPP_ADAPTER or service in {
+        OPENAI_SERVICE,
+        GEMINI_SERVICE,
+        LEGACY_GEMINI_SERVICE,
+        OPENAI_COMPAT_SERVICE,
+        LEGACY_OPENAI_COMPAT_SERVICE,
+    }
+    if uses_openai_endpoint:
+        # Resolve and check once: a removed connection or an incomplete
+        # generic endpoint cannot improve by asking again.
+        resolved_openai_endpoint, endpoint_error = resolve_openai_audio_endpoint(
+            tts_settings
+        )
+        if resolved_openai_endpoint is None:
+            raise TtsConfigurationError(
+                endpoint_error or "No speech endpoint is configured."
+            )
+        _validate_openai_compatible_endpoint(resolved_openai_endpoint)
+
     max_attempts = max(1, min(20, int(max_attempts or 1)))
     try:
         configured_recovery_cycles = tts_settings.get("service_recovery_cycles")
@@ -3979,6 +4120,7 @@ def text_to_audio(
                     text,
                     tts_settings,
                     request_session=request_session,
+                    _endpoint=resolved_openai_endpoint,
                     **({"_timing_sink": _timing_sink} if _timing_sink is not None else {}),
                 )
             elif str(service).strip().lower() in {
@@ -4050,11 +4192,24 @@ def text_to_audio(
 
                 from .speech_timing import elevenlabs_speech_timing
 
-                payload = response.json()
+                try:
+                    payload = response.json()
+                except ValueError as error:
+                    raise RuntimeError(
+                        "ElevenLabs returned a response that was not valid JSON."
+                    ) from error
                 if not isinstance(payload, dict) or not isinstance(payload.get("audio_base64"), str):
                     raise RuntimeError("ElevenLabs returned no encoded audio.")
+                try:
+                    encoded_audio = base64.b64decode(
+                        payload["audio_base64"], validate=True
+                    )
+                except (binascii.Error, ValueError) as error:
+                    raise RuntimeError(
+                        "ElevenLabs returned malformed encoded audio."
+                    ) from error
                 audio = _decode_audio_bytes(
-                    base64.b64decode(payload["audio_base64"], validate=True),
+                    encoded_audio,
                     format_hint=_timing_sink["output_format"],
                 )
                 _timing_sink["speech_timing"] = elevenlabs_speech_timing(
@@ -4085,6 +4240,9 @@ def text_to_audio(
             last_error = e
             status = status_code_from_error(e)
             detail = _tts_error_detail(e)
+            reason = tts_failure_reason(e)
+            if reason == "unreachable":
+                max_attempts = min(max_attempts, UNREACHABLE_MAX_ATTEMPTS)
             logging.warning(
                 "TTS generation attempt %d/%d failed%s: %s",
                 provider_attempts,
@@ -4097,14 +4255,18 @@ def text_to_audio(
                 if uses_audio_cpp and status == 500
                 else ""
             )
-            last_retryable = retryable_error(e) and audio_cpp_kind != "unchanging"
+            if isinstance(e, _elevenlabs_v4_audio.ElevenLabsRealtimeError):
+                error_retryable = e.retryable
+            else:
+                error_retryable = retryable_error(e)
+            last_retryable = error_retryable and audio_cpp_kind != "unchanging"
             if audio_cpp_kind == "draw":
                 draw_failures += 1
                 if draw_failures >= AUDIO_CPP_DRAW_ATTEMPTS:
                     last_retryable = False
             elif audio_cpp_kind == "memory" and memory_retried:
                 last_retryable = False
-            if isinstance(e, _google_tts_audio.TtsNoAudioError):
+            if isinstance(e, TtsNoAudioError):
                 empty_audio_failures += 1
                 if e.refusal_reason or empty_audio_failures >= NO_AUDIO_MAX_ATTEMPTS:
                     last_retryable = False
@@ -4150,6 +4312,7 @@ def text_to_audio(
                 retry_after=retry_after,
                 base_delay=max(0.1, min(60.0, configured_base_delay)),
                 maximum_delay=maximum_retry_delay,
+                maximum_wait=max(0.0, budget.remaining_seconds()),
             )
             if audio_cpp_kind in {"draw", "memory"}:
                 delay = AUDIO_CPP_DRAW_RETRY_SECONDS
@@ -4162,6 +4325,21 @@ def text_to_audio(
                 _release_audio_cpp_models(
                     tts_settings, cancel_event, budget.remaining_seconds
                 )
+            if status == 429 and (
+                retry_after > budget.remaining_seconds()
+                or delay > budget.remaining_seconds()
+            ):
+                wait_seconds = retry_after if retry_after > 0 else delay
+                exhausted = TtsRetryBudgetExceeded(
+                    _retry_after_budget_message(
+                        wait_seconds, budget.remaining_seconds(), status
+                    ),
+                    status_code=status,
+                )
+                last_error = _retry_budget_failure(exhausted, e)
+                last_retryable = True
+                audio_cpp_kind = ""
+                break
             if status == 429:
                 _TTS_RETRY_GATE.publish_429(retry_scope_key, delay)
 
@@ -4193,7 +4371,9 @@ def text_to_audio(
                 remaining = budget.remaining_seconds()
                 if retry_after > 0 and retry_after >= remaining:
                     exhausted = TtsRetryBudgetExceeded(
-                        "The provider's required Retry-After delay cannot fit the remaining TTS retry budget.",
+                        _retry_after_budget_message(
+                            retry_after, remaining, status
+                        ),
                         status_code=status,
                     )
                     last_error = _retry_budget_failure(exhausted, e)
@@ -4266,14 +4446,13 @@ def text_to_audio(
             announced_total = min(max_attempts, provider_attempts + 1)
         remaining = budget.remaining_seconds()
         if delay >= remaining:
-            exhausted = TtsRetryBudgetExceeded(
-                (
-                    "The provider's required Retry-After delay cannot fit the remaining TTS retry budget."
-                    if retry_after > remaining
-                    else "The next TTS retry delay cannot fit the remaining retry budget."
-                ),
-                status_code=status,
-            )
+            if status == 429 or retry_after > remaining:
+                message = _retry_after_budget_message(
+                    retry_after if retry_after > 0 else delay, remaining, status
+                )
+            else:
+                message = "The next TTS retry delay cannot fit the remaining retry budget."
+            exhausted = TtsRetryBudgetExceeded(message, status_code=status)
             last_error = _retry_budget_failure(exhausted, last_error)
             last_retryable = True
             audio_cpp_kind = ""

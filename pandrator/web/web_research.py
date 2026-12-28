@@ -581,6 +581,41 @@ def _merge_usage(target: dict[str, Any], source: dict[str, Any]) -> None:
         target[key] = int(target.get(key) or 0) + int(source.get(key) or 0)
 
 
+def _record_failed_completion(
+    result: WebResearchResult,
+    error: BaseException,
+    cost_sources: list[str],
+) -> None:
+    """Keep usage spent before a model request failed or was cancelled."""
+    partial = getattr(error, "result", None)
+    if not isinstance(partial, llm_handler.ChatCompletionResult):
+        return
+    _content, cost, cost_source, usage = _completion_parts(partial)
+    try:
+        count = int((partial.usage or {}).get("provider_response_count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    result.cost += cost
+    result.response_count += count if count > 0 else 1
+    _merge_usage(result.usage, usage)
+    for source in str(cost_source or "").split(","):
+        if source and source not in cost_sources:
+            cost_sources.append(source)
+    result.cost_sources = tuple(cost_sources)
+
+
+def _research_usage_result(
+    result: WebResearchResult, model_name: str
+) -> llm_handler.ChatCompletionResult | None:
+    return llm_handler.completion_result_summary(
+        model=model_name,
+        cost=result.cost,
+        response_count=result.response_count,
+        cost_sources=result.cost_sources,
+        usage=result.usage,
+    )
+
+
 def _research_system_prompt(stage: str) -> str:
     task_rules = (
         "For correction, research only uncertain spellings, names, titles, institutions, "
@@ -978,7 +1013,16 @@ def run_web_research_agent(
     start_iteration = int(resume_state.get("iteration") or 0) + 1 if resume_state else 1
     for iteration in range(start_iteration, iterations + 1):
         if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("Web research was canceled.")
+            error = llm_handler.interrupted_error(
+                _research_usage_result(result, model_name),
+                "Web research was canceled.",
+            )
+            if on_checkpoint is not None and getattr(error, "result", None) is not None:
+                try:
+                    setattr(error, "_usage_checkpointed", True)  # noqa: B010
+                except Exception:
+                    pass
+            raise error
         if progress_callback:
             progress_callback(
                 f"Web research turn {iteration}/{iterations} "
@@ -994,7 +1038,34 @@ def run_web_research_agent(
         }
         if completion_func is None:
             kwargs["cancel_event"] = cancel_event
-        response = completion(**kwargs)
+        try:
+            response = completion(**kwargs)
+        except (llm_handler.LLMRequestError, InterruptedError) as error:
+            _record_failed_completion(result, error, cost_sources)
+            spent = _research_usage_result(result, model_name)
+            if spent is not None:
+                try:
+                    setattr(error, "result", spent)  # noqa: B010
+                except Exception:
+                    pass
+            _emit_research_checkpoint(
+                on_checkpoint,
+                source_hash=source_hash,
+                config=config,
+                iteration=max(0, iteration - 1),
+                conversation=conversation,
+                search_count=search_count,
+                extraction_count=extraction_count,
+                allowed_urls=allowed_urls,
+                result=result,
+                completed=False,
+            )
+            if on_checkpoint is not None and spent is not None:
+                try:
+                    setattr(error, "_usage_checkpointed", True)  # noqa: B010
+                except Exception:
+                    pass
+            raise
         content, cost, cost_source, usage = _completion_parts(response)
         native_calls = _native_tool_calls(response)
         result.cost += cost
@@ -1013,6 +1084,29 @@ def run_web_research_agent(
                 "cost_source": cost_source,
             }
         )
+        if cancel_event is not None and cancel_event.is_set():
+            _emit_research_checkpoint(
+                on_checkpoint,
+                source_hash=source_hash,
+                config=config,
+                iteration=max(0, iteration - 1),
+                conversation=conversation,
+                search_count=search_count,
+                extraction_count=extraction_count,
+                allowed_urls=allowed_urls,
+                result=result,
+                completed=False,
+            )
+            error = llm_handler.interrupted_error(
+                _research_usage_result(result, model_name),
+                "Web research was canceled.",
+            )
+            if on_checkpoint is not None and getattr(error, "result", None) is not None:
+                try:
+                    setattr(error, "_usage_checkpointed", True)  # noqa: B010
+                except Exception:
+                    pass
+            raise error
         if not content.strip() and not native_calls:
             warning = (
                 "Web research stopped because the model returned no usable command "

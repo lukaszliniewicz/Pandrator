@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from threading import Event, Lock
@@ -26,13 +25,19 @@ class OptimizationUsage:
     cost_sources: list[str] = field(default_factory=list)
 
     def add(self, result: ChatCompletionResult) -> None:
-        self.response_count += 1
+        raw_usage = result.usage if isinstance(result.usage, dict) else {}
+        try:
+            count = int(raw_usage.get("provider_response_count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        self.response_count += count if count > 0 else 1
         self.cost += float(result.cost or 0.0)
-        for key, value in (result.usage or {}).items():
+        for key, value in raw_usage.items():
             if isinstance(value, (int, float)):
                 self.usage[key] = self.usage.get(key, 0) + int(value)
-        if result.cost_source:
-            self.cost_sources.append(result.cost_source)
+        for source in str(result.cost_source or "").split(","):
+            if source and source not in self.cost_sources:
+                self.cost_sources.append(source)
 
     def merge(self, other: OptimizationUsage) -> None:
         self.response_count += other.response_count
@@ -40,6 +45,102 @@ class OptimizationUsage:
         for key, value in other.usage.items():
             self.usage[key] = self.usage.get(key, 0) + int(value)
         self.cost_sources.extend(other.cost_sources)
+
+
+def own_words_message(count: int) -> str:
+    """Plain wording for passages left in their own words by the model."""
+    if count == 1:
+        return (
+            "1 passage keeps its own words: the model's answer for it "
+            "could not be used"
+        )
+    return (
+        f"{count} passages keep their own words: the model's answer for them "
+        "could not be used"
+    )
+
+
+def replan_passages_message(count: int) -> str:
+    """Plain wording for a pass that plans failed passages again."""
+    return (
+        f"Planning {count} passage{'s' if count != 1 else ''} again "
+        "that the model could not plan before"
+    )
+
+
+def _run_batch_pool(
+    batches: list[list[tuple[int, str]]],
+    *,
+    workers: int,
+    completion_func: Callable[..., ChatCompletionResult] | None,
+    process: Callable[[list[tuple[int, str]]], Any],
+    on_result: Callable[[Any], None],
+    thread_name_prefix: str,
+) -> None:
+    """Keep at most one batch per worker in flight and stop at the first error."""
+    executor = ThreadPoolExecutor(
+        max_workers=max(1, workers), thread_name_prefix=thread_name_prefix
+    )
+    pending: dict[Any, list[tuple[int, str]]] = {}
+    batch_iterator = iter(batches)
+
+    def submit_next() -> bool:
+        try:
+            batch = next(batch_iterator)
+        except StopIteration:
+            return False
+        if completion_func is None:
+            future = executor.submit(process, batch)
+        else:
+            future = executor.submit(copy_context().run, process, batch)
+        pending[future] = batch
+        return True
+
+    try:
+        for _ in range(min(max(1, workers), len(batches))):
+            submit_next()
+        while pending:
+            done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            first_error: BaseException | None = None
+            for future in done:
+                pending.pop(future, None)
+                try:
+                    result = future.result()
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+                    continue
+                try:
+                    on_result(result)
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
+                for future in [item for item in pending if item.done()]:
+                    pending.pop(future, None)
+                    if future.cancelled():
+                        continue
+                    try:
+                        on_result(future.result())
+                    except BaseException:
+                        pass
+                raise first_error
+            while len(pending) < max(1, workers):
+                if not submit_next():
+                    break
+    except BaseException:
+        for future in pending:
+            future.cancel()
+        executor.shutdown(wait=True, cancel_futures=True)
+        for future in list(pending):
+            if future.done() and not future.cancelled():
+                try:
+                    on_result(future.result())
+                except BaseException:
+                    pass
+        raise
+    else:
+        executor.shutdown(wait=True)
 
 
 def optimization_unit_key(indexes: list[int], *, stage: int = 0) -> str:
@@ -80,7 +181,7 @@ def _restore_optimization_unit(
             raise ValueError(
                 f"Speech-optimization checkpoint {key} has an invalid index."
             ) from error
-        text = _clean_response(str(item.get("text") or ""))
+        text = clean_text(str(item.get("text") or ""))
         if index not in indexes or index in restored or not text:
             raise ValueError(f"Speech-optimization checkpoint {key} has invalid items.")
         restored[index] = text
@@ -107,14 +208,6 @@ def _restore_optimization_unit(
             f"Speech-optimization checkpoint {key} has invalid metrics."
         ) from error
     return restored, unit_usage
-
-
-def _clean_response(value: str) -> str:
-    text = str(value or "").strip()
-    text = re.sub(r"^```(?:text)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
-        text = text[1:-1].strip()
-    return clean_text(text)
 
 
 def speech_optimization_mode(settings: Mapping[str, Any]) -> str:
@@ -229,6 +322,7 @@ def _optimize_with_speech_plans(
         if not (
             isinstance(raw_plan, Mapping)
             and raw_plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
+            and raw_plan.get("status") != "safe_fallback"
         ):
             return None
         restored = _restore_optimization_unit(
@@ -385,35 +479,35 @@ def _optimize_with_speech_plans(
         populated[offset : offset + batch_size]
         for offset in range(0, len(populated), batch_size)
     ]
-    with ThreadPoolExecutor(
-        max_workers=workers,
+
+    def handle_plan_result(result) -> None:
+        nonlocal completed
+        revised_items, batch_usage = result
+        public_items = [
+            (index, revised) for index, revised, _plan, _usage in revised_items
+        ]
+        plan_items = [
+            (index, revised, plan) for index, revised, plan, _usage in revised_items
+        ]
+        for index, revised in public_items:
+            output[index] = revised
+        usage.merge(batch_usage)
+        if on_batch:
+            on_batch(public_items)
+        if on_plan_batch:
+            on_plan_batch(plan_items)
+        completed += len(revised_items)
+        progress(
+            completed / max(1, len(populated)),
+            f"Planned speech for {completed} of {len(populated)} text units",
+        )
+
+    _run_batch_pool(
+        batches,
+        workers=workers,
+        completion_func=completion_func,
+        process=process,
+        on_result=handle_plan_result,
         thread_name_prefix="speech-plan",
-    ) as executor:
-        if completion_func is None:
-            futures = {executor.submit(process, batch): batch for batch in batches}
-        else:
-            futures = {
-                executor.submit(copy_context().run, process, batch): batch
-                for batch in batches
-            }
-        for future in as_completed(futures):
-            revised_items, batch_usage = future.result()
-            public_items = [
-                (index, revised) for index, revised, _plan, _usage in revised_items
-            ]
-            plan_items = [
-                (index, revised, plan) for index, revised, plan, _usage in revised_items
-            ]
-            for index, revised in public_items:
-                output[index] = revised
-            usage.merge(batch_usage)
-            if on_batch:
-                on_batch(public_items)
-            if on_plan_batch:
-                on_plan_batch(plan_items)
-            completed += len(revised_items)
-            progress(
-                completed / max(1, len(populated)),
-                f"Planned speech for {completed} of {len(populated)} text units",
-            )
+    )
     return output, usage

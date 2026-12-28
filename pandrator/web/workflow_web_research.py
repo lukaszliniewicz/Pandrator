@@ -8,6 +8,9 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from pandrator.logic import llm_handler
 
 from .workflow_text_protocols import ResolveAuxiliaryCredentialProtocol
 
@@ -116,7 +119,7 @@ def run_stage_web_research(
     if not bool(settings.get("web_research_enabled", False)):
         return None
     if cancel_event.is_set():
-        raise RuntimeError("Web research was canceled.")
+        raise InterruptedError("Web research was canceled.")
     provider_id = str(settings.get("web_research_provider") or "jina").strip().lower()
     if provider_id != "jina":
         raise ValueError(f"Unsupported web research provider: {provider_id}")
@@ -347,7 +350,7 @@ def run_stage_web_research(
     total_batches = max(1, len(record_groups))
     for batch_index, group in enumerate(record_groups):
         if cancel_event.is_set():
-            raise RuntimeError("Web research was canceled.")
+            raise InterruptedError("Web research was canceled.")
         research_source = json.dumps(group, ensure_ascii=False)
         attempt_keys = _research_attempts(
             completed_units, f"research:{mode}:{batch_index}"
@@ -432,6 +435,39 @@ def run_stage_web_research(
 
         try:
             result = run_batch(resume_state, unit_key)
+        except (llm_handler.LLMRequestError, InterruptedError) as error:
+            if not getattr(error, "_usage_checkpointed", False):
+                spent = getattr(error, "result", None)
+                if spent is not None:
+                    usage = getattr(spent, "usage", {})
+                    usage = usage if isinstance(usage, dict) else {}
+                    try:
+                        count = int(usage.get("provider_response_count") or 0)
+                    except (TypeError, ValueError):
+                        count = 0
+                    persist_checkpoint(
+                        f"web_research:failed:{unit_key}:{uuid4().hex}",
+                        {
+                            "kind": "web_research_usage",
+                            "cost": float(getattr(spent, "cost", 0.0) or 0.0),
+                            "response_count": count or 1,
+                            "cost_sources": [
+                                source
+                                for source in str(
+                                    getattr(spent, "cost_source", "") or ""
+                                ).split(",")
+                                if source
+                            ],
+                            "usage": usage,
+                        },
+                        phase="web_research",
+                        usage_stage="web_research",
+                        usage_settings={
+                            **settings,
+                            "web_research_model": model_name,
+                        },
+                    )
+            raise
         except ValueError as error:
             if resume_state is None or not str(error).startswith(
                 "Web-research checkpoint source does not match"
@@ -439,7 +475,7 @@ def run_stage_web_research(
                 raise
             result = run_batch(None, next(attempt_keys))
         if cancel_event.is_set():
-            raise RuntimeError("Web research was canceled.")
+            raise InterruptedError("Web research was canceled.")
         results.append(result)
     result = merge_web_research_results(results)
     progress(
@@ -450,7 +486,7 @@ def run_stage_web_research(
         ),
     )
     if cancel_event.is_set():
-        raise RuntimeError("Web research was canceled.")
+        raise InterruptedError("Web research was canceled.")
     result = _without_removed_notes(
         result,
         accumulated,

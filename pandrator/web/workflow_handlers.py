@@ -1829,9 +1829,14 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             if raw_cost is not None and (sources or float(raw_cost) != 0.0)
             else None
         )
-        response_count = int(getattr(result, "response_count", 0) or 0)
         raw_usage = getattr(result, "usage", {})
         usage = raw_usage if isinstance(raw_usage, dict) else {}
+        response_count = int(getattr(result, "response_count", 0) or 0)
+        if not response_count:
+            try:
+                response_count = int(usage.get("provider_response_count") or 0)
+            except (TypeError, ValueError):
+                response_count = 0
         if cost is None and not response_count and not usage:
             return
         model = str(
@@ -2421,12 +2426,24 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             },
         ]
         progress(0.08, "Requesting media-edit proposal")
-        result = llm_handler.chat_completion_with_metadata(
-            messages=messages,
-            model_name=correction_model or None,
-            llm_settings=llm_settings,
-            cancel_event=cancel_event,
-        )
+        try:
+            result = llm_handler.chat_completion_with_metadata(
+                messages=messages,
+                model_name=correction_model or None,
+                llm_settings=llm_settings,
+                cancel_event=cancel_event,
+            )
+        except (llm_handler.LLMRequestError, InterruptedError) as error:
+            partial = getattr(error, "result", None)
+            if partial is not None:
+                self._record_usage(
+                    session_id,
+                    "media_edit",
+                    settings,
+                    partial,
+                    job_id=str(payload.get("_job_id") or "") or None,
+                )
+            raise
         self._record_usage(
             session_id,
             "media_edit",
@@ -2435,7 +2452,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             job_id=str(payload.get("_job_id") or "") or None,
         )
         if cancel_event.is_set():
-            return {}
+            raise InterruptedError("Media-edit proposal was canceled.")
         content = (
             result.get("content")
             if isinstance(result, dict) and "content" in result
