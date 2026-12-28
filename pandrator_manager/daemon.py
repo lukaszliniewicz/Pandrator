@@ -327,6 +327,15 @@ class _RenewalClock(Protocol):
     def sleep(self, seconds: float) -> None: ...
 
 
+class _SystemRenewalClock:
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+_SYSTEM_RENEWAL_CLOCK = _SystemRenewalClock()
 _LAUNCHER_IDLE_TIMEOUT_SECONDS = 600.0
 _LAUNCHER_IDLE_POLL_SECONDS = 2.0
 _LAUNCHER_RELEASE_TIMEOUT_SECONDS = 15.0
@@ -403,7 +412,7 @@ def _renew_launcher_and_tray(
     store: Any,
     shutdown: threading.Event,
     *,
-    clock: _RenewalClock = time,
+    clock: _RenewalClock = _SYSTEM_RENEWAL_CLOCK,
     idle_timeout: float = _LAUNCHER_IDLE_TIMEOUT_SECONDS,
     release_timeout: float = _LAUNCHER_RELEASE_TIMEOUT_SECONDS,
 ) -> bool:

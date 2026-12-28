@@ -10,9 +10,14 @@ import os
 from collections.abc import Callable, Mapping
 from typing import Protocol, cast
 
-from dbus_next import Message, MessageType
 from dbus_next.aio.message_bus import MessageBus
-from dbus_next.constants import BusType, PropertyAccess, RequestNameReply
+from dbus_next.constants import (
+    BusType,
+    MessageType,
+    PropertyAccess,
+    RequestNameReply,
+)
+from dbus_next.message import Message
 from dbus_next.service import ServiceInterface, dbus_property, method
 from dbus_next.signature import Variant
 from PIL import Image
