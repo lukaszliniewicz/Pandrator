@@ -475,10 +475,10 @@ def _install_synthetic_bundle_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Path, bytes]:
     source_root = tmp_path / "src"
-    source = source_root / "tts_voices" / "sample_male_new.wav"
-    _write_wav(source, frames=12000, value=1250)
     module_file = source_root / "pandrator" / "web" / "voice_library.py"
     module_file.parent.mkdir(parents=True, exist_ok=True)
+    source = module_file.with_name("sample_male_new.wav")
+    _write_wav(source, frames=12000, value=1250)
     module_file.touch()
     monkeypatch.setattr(voice_library, "__file__", str(module_file))
     return source, source.read_bytes()

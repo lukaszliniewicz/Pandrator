@@ -10,8 +10,17 @@ requires-pixi = ">=0.83.0"
 python = "3.11.*"
 ffmpeg = ">=8.1,<9"
 
+# The wheel on PyPI is the same version with 650 MB of debug symbols.
+[target.linux-64.dependencies]
+pynini = "==2.1.6.post1"
+
+# What the Manager installs for people: Pandrator, and what it starts from the
+# same environment. Tools for work on Pandrator belong to the "dev" feature.
 [pypi-dependencies]
-pandrator = { path = ".", editable = true, extras = ["dev", "text-normalization"] }
+pandrator = { path = ".", editable = true, extras = ["text-normalization"] }
+pandrator-manager = { path = "./pandrator_manager", editable = true }
+pandrator-mcp = { path = "./pandrator_mcp", editable = true }
+keyring = ">=25, <26"
 # Finds the editable package above (dev-mode-exact in pyproject.toml).
 editables = ">=0.5,<1"
 
@@ -21,9 +30,11 @@ editables = ">=0.5,<1"
 cdifflib = { path = "packaging/cdifflib" }
 
 [tasks]
-test-dubbing = "python -m unittest tests.test_dubbing_subtitle_logic tests.test_dubbing_speech_blocks_integration tests.test_dubbing_llm_correction tests.test_dubbing_llm_translation tests.test_dubbing_transcription tests.test_dubbing_audio_sync tests.test_dubbing_boundary_correction tests.test_dubbing_manual_timing tests.test_dubbing_artifacts tests.test_dubbing_credentials tests.test_dubbing_settings tests.test_llm_handler"
 serve-web = "python -m pandrator serve"
 run-worker = "python -m pandrator worker"
+
+[feature.dev.tasks]
+test-dubbing = "python -m unittest tests.test_dubbing_subtitle_logic tests.test_dubbing_speech_blocks_integration tests.test_dubbing_llm_correction tests.test_dubbing_llm_translation tests.test_dubbing_transcription tests.test_dubbing_audio_sync tests.test_dubbing_boundary_correction tests.test_dubbing_manual_timing tests.test_dubbing_artifacts tests.test_dubbing_credentials tests.test_dubbing_settings tests.test_llm_handler"
 generate-web-contract = "python scripts/generate_web_contract.py"
 check-web-contract = "python scripts/generate_web_contract.py && npm --prefix web run generate-api && git diff --exit-code -- openapi.json web/src/lib/api.generated.ts"
 generate-requirements = "python scripts/generate_requirements.py"
@@ -37,16 +48,14 @@ test-fast = "python scripts/test_shards.py fast"
 test-full = "python -m pytest -q tests"
 test-profile = "python -m pytest -q tests --durations=30 --durations-min=0.5"
 
-[feature.smoke.tasks]
-smoke-dubbing-local = "python scripts/dubbing_live_smoke.py"
-
-[feature.dev.dependencies]
-packaging = ">=26.3,<27"
-
+# The same list as the "dev" extra in pyproject.toml, which pip uses.
 [feature.dev.pypi-dependencies]
-pandrator-manager = { path = "./pandrator_manager", editable = true, extras = ["dev"] }
-pandrator-mcp = { path = "./pandrator_mcp", editable = true, extras = ["dev"] }
-keyring = ">=25, <26"
+basedpyright = "==1.40.2"
+build = ">=1.6,<2"
+pytest = ">=9.2,<10"
+pytest-xdist = "==3.8.0"
+ruff = "==0.17.3"
+vulture = "==2.16"
 
 [feature.web-build.dependencies]
 nodejs = ">=24,<25"
@@ -56,8 +65,9 @@ web-install = { cmd = "npm ci", cwd = "web" }
 web-check = { cmd = "npm run check", cwd = "web", depends-on = ["web-install"] }
 web-build = { cmd = "npm run build", cwd = "web", depends-on = ["web-install"] }
 
+# The Manager looks for the folder of "default". One solve group gives both the
+# same versions, so that the tests run on what people have.
 [environments]
-default = ["dev"]
-dev = ["dev"]
-smoke = ["smoke"]
-web-build = ["web-build"]
+default = { solve-group = "pandrator" }
+dev = { features = ["dev"], solve-group = "pandrator" }
+web-build = { features = ["web-build"], no-default-feature = true }

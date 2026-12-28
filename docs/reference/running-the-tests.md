@@ -1,14 +1,16 @@
 # Running the tests
 
 This page is for people who change Pandrator's code. The commands use
-[Pixi](https://pixi.sh) from a source checkout.
+[Pixi](https://pixi.sh) from a source checkout. The tools are in the
+environment `dev`; `default` is what the Manager installs for people, and leaves
+them out. Both hold the same versions of everything else.
 
 | Command | What it does |
 | --- | --- |
-| `pixi run quality` | Style, types and unused code |
-| `pixi run python -m pytest -q tests/test_<name>.py` | One test file |
-| `pixi run test-fast` | Every file with less than two seconds on record, and new files, three at a time |
-| `pixi run test-full` | All of them, one at a time; this takes hours |
+| `pixi run -e dev quality` | Style, types and unused code |
+| `pixi run -e dev python -m pytest -q tests/test_<name>.py` | One test file |
+| `pixi run -e dev test-fast` | Every file with less than two seconds on record, and new files, three at a time |
+| `pixi run -e dev test-full` | All of them, one at a time; this takes hours |
 
 Run the files your change touches and leave the rest to the checks of the pull
 request. For a change in `web/`, run `npm ci`, `npm run quality`,
