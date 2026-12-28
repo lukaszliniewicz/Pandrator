@@ -87,7 +87,7 @@ def _settings(client, csrf, *, workspace=None):
         "llm_tts_optimization": True,
         "llm_tts_document_batch_size": 1,
         "llm_concurrent_calls": 1,
-        "speech_optimization_mode": "legacy",
+        "speech_optimization_mode": "guarded",
         "apply_reviewed_pronunciations": False,
         "llm_tts_annotation_mode": "off",
         "language": "en",
@@ -97,13 +97,60 @@ def _settings(client, csrf, *, workspace=None):
 def _completion(case, monkeypatch, expected_user, *, kind="text.optimize_tts", effect=None):
     from pandrator.logic import llm_handler
 
+    def plan_for(case_data):
+        decisions = []
+        for candidate in case_data.get("unresolved_candidates", []):
+            text = str(candidate.get("text") or "")
+            task = str(candidate.get("task") or "")
+            if "Dr." in text or task == "verbalize":
+                decisions.append(
+                    {
+                        "span_id": candidate["id"],
+                        "action": "verbalize",
+                        "spoken": text.replace("Dr.", "Doctor"),
+                        "confidence": "high",
+                    }
+                )
+            else:
+                decisions.append(
+                    {
+                        "span_id": candidate["id"],
+                        "action": "keep",
+                        "spoken": None,
+                        "confidence": "high",
+                    }
+                )
+        plan = {
+            "case_id": case_data["case_id"],
+            "decisions": decisions,
+            "discoveries": [],
+            "prosody": [],
+        }
+        if "protected_speech_template" in case_data:
+            plan["speech_template"] = case_data["protected_speech_template"]
+        return plan
+
+    def response_plan(messages):
+        user = messages[-1]["content"]
+        payload = json.loads(user[user.index("{") :])
+        if "items" in payload and "batch_item_id" in payload["items"][0]:
+            return {
+                "items": [
+                    {
+                        "batch_item_id": row["batch_item_id"],
+                        "plan": plan_for(row["case"]),
+                    }
+                    for row in payload["items"]
+                ]
+            }
+        return plan_for(payload.get("case", payload))
+
     def complete(**kwargs):
         actor, lease = current_execution_actor.get(), current_job_lease.get()
         assert type(actor) is UserActor and actor.user_id == expected_user
         assert lease is not None
         with case.database.snapshot_session() as unit:
             assert unit.get_one(m.Job, lease["job_id"]).kind == kind
-        request = json.loads(kwargs["messages"][-1]["content"].rsplit("Input JSON:\n", 1)[1])
         if effect is not None:
             effect()
         return {
@@ -112,17 +159,7 @@ def _completion(case, monkeypatch, expected_user, *, kind="text.optimize_tts", e
             "choices": [
                 {
                     "message": {
-                        "content": json.dumps(
-                            {
-                                "items": [
-                                    {
-                                        "index": row["index"],
-                                        "text": row["text"].replace("Dr.", "Doctor"),
-                                    }
-                                    for row in request["items"]
-                                ]
-                            }
-                        )
+                        "content": json.dumps(response_plan(kwargs["messages"]))
                     },
                     "finish_reason": "stop",
                 }

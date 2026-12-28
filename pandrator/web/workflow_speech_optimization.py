@@ -113,13 +113,13 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
 
     from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 
-    from .pronunciations import (
-        PronunciationLibrary,
-        apply_reviewed_pronunciations,
-        normalize_backend,
-    )
+    from .pronunciations import PronunciationLibrary, normalize_backend
     from .speech_structure_analysis import annotate_speech_units
-    from .tts_optimization import OptimizationUsage, optimize_texts
+    from .tts_optimization import (
+        OptimizationUsage,
+        optimize_texts,
+        speech_optimization_mode,
+    )
 
     session_id = str(payload.get("session_id") or "")
     if operation is None:
@@ -171,8 +171,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             str(payload.get("instructions") or settings.get("instructions") or ""),
             settings,
         )
-    speech_mode = str(settings.get("speech_optimization_mode") or "").strip().lower()
-    structured_mode = speech_mode in {"guarded", "flexible"}
+    speech_mode = speech_optimization_mode(settings)
     annotation_mode = (
         str(settings.get("llm_tts_annotation_mode") or settings.get("annotation_mode") or "off")
         .strip()
@@ -267,8 +266,8 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                     model_name,
                     cancel_event,
                     context._scaled_progress_callback(progress, 0.05, 0.9),
-                    on_plan_batch=keep_plans if structured_mode else None,
-                    known_pronunciation_resolver=resolve_known if structured_mode else None,
+                    on_plan_batch=keep_plans,
+                    known_pronunciation_resolver=resolve_known,
                     languages=languages,
                     voice_languages=[voice_language for _ in source_texts],
                     completed_units=agent_run.completed_units,
@@ -283,14 +282,6 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                 )
             if operation is not None:
                 operation.prove()
-            if apply_reviewed and not structured_mode and not annotation_only:
-                optimized = [
-                    apply_reviewed_pronunciations(
-                        revised,
-                        known_by_index.get(index, []),
-                    )
-                    for index, revised in enumerate(optimized)
-                ]
             if annotation_mode != "off" or source_markup:
 
                 def record_annotation_usage(result) -> None:
@@ -556,7 +547,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                 "source_artifact_id": source_artifact.id,
                 "model": model_name,
                 "mode": "whole_document",
-                "speech_optimization_mode": speech_mode or "legacy",
+                "speech_optimization_mode": speech_mode,
                 "speech_plan_artifact_id": speech_plan_artifact_id or None,
                 "speech_plan_count": len([plan for plan in speech_plans if plan]),
                 "speech_markup": {
@@ -585,7 +576,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                     "source_artifact_id": source_artifact.id,
                     "model": model_name,
                     "mode": "whole_document",
-                    "speech_optimization_mode": speech_mode or "legacy",
+                    "speech_optimization_mode": speech_mode,
                     "speech_plan_artifact_id": speech_plan_artifact_id or None,
                     "speech_plan_count": len([plan for plan in speech_plans if plan]),
                     "speech_markup": {
@@ -944,7 +935,7 @@ def optimize_generation_texts(
     from copy import deepcopy
     from types import SimpleNamespace
 
-    from .tts_optimization import optimize_texts
+    from .tts_optimization import optimize_texts, speech_optimization_mode
 
     resolved = context._with_database_llm_settings(
         dict(settings), "tts_optimization", session_id=session_id
@@ -955,8 +946,7 @@ def optimize_generation_texts(
         request_timeout_seconds=resolved["request_timeout_seconds"],
     )
     model_name = str(resolved.get("tts_optimization_model") or resolved["llm_default_model"])
-    speech_mode = str(resolved.get("speech_optimization_mode") or "").strip().lower()
-    structured_mode = speech_mode in {"guarded", "flexible"}
+    speech_mode = speech_optimization_mode(resolved)
     from .speech_planning import SPEECH_PROMPT_REVISION
 
     default_language = str(
@@ -1049,29 +1039,17 @@ def optimize_generation_texts(
             and state.get("optimization_status") in {"optimized", "reviewed"}
         )
         if reusable and state.get("optimization_status") != "reviewed":
-            if structured_mode:
-                reusable = bool(
-                    plan
-                    and plan.get("source_hash") == plan_source_hash
-                    and plan.get("mode_requested") == speech_mode
-                    and plan.get("model") == model_name
-                    and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
-                    and planned_known_signature == current_known_signature
-                    and plan_context_matches
-                )
-            else:
-                # A block's pauses are not an optimization plan.
-                reusable = (
-                    not _plan_with_current_block_end(plan, {})
-                    and state.get("optimization_model") == model_name
-                )
+            reusable = bool(
+                plan
+                and plan.get("source_hash") == plan_source_hash
+                and plan.get("mode_requested") == speech_mode
+                and plan.get("model") == model_name
+                and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
+                and planned_known_signature == current_known_signature
+                and plan_context_matches
+            )
         if reusable:
             revised = str(state["optimized_text"])
-            if apply_reviewed and not structured_mode:
-                revised = apply_reviewed_pronunciations(
-                    revised,
-                    known_by_position.get(position, []),
-                )
             output[position] = revised
             continue
         pending_positions.append(position)
@@ -1099,28 +1077,6 @@ def optimize_generation_texts(
 
     if not pending_texts:
         return output, model_name
-
-    def persist_batch(items: list[tuple[int, str]]) -> None:
-        if cancel_event.is_set() or structured_mode:
-            return
-        with context.database.session() as session:
-            for local_index, revised in items:
-                position = pending_positions[local_index]
-                if apply_reviewed and not structured_mode:
-                    revised = apply_reviewed_pronunciations(
-                        revised,
-                        known_by_position.get(position, []),
-                    )
-                output[position] = revised
-                segment = load_block(session, segment_ids[position])
-                if segment is None:
-                    continue
-                segment.optimized_text = revised
-                segment.optimization_status = "optimized"
-                segment.optimization_source_hash = context._optimization_text_hash(texts[position])
-                segment.optimization_reviewed = False
-                segment.optimization_model = model_name
-                segment.updated_at = context.utcnow()
 
     def resolve_pending_pronunciations(
         _text: str,
@@ -1212,11 +1168,8 @@ def optimize_generation_texts(
             model_name,
             cancel_event,
             progress,
-            on_batch=persist_batch,
-            on_plan_batch=persist_plan_batch if structured_mode else None,
-            known_pronunciation_resolver=(
-                resolve_pending_pronunciations if structured_mode else None
-            ),
+            on_plan_batch=persist_plan_batch,
+            known_pronunciation_resolver=resolve_pending_pronunciations,
             languages=pending_languages,
             voice_languages=pending_voice_languages,
             on_unit_completed=record_unit_usage,
@@ -1229,11 +1182,6 @@ def optimize_generation_texts(
         return output, model_name
     for local_index, revised in enumerate(optimized):
         position = pending_positions[local_index]
-        if apply_reviewed and not structured_mode:
-            revised = apply_reviewed_pronunciations(
-                revised,
-                known_by_position.get(position, []),
-            )
         output[position] = revised
     if not recorded_unit_usage:
         context._record_usage(

@@ -729,6 +729,306 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         changed = self.generation.prepare_start(session_id, run_override=self._override(voice="voice-b"), stale_only=True)
         self.assertCountEqual(segment_ids, changed["requested_segment_ids"])
 
+    def test_removed_tts_settings_do_not_change_audio_identity(self):
+        from pandrator.web.generation_audio_identity import _material_settings
+
+        plain = {
+            "tts": {
+                "service": "openai",
+                "model": "model-a",
+                "voice": "voice-a",
+                "language": "en",
+            }
+        }
+        old = {
+            "tts": {
+                **plain["tts"],
+                "use_external_server": True,
+                "external_server_url": "http://127.0.0.1:9/v1",
+                "fishs2_chunk_length": 240,
+                "fishs2_latency": "normal",
+                "fishs2_normalize": False,
+                "fishs2_prosody_volume": 4.5,
+                "fishs2_normalize_loudness": False,
+                "kokoro_default_voices": {"en": "bf_alice"},
+            }
+        }
+        self.assertEqual(_material_settings(plain), _material_settings(old))
+
+    def test_removed_settings_stored_by_older_version_leave_plan_and_run_current(self):
+        import io
+        import re
+
+        from pandrator.web.global_settings import GlobalSettingsService
+        from pandrator.web.models import GenerationPlan, OutcomePlan, SessionRecord
+
+        removed = {
+            "text": {
+                "enable_nemo_normalization": False,
+                "llm_processing_enabled": True,
+                "llm_multi_stage": True,
+                "combined_prompt": "Older combined prompt.",
+                "first_prompt": "Older first prompt.",
+                "second_prompt": "Older second prompt.",
+                "third_prompt": "Older third prompt.",
+            },
+            "subtitles": {"boundary_correction_enabled": True},
+            "correction": {"web_research_source_chars": 4321},
+            "translation": {"web_research_source_chars": 4322},
+            "tts": {
+                "service": "openai",
+                "model": "model-a",
+                "voice": "voice-a",
+                "language": "en",
+                "tts_batch_size": 1,
+                "use_external_server": True,
+                "external_server_url": "http://127.0.0.1:9/v1",
+                "fishs2_chunk_length": 240,
+                "fishs2_latency": "normal",
+                "fishs2_normalize": False,
+                "fishs2_prosody_volume": 4.5,
+                "fishs2_normalize_loudness": False,
+                "kokoro_default_voices": {"en": "bf_alice"},
+            },
+            "output": {"mix_audio_bitrate": "320k"},
+        }
+        workspace_service = self.services["workspace_settings"]
+        defaults_service = GlobalSettingsService(self.database, self.services["paths"])
+        srt = "1\n00:00:01,000 --> 00:00:03,000\nFirst cue.\n\n2\n00:00:04,000 --> 00:00:06,000\nSecond cue.\n"
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def new_session(kind):
+            created = self.client.post(
+                "/api/v1/sessions",
+                json={
+                    "name": f"Removed settings {kind} {uuid.uuid4().hex[:8]}",
+                    "workflow_kind": kind,
+                    "source_language": "en",
+                },
+                headers=self.headers,
+            )
+            self.assertEqual(201, created.status_code, created.get_json())
+            return created.get_json()["id"]
+
+        def store_removed_keys(session_id):
+            for section, values in removed.items():
+                current_defaults = defaults_service.defaults(section)
+                defaults_service.replace(
+                    f"defaults.{section}", values, str(current_defaults["revision"])
+                )
+                current = workspace_service.get(session_id, section)
+                workspace_service.update(
+                    session_id, section, current["revision"], values
+                )
+            with self.database.session() as session:
+                stored = session.get(SessionRecord, session_id)
+                self.assertIsNotNone(stored)
+
+        def run_generation(session_id, source_artifact_id, revision_id):
+            resolved, _hash = workspace_service.resolve(session_id)
+
+            def synthesize(_text, _settings, **_kwargs):
+                return AudioSegment.silent(duration=20)
+
+            with patch.object(
+                self.handlers.tts_providers, "synthesize", side_effect=synthesize
+            ), patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ):
+                return self.handlers._run_reviewable_generation(
+                    {
+                        "session_id": session_id,
+                        "source_artifact_id": source_artifact_id,
+                        "settings": dict(resolved["tts"]),
+                        "speech_plan_revision_id": revision_id,
+                    },
+                    lambda *_: None,
+                    threading.Event(),
+                    resolved_snapshot=resolved,
+                )
+
+        def active_state(session_id):
+            with self.database.session() as session:
+                plan = session.scalar(
+                    select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+                )
+                blocks = list(
+                    session.scalars(
+                        select(GenerationSegment)
+                        .where(GenerationSegment.plan_revision_id == plan.active_revision_id)
+                        .order_by(GenerationSegment.ordinal)
+                    )
+                )
+                block_ids = [block.id for block in blocks]
+                takes = {
+                    segment_id: sorted(
+                        session.scalars(
+                            select(AudioTake.id).where(
+                                AudioTake.generation_segment_id == segment_id,
+                                AudioTake.is_active.is_(True),
+                            )
+                        )
+                    )
+                    for segment_id in block_ids
+                }
+            return plan.active_revision_id, block_ids, takes
+
+        for kind in ("audiobook", "voiceover"):
+            with self.subTest(workflow_kind=kind):
+                session_id = new_session(kind)
+                store_removed_keys(session_id)
+
+                if kind == "audiobook":
+                    with self.database.session() as session:
+                        record = session.get(SessionRecord, session_id)
+                        directory = self.services["paths"].sessions / record.storage_key
+                    directory.mkdir(parents=True, exist_ok=True)
+
+                    def add_clean_text(name, directory=directory, session_id=session_id):
+                        path = directory / name
+                        path.write_text(
+                            "The river runs quietly past the old mill. The bell rings at noon.",
+                            encoding="utf-8",
+                        )
+                        return self.services["artifacts"].register(
+                            path,
+                            kind="text",
+                            role="clean_text",
+                            session_id=session_id,
+                        )
+
+                    def prepare(session_id=session_id):
+                        clean = add_clean_text(f"source-{uuid.uuid4().hex}.txt")
+                        payload = dict(
+                            self.services["workflows"]
+                            .resolve_stage(session_id, "prepare_text")
+                            .payload
+                        )
+                        payload["source_artifact_id"] = clean.id
+                        with patch(
+                            "pandrator.logic.sentence_segmenter.split_text",
+                            side_effect=lambda text: re.split(
+                                r"(?<=[.!?])\s+", text
+                            ),
+                        ):
+                            result = self.handlers.prepare_text(
+                                payload, lambda *_: None, threading.Event()
+                            )
+                        artifact, _path = self.services["artifacts"].resolve(
+                            result["artifact_id"]
+                        )
+                        return result["generation_plan_revision_id"], artifact.id
+
+                    revision_id, source_artifact_id = prepare()
+                else:
+                    with self.database.immediate_session() as session:
+                        outcome = session.get(OutcomePlan, session_id)
+                        if outcome is None:
+                            outcome = OutcomePlan(session_id=session_id, value_json={})
+                            session.add(outcome)
+                        outcome.value_json = {
+                            **dict(outcome.value_json or {}),
+                            "inputs": {"generation": "source"},
+                        }
+                    upload = self.client.post(
+                        "/api/v1/uploads",
+                        data={
+                            "file": (io.BytesIO(srt.encode()), "source.srt"),
+                            "session_id": session_id,
+                        },
+                        headers=self.headers,
+                    )
+                    self.assertEqual(201, upload.status_code, upload.get_json())
+
+                    def prepare(session_id=session_id):
+                        state = self.client.get(
+                            f"/api/v1/sessions/{session_id}/generation-plan/status",
+                            headers=self.headers,
+                        ).get_json()
+                        response = self.client.post(
+                            f"/api/v1/sessions/{session_id}/generation-plan/prepare",
+                            json={
+                                "expected_revision": state["session_revision"],
+                                "expected_plan_revision_id": state["selected_revision_id"],
+                                "source_artifact_id": state["current_input"]["artifact_id"],
+                            },
+                            headers={
+                                **self.headers,
+                                "Idempotency-Key": uuid.uuid4().hex,
+                            },
+                        )
+                        self.assertEqual(200, response.status_code, response.get_json())
+                        return (
+                            response.get_json()["selected_revision_id"],
+                            state["current_input"]["artifact_id"],
+                        )
+
+                    revision_id, source_artifact_id = prepare()
+
+                if kind == "voiceover":
+                    generated = run_generation(
+                        session_id, source_artifact_id, revision_id
+                    )
+                else:
+                    generated = run_generation(
+                        session_id, source_artifact_id, revision_id
+                    )
+                self.assertEqual("completed", generated["status"])
+                if kind == "audiobook":
+                    freshness = {
+                        entry["stage"]: entry
+                        for entry in self.handlers.prerequisite_freshness(
+                            session_id, "generate_audio"
+                        )
+                    }
+                    prepared_entry = freshness["prepare_text"]
+                    self.assertTrue(prepared_entry["settings_match"])
+                    self.assertTrue(prepared_entry["source_match"])
+                    self.assertEqual([], prepared_entry["changed_fields"])
+                else:
+                    self.assertEqual(
+                        [],
+                        self.handlers.settings_mismatches(
+                            session_id, "generate_audio"
+                        ),
+                    )
+                revision_history = self.client.get(
+                    f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+                    headers=self.headers,
+                ).get_json()
+                active = next(
+                    item for item in revision_history["items"] if item["is_active"]
+                )
+                self.assertEqual(0, active["stale_segment_count"])
+                self.assertEqual(
+                    active["active_segment_count"], active["reusable_segment_count"]
+                )
+                run_history = self.client.get(
+                    f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+                    query_string={"generation_run_id": generated["generation_run_id"]},
+                    headers=self.headers,
+                ).get_json()
+                run_active = next(
+                    item for item in run_history["items"] if item["is_active"]
+                )
+                self.assertEqual(0, run_active["stale_segment_count"])
+                self.assertEqual(
+                    run_active["active_segment_count"],
+                    run_active["reusable_segment_count"],
+                )
+                with self.assertRaisesRegex(ValueError, "no missing or stale"):
+                    self.generation.prepare_start(session_id, stale_only=True)
+
+                _revision_id, block_ids, takes = active_state(session_id)
+                self.assertTrue(block_ids)
+                self.assertTrue(any(takes.values()))
+                prepare()
+                _new_revision, new_block_ids, new_takes = active_state(session_id)
+                self.assertEqual(block_ids, new_block_ids)
+                self.assertEqual(takes, new_takes)
+
     def test_worker_persists_identity_and_resume_regenerates_unknown_take(self):
         session_id, _revision_id, segment_ids = self._create_case()
         override = self._override()

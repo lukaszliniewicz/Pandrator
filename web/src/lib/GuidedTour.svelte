@@ -9,14 +9,13 @@
   }: { tourId: string; steps: Step[]; open?: boolean } = $props();
   let index = $state(0);
   const current = $derived(steps[index]);
-  function close(completed = false) {
-    if (completed) localStorage.setItem(`pandrator-tour-${tourId}`, 'complete');
+  function close() {
     index = 0;
     open = false;
   }
   function next() {
     if (index + 1 < steps.length) index += 1;
-    else close(true);
+    else close();
   }
 </script>
 

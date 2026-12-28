@@ -89,6 +89,10 @@
       'audiobook_dialogue_flow',
       'enable_nemo_normalization',
       'normalize_all_caps',
+      'speech_optimization_mode',
+      'speech_plan_save_proposals',
+      'tts_optimization_model',
+      'llm_concurrent_calls',
       'llm_tts_document_optimization',
       'llm_tts_optimization',
       'apply_reviewed_pronunciations',
@@ -134,8 +138,7 @@
       'min_gap_ms',
       'phrase_gap_ms',
       'hard_gap_ms',
-      'sentence_boundary_threshold',
-      'boundary_correction_enabled'
+      'sentence_boundary_threshold'
     ],
     source_passages: [
       'min_chars',
@@ -282,14 +285,6 @@
       'language'
     ]
   };
-  common.text.splice(
-    7,
-    0,
-    'speech_optimization_mode',
-    'speech_plan_save_proposals',
-    'tts_optimization_model',
-    'llm_concurrent_calls'
-  );
   const value = (key: string, fallback: unknown) =>
     Object.prototype.hasOwnProperty.call(override, key)
       ? override[key]
@@ -641,7 +636,6 @@
         );
       if (key === 'tts_concurrent_requests')
         return Boolean(selectedTts?.supports_parallel_synthesis);
-      if (key === 'kokoro_default_voices') return selectedTts?.id === 'kokoro';
       const service = String(
         value('service', payload?.effective?.service ?? '')
       ).toLowerCase();
@@ -767,13 +761,7 @@
         ([key]) =>
           key.startsWith('llm_') ||
           key.startsWith('speech_') ||
-          [
-            'tts_optimization_model',
-            'combined_prompt',
-            'first_prompt',
-            'second_prompt',
-            'third_prompt'
-          ].includes(key)
+          key === 'tts_optimization_model'
       )
       .filter(([key]) => {
         if (
@@ -793,35 +781,15 @@
           )
         )
           return false;
-        const storedPlanningMode = String(
-          value(
-            'speech_optimization_mode',
-            payload?.effective?.speech_optimization_mode ?? 'guarded'
-          )
-        );
-        const planningMode =
-          storedPlanningMode === 'legacy' ? 'guarded' : storedPlanningMode;
-        if (key === 'speech_plan_min_retention')
-          return planningMode === 'flexible';
-        if (
-          [
-            'llm_multi_stage',
-            'combined_prompt',
-            'first_prompt',
-            'second_prompt',
-            'third_prompt'
-          ].includes(key) &&
-          planningMode !== 'legacy'
-        )
-          return false;
-        if (key === 'speech_plan_save_proposals' && planningMode === 'legacy')
-          return false;
-        const divided = Boolean(
-          value('llm_multi_stage', payload?.effective?.llm_multi_stage)
-        );
-        if (['first_prompt', 'second_prompt', 'third_prompt'].includes(key))
-          return divided;
-        if (key === 'combined_prompt') return !divided;
+        if (key === 'speech_plan_min_retention') {
+          const storedPlanningMode = String(
+            value(
+              'speech_optimization_mode',
+              payload?.effective?.speech_optimization_mode ?? 'guarded'
+            )
+          );
+          return storedPlanningMode === 'flexible';
+        }
         return true;
       })
   );

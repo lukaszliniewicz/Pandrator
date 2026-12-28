@@ -391,6 +391,10 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 **stored,
                 "enable_sentence_splitting": False,
                 "disable_paragraph_detection": True,
+                "llm_multi_stage": True,
+                "combined_prompt": "Older prompt",
+                "use_external_server": True,
+                "mix_audio_bitrate": "320k",
             }
             row.metadata_json = metadata
 
@@ -3391,14 +3395,16 @@ A single reviewed cue.
         )
         hydrated = {
             "llm_tts_optimization": True,
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
             "llm_provider_configs": [],
             "llm_default_model": "local/test",
             "request_timeout_seconds": 30,
             "tts_optimization_model": "local/test",
         }
-        def optimize(*_args, on_batch=None, **_kwargs):
-            if on_batch:
-                on_batch([(0, "Chapter three.")])
+        def optimize(*_args, on_plan_batch=None, **_kwargs):
+            if on_plan_batch:
+                on_plan_batch([(0, "Chapter three.", {"version": 1})])
             return ["Chapter three."], OptimizationUsage()
 
         with self.database.session() as session:

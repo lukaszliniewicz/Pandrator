@@ -880,7 +880,6 @@
     try {
       await persistSection('text', {
         llm_tts_optimization: generationEnabled,
-        llm_processing_enabled: generationEnabled,
         llm_tts_document_optimization: documentEnabled
       });
       await updateOutcomeTransformations({

@@ -712,10 +712,34 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
     def transport(**kwargs):
         assert kwargs["cancel_event"] is cancel
         kwargs["before_request"]()
+        user = next(row["content"] for row in kwargs["messages"] if row["role"] == "user")
+        payload = json.loads(user[user.index("{") :])
+        case = payload.get("case", payload)
+        if after_response == "invalid":
+            content = json.dumps({"case_id": "wrong"})
+        else:
+            content = json.dumps(
+                {
+                    "case_id": case["case_id"],
+                    **(
+                        {"speech_template": case["protected_speech_template"]}
+                        if "protected_speech_template" in case
+                        else {}
+                    ),
+                    "decisions": [
+                        {
+                            "span_id": row["id"],
+                            "action": "keep",
+                            "confidence": "high",
+                        }
+                        for row in case.get("unresolved_candidates", [])
+                    ],
+                    "discoveries": [],
+                    "prosody": [],
+                }
+            )
         response = ChatCompletionResult(
-            content='{"items":[]}'
-            if after_response == "invalid"
-            else '{"items":[{"index":0,"text":"Hello there."}]}',
+            content=content,
             model="MODEL_SENTINEL",
             usage={"prompt_tokens": 4, "completion_tokens": 2, "RAW_SENTINEL": "secret"},
             cost=0.5,
@@ -736,11 +760,17 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
     f.transport.side_effect = transport
     with (
         execution_actor_scope(f.actor),
-        pytest.raises((AccessDenied, PermissionError, KeyError, RuntimeError)),
+        pytest.raises(
+            (AccessDenied, PermissionError, KeyError, RuntimeError, json.JSONDecodeError)
+        ),
     ):
         optimize_tts(
             f.context,
-            _payload(f, source, settings={"tts_structured_max_attempts": 1}),
+            _payload(
+                f,
+                source,
+                settings={"speech_plan_structured_max_attempts": 1},
+            ),
             Mock(),
             cancel,
         )
@@ -924,10 +954,6 @@ def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     engine = Mock(wraps=original)
     monkeypatch.setattr(tts_optimization, "optimize_texts", engine)
 
-    def completion(**_kwargs):
-        return ChatCompletionResult(content='{"items":[{"index":0,"text":"Hello there."}]}')
-
-    monkeypatch.setattr(tts_optimization, "chat_completion_with_metadata", completion)
     snapshots = Mock(wraps=f.database.snapshot_session)
     if not host:
         snapshots.side_effect = AssertionError("legacy snapshot")

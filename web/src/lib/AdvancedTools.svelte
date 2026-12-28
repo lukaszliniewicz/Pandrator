@@ -18,10 +18,8 @@
   import type { ArtifactCandidate, JobRecord } from './api-models';
   import AudioPlayer from './AudioPlayer.svelte';
 
-  let {
-    onback,
-    mode = 'all'
-  }: { onback: () => void; mode?: 'rvc' | 'training' | 'all' } = $props();
+  let { onback, mode }: { onback: () => void; mode: 'rvc' | 'training' } =
+    $props();
   type Artifact = {
     id: string;
     role: string;
@@ -376,18 +374,12 @@
         ><ArrowLeft size={15} /> Workspace</button
       >
       <h1 class="mt-2 text-3xl font-semibold">
-        {mode === 'rvc'
-          ? 'RVC conversion'
-          : mode === 'training'
-            ? 'XTTS fine-tuning'
-            : 'RVC conversion and XTTS fine-tuning'}
+        {mode === 'rvc' ? 'RVC conversion' : 'XTTS fine-tuning'}
       </h1>
       <p class="muted mt-2 max-w-3xl">
         {mode === 'rvc'
           ? 'Manage paired model weights and indexes, then create non-destructive speech-to-speech variants from generated or imported audio.'
-          : mode === 'training'
-            ? 'Prepare datasets and train XTTS voices through recoverable background jobs.'
-            : 'Install conversion models, create derived voice variants, and train XTTS models through durable jobs.'}
+          : 'Prepare datasets and train XTTS voices through recoverable background jobs.'}
       </p>
     </div>
     <button
