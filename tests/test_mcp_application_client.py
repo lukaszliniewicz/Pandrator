@@ -2676,5 +2676,27 @@ class RecoveryManagerGatewayTests(unittest.TestCase):
         self.assertEqual(recovery_calls, recovery.calls)
 
 
+def test_rejected_credential_message_names_expiry_and_login():
+    from types import SimpleNamespace
+
+    from pandrator_mcp.clients.application import _credential_rejection_message
+
+    expired = SimpleNamespace(
+        profile_name="team",
+        credential_expires_at="2026-12-01T00:00:00+00:00",
+    )
+    message = _credential_rejection_message(expired)
+    assert "expired at 2026-12-01T00:00:00+00:00" in message
+    assert "pandrator-mcp target login team" in message
+
+    current = SimpleNamespace(
+        profile_name="team",
+        credential_expires_at="2030-01-01T00:00:00+00:00",
+    )
+    message = _credential_rejection_message(current)
+    assert "expires at 2030-01-01T00:00:00+00:00" in message
+    assert "pandrator-mcp target login team" in message
+
+
 if __name__ == "__main__":
     unittest.main()

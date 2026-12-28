@@ -7,10 +7,12 @@ repair safer, but it is not a substitute for a backup.
 
 ## Know the workspace
 
-One Manager instance owns one explicit workspace. Native launchers create it
-as `<selected parent>/Pandrator`; command-line operations should pass the same
-workspace deliberately. Avoid copying individual runtime directories between
-workspaces or editing active-slot metadata by hand.
+One Manager instance owns one explicit workspace. Native launchers accept the
+parent directory and create the workspace as `<selected parent>/Pandrator`.
+`--workspace` is that parent directory, not the inner `Pandrator` folder;
+command-line operations should pass the same parent deliberately. Avoid
+copying individual runtime directories between workspaces or editing
+active-slot metadata by hand.
 
 The workspace contains application and component runtimes, caches, Manager
 state, and the configured Pandrator data location. Data and replaceable
@@ -94,13 +96,31 @@ use the [Manager guide](../../pandrator_manager/README.md).
 ## Backups
 
 Keep an independent backup of important projects before a major update,
-storage migration, or uninstall. Stop active writes or make a consistent
-application-level export before copying a data store. A filesystem snapshot is
-only useful when all related files and databases represent one point in time.
+storage migration, or uninstall. The Manager cannot go back to an older
+version of Pandrator, and a newer database does not open in an older
+Pandrator. If a new version has a fault, use a corrected release rather than
+trying to downgrade the installation.
 
-Voice references, custom models, provider configuration, and generated media
-may live in managed data rather than the source checkout. Verify what your
-backup includes by restoring a copy to a safe location.
+To save a library by hand:
+
+1. Stop Pandrator, the Manager and any local speech or transcription engines.
+   Let running work finish or cancel it cleanly first. Do not copy a library
+   while a service is writing to it.
+2. Copy the whole data folder to another folder or disk. It contains
+   `pandrator.sqlite3` together with its `-wal` and `-shm` files, `sessions`,
+   `artifacts`, `voices`, `uploads`, `sounds`, `models` and `secrets.json`.
+   Keep the copy together: copying the database without its `-wal` file loses
+   recent changes, and a `-wal` file left beside a restored database is
+   replayed by SQLite and can damage it.
+3. To put a library back, stop Pandrator and the Manager, move the current data
+   folder aside, copy the whole saved folder back into its place, and start
+   Pandrator again. Open a project and play a take before removing the folder
+   you moved aside.
+
+The copies that Pandrator makes in `backups/` (such as
+`backups/pre-web-<date and time>`) hold the database and settings made during
+an upgrade, without media, uploads, voices or exports. They are for recovering
+an upgrade and are not a complete library backup.
 
 ## Uninstall choices
 

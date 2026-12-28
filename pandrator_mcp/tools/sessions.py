@@ -30,6 +30,7 @@ from ..schemas import (
     UpdateSessionInput,
     UpdateSessionSettingsInput,
 )
+from ..schemas.common import WarningMessage
 from ..waits import wait_ceiling
 from ..work_mapping import application_work_reference
 from .e2e import _open_contained_file
@@ -1107,6 +1108,33 @@ def patch_subtitle_cues(
                 f"Cue ordinal {ord_num} is out of bounds (document has {max_ordinal} cues).",
             )
 
+    warnings: list[WarningMessage] = []
+    for ignored in getattr(arguments, "_ignored_cue_fields", ()):
+        ordinal = ignored.get("ordinal")
+        fields = ", ".join(str(field) for field in ignored.get("fields") or ())
+        label = f"Cue {ordinal}" if ordinal is not None else "A cue"
+        warnings.append(
+            WarningMessage(
+                code="ignored_cue_fields",
+                message=(
+                    f"{label} ignored unknown field(s): {fields}. "
+                    "Use ordinal, text, speaker, start_ms and end_ms."
+                ),
+            )
+        )
+    for patch in arguments.cues:
+        if patch.model_extra:
+            fields = ", ".join(sorted(str(field) for field in patch.model_extra))
+            warnings.append(
+                WarningMessage(
+                    code="ignored_cue_fields",
+                    message=(
+                        f"Cue {patch.ordinal} ignored unknown field(s): {fields}. "
+                        "Use ordinal, text, speaker, start_ms and end_ms."
+                    ),
+                )
+            )
+
     applied_changes: list[dict[str, Any]] = []
     modified_segments: list[dict[str, Any]] = []
 
@@ -1124,23 +1152,29 @@ def patch_subtitle_cues(
             new_start = patch.start_ms if patch.start_ms is not None else orig_start
             new_end = patch.end_ms if patch.end_ms is not None else orig_end
 
-            applied_changes.append(
-                {
-                    "ordinal": public_ordinal,
-                    "before": {
-                        "text": orig_text,
-                        "speaker": orig_speaker,
-                        "start_ms": orig_start,
-                        "end_ms": orig_end,
-                    },
-                    "after": {
-                        "text": new_text,
-                        "speaker": new_speaker,
-                        "start_ms": new_start,
-                        "end_ms": new_end,
-                    },
-                }
-            )
+            if (
+                new_text != orig_text
+                or new_speaker != orig_speaker
+                or new_start != orig_start
+                or new_end != orig_end
+            ):
+                applied_changes.append(
+                    {
+                        "ordinal": public_ordinal,
+                        "before": {
+                            "text": orig_text,
+                            "speaker": orig_speaker,
+                            "start_ms": orig_start,
+                            "end_ms": orig_end,
+                        },
+                        "after": {
+                            "text": new_text,
+                            "speaker": new_speaker,
+                            "start_ms": new_start,
+                            "end_ms": new_end,
+                        },
+                    }
+                )
 
             modified_segments.append(
                 {
@@ -1170,6 +1204,25 @@ def patch_subtitle_cues(
                 }
             )
 
+    if not applied_changes:
+        return ToolOutcome(
+            result={
+                "schema_version": "1",
+                "session_id": session_id,
+                "stage": stage_key,
+                "revision": current_revision,
+                "artifact_id": target_info.get("artifact_id"),
+                "document_id": target_info.get("document_id"),
+                "patched_count": 0,
+                "patched_ordinals": [],
+                "changes": [],
+                "message": (
+                    f"No cue in stage '{stage_key}' differs from the stored values."
+                ),
+            },
+            warnings=warnings,
+        )
+
     saved = application.save_subtitle_review(
         session_id,
         stage_key,
@@ -1185,7 +1238,7 @@ def patch_subtitle_cues(
             arguments={
                 "session_id": session_id,
                 "stage": stage_key,
-                "around_ordinal": applied_changes[0]["ordinal"] if applied_changes else 1,
+                "around_ordinal": applied_changes[0]["ordinal"],
             },
             reason="Verify patched cues in context.",
         )
@@ -1211,59 +1264,9 @@ def patch_subtitle_cues(
             "patched_ordinals": [c["ordinal"] for c in applied_changes],
             "changes": applied_changes,
         },
+        warnings=warnings,
         next_actions=next_actions,
     )
-
-
-def _parse_srt_text(content: str) -> list[dict[str, Any]]:
-    normalized = (
-        str(content or "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    )
-    if not normalized:
-        return []
-    blocks = re.split(r"\n\s*\n+", normalized)
-    segments = []
-    time_re = re.compile(
-        r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})"
-    )
-    speaker_re = re.compile(r"^\[(?P<speaker>[^\]]+)\]:\s*(?P<text>.*)$", re.DOTALL)
-
-    for block in blocks:
-        lines = [line.strip() for line in block.split("\n") if line.strip()]
-        if not lines:
-            continue
-        time_idx = next((i for i, line in enumerate(lines) if "-->" in line), -1)
-        if time_idx < 0:
-            continue
-        match = time_re.search(lines[time_idx])
-        if not match:
-            continue
-        h1, m1, s1, ms1, h2, m2, s2, ms2 = [int(v) for v in match.groups()]
-        start_ms = h1 * 3600_000 + m1 * 60_000 + s1 * 1000 + ms1
-        end_ms = h2 * 3600_000 + m2 * 60_000 + s2 * 1000 + ms2
-        if end_ms <= start_ms:
-            end_ms = start_ms + 100
-
-        text_lines = lines[time_idx + 1 :]
-        raw_text = "\n".join(text_lines).strip()
-        if not raw_text:
-            continue
-
-        speaker = None
-        sp_match = speaker_re.match(raw_text)
-        if sp_match:
-            speaker = sp_match.group("speaker").strip()
-            raw_text = sp_match.group("text").strip()
-
-        segments.append(
-            {
-                "start_ms": start_ms,
-                "end_ms": end_ms,
-                "text": raw_text,
-                "speaker": speaker,
-            }
-        )
-    return segments
 
 
 _SUBTITLE_FILE_LIMIT = 20 * 1024 * 1024
@@ -1272,6 +1275,7 @@ _CAPTION_TIMING = re.compile(
     r"(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})"
 )
 _VTT_VOICE = re.compile(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>([ \t]*))?$", re.DOTALL)
+_SRT_SPEAKER = re.compile(r"^\[(?P<speaker>[^\]]+)\]:\s*(?P<text>.*)$", re.DOTALL)
 
 
 def _read_subtitle_file(root: Path, resolved: Path) -> str:
@@ -1290,7 +1294,9 @@ def _read_subtitle_file(root: Path, resolved: Path) -> str:
         ) from error
 
 
-def _parse_exact_captions(content: str) -> list[dict[str, Any]]:
+def _parse_exact_captions(
+    content: str, *, speaker_label: bool = False
+) -> list[dict[str, Any]]:
     """Read every caption of an approved SRT or WebVTT file, repairing nothing."""
 
     normalized = (
@@ -1326,11 +1332,17 @@ def _parse_exact_captions(content: str) -> list[dict[str, Any]]:
                 "Correct its times in the file and import it again.",
             )
         text = "\n".join(lines[timing + 1 :]).strip("\n")
-        voice = _VTT_VOICE.match(text) if webvtt else None
         speaker = None
-        if voice:
-            speaker = voice.group(1).strip()
-            text = (voice.group(2) + (voice.group(3) or "")).strip("\n")
+        if webvtt:
+            voice = _VTT_VOICE.match(text)
+            if voice:
+                speaker = voice.group(1).strip()
+                text = (voice.group(2) + (voice.group(3) or "")).strip("\n")
+        elif speaker_label:
+            labeled = _SRT_SPEAKER.match(text.strip())
+            if labeled:
+                speaker = labeled.group("speaker").strip()
+                text = labeled.group("text").strip()
         if not text.strip():
             raise PandratorMcpError(
                 "validation_error",
@@ -1418,19 +1430,19 @@ def import_subtitles(
         )
     if stage_key == "translation" and not translation_of:
         translation_of = _current_source_captions(application, session_id)
-    if translation_of and arguments.filename and not arguments.srt_content:
+    if arguments.filename and not arguments.srt_content:
         if Path(arguments.filename).suffix.lower() not in {".srt", ".vtt"}:
             raise PandratorMcpError(
                 "validation_error", "Choose a .srt or .vtt subtitle file."
             )
 
-    parsed_segments = (
-        _parse_exact_captions(content) if translation_of else _parse_srt_text(content)
+    parsed_segments = _parse_exact_captions(
+        content, speaker_label=not translation_of
     )
     if not parsed_segments:
         raise PandratorMcpError(
             "validation_error",
-            "Could not parse any valid subtitle cues from the provided SRT content.",
+            "Could not read any subtitle captions from the provided SRT or WebVTT content.",
         )
 
     linked: dict[str, Any] = (
@@ -1453,6 +1465,7 @@ def import_subtitles(
             "revision": saved.get("revision"),
             "artifact_id": saved.get("artifact_id"),
             "document_id": saved.get("document_id"),
+            "captions_read": len(parsed_segments),
             "imported_cues": len(parsed_segments),
             **(
                 {

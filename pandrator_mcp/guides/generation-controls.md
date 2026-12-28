@@ -20,15 +20,17 @@ directions and multiple voices are independent options.
 ## Settings origins and bounded reads
 
 MCP regeneration defaults to `settings_source="current"`. Historical settings
-require `settings_source="run"` and `settings_generation_run_id`; `matching`
+require `settings_source="run"` and `settings_source_run_id`; `matching_run`
 chooses the latest compatible frozen snapshot. The audio-selection
 `generation_run_id` is separate. Receipts identify both origins, so editing a
 direction and regenerating does not accidentally keep an old setting snapshot.
 
 List runs with `view="compact"` and optionally a specific `generation_run_id`.
-Plan lists default to `view="summary"`, `include_units=false`; request units
-explicitly with `view="annotations"`, `include_units=true`, bounded
-`segment_ids`, or a page. Annotations provide one speech-text field and compact
+`pandrator_list_performance_plans` defaults to `view="summary"`,
+`include_units=false`; read one plan's units explicitly with
+`pandrator_get_performance_plan` (`view="annotations"`, `include_units=true`,
+bounded `segment_ids`), or page with the returned cursor. Annotations provide
+one speech-text field and compact
 spans/events; `full` retains XML and snapshots. Segment fields are an enum shared
 by contract with OpenAPI; invalid projections return allowed and invalid fields.
 Historical segment reads expose `effective_take` with the actual originating
@@ -181,7 +183,7 @@ each compiled request part: a multivoice segment can have separate instructions
 and provider options for each part.
 
 The existing `performance` tool names remain stable for client compatibility;
-the UI calls the stage **Speech direction review**.
+the UI calls the stage **Speakers & delivery**.
 
 1. Inspect `pandrator_get_generation_controls` and
    `pandrator_get_voice_catalog`. Update identities/casting with

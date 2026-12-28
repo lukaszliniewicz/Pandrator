@@ -286,6 +286,7 @@ class ResolvedTarget(BaseModel):
     application: ResolvedEndpoint
     manager_recovery: ResolvedEndpoint | None = None
     application_credential: CredentialReference | None = None
+    credential_expires_at: str | None = None
     manager_recovery_credential: CredentialReference | None = None
     expected_identity: TargetIdentityExpectation
     discovered_manager_instance_id: str | None = None
@@ -420,6 +421,7 @@ class TargetRegistry:
             application=application,
             manager_recovery=manager_recovery,
             application_credential=profile.application_credential,
+            credential_expires_at=profile.credential_expires_at,
             manager_recovery_credential=profile.manager_recovery_credential,
             expected_identity=profile.expected_identity,
             discovered_manager_instance_id=discovered_manager_instance_id,

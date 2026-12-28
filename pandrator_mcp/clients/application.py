@@ -12,6 +12,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -53,6 +54,33 @@ LocalBootstrap = Callable[
 ]
 
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+
+
+def _credential_rejection_message(target: ResolvedTarget) -> str:
+    command = f"pandrator-mcp target login {target.profile_name}"
+    expiry = str(target.credential_expires_at or "").strip()
+    if not expiry:
+        return (
+            "The Pandrator application credential was rejected. "
+            f"Run `{command}` again to replace it."
+        )
+    expired = False
+    try:
+        parsed = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        expired = parsed <= datetime.now(UTC)
+    except (TypeError, ValueError):
+        pass
+    if expired:
+        return (
+            f"The Pandrator application credential expired at {expiry}. "
+            f"Run `{command}` again to replace it."
+        )
+    return (
+        f"The Pandrator application credential was rejected; it expires at {expiry}. "
+        f"Run `{command}` again to replace it."
+    )
 _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS = 120.0
 # Longer than the application waits for its database (30 s), so that a blocked
 # change gets the application's own answer in place of an unknown outcome.
@@ -487,7 +515,13 @@ class ApplicationClient(
                 min(int(maximum_body_bytes), 16 * 1024 * 1024),
             )
             if len(encoded_body) > body_limit:
-                raise ValueError("The application request exceeds the bounded body limit.")
+                raise PandratorMcpError(
+                    "validation_error",
+                    (
+                        "The application request is too large "
+                        f"({len(encoded_body)} bytes; the limit is {body_limit} bytes)."
+                    ),
+                )
         if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
             raise ValueError("Idempotency keys must contain 8-200 safe ASCII characters.")
         if isinstance(request_timeout_limit_seconds, bool):
@@ -745,7 +779,7 @@ class ApplicationClient(
                 )
             raise PandratorMcpError(
                 "authentication_required",
-                "The Pandrator application credential was rejected.",
+                _credential_rejection_message(target),
             )
         _raise_for_response(status_code, payload, retry_policy, retry_details)
         if not isinstance(payload, dict):
@@ -979,7 +1013,7 @@ class ApplicationClient(
         if status_code == 401:
             raise PandratorMcpError(
                 "authentication_required",
-                "The Pandrator application credential was rejected.",
+                _credential_rejection_message(target),
             )
         downstream = payload.get("error") if isinstance(payload, dict) else None
         downstream = downstream if isinstance(downstream, dict) else {}
@@ -1332,7 +1366,7 @@ class ApplicationClient(
                         if status == 401:
                             raise PandratorMcpError(
                                 "authentication_required",
-                                "The Pandrator application credential was rejected.",
+                                _credential_rejection_message(target),
                             )
                         if status == 403:
                             raise PandratorMcpError(

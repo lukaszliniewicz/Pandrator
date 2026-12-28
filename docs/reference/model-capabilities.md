@@ -7,11 +7,11 @@ describe features that the selected adapter does not provide.
 
 ## Catalogue identities
 
-Standalone models have `entry_role: model`. AuK's Qwen conditioning weights and
-VAE, and F5's Vocos vocoder, have `entry_role: component`. Their pinned downloads
-remain available internally, but they are excluded from ordinary model choices.
-PersonaPlex is speech-to-speech; Dots editing variants belong to audio editing.
-They remain discoverable under their actual tasks.
+Standalone models have `entry_role: model`. F5's Vocos vocoder has
+`entry_role: component`; its pinned download remains available internally, but
+it is excluded from ordinary model choices. PersonaPlex is speech-to-speech;
+Dots editing variants belong to audio editing. They remain discoverable under
+their actual tasks.
 
 Voice modes, runtime selectors and compatibility labels are not independent
 models. Service configuration retains them where a server needs them. Verified
@@ -20,12 +20,10 @@ Provider identity matters: OpenAI's actual `tts-1` is distinct from a local
 wrapper's same-named request label. Family-labelled entries do not establish the
 exact weights deployed on a remote server.
 
-`package_availability` is separate from controls and installation state. AuK
-generator weights require manual shared-directory configuration with a
-Qwen2.5-Omni conditioning component and VAE; automatic dependency binding is not
-implemented. Irodori Anime's contract remains unverified and it is excluded from
-speech choices. Catalogue membership does not certify inference or audio quality
-on this host.
+`package_availability` is separate from controls and installation state.
+Irodori Anime's contract remains unverified and it is excluded from speech
+choices. Catalogue membership does not certify inference or audio quality on
+this host.
 
 ## Ways to influence generation
 

@@ -142,6 +142,11 @@ def _step_will_run(step: dict[str, Any]) -> bool:
     return str(step.get("decision") or "") in _RUN_DECISIONS
 
 
+def _usable_language_value(value: object) -> str:
+    normalized = str(value or "").strip()
+    return "" if normalized.lower() in {"", "auto", "und", "unknown"} else normalized
+
+
 def _safe_endpoint(value: object) -> str | None:
     """Return a disclosure-safe origin/path without credentials or queries."""
 
@@ -1529,6 +1534,8 @@ class WorkflowExecutionPlanService:
         steps: list[dict[str, Any]],
         session_id: str,
         supplied: dict[str, Any],
+        *,
+        chosen_source_artifact_id: str | None = None,
     ) -> list[str]:
         """Say when a run would synthesise takes the speech plan already holds.
 
@@ -1566,6 +1573,13 @@ class WorkflowExecutionPlanService:
             )
             return []
         item = next(iter(history.get("items") or []), {})
+        stored_source = str(item.get("source_artifact_id") or "")
+        if (
+            chosen_source_artifact_id
+            and stored_source
+            and stored_source != chosen_source_artifact_id
+        ):
+            return []
         active = int(item.get("active_segment_count") or 0)
         if not active or item.get("reusable_segment_count") != active:
             return []
@@ -1575,6 +1589,82 @@ class WorkflowExecutionPlanService:
             "them, assemble the current takes without naming a generation run, "
             "then export without one."
         ]
+
+    def _speech_input_report(
+        self,
+        *,
+        session_id: str,
+        resolved: ResolvedWorkflowStage,
+        effective_stage: dict[str, dict[str, Any]],
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """Name the text speech will read and warn about a translation or language gap."""
+        source_id = str(resolved.source_artifact_id or "")
+        if not source_id:
+            return None, []
+        with self.database.snapshot_session() as db_session:
+            record = db_session.get(SessionRecord, session_id)
+            artifact = db_session.get(Artifact, source_id)
+            if record is None or artifact is None:
+                return None, []
+            translation = db_session.scalar(
+                select(Artifact)
+                .where(
+                    Artifact.session_id == session_id,
+                    Artifact.role == "translation",
+                    Artifact.state == "current",
+                )
+                .order_by(Artifact.created_at.desc())
+                .limit(1)
+            )
+            metadata = dict(artifact.metadata_json or {})
+            artifact_id = artifact.id
+            artifact_role = str(artifact.role or "source")
+            translation_id = translation.id if translation is not None else None
+            target_language = record.target_language
+            source_language = record.source_language
+        role = (
+            "source"
+            if artifact_role in {"transcription", "upload", "media_edit_subtitles"}
+            else artifact_role
+        )
+        language = _usable_language_value(metadata.get("language"))
+        if not language and role == "translation":
+            language = _usable_language_value(target_language)
+        if not language and role in {"source", "correction", "prepared_text"}:
+            language = _usable_language_value(source_language)
+        if not language:
+            snapshot = resolved.payload.get("resolved_settings_snapshot")
+            tts = snapshot.get("tts") if isinstance(snapshot, dict) else None
+            if isinstance(tts, dict):
+                language = _usable_language_value(tts.get("language"))
+        report = {
+            "role": role,
+            "artifact_id": artifact_id,
+            "language": language or None,
+        }
+        warnings: list[str] = []
+        if translation_id and artifact_id != translation_id:
+            warnings.append(
+                f"The current translation (artifact {translation_id}) is not used for "
+                f"speech: the generation input is {role} (artifact {artifact_id}). To "
+                "speak the translation, choose it as the generation input with "
+                "pandrator_select_workflow_input."
+            )
+        voice_language = _usable_language_value(
+            (effective_stage.get("language") or {}).get("effective")
+        )
+        if (
+            language
+            and voice_language
+            and language.casefold().split("-")[0]
+            != voice_language.casefold().split("-")[0]
+        ):
+            warnings.append(
+                f"The voice language ({voice_language}) differs from the text language "
+                f"({language}). Choose a {language} voice or change the text before "
+                "generation."
+            )
+        return report, warnings
 
     def _apply_generation_estimate(
         self,
@@ -2227,7 +2317,16 @@ class WorkflowExecutionPlanService:
             )
             with execution_actor_scope(context.actor):
                 warnings.extend(
-                    self._reusable_takes_warnings(steps, session_id, supplied)
+                    self._reusable_takes_warnings(
+                        steps,
+                        session_id,
+                        supplied,
+                        chosen_source_artifact_id=(
+                            resolved.source_artifact_id
+                            if target_stage == "generate_audio"
+                            else None
+                        ),
+                    )
                 )
         effective_stage: dict[str, dict[str, Any]] = {}
         stage_support: dict[str, Any] | None = None
@@ -2246,6 +2345,14 @@ class WorkflowExecutionPlanService:
             warnings.extend(
                 self._stage_disclosure_warnings(effective_stage, stage_support)
             )
+        speech_input: dict[str, Any] | None = None
+        if target_stage == "generate_audio":
+            speech_input, speech_warnings = self._speech_input_report(
+                session_id=session_id,
+                resolved=resolved,
+                effective_stage=effective_stage,
+            )
+            warnings.extend(speech_warnings)
         effective_settings = {**effective_stage, **(effective_export or {})}
         public_plan = {
             "schema_version": PLAN_SCHEMA_VERSION,
@@ -2265,6 +2372,7 @@ class WorkflowExecutionPlanService:
             },
             "target_stage": target_stage,
             "execution_mode": "continuation" if continuation else "direct",
+            **({"speech_input": speech_input} if speech_input is not None else {}),
             "source": {
                 "artifact_id": resolved.source_artifact_id,
                 "content_hash": resolved.source_content_hash,
