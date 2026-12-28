@@ -145,8 +145,9 @@ test('a pasted text becomes an audiobook that can be corrected, exported and hea
         'If-Match': `"${now.revision}"`,
         'X-CSRF-Token': auth.csrf_token
       },
-      data: { value: before.value }
+      data: { value: before.value ?? {} }
     });
-    expect(restored.ok(), await restored.text()).toBeTruthy();
+    // Soft: a failure above is the one to read.
+    expect.soft(restored.ok(), await restored.text()).toBeTruthy();
   }
 });
