@@ -75,7 +75,7 @@ def _workspace_statement(
     *,
     action: WorkspaceAction = WorkspaceAction.READ,
     allow_archived: bool = False,
-) -> Select[Any]:
+) -> Select[*tuple[Any, ...]]:
     if type(action) is not WorkspaceAction:
         raise TypeError("A valid workspace action is required.")
     if allow_archived and action not in {WorkspaceAction.MANAGE_READ, WorkspaceAction.MANAGE}:

@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import (
+    Select,
     and_,
     bindparam,
     case,
@@ -578,7 +579,7 @@ def kept_states(
     blocks = m.generation_revision_blocks_table
     before = blocks.alias("source_listing")
     after = blocks.alias("target_listing")
-    statement = (
+    statement: Select[*tuple[Any, ...]] = (
         select(listings.c.block_id, *_state_expressions(listings, entries))
         .select_from(
             listings.join(entries, entries.c.id == listings.c.entry_id)
@@ -625,7 +626,7 @@ def states(
     entries = m.performance_entries_table
     unit_xml = func.json_extract(entries.c.unit_json, "$.speech_xml")
     record_xml = func.json_extract(entries.c.annotation_json, f"$.{SPEECH_XML_KEY}")
-    statement = select(
+    statement: Select[*tuple[Any, ...]] = select(
         listings.c.block_id,
         *_state_expressions(listings, entries),
         # Both present and equal: NULL on either side is not equality.
@@ -704,7 +705,7 @@ def unit_scalars(
     listings = m.generation_revision_blocks_table
     plans = m.performance_plan_entries_table
     entries = m.performance_entries_table
-    statement = (
+    statement: Select[*tuple[Any, ...]] = (
         select(
             plans.c.block_id,
             entries.c.annotation_json.is_not(None),

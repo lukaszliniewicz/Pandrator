@@ -239,10 +239,11 @@ def last_used_models(
         # A snapshot is large: read these few values, one run at a time.
         service, xtts_model, model, voice, language = session.execute(
             select(
-                *(
-                    tts[key].as_string()
-                    for key in ("service", "xtts_model", "model", "voice", "language")
-                )
+                tts["service"].as_string(),
+                tts["xtts_model"].as_string(),
+                tts["model"].as_string(),
+                tts["voice"].as_string(),
+                tts["language"].as_string(),
             ).where(GenerationRun.id == run_id)
         ).one()
         if normalize_service_id(service) == "audio_cpp" and (model or xtts_model):
