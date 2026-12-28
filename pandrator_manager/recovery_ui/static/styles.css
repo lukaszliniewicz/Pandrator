@@ -1086,6 +1086,70 @@ input[type="file"]::file-selector-button {
   list-style: none;
 }
 
+.login-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  cursor: pointer;
+}
+
+.login-choice > span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.login-choice strong {
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.login-choice .muted {
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.login-choice input {
+  position: relative;
+  flex: 0 0 auto;
+  width: 2.6rem;
+  height: 1.5rem;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.75rem;
+  appearance: none;
+  background: var(--field);
+  cursor: pointer;
+}
+
+.login-choice input::before {
+  position: absolute;
+  top: 50%;
+  left: 0.2rem;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: var(--muted);
+  content: "";
+  transform: translateY(-50%);
+  transition: left 0.15s ease;
+}
+
+.login-choice input:checked {
+  border-color: var(--action);
+  background: var(--action);
+}
+
+.login-choice input:checked::before {
+  left: 1.3rem;
+  background: var(--accent-ink);
+}
+
+.login-choice input:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 52%, transparent);
+  outline-offset: 2px;
+}
+
 .network-content {
   margin-top: 1rem;
   padding-top: 0.9rem;
@@ -1257,17 +1321,68 @@ input[type="file"]::file-selector-button {
   line-height: 1.5;
 }
 
+.speech-check p {
+  margin-bottom: 0.35rem;
+}
+
+.speech-check audio {
+  display: block;
+  width: min(100%, 32rem);
+  height: 2.5rem;
+  margin-top: 0.8rem;
+}
+
+.plan-access > .check-row {
+  margin-top: 0.9rem;
+}
+
+/* Answers stay in view, however far down the button is that asked. */
+.notices {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 14;
+  display: grid;
+  gap: 0.5rem;
+}
+
 .message {
-  margin: 0.85rem 0;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid var(--line);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-small);
   background: var(--panel);
-  font-size: 0.8rem;
+  box-shadow: var(--shadow);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.notices:not(:has(.message:not(.hidden))) {
+  display: none;
+}
+
+.message p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.message .icon-button {
+  flex: 0 0 auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  font-size: 1.1rem;
+  line-height: 1;
 }
 
 .message.error {
   border-color: var(--danger);
+}
+
+.message.error,
+.problem.error {
   color: var(--danger);
 }
 
@@ -1430,12 +1545,52 @@ pre {
   font-size: 0.8125rem;
 }
 
-.service-row > div:first-child {
-  min-width: 0;
+.service-item {
+  padding: 0.62rem 0;
+  border-bottom: 1px solid var(--line-soft);
 }
 
-.service-row .engine-state {
-  margin-left: 0.55rem;
+.service-item:last-child {
+  border-bottom: 0;
+}
+
+.service-item .service-row {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.service-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+}
+
+.service-item > p {
+  margin: 0.35rem 0 0;
+}
+
+.service-log {
+  margin-top: 0.3rem;
+  font-size: 0.8125rem;
+}
+
+.service-log > summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.service-log pre {
+  max-height: 14rem;
+  margin: 0.4rem 0 0;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-small);
+  background: var(--panel-raised);
+}
+
+.service-row > div:first-child {
+  min-width: 0;
 }
 
 .service-controls {
@@ -1574,15 +1729,6 @@ dialog::backdrop {
 
 #active-operation:focus {
   outline: none;
-}
-
-body.operation-running [data-panel="install"] {
-  filter: grayscale(0.72);
-  opacity: 0.55;
-  pointer-events: none;
-  transition:
-    filter 180ms ease,
-    opacity 180ms ease;
 }
 
 .plan-notices {

@@ -29,6 +29,8 @@ import pandrator_manager.releases.trust as trust_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.auth import ensure_client_secret
+from pandrator_manager.desktop import HOST_TEMP_MARKER
+from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.errors import ConflictError, ManagerError
 from pandrator_manager.launcher_runtime import install_stable_launcher
 from pandrator_manager.legacy_data import reconcile_legacy_data
@@ -2121,6 +2123,57 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             self.assertEqual(handoff_module.run_handoff(self.layout.workspace, operation.id), 0)
         launch.assert_not_called()
         self.assertEqual(pending_handoffs(self.layout), ())
+
+    def test_an_update_leaves_the_retiring_managers_temporary_folder(self):
+        # A packaged program is unpacked in its temporary folder, and the one of
+        # the retiring Manager is cleared when it has ended.
+        _plan, operation = self._prepare_pending_manager_handoff()
+        retiring = self.layout.state / "temp" / "process-retiring"
+        retiring.mkdir(parents=True)
+        variables = platform_temp_variables()
+        environment = {
+            **dict.fromkeys(variables, str(retiring)),
+            HOST_TEMP_MARKER: json.dumps(dict.fromkeys(variables, "/persons/own")),
+        }
+        process = mock.Mock(pid=os.getpid())
+        process.poll.return_value = None
+        launched = _FakeLaunchedProcess()
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(handoff_module.sys, "frozen", True, create=True),
+            mock.patch.object(
+                handoff_module,
+                "stage_cleanup_launcher",
+                side_effect=OSError("not in this test"),
+            ),
+            mock.patch.object(handoff_module, "protect_path"),
+            mock.patch.object(handoff_module, "_wait_for_old_manager"),
+            mock.patch.object(handoff_module, "_probe_new_runtime"),
+            mock.patch.object(
+                handoff_module, "LaunchedManagerProcess", return_value=launched
+            ),
+            mock.patch.object(handoff_module, "_wait_for_new_manager"),
+            mock.patch.object(
+                handoff_module.subprocess, "Popen", return_value=process
+            ) as start,
+        ):
+            descriptor = handoff_module.handoff_descriptor_path(
+                self.layout, operation.id
+            )
+            handoff_module.ManagerHandoffCoordinator(
+                self.layout, shutdown_callback=mock.Mock()
+            )(None, {"handoff_descriptor": str(descriptor)})
+            handoff_module.run_handoff(self.layout.workspace, operation.id)
+        helper, manager = (call.kwargs["env"] for call in start.call_args_list)
+        for variable in variables:
+            self.assertEqual("/persons/own", helper[variable])
+            own = Path(manager[variable])
+            self.assertEqual(retiring.parent, own.parent)
+            self.assertNotEqual(retiring, own)
+            self.assertEqual(
+                os.getpid(),
+                json.loads((own / "process.json").read_text(encoding="utf-8"))["pid"],
+            )
 
     def test_packaged_manager_starts_its_update_helper_from_a_private_copy(self):
         _plan, operation = self._prepare_pending_manager_handoff()

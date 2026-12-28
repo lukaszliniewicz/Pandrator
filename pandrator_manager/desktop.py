@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -11,6 +12,8 @@ import threading
 import webbrowser
 from collections.abc import Mapping
 from pathlib import Path
+
+HOST_TEMP_MARKER = "PANDRATOR_MANAGER_HOST_TEMP"
 
 _HOST_LIBRARY_PATHS = (
     "LD_LIBRARY_PATH",
@@ -61,6 +64,29 @@ def host_process_environment(
         else:
             selected.pop(variable, None)
         selected.pop(original_key, None)
+    marker = selected.pop(HOST_TEMP_MARKER, None)
+    if marker is not None:
+        try:
+            decoded = json.loads(marker)
+        except (TypeError, ValueError):
+            decoded = None
+        if isinstance(decoded, dict):
+            entries = decoded
+            if (
+                set(decoded) == {"variable", "value"}
+                and isinstance(decoded.get("variable"), str)
+            ):
+                entries = {decoded["variable"]: decoded.get("value")}
+            for variable, value in entries.items():
+                if (
+                    not isinstance(variable, str)
+                    or variable not in {"TMPDIR", "TEMP", "TMP"}
+                ):
+                    continue
+                if isinstance(value, str):
+                    selected[variable] = value
+                else:
+                    selected.pop(variable, None)
     return selected
 
 

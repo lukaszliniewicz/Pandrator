@@ -8,6 +8,7 @@ from .._version import __version__
 def build_openapi(*, session_cookie: str) -> dict:
     resources = {
         "/v1/status": ("get", "getManagerStatus"),
+        "/v1/autostart": ("get", "getStartAtLogin"),
         "/v1/inventory": ("get", "getManagerInventory"),
         "/v1/capabilities": ("get", "getManagerCapabilities"),
         "/v1/components": ("get", "listManagerComponents"),
@@ -186,6 +187,18 @@ def build_openapi(*, session_cookie: str) -> dict:
             "429": {
                 "description": "Automation client request rate exceeded"
             },
+        },
+    }
+    paths["/v1/autostart"]["put"] = {
+        "operationId": "updateStartAtLogin",
+        "security": [
+            {"managerLocalBearer": []},
+            {"managerBrowserSession": []},
+        ],
+        "responses": {
+            "200": {"description": "Success"},
+            "400": {"description": "Invalid request"},
+            "401": {"description": "Authentication required"},
         },
     }
     paths["/v1/session"]["delete"] = {

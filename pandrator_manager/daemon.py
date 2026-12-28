@@ -27,10 +27,12 @@ from ._version import __version__
 from .api import create_api
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
+from .autostart import autostart_adapter
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
 from .control_files import atomic_write, is_loopback
+from .desktop import host_process_environment
 from .launcher_runtime import (
     _launcher_is_running,
     _newer_than,
@@ -388,6 +390,29 @@ def _restart_tray(layout: WorkspaceLayout, clock: _RenewalClock) -> None:
     )
 
 
+def _refresh_launcher_and_entry(layout: WorkspaceLayout) -> bool:
+    """Refresh the stable launcher and write the menu entry with it.
+
+    The entry is written only when a packaged newer Manager really replaced
+    the launcher, so an entry deleted by somebody does not come back at every
+    start.  Writing the entry is best effort and never stops the Manager.
+    """
+
+    refreshed = refresh_stable_launcher(layout)
+    if refreshed is None:
+        return False
+    try:
+        from .desktop_entry import install_desktop_entry
+
+        install_desktop_entry(layout, refreshed.executable)
+    except Exception as error:
+        logging.warning(
+            "Could not write the application menu entry: %s",
+            error,
+        )
+    return True
+
+
 def _renew_launcher_and_tray(
     layout: WorkspaceLayout,
     store: Any,
@@ -452,10 +477,10 @@ def _renew_launcher_and_tray(
             )
         if stopped_tray:
             try:
-                return refresh_stable_launcher(layout) is not None
+                return _refresh_launcher_and_entry(layout)
             finally:
                 _restart_tray(layout, clock)
-        return refresh_stable_launcher(layout) is not None
+        return _refresh_launcher_and_entry(layout)
     except Exception as error:
         logging.warning("The stable launcher renewal stopped: %s", error)
         return False
@@ -502,6 +527,7 @@ def run_daemon(
             return subprocess.run(
                 command,
                 cwd=uninstall_control_root(layout),
+                env=host_process_environment(),
                 stdin=subprocess.DEVNULL,
                 shell=False,
                 check=False,
@@ -533,9 +559,16 @@ def run_daemon(
         ],
     )
     if handoff_child is None:
-        refresh_stable_launcher(layout)
+        _refresh_launcher_and_entry(layout)
         if not pending_handoffs(layout):
             cleanup_manager_helpers(layout)
+        try:
+            autostart_adapter(layout).refresh_existing()
+        except Exception:
+            logging.warning(
+                "Could not update the per-user Manager autostart entry",
+                exc_info=True,
+            )
     lock = ManagerInstanceLock(layout.instance_lock)
     identity = lock.acquire()
     server = None

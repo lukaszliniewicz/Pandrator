@@ -15,15 +15,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
+import traceback
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ._version import __version__
-from .context import WorkspaceLayout
+from .client import ManagerApiError, ManagerClient, ManagerUnavailable
+from .context import WorkspaceLayout, workspace_for_folder_choice
 from .control_files import atomic_write
-from .desktop import open_desktop_url
+from .desktop import host_process_environment, open_desktop_url
 from .errors import ManagerError
 from .launcher_runtime import (
     LAUNCHER_METADATA_NAME,
@@ -37,13 +41,17 @@ from .launcher_runtime import (
     launcher_filename,
     launcher_metadata_path,
     native_manager_installation,
+    recorded_launcher_version,
     runtime_command,
     stable_launcher_path,
     stage_cleanup_launcher,
+    version_is_newer,
+    version_is_same,
 )
 from .network import AccessMode, EndpointExposure
 from .workspace_selection import (
     WorkspaceSelectionUnavailable,
+    launcher_settings_directory,
     load_remembered_workspace,
     remember_workspace,
     select_workspace_directory,
@@ -111,6 +119,8 @@ def _self_check() -> dict:
     needed = (
         "index.html",
         "app.js",
+        "choices.js",
+        "dom.js",
         "models.js",
         "model-groups.js",
         "request.js",
@@ -254,13 +264,13 @@ def resolve_launcher_workspace(
 
     if explicit_value:
         return LauncherWorkspaceResolution(
-            Path(explicit_value).expanduser().resolve(strict=False),
+            workspace_for_folder_choice(explicit_value),
             "command_line",
         )
 
     candidates = (
         (
-            Path(environment_value).expanduser().resolve(strict=False),
+            workspace_for_folder_choice(environment_value),
             "environment",
         )
         if environment_value
@@ -282,7 +292,7 @@ def resolve_launcher_workspace(
     if installed is not None:
         installed = installed.expanduser().resolve(strict=False)
     if remembered is not None:
-        remembered = remembered.expanduser().resolve(strict=False)
+        remembered = workspace_for_folder_choice(remembered)
     if not choose_workspace:
         if installed is not None:
             return LauncherWorkspaceResolution(installed, "installed_launcher")
@@ -353,7 +363,7 @@ def _parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(
         dest="command",
         required=True,
-        metavar="{setup,start,tray,self-check}",
+        metavar="{setup,open,start,tray,self-check}",
     )
 
     setup = subparsers.add_parser(
@@ -421,6 +431,16 @@ def _parser() -> argparse.ArgumentParser:
         help="Acknowledge that an http:// remote URL is suitable only for a trusted LAN/VPN.",
     )
 
+    open_command = subparsers.add_parser(
+        "open",
+        help="Open Pandrator, or the Manager page when it is not installed yet.",
+    )
+    open_command.add_argument(
+        "--workspace",
+        help="Override the remembered parent directory for this launch.",
+    )
+    open_command.add_argument("--result-file", help=argparse.SUPPRESS)
+
     start = subparsers.add_parser("start", help="Start or connect to the manager.")
     start.add_argument(
         "--workspace",
@@ -459,6 +479,231 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _launcher_log_path(layout: WorkspaceLayout | None) -> Path:
+    # Never into a folder without an installation: an empty one that the person
+    # chose would no longer be empty, and be taken for something else next time.
+    if layout is not None and layout.database.is_file():
+        return layout.logs / "launcher.log"
+    return launcher_settings_directory() / "launcher.log"
+
+
+def _write_launcher_log(path: Path, detail: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).isoformat()
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"{stamp} launcher failed\n{detail}\n")
+    except OSError:
+        pass
+
+
+def _failure_detail(error: BaseException) -> str:
+    text = " ".join(str(error).split()) or type(error).__name__
+    if len(text) > 400:
+        text = text[:397] + "..."
+    return text
+
+
+def _show_launcher_error(message: str) -> None:
+    """Show a short message on a windowed build that has no console."""
+
+    if sys.platform.startswith("win") and bool(getattr(sys, "frozen", False)):
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(None, message, "Pandrator", 0x10)
+        except Exception:
+            pass
+
+
+def _fail_launcher(
+    error: BaseException,
+    *,
+    layout: WorkspaceLayout | None,
+    result_file: str | os.PathLike[str] | None,
+) -> int:
+    log_path = _launcher_log_path(layout)
+    detail = traceback.format_exc()
+    if detail.strip() == "NoneType: None":
+        detail = f"{type(error).__name__}: {error}"
+    _write_launcher_log(log_path, detail)
+    message = (
+        f"Pandrator Manager could not start: {_failure_detail(error)}\n\n"
+        f"The details are in {log_path}."
+    )
+    serialized = json.dumps(
+        {"status": "failed", "message": message},
+        sort_keys=True,
+    )
+    if result_file is not None:
+        try:
+            selected = Path(result_file).expanduser().resolve(strict=False)
+            atomic_write(selected, serialized + "\n")
+        except OSError:
+            pass
+    if sys.stderr is not None:
+        print(message, file=sys.stderr)
+    _show_launcher_error(message)
+    return 1
+
+
+def _default_launcher_command() -> str:
+    """Choose open, setup or the older-download handover by recorded version.
+
+    No installation, no launcher record or an older record runs setup.  The
+    same recorded version opens Pandrator.  A newer recorded version makes the
+    launcher step aside in ``_run_launcher_command``.
+    """
+
+    try:
+        resolution = resolve_launcher_workspace(
+            None,
+            command="open",
+            allow_selection=False,
+        )
+        if resolution.workspace is None:
+            return "setup"
+        layout = WorkspaceLayout.from_value(resolution.workspace)
+        if not layout.database.is_file():
+            return "setup"
+        recorded = recorded_launcher_version(layout)
+        if recorded is None:
+            return "setup"
+        if version_is_newer(recorded, __version__):
+            return "open"
+        if version_is_newer(__version__, recorded):
+            return "setup"
+        if version_is_same(__version__, recorded):
+            return "open"
+        return "setup"
+    except Exception:
+        return "setup"
+
+
+def _clear_completed_uninstalls(layout: WorkspaceLayout) -> None:
+    """An explicit setup installs again, even after a finished uninstall."""
+
+    from .uninstall import clear_uninstall_status, uninstall_statuses
+
+    for status in uninstall_statuses(layout):
+        if not str(status.get("status") or "").startswith("succeeded"):
+            continue
+        operation_id = str(status.get("operation_id") or "")
+        if operation_id:
+            # What a scanner still holds keeps its record for the next setup.
+            clear_uninstall_status(layout, operation_id)
+
+
+def _hand_over_to_installed_launcher(
+    layout: WorkspaceLayout,
+    recorded_version: str,
+    *,
+    resolution: LauncherWorkspaceResolution,
+    warnings: list[str],
+    result_file: str | os.PathLike[str] | None,
+) -> int:
+    message = (
+        f"This is an older copy of Pandrator Manager {__version__}. "
+        f"The installed Manager {recorded_version} opens instead."
+    )
+    if sys.stderr is not None:
+        print(message, file=sys.stderr)
+    warnings.append(message)
+    installed = installed_launcher(layout, strict=True)
+    if installed is None:  # pragma: no cover - strict raises first
+        raise ManagerError(
+            "invalid_stable_launcher",
+            "The installed Pandrator Manager launcher is unavailable.",
+        )
+    completed = subprocess.run(
+        [
+            str(installed.executable),
+            "open",
+            "--workspace",
+            str(layout.workspace),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        shell=False,
+        env=host_process_environment(),
+        check=False,
+    )
+    payload: dict = {
+        "status": "ready" if completed.returncode == 0 else "failed",
+        "workspace": str(layout.workspace),
+        "launcher": str(installed.executable),
+        "handed_over": True,
+        "recovery_url": None,
+        "browser_opened": False,
+        "workspace_source": resolution.source,
+        "workspace_remembered": resolution.source
+        in {"remembered", "installed_launcher"},
+        "workspace_settings": None,
+        "warnings": warnings,
+    }
+    if completed.returncode != 0:
+        payload["message"] = (
+            "The installed Pandrator Manager exited with code "
+            f"{completed.returncode}. Details are in "
+            f"{layout.logs / 'launcher.log'}."
+        )
+    _emit_launcher_result(payload, result_file=result_file)
+    return int(completed.returncode)
+
+
+def _open_pandrator(
+    layout: WorkspaceLayout,
+    client: ManagerClient,
+    *,
+    resolution: LauncherWorkspaceResolution,
+    warnings: list[str],
+    result_file: str | os.PathLike[str] | None,
+) -> int:
+    """Open Pandrator, or the Manager page when there is nothing to open yet."""
+
+    status = client.status()
+    application = client.application()
+    target = "manager"
+    if not application.get("installed"):
+        url = client.recovery_url()
+    elif status.get("active_operation_id"):
+        url = client.recovery_url()
+    else:
+        try:
+            url = client.launch()
+            target = "pandrator"
+        except (
+            ManagerError,
+            ManagerApiError,
+            ManagerUnavailable,
+            OSError,
+            ValueError,
+        ) as error:
+            warnings.append(f"Pandrator did not start: {_failure_detail(error)}")
+            url = client.recovery_url()
+    opened = open_desktop_url(url) if url else False
+    installed = installed_launcher(layout)
+    _emit_launcher_result(
+        {
+            "status": "ready",
+            "workspace": str(layout.workspace),
+            "launcher": str(installed.executable) if installed is not None else None,
+            "target": target,
+            "launch_url": url if target == "pandrator" and not opened else None,
+            "recovery_url": url if target == "manager" and not opened else None,
+            "browser_opened": opened,
+            "workspace_source": resolution.source,
+            "workspace_remembered": resolution.source
+            in {"remembered", "installed_launcher"},
+            "workspace_settings": None,
+            "warnings": warnings,
+        },
+        result_file=result_file,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if getattr(sys, "frozen", False):
         # The Manager, its tray and its helpers are started from this same file
@@ -467,7 +712,12 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     arguments = list(sys.argv[1:] if argv is None else argv)
     if not arguments:
-        arguments = ["setup"]
+        arguments = [_default_launcher_command()]
+    if arguments[0] == "--workspace" and arguments[-1] == "mcp-stdio":
+        # An assistant starts this file with the command `mcp-config` printed.
+        from .cli import main as run_command
+
+        return run_command(arguments)
     args = _parser().parse_args(arguments)
 
     if args.command == "self-check":
@@ -511,26 +761,38 @@ def main(argv: list[str] | None = None) -> int:
             args.operation_id,
         )
 
-    resolution = resolve_launcher_workspace(
-        getattr(args, "workspace", None),
-        command=args.command,
-        choose_workspace=bool(getattr(args, "choose_workspace", False)),
-        allow_selection=not bool(getattr(args, "no_open", False)),
-    )
-    if resolution.cancelled:
-        _emit_launcher_result(
-            {
-                "status": "cancelled",
-                "reason": "workspace_selection_cancelled",
-            },
-            result_file=getattr(args, "result_file", None),
+    layout: WorkspaceLayout | None = None
+    result_file = getattr(args, "result_file", None)
+    try:
+        resolution = resolve_launcher_workspace(
+            getattr(args, "workspace", None),
+            command=args.command,
+            choose_workspace=bool(getattr(args, "choose_workspace", False)),
+            allow_selection=not bool(getattr(args, "no_open", False)),
         )
-        return 0
+        if resolution.cancelled:
+            _emit_launcher_result(
+                {
+                    "status": "cancelled",
+                    "reason": "workspace_selection_cancelled",
+                },
+                result_file=result_file,
+            )
+            return 0
 
-    assert resolution.workspace is not None
-    layout = WorkspaceLayout.from_value(resolution.workspace)
-    from .client import ManagerClient
+        assert resolution.workspace is not None
+        layout = WorkspaceLayout.from_value(resolution.workspace)
+        return _run_launcher_command(args, resolution, layout, result_file)
+    except Exception as error:
+        return _fail_launcher(error, layout=layout, result_file=result_file)
 
+
+def _run_launcher_command(
+    args: argparse.Namespace,
+    resolution: LauncherWorkspaceResolution,
+    layout: WorkspaceLayout,
+    result_file: str | os.PathLike[str] | None,
+) -> int:
     installed = None
     settings_path = None
     warnings = [resolution.warning] if resolution.warning else []
@@ -538,7 +800,19 @@ def main(argv: list[str] | None = None) -> int:
     tray_started = False
     tray_restart_attempted = False
     try:
+        if args.command in {"setup", "open"}:
+            recorded = recorded_launcher_version(layout)
+            if recorded is not None and version_is_newer(recorded, __version__):
+                return _hand_over_to_installed_launcher(
+                    layout,
+                    recorded,
+                    resolution=resolution,
+                    warnings=warnings,
+                    result_file=result_file,
+                )
         if args.command == "setup":
+            recorded = recorded_launcher_version(layout)
+            first_installation = not layout.database.is_file()
             # Pod/server deployments can provide the validated network profile via
             # environment variables for the first native launch.  Persist the
             # resulting non-secret policy so later autostart and manager handoffs
@@ -578,6 +852,7 @@ def main(argv: list[str] | None = None) -> int:
             from .tray import desktop_session_available
             from .tray_lifecycle import stop_tray_background
 
+            _clear_completed_uninstalls(layout)
             if desktop_session_available():
                 tray_stopped, tray_reason = stop_tray_background(layout)
                 if tray_reason:
@@ -585,6 +860,15 @@ def main(argv: list[str] | None = None) -> int:
                         f"The desktop tray could not be stopped: {tray_reason}"
                     )
             installed = install_stable_launcher(layout)
+            try:
+                from .desktop_entry import install_desktop_entry
+
+                install_desktop_entry(layout, installed.executable)
+            except (OSError, RuntimeError, ValueError) as error:
+                warnings.append(
+                    "The application menu entry could not be created: "
+                    f"{error}"
+                )
             save_network_configuration(
                 layout,
                 configured_network,
@@ -602,17 +886,46 @@ def main(argv: list[str] | None = None) -> int:
                 autostart_adapter(layout).install(activate=True)
             if getattr(sys, "frozen", False):
                 try:
-                    from .tray import configure_tray_autostart
+                    from .tray_autostart import apply_login_start_preference
 
-                    configure_tray_autostart(layout, enabled=True)
+                    apply_login_start_preference(
+                        layout,
+                        first_installation=first_installation,
+                    )
                 except (OSError, RuntimeError, ValueError) as error:
                     warnings.append(
-                        f"The desktop tray could not be registered for login: {error}"
+                        "The login start setting could not be applied: "
+                        f"{error}"
                     )
-            left_running = ManagerClient.stop_older(layout.workspace, than=__version__)
+            left_running = ManagerClient.stop_older(
+                layout.workspace, than=__version__
+            )
             if left_running:
                 warnings.append(left_running)
-        client = ManagerClient.ensure_running(layout.workspace)
+        if args.command == "open" and not layout.database.is_file():
+            raise ManagerError(
+                "no_installation",
+                f"There is no Pandrator installation in {layout.root}.",
+            )
+        client = ManagerClient.ensure_running(
+            layout.workspace,
+            reinstall=args.command == "setup",
+        )
+        if args.command == "open":
+            if getattr(sys, "frozen", False):
+                # Without the login entry nothing else has started the icon.
+                from .tray import launch_tray_background
+                from .tray_lifecycle import tray_process_running
+
+                if not tray_process_running(layout):
+                    launch_tray_background(layout)
+            return _open_pandrator(
+                layout,
+                client,
+                resolution=resolution,
+                warnings=warnings,
+                result_file=result_file,
+            )
         should_prepare_recovery = (
             args.command == "setup" or bool(args.open_recovery)
         )
@@ -671,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 "warnings": warnings,
             },
-            result_file=getattr(args, "result_file", None),
+            result_file=result_file,
         )
         return 0
     finally:

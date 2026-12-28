@@ -31,6 +31,15 @@ def _run(arguments, client=None):
     return code, output.getvalue(), errors.getvalue()
 
 
+def _installed(directory):
+    """Prepare the state database of an existing installation."""
+
+    layout = WorkspaceLayout.from_value(directory)
+    layout.database.parent.mkdir(parents=True, exist_ok=True)
+    layout.database.touch()
+    return layout
+
+
 def _config(directory, client):
     return _run(
         ["--workspace", str(directory), "mcp-config", "codex", "--include-credential"], client
@@ -38,7 +47,7 @@ def _config(directory, client):
 
 
 def test_mcp_config_before_the_first_start_says_to_start_pandrator(tmp_path):
-    layout = WorkspaceLayout.from_value(tmp_path)
+    layout = _installed(tmp_path)
     # Installed, but its Python environment is only made at the first start.
     slot = component_container(layout, "pandrator") / "versions" / "one"
     slot.mkdir(parents=True)
@@ -54,7 +63,7 @@ def test_mcp_config_before_the_first_start_says_to_start_pandrator(tmp_path):
 
 
 def test_mcp_config_of_a_broken_installation_shows_the_last_message(tmp_path):
-    layout = WorkspaceLayout.from_value(tmp_path)
+    layout = _installed(tmp_path)
     name = "python.exe" if os.name == "nt" else "bin/python"
     python = tmp_path / "Pandrator" / ".pixi" / "envs" / "default" / name
     python.parent.mkdir(parents=True)
@@ -79,8 +88,9 @@ def test_mcp_config_of_a_broken_installation_shows_the_last_message(tmp_path):
     ],
 )
 def test_mcp_paths_names_the_service_to_start(tmp_path, states, expected):
+    layout = _installed(tmp_path)
     client = SimpleNamespace(
-        layout=WorkspaceLayout.from_value(tmp_path),
+        layout=layout,
         services=lambda: [{"id": key, "health": {"state": value}} for key, value in states.items()],
     )
     code, _, errors = _run(["--workspace", str(tmp_path), "mcp-paths", "list"], client)
@@ -89,6 +99,8 @@ def test_mcp_paths_names_the_service_to_start(tmp_path, states, expected):
 
 
 def test_unknown_service_names_are_listed_one_per_line(tmp_path):
+    _installed(tmp_path)
+
     def runtime(*_args, **_kwargs):
         raise ManagerApiError(
             404,
@@ -112,6 +124,7 @@ def test_unknown_service_names_are_listed_one_per_line(tmp_path):
 
 
 def _planned(tmp_path, *arguments, stored=None):
+    _installed(tmp_path)
     sent = []
 
     def create_plan(kind, desired, **_):
@@ -170,4 +183,117 @@ def test_models_lists_the_shipped_data_without_a_manager(tmp_path):
     assert "stable_audio" not in everything and "yue2" not in everything
     code, output, errors = _run(["--workspace", str(tmp_path), "models", "--installed"])
     assert code == 0 and not output and "No models match." in errors
+    assert not (tmp_path / "Pandrator").exists()
+
+
+def _run_without_starting_a_manager(arguments):
+    """Run the CLI and fail loudly if a command reaches ``ensure_running``."""
+
+    output, errors = StringIO(), StringIO()
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the command started a Manager")
+
+    with (
+        redirect_stdout(output),
+        redirect_stderr(errors),
+        mock.patch(
+            "pandrator_manager.cli.ManagerClient.ensure_running",
+            side_effect=refuse,
+        ),
+    ):
+        code = cli.main(arguments)
+    return code, output.getvalue(), errors.getvalue()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["status"],
+        ["doctor"],
+        ["mcp-config", "codex", "--include-credential"],
+    ],
+)
+def test_a_reading_command_on_an_empty_folder_says_nothing_is_installed(
+    tmp_path, arguments
+):
+    code, _, errors = _run_without_starting_a_manager(
+        ["--workspace", str(tmp_path), *arguments]
+    )
+    assert code == 2
+    assert f"There is no Pandrator installation in {tmp_path / 'Pandrator'}" in errors
+    assert not (tmp_path / "Pandrator").exists()
+
+
+def test_the_inner_pandrator_folder_names_its_parent(tmp_path):
+    inner = tmp_path / "Pandrator"
+    (inner / "state").mkdir(parents=True)
+    (inner / "state" / "manager.sqlite3").write_bytes(b"")
+
+    code, _, errors = _run_without_starting_a_manager(
+        ["--workspace", str(inner), "status"]
+    )
+    assert code == 2
+    assert f"There is no Pandrator installation in {inner / 'Pandrator'}" in errors
+    assert f"use its parent folder {tmp_path} with --workspace" in errors
+
+
+def test_start_manager_still_creates_an_installation(tmp_path):
+    client = SimpleNamespace(status=lambda: {"status": "ready"})
+    code, output, errors = _run(
+        ["--workspace", str(tmp_path), "start-manager"], client
+    )
+    assert code == 0
+    assert not errors
+    assert "ready" in output
+
+
+def test_a_creating_command_accepts_an_empty_pandrator_folder(tmp_path):
+    inner = tmp_path / "Pandrator"
+    inner.mkdir()
+    client = SimpleNamespace(status=lambda: {"status": "ready"})
+    output, errors = StringIO(), StringIO()
+    with (
+        redirect_stdout(output),
+        redirect_stderr(errors),
+        mock.patch(
+            "pandrator_manager.cli.ManagerClient.ensure_running",
+            return_value=client,
+        ) as ensure,
+    ):
+        code = cli.main(["--workspace", str(inner), "start-manager"])
+    assert code == 0
+    assert ensure.call_args.args[0] == str(tmp_path)
+    assert not (inner / "Pandrator").exists()
+
+
+def test_a_reading_command_accepts_a_folder_that_holds_an_installation(tmp_path):
+    (tmp_path / "Pandrator" / "state").mkdir(parents=True)
+    (tmp_path / "Pandrator" / "state" / "manager.sqlite3").write_bytes(b"")
+    client = SimpleNamespace(status=lambda: {"status": "ready"})
+    code, output, errors = _run(["--workspace", str(tmp_path), "status"], client)
+    assert code == 0
+    assert "ready" in output
+    assert not errors
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["start-manager"],
+        ["install", "--component", "silero", "--yes"],
+    ],
+)
+def test_a_changing_command_after_an_uninstall_fails_loudly(tmp_path, arguments):
+    from pandrator_manager import uninstall as uninstall_module
+
+    layout = WorkspaceLayout.from_value(tmp_path)
+    operation_id = "operation-one"
+    uninstall_module._write_status(
+        uninstall_module.uninstall_status_path(layout, operation_id),
+        {"status": "succeeded", "operation_id": operation_id},
+    )
+    code, _, errors = _run(["--workspace", str(tmp_path), *arguments])
+    assert code != 0
+    assert "uninstalled" in errors
     assert not (tmp_path / "Pandrator").exists()

@@ -12,11 +12,13 @@ export const snapshot = {
   releases: { items: [], current: {} },
   computer: null,
   measurements: null,
+  autostart: null,
 };
 
 /** @type {any} */
 export const runtimeState = {
   activeOperation: null,
+  activeComponents: new Set(),
   setupGoal: "",
   updates: null,
   updatesAskedAt: 0,
@@ -56,6 +58,10 @@ export function stopPolling() {
   refreshTimer = null;
 }
 
+export function resumePolling() {
+  pollingStopped = false;
+}
+
 export function isPollingStopped() {
   return pollingStopped;
 }
@@ -69,8 +75,9 @@ export async function readSnapshot() {
   const names = Object.keys(SOURCES);
   const read = (path) =>
     requestJson(path, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
-  const [computer, ...rawAnswers] = await Promise.all([
+  const [computer, autostart, ...rawAnswers] = await Promise.all([
     read("/v1/computer").catch(() => null),
+    read("/v1/autostart").catch(() => null),
     ...names.map((name) =>
       read(SOURCES[name][0]).then(
         (answer) => ({ value: SOURCES[name][1](answer) }),
@@ -98,5 +105,6 @@ export async function readSnapshot() {
     next.computer = computer.computer || null;
     next.measurements = computer.measurements || null;
   }
+  if (autostart) next.autostart = autostart;
   return { next, problem: failed[0]?.message || "" };
 }

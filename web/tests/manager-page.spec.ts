@@ -1,0 +1,619 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  audioModel,
+  component,
+  fulfillJson,
+  installManagerFixture
+} from './helpers/manager-page';
+
+const POLL = 2500;
+
+const network = (application: Record<string, unknown> = {}) => ({
+  application: {
+    mode: 'local',
+    bind_host: '127.0.0.1',
+    port: 8097,
+    remote_enabled: false,
+    browser_url: 'http://127.0.0.1:8097',
+    trusted_hosts: [],
+    proxy_hops: 0,
+    owner_authentication_initialized: false,
+    private_network_candidates: [
+      { url: 'http://192.168.1.5:8097', interface: 'eth0' }
+    ],
+    ...application
+  },
+  manager: { remote_enabled: false, browser_url: 'http://127.0.0.1:8098' }
+});
+
+const plan = (body: {
+  kind: string;
+  desired: Record<string, { present: boolean }>;
+}) => ({
+  id: 'plan-1',
+  digest: 'd'.repeat(64),
+  kind: body.kind,
+  desired: body.desired,
+  tasks: Object.keys(body.desired).map((id) => ({
+    id: `${id}:download`,
+    label: `Download ${id}`,
+    component_id: id
+  })),
+  impacts: {},
+  preflight: [],
+  confirmations: [],
+  warnings: []
+});
+
+/** Counts what is rewritten where a screen reader listens. */
+async function watchLiveRegions(page: Page) {
+  await page.evaluate(() => {
+    const counts: Record<string, number> = {};
+    Object.assign(window, { rewritten: counts });
+    for (const node of document.querySelectorAll(
+      '[aria-live], [role=status], [role=alert]'
+    ))
+      new MutationObserver((changes) => {
+        counts[node.id] = (counts[node.id] ?? 0) + changes.length;
+      }).observe(node, {
+        childList: true,
+        characterData: true,
+        subtree: true
+      });
+  });
+  return () =>
+    page.evaluate(() => (window as unknown as { rewritten: object }).rewritten);
+}
+
+test('reading the Manager again leaves the focus and the live regions alone', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let reads = 0;
+  await page.route('**/v1/operations', async (route) => {
+    reads += 1;
+    await fulfillJson(route, {
+      items: [
+        {
+          id: 'op-failed',
+          kind: 'update',
+          state: 'failed',
+          progress: 0.4,
+          error_code: 'download_failed',
+          error_message: 'The connection was lost.',
+          created_at: '2026-12-28T12:00:00Z',
+          recovery: { failure: { explanation: 'No answer.', retry: true } }
+        }
+      ]
+    });
+  });
+  await page.goto('/recovery');
+  await expect(page.getByText('The changes were not applied')).toBeVisible();
+  const rewritten = await watchLiveRegions(page);
+
+  for (const [tab, name] of [
+    ['Maintenance', 'Repair installation'],
+    ['Activity', 'Stop Kokoro']
+  ]) {
+    await page.getByRole('tab', { name: tab }).click();
+    if (tab === 'Activity')
+      await page.getByText('Advanced service details').click();
+    const button = page.getByRole('button', { name }).last();
+    await button.focus();
+    const before = reads;
+    await expect.poll(() => reads).toBeGreaterThan(before + 1);
+    await expect(button).toBeFocused();
+  }
+  expect(await rewritten()).toEqual({});
+
+  // A button that works keeps the keyboard's place too.
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('button', { name: 'Start Kokoro' })
+  ).toBeFocused();
+  await expect(page.locator('#message')).toHaveText('Kokoro stopped.');
+
+  // A failure that has been read is not shown again after a reload.
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await page.reload();
+  await expect(page.locator('#manager-health-text')).toHaveText(
+    'Manager ready'
+  );
+  await expect(page.getByText('The changes were not applied')).toBeHidden();
+});
+
+test('a model added elsewhere is neither offered for removal nor lost in a repair', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  audio.definition.models = [
+    audioModel('pocket_tts_english_q8_0', 'PocketTTS', {
+      capabilities: ['prebuilt_voices']
+    }),
+    audioModel('kokoro_82m_q8_0', 'Kokoro 82M', {
+      capabilities: ['prebuilt_voices']
+    }),
+    audioModel('supertonic_3_q8_0', 'Supertonic 3', {
+      capabilities: ['prebuilt_voices']
+    })
+  ];
+  const installed = ['pocket_tts_english_q8_0'];
+  let reads = 0;
+  await page.route('**/v1/components', (route) => {
+    reads += 1;
+    audio.inspection.installed_model_ids = [...installed];
+    audio.desired.options = { models: [...installed] };
+    return fulfillJson(route, {
+      items: [component('pandrator', 'Pandrator', null), audio]
+    });
+  });
+  const plans: Array<Parameters<typeof plan>[0]> = [];
+  await page.route('**/v1/plans', (route) => {
+    plans.push(route.request().postDataJSON());
+    return fulfillJson(route, plan(plans.at(-1)!));
+  });
+  await page.goto('/recovery');
+  const row = (name: string) => page.locator('.model-item', { hasText: name });
+  await row('Supertonic 3').getByRole('checkbox').check();
+  const bar = page.locator('#selection-count');
+  await expect(bar).toContainText('Add Supertonic 3');
+
+  installed.push('kokoro_82m_q8_0');
+  await expect(row('Kokoro 82M')).toContainText('Installed');
+  await expect(bar).toContainText('Add Supertonic 3');
+  await expect(bar).not.toContainText('Remove');
+
+  await page.getByText('Programs that run the models').click();
+  const card = page.locator('[data-component-id="audio_cpp"]');
+  await card.locator('> summary').click();
+  await card.getByRole('button', { name: 'Repair installation' }).click();
+  const dialog = page.getByRole('dialog', { name: /Repair audio\.cpp/i });
+  await expect(dialog).toBeVisible();
+  expect(plans.at(-1)?.desired.audio_cpp).toMatchObject({
+    options: { models: ['pocket_tts_english_q8_0', 'kokoro_82m_q8_0'] }
+  });
+  await dialog.getByRole('button', { name: 'Go back' }).click();
+  await card.getByRole('button', { name: 'Review model changes' }).click();
+  await expect(dialog.or(page.getByRole('dialog'))).toBeVisible();
+  expect(plans.at(-1)?.desired.audio_cpp).toMatchObject({
+    options: {
+      models: [
+        'pocket_tts_english_q8_0',
+        'kokoro_82m_q8_0',
+        'supertonic_3_q8_0'
+      ]
+    }
+  });
+  await page.keyboard.press('Escape');
+
+  // What was asked for is there: nothing is pending any more.
+  installed.push('supertonic_3_q8_0');
+  const before = reads;
+  await expect.poll(() => reads).toBeGreaterThan(before + 1);
+  await expect(page.locator('#selection-bar')).toBeHidden();
+});
+
+test('another version of a chosen model, installed elsewhere, takes its place', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  audio.definition.models = [
+    audioModel('kokoro_82m_q8_0', 'Kokoro 82M', {
+      capabilities: ['prebuilt_voices']
+    }),
+    audioModel('supertonic_3_q8_0', 'Supertonic 3 Q8', {
+      capabilities: ['prebuilt_voices']
+    }),
+    audioModel('supertonic_3_bf16', 'Supertonic 3 BF16', {
+      capabilities: ['prebuilt_voices']
+    })
+  ];
+  const installed = ['kokoro_82m_q8_0'];
+  await page.route('**/v1/components', (route) => {
+    audio.inspection.installed_model_ids = [...installed];
+    audio.desired.options = { models: [...installed] };
+    return fulfillJson(route, {
+      items: [component('pandrator', 'Pandrator', null), audio]
+    });
+  });
+  await page.goto('/recovery');
+  const row = page.locator('.model-item', { hasText: 'Supertonic 3' });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('checkbox').check();
+  await expect(page.locator('#selection-count')).toContainText('Add');
+
+  installed.push('supertonic_3_bf16');
+  await expect(row).toContainText('Installed');
+  await expect(page.locator('#selection-bar')).toBeHidden();
+});
+
+test('two changes at once both survive a renewed session', async ({ page }) => {
+  await installManagerFixture(page);
+  let token = 'first';
+  await page.route('**/v1/session', (route) =>
+    fulfillJson(route, {
+      csrf_token: token,
+      session: { remembered: true, expires_at: 0, absolute_expires_at: 0 },
+      active_session_count: 1,
+      policy: { remembered_idle_ttl_seconds: 86400 }
+    })
+  );
+  let late = () => {};
+  const answeredLate = new Promise<void>((resolve) => (late = resolve));
+  await page.route('**/v1/changes/*', async (route) => {
+    if (route.request().headers()['x-csrf-token'] === token)
+      return fulfillJson(route, { done: true });
+    if (route.request().url().endsWith('/two')) await answeredLate;
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'authentication_required' } })
+    });
+  });
+  await page.goto('/recovery');
+  await expect(page.locator('[data-component-id="kokoro"]')).toBeAttached();
+  token = 'second';
+  const change = (name: string) =>
+    page.evaluate(async (path) => {
+      const module = 'request.js';
+      const { requestJson } = await import(`/recovery/${module}`);
+      return requestJson(path, { method: 'POST' });
+    }, `/v1/changes/${name}`);
+  const second = change('two');
+  expect(await change('one')).toEqual({ done: true });
+  late();
+  expect(await second).toEqual({ done: true });
+});
+
+test('a tab whose session another tab has taken over still works', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let token = 'first';
+  await page.route('**/v1/session', (route) =>
+    fulfillJson(route, {
+      csrf_token: token,
+      session: { remembered: true, expires_at: 0, absolute_expires_at: 0 },
+      active_session_count: 1,
+      policy: { remembered_idle_ttl_seconds: 86400 }
+    })
+  );
+  const keys: string[] = [];
+  await page.route('**/v1/runtime/stop', (route) => {
+    const headers = route.request().headers();
+    keys.push(headers['idempotency-key']);
+    if (headers['x-csrf-token'] === token)
+      return fulfillJson(route, { items: [] });
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'authentication_required' } })
+    });
+  });
+  await page.goto('/recovery');
+  await page.getByText('Programs that run the models').click();
+  token = 'second';
+  await page.getByRole('button', { name: 'Stop Kokoro' }).first().click();
+  await expect(page.locator('#message')).toHaveText('Kokoro stopped.');
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+});
+
+for (const width of [390, 1280]) {
+  test(`a wrong password is reported where it was typed at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await installManagerFixture(page);
+    await page.route('**/v1/network', (route) => fulfillJson(route, network()));
+    await page.goto('/recovery');
+    await page.getByRole('tab', { name: 'Maintenance' }).click();
+    await page.getByText('Use Pandrator from another device').first().click();
+    await page
+      .getByLabel('Access', { exact: false })
+      .and(page.locator('#network-mode'))
+      .selectOption('private_network');
+    const address = page.getByLabel('Address you will open');
+    await expect(address).toHaveValue('http://192.168.1.5:8097');
+    await address.fill('');
+    await page.waitForTimeout(POLL + 500);
+    await expect(address).toHaveValue('');
+    await address.fill('http://desk.local:8097');
+    await page.locator('#network-owner-password').fill('one-long-password');
+    await page.locator('#network-owner-confirm').fill('another-password');
+    await page.getByRole('button', { name: 'Save access settings' }).click();
+    const problem = page.locator('#network-error');
+    await expect(problem).toHaveText(
+      'The owner password confirmation does not match.'
+    );
+    await expect(problem).toBeInViewport();
+    await expect(page.locator('#message')).toBeHidden();
+  });
+}
+
+test('over an unencrypted address access for others cannot be chosen, and the page says why', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  await page.route('**/v1/network', (route) => fulfillJson(route, network()));
+  await page.goto('http://192.168.1.5:8098/recovery');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await page.getByText('Use Pandrator from another device').first().click();
+  const mode = page.locator('#network-mode');
+  await expect(
+    mode.locator('option[value="private_network"]')
+  ).toHaveJSProperty('disabled', true);
+  await expect(mode.locator('option[value="https_proxy"]')).toHaveJSProperty(
+    'disabled',
+    true
+  );
+  await expect(page.locator('#network-mode-help')).toContainText(
+    'this connection is not encrypted'
+  );
+});
+
+test('a check runs once, says so, and shows its result in its place', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let checks = 0;
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/v1/doctor', async (route) => {
+    checks += 1;
+    await answered;
+    await fulfillJson(route, { healthy: true, summary: {}, checks: [] });
+  });
+  await page.goto('/recovery');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  const button = page.locator('#run-doctor');
+  await button.click();
+  await expect(button).toHaveText('Checking…');
+  await expect(page.locator('#doctor-summary')).toContainText('few minutes');
+  await button.click({ force: true });
+  await button.press('Enter');
+  answer();
+  await expect(page.locator('#doctor-summary')).toContainText(
+    'Nothing is broken.'
+  );
+  await expect(button).toHaveText('Check the installation');
+  expect(checks).toBe(1);
+});
+
+test('a service that stopped says why, and shows its log', async ({ page }) => {
+  await installManagerFixture(page);
+  const failure = 'Pandrator’s worker stopped (SIGKILL): the memory was full.';
+  await page.route('**/v1/services', (route) =>
+    fulfillJson(route, {
+      items: [
+        {
+          id: 'pandrator.worker',
+          component_id: 'pandrator',
+          desired_running: true,
+          endpoint: null,
+          process: null,
+          health: { state: 'failed', service_id: 'pandrator.worker' },
+          failure
+        }
+      ]
+    })
+  );
+  await page.route('**/v1/application', (route) =>
+    fulfillJson(route, {
+      installed: true,
+      component_state: 'present',
+      running: true,
+      healthy: false
+    })
+  );
+  await page.route('**/v1/logs?*', (route) =>
+    fulfillJson(route, { service_id: 'pandrator.worker', tail: 'Killed\n' })
+  );
+  await page.goto('/recovery');
+  await expect(page.locator('#application-problem')).toHaveText(failure);
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await page.getByText('Advanced service details').click();
+  const service = page.locator('.service-item');
+  await expect(service).toContainText(failure);
+  await service.getByText('Log', { exact: true }).click();
+  await expect(service.locator('pre')).toHaveText('Killed');
+});
+
+test('while something is being installed it is not called installed, and Pandrator can be opened', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const operation = {
+    id: 'op-running',
+    kind: 'update',
+    state: 'running',
+    progress: 0.4,
+    created_at: '2026-12-28T12:00:00Z',
+    recovery: { detail: 'Downloading Kokoro: 10 of 80 MB' }
+  };
+  let working = 'kokoro';
+  await page.route('**/v1/operations', (route) =>
+    fulfillJson(route, { items: [{ ...operation, id: `op-${working}` }] })
+  );
+  await page.route('**/v1/operations/*/tasks', (route) =>
+    fulfillJson(route, { items: [{ task: { component_id: working } }] })
+  );
+  await page.goto('/recovery');
+  await page.getByText('Programs that run the models').click();
+  const card = page.locator('[data-component-id="kokoro"]');
+  await expect(card).toContainText('Being changed');
+  await expect(
+    page.getByRole('button', { name: 'Open Pandrator' })
+  ).toBeEnabled();
+  const spoken = page.locator('#operation-announcement');
+  await expect(spoken).toHaveText('Applying the changes. Downloading Kokoro');
+  const rewritten = await watchLiveRegions(page);
+  operation.recovery.detail = 'Downloading Kokoro: 60 of 80 MB';
+  await expect(page.locator('#operation-detail')).toContainText('60 of 80');
+  expect(await rewritten()).toEqual({});
+
+  working = 'pandrator';
+  await expect(page.locator('#application-state')).toHaveText('Updating');
+  await expect(page.locator('#application-primary')).toBeDisabled();
+});
+
+test('access for other devices waits on the page, and is not lost in silence', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  await page.route('**/v1/network', (route) => fulfillJson(route, network()));
+  const pandrator = component('pandrator', 'Pandrator', null);
+  pandrator.inspection.state = 'absent';
+  pandrator.desired.present = false;
+  await page.route('**/v1/components', (route) =>
+    fulfillJson(route, { items: [pandrator] })
+  );
+  await page.route('**/v1/application', (route) =>
+    fulfillJson(route, {
+      installed: pandrator.inspection.state === 'present',
+      component_state: pandrator.inspection.state,
+      running: false,
+      healthy: false
+    })
+  );
+  await page.route('**/v1/autostart', (route) => {
+    const { enabled } = route.request().postDataJSON() ?? { enabled: false };
+    return fulfillJson(route, { enabled, supported: true });
+  });
+  await page.route('**/v1/plans', (route) =>
+    fulfillJson(route, plan(route.request().postDataJSON()))
+  );
+  const operation = {
+    id: 'op-first',
+    kind: 'install',
+    state: 'running',
+    progress: 0.4,
+    created_at: '2026-12-28T12:00:00Z',
+    recovery: {}
+  };
+  let started = false;
+  await page.route('**/v1/operations', (route) => {
+    if (route.request().method() === 'POST') started = true;
+    return fulfillJson(
+      route,
+      route.request().method() === 'POST'
+        ? operation
+        : { items: started ? [operation] : [] }
+    );
+  });
+  await page.route('**/v1/network/application', (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { message: 'The port is in use.' } })
+    })
+  );
+  await page.route('**/v1/application/launch', (route) =>
+    fulfillJson(route, { launch_url: '/left' })
+  );
+  await page.goto('/recovery');
+  await page.getByRole('button', { name: /Choose for myself/ }).click();
+  await page.getByRole('button', { name: 'Review installation' }).click();
+  const dialog = page.getByRole('dialog', { name: /Install/ });
+  const login = page.waitForRequest(
+    (request) =>
+      request.url().endsWith('/v1/autostart') && request.method() === 'PUT'
+  );
+  await dialog.getByLabel(/Start Pandrator when I log in/).check();
+  await dialog.locator('#plan-remote-access > summary').click();
+  await dialog.getByLabel(/Trusted home or office network/).check();
+  await page.locator('#plan-owner-password').fill('one-long-password');
+  await page.locator('#plan-owner-confirm').fill('one-long-password');
+  await dialog.getByRole('button', { name: 'Install' }).click();
+  expect((await login).postDataJSON()).toEqual({ enabled: true });
+  await expect(page.locator('#operation-note')).toContainText(
+    'Keep this page open.'
+  );
+
+  operation.state = 'succeeded';
+  pandrator.inspection.state = 'present';
+  await expect(page.locator('#message')).toHaveText(
+    'Pandrator is installed and running. It is open to this device only: The port is in use. You can change it under Maintenance.'
+  );
+  await expect(page).toHaveURL(/\/recovery$/);
+});
+
+test('starting at login is switched under Maintenance', async ({ page }) => {
+  await installManagerFixture(page);
+  let enabled = false;
+  let refuse = false;
+  await page.route('**/v1/autostart', (route) => {
+    if (refuse)
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'The folder is read-only.' } })
+      });
+    if (route.request().method() === 'PUT')
+      enabled = route.request().postDataJSON().enabled;
+    return fulfillJson(route, { enabled, supported: true });
+  });
+  await page.goto('/recovery');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  const choice = page.getByRole('switch', { name: /Start Pandrator when I/ });
+  await expect(choice).not.toBeChecked();
+  await choice.check();
+  await expect.poll(() => enabled).toBe(true);
+  refuse = true;
+  await choice.click();
+  await expect(page.locator('#start-at-login-error')).toHaveText(
+    'The folder is read-only.'
+  );
+  await expect(choice).toBeChecked();
+});
+
+test('an installation ends with a sentence to listen to, or says why not', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const check: Record<string, unknown> = {
+    status: 'spoken',
+    model: 'kokoro_82m_q8_0',
+    voice: 'Heart',
+    text: 'This is how your books will sound.',
+    seconds: 4.2,
+    audio_url: '/v1/operations/op-1/speech-check.wav',
+    device: 'cpu',
+    device_changed_from: 'vulkan'
+  };
+  const operation = {
+    id: 'op-1',
+    kind: 'install',
+    state: 'succeeded',
+    progress: 1,
+    created_at: '2026-12-28T12:00:00Z',
+    recovery: { speech_check: check }
+  };
+  await page.route('**/v1/operations', (route) =>
+    fulfillJson(route, { items: [operation] })
+  );
+  await page.goto('/recovery');
+  const panel = page.locator('#speech-check');
+  await expect(panel).toContainText('This is how your books will sound.');
+  await expect(panel).toContainText('cannot be used by audio.cpp');
+  await expect(panel.locator('audio')).toHaveAttribute(
+    'src',
+    '/v1/operations/op-1/speech-check.wav'
+  );
+
+  Object.assign(check, {
+    status: 'failed',
+    device_changed_from: null,
+    reason: 'The memory was full.'
+  });
+  await expect(panel).toContainText('The memory was full.');
+  await expect(panel.locator('audio')).toBeHidden();
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await page.reload();
+  await expect(page.locator('#manager-health-text')).toHaveText(
+    'Manager ready'
+  );
+  await expect(panel).toBeHidden();
+});

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import ipaddress
 import subprocess
@@ -19,6 +20,11 @@ from .auth import read_client_secret
 from .context import WorkspaceLayout
 from .control_files import detached_process_options, is_loopback
 from .desktop import host_process_environment
+from .environments.temporary import (
+    claim_process_temporary,
+    discard_process_temporary,
+    packaged_process_environment,
+)
 from .launcher_runtime import (
     LauncherRuntime,
     current_runtime_executable,
@@ -155,13 +161,20 @@ class ManagerClient:
         workspace: str | Path,
         *,
         timeout_seconds: float = 30,
+        reinstall: bool = False,
     ) -> "ManagerClient":
+        """Connect to the Manager, and start it if it does not run.
+
+        After an uninstall only ``reinstall`` starts it again. What Windows
+        held back then keeps its record, so that it is still cleared later.
+        """
+
         layout = WorkspaceLayout.from_value(workspace)
         cls._resume_pending_uninstall(
             layout,
             timeout_seconds=timeout_seconds,
         )
-        if not layout.database.is_file():
+        if not reinstall and not layout.database.is_file():
             completed = next(
                 (
                     clear_uninstall_status(
@@ -181,8 +194,19 @@ class ManagerClient:
         try:
             client = cls.discover(workspace)
             client.status()
+            if not client.recovery_page_ready():
+                # A running Manager whose unpacked files are gone cannot serve
+                # its pages, but it may still be installing something.
+                if not cls._idle(client) or not client._stop_when_idle():
+                    return client
+                raise ManagerUnavailable("Manager page is unavailable.")
             return client
-        except (ManagerUnavailable, ManagerApiError, requests.RequestException):
+        except (
+            ManagerUnavailable,
+            ManagerApiError,
+            requests.RequestException,
+            OSError,
+        ):
             pass
         cls.start_daemon(workspace)
         deadline = time.monotonic() + timeout_seconds
@@ -191,16 +215,65 @@ class ManagerClient:
             try:
                 client = cls.discover(workspace)
                 client.status()
+                if not client.recovery_page_ready():
+                    if not cls._idle(client):
+                        return client
+                    raise ManagerUnavailable("Manager page is unavailable.")
                 return client
             except (
                 ManagerUnavailable,
                 ManagerApiError,
                 requests.RequestException,
+                OSError,
             ) as error:
                 last_error = error
                 time.sleep(0.1)
         raise ManagerUnavailable(
             f"Manager did not become ready: {last_error or 'timeout'}"
+        )
+
+    @classmethod
+    def _idle(cls, client: "ManagerClient") -> bool:
+        """Whether nothing runs in a Manager; one that does not say is busy."""
+
+        try:
+            return cls._active_operation(client) is None
+        except (
+            ManagerUnavailable,
+            ManagerApiError,
+            requests.RequestException,
+            OSError,
+        ):
+            return False
+
+    def _stop_when_idle(self) -> bool:
+        """End this Manager unless it has begun something; whether it has ended."""
+
+        with contextlib.suppress(
+            ManagerUnavailable,
+            requests.RequestException,
+            OSError,
+        ):
+            try:
+                self.stop_manager(only_when_idle=True)
+            except ManagerApiError as error:
+                if error.status_code == 409:
+                    return False
+        return self._wait_for_shutdown_confirmation(timeout_seconds=30)
+
+    @staticmethod
+    def _active_operation(client: "ManagerClient") -> dict | None:
+        """The first operation still running on a Manager, if one is."""
+
+        finished = {state.value for state in TERMINAL_OPERATION_STATES}
+        operations = client.request("GET", "/v1/operations").json()["items"]
+        return next(
+            (
+                operation
+                for operation in operations
+                if operation.get("state") not in finished
+            ),
+            None,
         )
 
     @classmethod
@@ -218,14 +291,12 @@ class ManagerClient:
         if not _is_newer(than, running):
             return None
         try:
-            finished = {state.value for state in TERMINAL_OPERATION_STATES}
-            operations = client.request("GET", "/v1/operations").json()["items"]
-            if any(operation.get("state") not in finished for operation in operations):
+            if cls._active_operation(client) is not None:
                 return (
                     f"Manager {running} is still working. "
                     f"Open Manager {than} again when it has finished."
                 )
-            client.stop_manager()
+            client.stop_manager(only_when_idle=True)
         except (ManagerUnavailable, ManagerApiError, requests.RequestException):
             # It may have ended meanwhile, or be stopping without having said so.
             pass
@@ -330,7 +401,7 @@ class ManagerClient:
         cwd = (
             str(active.application_root)
             if active is not None
-            else str(Path.cwd())
+            else str(layout.root)
         )
         if uninstall_pending:
             cwd = str(uninstall_control_root(layout))
@@ -369,6 +440,13 @@ class ManagerClient:
                 action="daemon",
                 workspace=layout.workspace,
             )
+        environment, temporary_folder = host_process_environment(), None
+        if not uninstall_pending and not pending:
+            # Not for a helper: it moves or clears folders of the installation.
+            environment, temporary_folder = packaged_process_environment(
+                layout,
+                environment,
+            )
         try:
             process = subprocess.Popen(
                 command,
@@ -377,13 +455,15 @@ class ManagerClient:
                 stderr=subprocess.STDOUT,
                 shell=False,
                 cwd=cwd,
-                env=host_process_environment(),
+                env=environment,
                 **detached_process_options(),
             )
         except Exception:
             log.close()
+            discard_process_temporary(temporary_folder)
             raise
         log.close()
+        claim_process_temporary(temporary_folder, process)
         # Keep a waiter alive for the detached child. On POSIX this prevents a
         # stopped manager becoming a zombie; on Windows it keeps Popen's
         # process handle owned until the daemon exits.
@@ -451,6 +531,44 @@ class ManagerClient:
 
     def status(self) -> dict:
         return self.request("GET", "/v1/status").json()
+
+    def recovery_page_ready(self) -> bool:
+        """Whether the Manager still serves its own page and files.
+
+        A timeout is a busy computer, not a missing page; any other answer
+        other than 200 with HTML counts as a missing page.
+        """
+
+        try:
+            response = self.session.get(
+                f"{self.descriptor.base_url.rstrip('/')}/recovery",
+                headers={"Accept": "text/html"},
+                timeout=10,
+            )
+        except requests.Timeout:
+            return True
+        try:
+            response_instance = str(
+                response.headers.get("X-Pandrator-Manager-Instance") or ""
+            )
+            if not hmac.compare_digest(
+                response_instance,
+                self.descriptor.instance_id,
+            ):
+                raise ManagerUnavailable(
+                    "Manager response identity does not match its descriptor."
+                )
+            content_type = str(response.headers.get("Content-Type") or "")
+            return (
+                response.status_code == 200
+                and "text/html" in content_type.casefold()
+                and bool(response.content)
+            )
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
 
     def components(self) -> list[dict]:
         return self.request("GET", "/v1/components").json()["items"]
@@ -655,12 +773,17 @@ class ManagerClient:
             time.sleep(0.05)
         return False
 
-    def stop_manager(self, *, idempotency_key: str | None = None) -> None:
+    def stop_manager(
+        self,
+        *,
+        only_when_idle: bool = False,
+        idempotency_key: str | None = None,
+    ) -> None:
         try:
             self.request(
                 "POST",
                 "/v1/runtime/stop-manager",
-                json_payload={},
+                json_payload={"only_when_idle": True} if only_when_idle else {},
                 idempotency_key=idempotency_key or str(uuid.uuid4()),
             )
         except requests.ConnectionError:
