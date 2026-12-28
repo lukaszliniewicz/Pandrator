@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -1215,7 +1216,14 @@ def provider_credential_status(
 
 
 def is_sensitive_field(key: object) -> bool:
-    normalized = re.sub(r"[-\s]+", "_", str(key or "").strip().lower())
+    return _is_sensitive_name(str(key or ""))
+
+
+@lru_cache(maxsize=4096)
+def _is_sensitive_name(name: str) -> bool:
+    # The speech catalogue alone asks for the same few hundred names some
+    # hundred thousand times when a page opens.
+    normalized = re.sub(r"[-\s]+", "_", name.strip().lower())
     return (
         bool(_SENSITIVE_FIELD.search(normalized))
         or normalized.endswith(("_token", "_private_key", "_secret_key"))
@@ -1259,6 +1267,8 @@ def redact_inline_secrets(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [redact_inline_secrets(item) for item in value]
+    if value is None or isinstance(value, (str, int, float)):
+        return value
     return copy.deepcopy(value)
 
 
