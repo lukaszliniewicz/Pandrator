@@ -657,11 +657,11 @@ export const pdfApi = {
 
 export const pronunciationApi = {
   list: <T>(query: URLSearchParams) =>
-    typedApiJson<'/api/v1/pronunciations', 'get', ItemPage<T>>(
+    typedApiJson<
       '/api/v1/pronunciations',
       'get',
-      { query }
-    ),
+      ItemPage<T> & { can_edit: boolean }
+    >('/api/v1/pronunciations', 'get', { query }),
   create: <T>(body: ApiSchema<'PronunciationCreate'>) =>
     typedApiJson<'/api/v1/pronunciations', 'post', T>(
       '/api/v1/pronunciations',
@@ -682,11 +682,14 @@ export const pronunciationApi = {
         body
       }
     ),
-  remove: (entryId: string, revision: number) =>
+  remove: (entryId: string, revision: number, workspaceId?: string) =>
     typedApiJson<'/api/v1/pronunciations/{entryId}', 'delete', void>(
       '/api/v1/pronunciations/{entryId}',
       'delete',
       {
+        query: new URLSearchParams(
+          workspaceId ? { workspace_id: workspaceId } : {}
+        ),
         path: { entryId },
         headers: { 'If-Match': `"${revision}"` }
       }

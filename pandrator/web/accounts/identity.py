@@ -32,11 +32,7 @@ def initial_personal_workspace(session: Session) -> Workspace:
         ).one_or_none()
         if row is None:
             raise RuntimeError("The migration-seeded owner user is missing.")
-        owner, workspace, membership = row
-        if not owner.is_active or not owner.is_instance_admin:
-            raise RuntimeError(
-                "The migration-seeded owner user is inactive or is not an instance admin."
-            )
+        _, workspace, membership = row
 
         if workspace is None:
             raise RuntimeError("The migration-seeded owner personal workspace is missing.")

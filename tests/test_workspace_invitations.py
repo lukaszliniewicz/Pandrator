@@ -67,6 +67,8 @@ def test_inbox_preaccept_metadata_and_target_only_acceptance(core: CoreCase) -> 
     invitation = invite(core, role="manager")
     assert set(invitation) == PUBLIC_INVITATION_KEYS
     assert invitation["role"] == "manager" and invitation["state"] == "pending"
+    assert datetime.fromisoformat(invitation["created_at"]).tzinfo is not None
+    assert datetime.fromisoformat(invitation["expires_at"]).tzinfo is not None
     with core.database.snapshot_session() as session:
         inbox = WorkspaceQueries.inbox(session, core.contexts["target"])
         assert [row["id"] for row in inbox] == [invitation["id"]]

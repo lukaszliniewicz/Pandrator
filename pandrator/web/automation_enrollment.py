@@ -39,6 +39,7 @@ from .auth import (
     normalize_scopes,
 )
 from .database import Database
+from .model_base import as_utc
 from .models import (
     ApiToken,
     AutomationClient,
@@ -555,14 +556,14 @@ class AutomationEnrollmentService:
                     "target_instance_id": client.target_instance_id,
                     "canonical_origin": client.canonical_origin,
                     "created_by": client.created_by,
-                    "created_at": client.created_at.isoformat(),
+                    "created_at": as_utc(client.created_at).isoformat(),
                     "last_used_at": (
-                        client.last_used_at.isoformat()
+                        as_utc(client.last_used_at).isoformat()
                         if client.last_used_at
                         else None
                     ),
                     "revoked_at": (
-                        client.revoked_at.isoformat()
+                        as_utc(client.revoked_at).isoformat()
                         if client.revoked_at
                         else None
                     ),

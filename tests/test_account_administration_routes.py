@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
+from unittest import mock
 from urllib.parse import unquote
 from uuid import uuid4
 
@@ -24,7 +25,7 @@ from pandrator.web.accounts.execution_actor import HostActor, current_execution_
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.passwords import hash_password
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.auth import LoginThrottle
+from pandrator.web.auth import LoginThrottle, check_sign_in_password
 from pandrator.web.http_lifecycle import ApiGuards
 from pandrator.web.model_base import utcnow
 from pandrator.web.models import ApiIdempotency, ApiToken, AuditEvent
@@ -838,3 +839,21 @@ def test_reset_throttle_applies_to_loopback_and_never_uses_bearer_token_as_key(
     assert error["details"]["retry_after_seconds"] == retry_after
     assert services.login_throttle.retry_after("password-reset:127.0.0.1") > 0
     assert services.login_throttle.retry_after(raw_reset_token) == 0
+
+
+def test_a_refused_sign_in_remembers_no_more_than_a_name_can_have() -> None:
+    account_throttle = LoginThrottle()
+    outcome = check_sign_in_password(
+        mock.Mock(authenticate_login=mock.Mock(return_value=None)),
+        client_throttle=LoginThrottle(),
+        account_throttle=account_throttle,
+        client_key="192.0.2.1",
+        login_name="n" * 100_000,
+        password="Synthetic wrong password",
+        collaboration=True,
+        remote_mode=True,
+        security_event=lambda _name, _status: None,
+    )
+
+    assert outcome.account is None
+    assert [len(key) for key in account_throttle._states] == [65]

@@ -328,11 +328,13 @@
       });
   }
 
+  // A transcription somebody opened by its address stays on the page.
+  const addressed = untrack(() => page.url.searchParams.get('id'));
   $effect(() => {
     if (!arrived) return;
     const id = arrived;
     arrived = null;
-    untrack(() => restore(id));
+    if (!addressed) untrack(() => restore(id));
   });
 
   onMount(() => {
@@ -363,7 +365,6 @@
         services = catalogue.services;
       })
       .catch(() => {});
-    const addressed = page.url.searchParams.get('id');
     const id = addressed || stored();
     if (id) restore(id, Boolean(addressed));
   });
