@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -309,8 +310,8 @@ def main(argv: list[str] | None = None) -> int:
             env=qualification_environment,
         )
         report["bootstrap_setup"] = _json_from_output(setup_result.read_text(encoding="utf-8"))
-        if os.name == "nt" and _windows_tray_registration(workspace) is None:
-            raise RuntimeError("Native setup did not register this workspace's tray.")
+        if os.name == "nt" and _windows_tray_registration(workspace) is not None:
+            raise RuntimeError("Setup starts Pandrator at login, which nobody asked for.")
         remembered_path = Path(
             str(report["bootstrap_setup"].get("workspace_settings") or "")
         ).resolve(strict=False)
@@ -323,6 +324,15 @@ def main(argv: list[str] | None = None) -> int:
         initial = ManagerClient.discover(workspace)
         initial_status = initial.status()
         report["initial_manager"] = initial_status
+        # Chosen here, so that the uninstallation has an entry to remove.
+        initial.request(
+            "PUT",
+            "/v1/autostart",
+            json_payload={"enabled": True},
+            idempotency_key=str(uuid.uuid4()),
+        )
+        if os.name == "nt" and _windows_tray_registration(workspace) is None:
+            raise RuntimeError("The chosen start at login was not registered.")
         layout.data.mkdir(parents=True, exist_ok=True)
         sentinel = layout.data / "qualification-sentinel.txt"
         sentinel.write_text("preserve me\n", encoding="utf-8")
