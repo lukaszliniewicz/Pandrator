@@ -331,6 +331,7 @@ def test_scope_roots_readonly_manager_and_live_denials(case, catalogue, monkeypa
     for route in (
         "/api/v1/services/tts/openai/refresh",
         "/api/v1/services/tts/discover",
+        "/api/v1/services/tts/discover/sample",
         "/api/v1/services/tts/xtts/models",
     ):
         response = (

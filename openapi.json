@@ -16574,6 +16574,89 @@
         "title": "TranslationProjectSourceUpdateRequest",
         "type": "object"
       },
+      "TtsDiscoverSampleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "enum": [
+              "openai_compatible",
+              "generic_json"
+            ],
+            "title": "Adapter",
+            "type": "string"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "base_url": {
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "request_defaults": {
+            "additionalProperties": true,
+            "title": "Request Defaults",
+            "type": "object"
+          },
+          "request_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Request Fields",
+            "type": "object"
+          },
+          "speech_path": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Speech Path",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "voice": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url",
+          "speech_path",
+          "adapter",
+          "provider",
+          "text"
+        ],
+        "title": "TtsDiscoverSampleRequest",
+        "type": "object"
+      },
       "TtsEndpointDiscoveryRequest": {
         "additionalProperties": false,
         "properties": {
@@ -27096,6 +27179,101 @@
           },
           "403": {
             "description": "Current Administrator, workspace authority and all scopes required"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin",
+              "app.read",
+              "app.write",
+              "app.run",
+              "app.credentials.write"
+            ]
+          }
+        ],
+        "x-required-role": "administrator",
+        "x-required-scopes": [
+          "app.admin",
+          "app.read",
+          "app.write",
+          "app.run",
+          "app.credentials.write"
+        ],
+        "x-required-workspace-action": "manage"
+      }
+    },
+    "/api/v1/services/tts/discover/sample": {
+      "post": {
+        "description": "Speak a trial sentence through a discovered custom speech service without saving it.",
+        "operationId": "ttsServiceDiscoverSample",
+        "parameters": [
+          {
+            "description": "Workspace to read; omitted roots use the caller's personal workspace.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtsDiscoverSampleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "audio/flac": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/mpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/ogg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Speech sample audio"
+          },
+          "403": {
+            "description": "Current Administrator, workspace authority and all scopes required"
+          },
+          "422": {
+            "description": "Invalid sample request"
+          },
+          "502": {
+            "description": "speech_sample_failed: the service refused the sample or returned no audio"
           }
         },
         "security": [
