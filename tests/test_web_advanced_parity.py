@@ -36,12 +36,12 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.outcome_plans import OutcomePlanService
 from pandrator.web.provider_settings import build_llm_settings
 from pandrator.web.sessions import SessionService
 from pandrator.web.usage_identity import usage_creation_ownership
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService, _job_run_metrics
-from pandrator.web.workspace import OutcomePlanService
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -16,13 +16,6 @@ def project_copy_paths() -> dict:
             ["app.read", "app.write"],
         ),
         (
-            root + "/copy-preview",
-            "get",
-            "getProjectCopyPreview",
-            "ProjectCopyPreview",
-            ["app.read", "app.write"],
-        ),
-        (
             root + "/copy",
             "post",
             "copyCurrentProject",
@@ -49,15 +42,6 @@ def project_copy_paths() -> dict:
             for name in ("projectId", "copyId")
             if "{" + name + "}" in path
         ]
-        if operation_id == "getProjectCopyPreview":
-            parameters.append(
-                {
-                    "name": "workspace_id",
-                    "in": "query",
-                    "required": True,
-                    "schema": {"type": "string", "minLength": 1, "maxLength": 36},
-                }
-            )
         if operation_id == "copyCurrentProject":
             parameters.append(
                 {

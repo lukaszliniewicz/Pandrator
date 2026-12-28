@@ -16,7 +16,7 @@ from ..accounts.credential_resources import (
 )
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import User, Workspace, WorkspaceMembership
-from ..models import Job, QuickTranscription, SessionRecord, WorkflowRun
+from ..models import Job, QuickTranscription, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext, AccessDenied, ProjectAction
 from .private_transcription_policy import PrivateWorkAction, private_job_visibility_clause
@@ -140,14 +140,6 @@ def _project_clause(actor: UserActor, action: JobAction) -> ColumnElement[bool]:
         .where(SessionRecord.id == Job.session_id, SessionRecord.project_id == Project.id)
         .correlate(Job, Project)
     )
-    valid_workflow = exists(
-        select(WorkflowRun.id)
-        .where(
-            WorkflowRun.id == Job.workflow_run_id,
-            WorkflowRun.session_id == Job.session_id,
-        )
-        .correlate(Job)
-    )
     return exists(
         select(Project.id)
         .where(
@@ -156,10 +148,6 @@ def _project_clause(actor: UserActor, action: JobAction) -> ColumnElement[bool]:
             authority,
             governance,
             or_(Job.session_id.is_(None), valid_session),
-            or_(
-                Job.workflow_run_id.is_(None),
-                and_(Job.session_id.is_not(None), valid_workflow),
-            ),
         )
         .correlate(Job)
     )

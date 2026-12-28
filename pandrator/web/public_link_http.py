@@ -90,7 +90,6 @@ _SESSION_RULES: dict[str, frozenset[str]] = {
     "/generation-recast": frozenset({"POST"}),
     "/generation-recast/preview": frozenset({"POST"}),
     "/generation-runs": frozenset({"GET", "POST"}),
-    "/generation-runs/latest": frozenset({"GET"}),
     "/generation-runs/preview": frozenset({"POST"}),
     "/generation-segments": frozenset({"GET", "PATCH"}),
     "/generation/summary": frozenset({"GET"}),
@@ -122,11 +121,9 @@ _SESSION_RULES: dict[str, frozenset[str]] = {
     "/sources/align-subtitles": frozenset({"POST"}),
     "/sources/change": frozenset({"POST"}),
     "/sources/change-preview": frozenset({"POST"}),
-    "/sources/cleanup": frozenset({"POST"}),
     "/sources/confirm-timing": frozenset({"POST"}),
     "/sources/reuse": frozenset({"POST"}),
     "/sources/status": frozenset({"GET"}),
-    "/sources/subtitle-status": frozenset({"GET"}),
     "/sources/<artifact_id>/passages": frozenset({"GET"}),
     "/sources/<artifact_id>/passages/preview": frozenset({"POST"}),
     "/sources/<artifact_id>/passages/rebuild": frozenset({"POST"}),
@@ -459,7 +456,7 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
     )
     item = ITEM_RULES.get(suffix)
     collection = suffix in _COLLECTION_RULES and method == "GET"
-    catalogue = (suffix in {"/services/tts", "/services/stt"} and method == "GET") or (
+    catalogue = (
         rule == _PREFIX + "/public-links/<link_id>/services/<kind>"
         and method == "GET"
         and own_link

@@ -12,7 +12,8 @@ from pandrator.web.models import GenerationPlan, GenerationPlanRevision, Generat
 from pandrator.web.session_purge import SessionPurgeService
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_generation_finalization import _record_first_pass_status
-from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
+from pandrator.web.workspace import GenerationService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -225,7 +225,7 @@ def test_migrate_dubbing_payload_repairs_invalid_stored_values():
 
 
 def test_workspace_validator_accepts_and_rejects_new_keys():
-    from pandrator.web.workspace import validate_voiceover_repair_settings
+    from pandrator.web.settings_policy import validate_voiceover_repair_settings
 
     validate_voiceover_repair_settings(
         {

@@ -216,9 +216,6 @@ class VideoPreviewService:
         return {"status": "ready", "artifact_id": preview.id,
                 "content_url": f"/api/v1/artifacts/{preview.id}/content", "mime_type": "video/mp4"}
 
-    def request(self, artifact_id: str) -> tuple[dict[str, Any], int]:
-        """Trusted local service entry point; HTTP uses request_for_actor."""
-        return self._request(artifact_id, prepare=True)
 
     def request_for_actor(
         self, artifact_id: str, access: AccessContext, *, prepare: bool = False,

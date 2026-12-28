@@ -16,9 +16,6 @@ from .auth_models import UserCredential
 from .auth_state import initial_user_id
 
 INSTALLATION_POLICY_KEY = "auth.installation"
-# Qualified feature availability; saved opt-in and Administrator password are still required.
-# No environment, request or saved-setting bypass for a closed build.
-COLLABORATION_AVAILABLE = True
 
 
 class InstallationModeError(Exception):
@@ -31,17 +28,15 @@ class InstallationModeError(Exception):
 class InstallationMode:
     mode: Literal["solo", "collaboration"]
     revision: int
-    available: bool
 
     @property
     def enabled(self) -> bool:
-        return self.available and self.mode == "collaboration"
+        return self.mode == "collaboration"
 
     def payload(self) -> dict[str, str | int | bool]:
         return {
             "mode": self.mode,
             "revision": self.revision,
-            "collaboration_available": self.available,
             "collaboration_enabled": self.enabled,
         }
 
@@ -54,7 +49,7 @@ def installation_mode_in_session(session: Session) -> InstallationMode:
             )
         ).one_or_none()
     if row is None:
-        return InstallationMode("solo", 0, COLLABORATION_AVAILABLE)
+        return InstallationMode("solo", 0)
     value = row.value_json
     if (
         type(value) is not dict
@@ -69,7 +64,7 @@ def installation_mode_in_session(session: Session) -> InstallationMode:
         raise InstallationModeError(
             "installation_policy_invalid", "The installation access policy needs repair."
         )
-    return InstallationMode(value["mode"], row.revision, COLLABORATION_AVAILABLE)
+    return InstallationMode(value["mode"], row.revision)
 
 
 def collaboration_enabled_clause():
@@ -103,10 +98,6 @@ def enable_collaboration_in_session(
     except PermissionError:
         raise AccessDenied() from None
     current = installation_mode_in_session(session)
-    if not current.available:
-        raise InstallationModeError(
-            "collaboration_not_available", "Collaboration is awaiting release qualification."
-        )
     if type(expected_revision) is not int or expected_revision < 0:
         raise InstallationModeError(
             "invalid_revision", "An installation policy revision is required.", 400
@@ -137,4 +128,4 @@ def enable_collaboration_in_session(
     setting.value_json = {"schema_version": 1, "mode": "collaboration"}
     setting.updated_at = utcnow()
     session.flush()
-    return InstallationMode("collaboration", setting.revision, True)
+    return InstallationMode("collaboration", setting.revision)

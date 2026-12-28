@@ -20,7 +20,7 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.models import Job, JobEvent, SessionPurge, SessionRecord, utcnow
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.work import WorkService, _work_state
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import append_job_log, prepare_web_test_data_root
 
 
 class WorkApiTests(unittest.TestCase):
@@ -125,10 +125,11 @@ class WorkApiTests(unittest.TestCase):
         queue = self.app.extensions["pandrator"]["jobs"]
         first = queue.enqueue("source.clean", {"token": "not-visible"})
         queue.enqueue("noop", {})
-        queue.log(
+        append_job_log(
+            queue,
             first.id,
-            "INFO",
             "Authorization: Bearer remote-secret-token",
+            level="INFO",
             logger="provider.client",
             trace="x" * 12_000,
         )
@@ -673,7 +674,7 @@ class WorkServiceListingTests(unittest.TestCase):
             [{"id": "diagnostic-job", "payload_json": raw_payload}]
         )
 
-        result = self.work.diagnostic_list(10)
+        result = self.queue.list(10)
 
         self.assertEqual(1, len(result))
         self.assertIsInstance(result[0], Job)

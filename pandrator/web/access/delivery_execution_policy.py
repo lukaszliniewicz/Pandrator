@@ -20,7 +20,7 @@ from ..accounts.models import Workspace
 from ..credential_identity import credential_namespace
 from ..job_execution import current_job_lease
 from ..model_base import utcnow
-from ..models import Job, JobActorRecord, SessionRecord, WorkflowRun
+from ..models import Job, JobActorRecord, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessDenied, ProjectAction
 from .current_session_policy import require_current_session_access
@@ -198,17 +198,6 @@ def _prove_headers(session: Session, session_id: str) -> DeliveryExecutionProof:
             or type(header.lease_generation) is not int
             or header.lease_generation != generation
             or expires <= utcnow()
-        ):
-            _deny()
-        if (
-            header.workflow_run_id is not None
-            and session.scalar(
-                select(WorkflowRun.id).where(
-                    WorkflowRun.id == header.workflow_run_id,
-                    WorkflowRun.session_id == current_session_id,
-                )
-            )
-            is None
         ):
             _deny()
     try:

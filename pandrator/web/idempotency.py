@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -104,19 +103,15 @@ class IdempotencyService:
         self,
         existing: ApiIdempotency | None,
         *,
-        operation_id: str,
         digest: str,
         now: datetime,
-        legacy_payload: Callable[[ApiIdempotency], dict[str, Any] | None] | None,
     ) -> IdempotencyReservation | None:
         if existing is None or _aware(existing.expires_at) <= now:
             return None
         if existing.request_digest != digest:
-            fallback = legacy_payload(existing) if legacy_payload is not None else None
-            if fallback is None or self.request_digest(operation_id, fallback) != existing.request_digest:
-                raise IdempotencyConflict(
-                    "This idempotency key was already used with different arguments."
-                )
+            raise IdempotencyConflict(
+                "This idempotency key was already used with different arguments."
+            )
         if existing.state in {"completed", "failed"}:
             return IdempotencyReservation(existing, replayed=True)
         stale_after = _aware(existing.created_at) + timedelta(minutes=self.in_progress_minutes)
@@ -136,7 +131,6 @@ class IdempotencyService:
         operation_id: str,
         idempotency_key: object,
         payload: Any,
-        legacy_payload: Callable[[ApiIdempotency], dict[str, Any] | None] | None = None,
     ) -> IdempotencyReservation | None:
         """Inspect a retry without reserving, expiring or deleting any row.
 
@@ -153,10 +147,8 @@ class IdempotencyService:
         )
         return self._replay_existing(
             existing,
-            operation_id=operation_id,
             digest=self.request_digest(operation_id, payload),
             now=utcnow(),
-            legacy_payload=legacy_payload,
         )
 
     def lookup(
@@ -219,7 +211,6 @@ class IdempotencyService:
         operation_id: str,
         idempotency_key: object,
         payload: Any,
-        legacy_payload: Callable[[ApiIdempotency], dict[str, Any] | None] | None = None,
     ) -> IdempotencyReservation:
         key = self.validate_key(idempotency_key)
         digest = self.request_digest(operation_id, payload)
@@ -232,8 +223,7 @@ class IdempotencyService:
         )
         now = utcnow()
         replay = self._replay_existing(
-            existing, operation_id=operation_id, digest=digest, now=now,
-            legacy_payload=legacy_payload,
+            existing, digest=digest, now=now,
         )
         if replay is not None:
             return replay

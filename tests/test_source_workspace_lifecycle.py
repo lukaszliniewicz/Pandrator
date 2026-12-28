@@ -25,7 +25,6 @@ from pandrator.web.models import (
     SessionRecord,
     SessionSource,
     SourceAsset,
-    SourceRecord,
     Workspace,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
@@ -296,26 +295,6 @@ def test_reuse_checks_scope_before_copying_and_keeps_original_bytes(
             assert created is not None and created.workspace_id is not None
             assert created.workspace_id != sources.other_workspace_id
     assert original_path.read_text() == "Original source bytes."
-
-
-def test_legacy_compatibility_backfill_assigns_source_session_workspace(sources: Sources):
-    record = sources.record("Legacy source", other=True)
-    artifact = sources.artifact("legacy.txt", record=record)
-    with sources.database.session() as db:
-        db.add(
-            SourceRecord(
-                session_id=record.id,
-                artifact_id=artifact.id,
-                kind="txt",
-                display_name="Legacy title",
-            )
-        )
-    assert sources.library.backfill_legacy() == 1
-    assert sources.library.backfill_legacy() == 0
-    with sources.database.session() as db:
-        asset = db.scalar(select(SourceAsset).where(SourceAsset.artifact_id == artifact.id))
-        assert asset is not None and asset.workspace_id == sources.other_workspace_id
-        assert asset.display_name == "Legacy title"
 
 
 @pytest.mark.parametrize("chunked", [False, True])

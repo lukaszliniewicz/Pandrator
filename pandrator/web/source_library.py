@@ -14,7 +14,6 @@ from .access.current_session_policy import require_current_session_access
 from .access.source_library_policy import (
     require_source_artifact_publication_access,
     require_source_asset_access,
-    require_source_backfill_access,
     require_source_library_workspace,
     source_reference_visibility_clause,
 )
@@ -27,10 +26,8 @@ from .models import (
     SessionSetting,
     SessionSource,
     SourceAsset,
-    SourceRecord,
     utcnow,
 )
-from .projects.identity import session_project
 from .projects.source_identity import source_creation_workspace, validate_source_attachment
 from .settings_policy import RevisionConflict
 from .source_resolution import classify_source, resolve_media_source
@@ -647,60 +644,3 @@ class SourceLibraryService:
                 "next_offset": offset + limit if offset + limit < total else None,
             }
 
-    def backfill_legacy(self) -> int:
-        """Deprecated compatibility hook.
-
-        Migration ``0022_source_asset_backfill`` owns this promotion for normal
-        installations.  The method remains temporarily available to older
-        integrations, but application startup must not call it.
-        """
-        created = 0
-        with self.database.session() as session:
-            require_source_backfill_access(session)
-            records = list(
-                session.scalars(
-                    select(SourceRecord).where(SourceRecord.artifact_id.is_not(None))
-                ).all()
-            )
-            for legacy in records:
-                artifact = session.get(Artifact, legacy.artifact_id)
-                if artifact is None:
-                    continue
-                workspace = source_creation_workspace(
-                    session, artifact,
-                    workspace_id=session_project(session, legacy.session_id).workspace_id,
-                )
-                asset = session.scalar(
-                    select(SourceAsset).where(SourceAsset.artifact_id == artifact.id)
-                )
-                if asset is None:
-                    asset = SourceAsset(
-                        workspace_id=workspace.id,
-                        artifact_id=artifact.id,
-                        display_name=legacy.display_name,
-                        kind=legacy.kind,
-                        mime_type=artifact.mime_type,
-                        size_bytes=artifact.size_bytes,
-                        content_hash=artifact.content_hash,
-                        metadata_json={"legacy_source_id": legacy.id},
-                    )
-                    session.add(asset)
-                    session.flush()
-                    created += 1
-                validate_source_attachment(session, legacy.session_id, asset)
-                link = session.scalar(
-                    select(SessionSource).where(
-                        SessionSource.session_id == legacy.session_id,
-                        SessionSource.source_asset_id == asset.id,
-                        SessionSource.role == "primary",
-                    )
-                )
-                if link is None:
-                    session.add(
-                        SessionSource(
-                            session_id=legacy.session_id,
-                            source_asset_id=asset.id,
-                            role="primary",
-                        )
-                    )
-        return created

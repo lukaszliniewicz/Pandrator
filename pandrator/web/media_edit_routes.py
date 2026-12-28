@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from typing import Any, Literal
 
 from flask import jsonify, request
@@ -18,7 +17,7 @@ from .host_field_trust import require_trusted_host_fields
 from .http_idempotency import MutationIdempotency
 from .idempotency import IdempotencyConflict, IdempotencyInProgress, IdempotencyReservation
 from .media_edit import MediaEditInputsChanged, MediaEditRevisionConflict
-from .models import ApiIdempotency, Job
+from .models import Job
 from .route_context import RouteContext
 from .schemas import (
     MediaEditBoundaryRequest,
@@ -199,33 +198,6 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
     ) -> IdempotencyReservation:
         proposal = isinstance(payload, MediaEditProposeRequest)
         operation_id = "proposeMediaEdit" if proposal else "renderMediaEdit"
-        kind = "media_edit.propose" if proposal else "media_edit.render"
-
-        def legacy_payload(record: ApiIdempotency) -> dict[str, Any] | None:
-            if record.resource_kind != "job" or not record.resource_id:
-                return None
-            job = db_session.get(Job, record.resource_id)
-            if (
-                job is None
-                or job.kind != kind
-                or job.session_id != session_id
-                or not isinstance(job.payload_json, dict)
-            ):
-                return None
-            candidate = deepcopy(job.payload_json)
-            candidate["session_id"] = session_id
-            candidate["revision"] = payload.revision
-            if isinstance(payload, MediaEditProposeRequest):
-                candidate["instructions"] = payload.instructions
-                if payload.model is not None:
-                    settings = candidate.get("settings")
-                    if not isinstance(settings, dict):
-                        return None
-                    settings["correction_model"] = payload.model
-                    candidate["settings_hash"] = stable_hash(settings)
-            else:
-                candidate["subtitles_only"] = payload.subtitles_only
-            return candidate
 
         return services.idempotency.begin(
             db_session,
@@ -233,7 +205,6 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             operation_id=operation_id,
             idempotency_key=key,
             payload={"session_id": session_id, **payload.model_dump(mode="json")},
-            legacy_payload=legacy_payload,
         )
 
     def _matching_job(

@@ -25,7 +25,7 @@ from pandrator.web.access.source_preparation_policy import (
     require_speech_optimization_access,
     source_processing_child_scope,
 )
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import (
     HostActor,
@@ -61,7 +61,7 @@ from pandrator.web.workflow_speech_optimization import (
     optimize_tts,
     save_speech_plan_proposals,
 )
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.write", "app.run", "app.workspaces.enroll"})
 SRT = "1\n00:00:00,000 --> 00:00:01,000\nHello there.\n"

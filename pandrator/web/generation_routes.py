@@ -571,16 +571,6 @@ def register_generation_routes(
         response.headers["ETag"] = f'"{result["revision"]}"'
         return response
 
-    @app.get("/api/v1/sessions/<session_id>/generation-runs/latest")
-    @require_auth
-    @require_session_action(context, ProjectAction.READ)
-    def generation_run_latest(session_id: str):
-        try:
-            sessions.get(session_id)
-        except KeyError:
-            return error_response("not_found", "Session not found.", 404)
-        return public_response({"item": generation.latest_run(session_id)})
-
     @app.get("/api/v1/sessions/<session_id>/generation-runs")
     @require_auth
     @require_session_action(context, ProjectAction.READ)

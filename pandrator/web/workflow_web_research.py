@@ -410,8 +410,6 @@ def run_stage_web_research(
             ),
             preferred_domains=tuple(run_settings["preferred_domains"]),
             blocked_domains=tuple(run_settings["blocked_domains"]),
-            context_window_tokens=budget.context_window_tokens,
-            context_input_fraction=budget.fraction,
         )
 
         def run_batch(
