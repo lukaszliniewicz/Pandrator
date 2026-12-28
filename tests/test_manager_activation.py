@@ -8,12 +8,14 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 from dulwich import porcelain
 
 from pandrator_manager.application import ManagerApplication, create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
+from pandrator_manager.components.crispasr import CRISPASR_VERSION
 from pandrator_manager.components.slots import active_component_path, component_pointer
 from pandrator_manager.models import (
     TERMINAL_OPERATION_STATES,
@@ -22,6 +24,7 @@ from pandrator_manager.models import (
     ManagedProcessSpec,
     OperationKind,
     OperationState,
+    TaskSpec,
     TaskState,
 )
 from pandrator_manager.operations import OperationEngine
@@ -461,3 +464,186 @@ class ActivationTests(unittest.TestCase):
 
     def test_recorded_child_blocks_slot_rollback_without_catalogue_service_key_or_supervisor(self):
         self._assert_live_guard_without_service_key(available=False)
+
+
+class ComponentRepairSlotTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.application = create_application(self.base / "workspace")
+        self.layout = self.application.context.layout
+
+    def _write(self, root, files):
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+    def _execution(self, component_id, operation_id, kind, stage, revision):
+        return SimpleNamespace(
+            context=self.application.context,
+            registry=self.application.registry,
+            store=self.application.store,
+            operation=SimpleNamespace(id=operation_id, kind=kind),
+            supervisor=None,
+            prior_results={
+                f"{component_id}:stage": {
+                    "staged_path": str(stage),
+                    "revision": revision,
+                }
+            },
+            check_cancelled=lambda: None,
+        )
+
+    def _activate(
+        self,
+        component_id,
+        operation_id,
+        kind,
+        revision,
+        staged_files,
+        existing_files=None,
+        *,
+        handler=None,
+    ):
+        versions = self.layout.service_root(component_id) / "versions"
+        existing = versions / revision
+        if existing_files is not None:
+            self._write(existing, existing_files)
+        stage = self.layout.staging / operation_id / component_id / "source"
+        self._write(stage, staged_files)
+        execution = self._execution(
+            component_id, operation_id, kind, stage, revision
+        )
+        task = TaskSpec(
+            id=f"{component_id}:activate",
+            kind="activate_component",
+            label="Activate",
+            component_id=component_id,
+        )
+        result = (handler or FilesystemTaskHandler()).execute(execution, task)
+        return result, stage, existing
+
+    def test_repair_of_crispasr_with_a_damaged_program_replaces_the_slot(self):
+        revision = f"crispasr-{CRISPASR_VERSION}-cpu"
+        result, stage, damaged = self._activate(
+            "crispasr",
+            "repair-crispasr",
+            OperationKind.REPAIR,
+            revision,
+            {"install.json": "{}", "crispasr": "GOOD"},
+            {"install.json": "{}", "crispasr": "DAMAGED"},
+        )
+
+        active = active_component_path(self.layout, "crispasr")
+        assert active is not None
+        self.assertNotEqual(damaged, active)
+        self.assertEqual("GOOD", (active / "crispasr").read_text())
+        self.assertEqual("DAMAGED", (damaged / "crispasr").read_text())
+        self.assertEqual(revision, result["revision"])
+        self.assertEqual(str(active), result["active_path"])
+        self.assertFalse(stage.exists())
+        pointer = json.loads(
+            component_pointer(self.layout, "crispasr").read_text()
+        )
+        self.assertEqual(revision, pointer["version"])
+        self.assertEqual(str(active), pointer["path"])
+
+    def test_repair_of_xtts_without_run_py_replaces_the_slot(self):
+        revision = "9d9421080b7db528215d6e63867b95956d36af90"
+        result, stage, incomplete = self._activate(
+            "xtts",
+            "repair-xtts",
+            OperationKind.REPAIR,
+            revision,
+            {"pyproject.toml": "fresh", "run.py": "GOOD"},
+            {"pyproject.toml": "old"},
+        )
+
+        active = active_component_path(self.layout, "xtts")
+        assert active is not None
+        self.assertNotEqual(incomplete, active)
+        self.assertEqual("GOOD", (active / "run.py").read_text())
+        self.assertEqual("old", (incomplete / "pyproject.toml").read_text())
+        self.assertFalse((incomplete / "run.py").exists())
+        self.assertEqual(str(active), result["active_path"])
+        self.assertFalse(stage.exists())
+
+    def test_install_over_a_slot_without_markers_gets_a_new_slot(self):
+        revision = "c" * 40
+        result, stage, incomplete = self._activate(
+            "xtts",
+            "install-xtts",
+            OperationKind.INSTALL,
+            revision,
+            {"pyproject.toml": "fresh", "run.py": "FRESH"},
+            {"pyproject.toml": "damaged"},
+        )
+
+        active = active_component_path(self.layout, "xtts")
+        assert active is not None
+        self.assertNotEqual(incomplete, active)
+        self.assertEqual("FRESH", (active / "run.py").read_text())
+        self.assertEqual(str(active), result["active_path"])
+        self.assertFalse(stage.exists())
+
+    def test_update_on_the_same_revision_reuses_the_complete_slot(self):
+        revision = "b" * 40
+        result, stage, existing = self._activate(
+            "xtts",
+            "update-xtts",
+            OperationKind.UPDATE,
+            revision,
+            {"pyproject.toml": "fresh", "run.py": "FRESH"},
+            {"pyproject.toml": "kept", "run.py": "KEPT"},
+        )
+
+        active = active_component_path(self.layout, "xtts")
+        assert active is not None
+        self.assertEqual(existing, active)
+        self.assertEqual("KEPT", (active / "run.py").read_text())
+        self.assertFalse(stage.exists())
+        self.assertFalse(result["created_slot"])
+
+    def test_repair_resume_finds_the_same_slot(self):
+        class Interrupted(FilesystemTaskHandler):
+            def _execute_activate_component(self, execution, task):
+                super()._execute_activate_component(execution, task)
+                raise RuntimeError("interrupted after activation")
+
+        revision = "d" * 40
+        versions = self.layout.service_root("xtts") / "versions"
+        old_slot = versions / revision
+        self._write(old_slot, {"run.py": "DAMAGED", "pyproject.toml": "old"})
+        stage = self.layout.staging / "repair-resume" / "xtts" / "source"
+        self._write(stage, {"run.py": "GOOD", "pyproject.toml": "fresh"})
+        execution = self._execution(
+            "xtts", "repair-resume", OperationKind.REPAIR, stage, revision
+        )
+        task = TaskSpec(
+            id="xtts:activate",
+            kind="activate_component",
+            label="Activate",
+            component_id="xtts",
+        )
+        with self.assertRaisesRegex(RuntimeError, "interrupted after activation"):
+            Interrupted().execute(execution, task)
+        first_active = active_component_path(self.layout, "xtts")
+        assert first_active is not None
+        # Windows limits the length of a path: no longer than a commit's name.
+        self.assertLessEqual(len(first_active.name), 40)
+        self.assertNotEqual(old_slot, first_active)
+        journal = stage.parent / "activation.json"
+        payload = json.loads(journal.read_text(encoding="utf-8"))
+        self.assertEqual(str(first_active), payload["destination"])
+
+        result = FilesystemTaskHandler().execute(execution, task)
+        self.assertEqual(first_active, active_component_path(self.layout, "xtts"))
+        self.assertEqual(str(first_active), result["active_path"])
+        self.assertEqual("GOOD", (first_active / "run.py").read_text())
+        self.assertEqual(
+            {old_slot, first_active},
+            set(versions.iterdir()),
+        )
+        self.assertFalse(stage.exists())

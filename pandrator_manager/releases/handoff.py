@@ -14,11 +14,13 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -35,9 +37,12 @@ from ..context import WorkspaceLayout
 from ..errors import ConflictError, ManagerError, UnsafePathError
 from ..launcher_runtime import (
     LauncherRuntime,
+    _require_real_directory,
     current_runtime_executable,
     installed_launcher,
+    launcher_filename,
     runtime_command,
+    stage_cleanup_launcher,
 )
 from ..local_http import local_session
 from ..models import (
@@ -61,6 +66,8 @@ from .trust import canonical_json
 
 _OPERATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 _OPERATION_ID = re.compile(_OPERATION_ID_PATTERN)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class _ProcessOptions(TypedDict, total=False):
@@ -123,6 +130,44 @@ class ManagerPreparationEnvelope(StrictModel):
 
 def handoff_directory(layout: WorkspaceLayout) -> Path:
     return layout.state / "handoffs"
+
+
+def manager_helpers_root(layout: WorkspaceLayout) -> Path:
+    return layout.root / "manager" / "helpers"
+
+
+def manager_helper_launcher(
+    layout: WorkspaceLayout,
+    operation_id: str,
+) -> Path:
+    selected = _validated_operation_id(operation_id)
+    return layout.require_within(
+        manager_helpers_root(layout) / selected / launcher_filename(),
+        roots=(layout.root / "manager",),
+    )
+
+
+def cleanup_manager_helpers(layout: WorkspaceLayout) -> None:
+    """Remove update helpers left by earlier Manager starts, ignoring failures."""
+
+    root = manager_helpers_root(layout)
+    if not os.path.lexists(root) or _is_link_or_junction(root) or not root.is_dir():
+        return
+    try:
+        children = tuple(root.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if _is_link_or_junction(child) or not child.is_dir():
+            continue
+        try:
+            shutil.rmtree(child)
+        except OSError:
+            continue
+    try:
+        root.rmdir()
+    except OSError:
+        pass
 
 
 def _is_link_or_junction(path: Path) -> bool:
@@ -779,13 +824,31 @@ class ManagerHandoffCoordinator:
         options = _process_options()
         try:
             stable = installed_launcher(self.layout)
+            helper: LauncherRuntime | None = None
+            if bool(getattr(sys, "frozen", False)):
+                try:
+                    _require_real_directory(self.layout.root / "manager", create=True)
+                    _require_real_directory(manager_helpers_root(self.layout), create=True)
+                    helper = stage_cleanup_launcher(
+                        LauncherRuntime(
+                            mode="native_launcher",
+                            executable=current_runtime_executable(),
+                        ),
+                        manager_helper_launcher(self.layout, operation_id),
+                    )
+                except Exception as error:
+                    _LOGGER.warning(
+                        "The update helper could not be copied beside the Manager "
+                        "(%s); using the installed launcher instead.",
+                        error,
+                    )
             fallback = LauncherRuntime(
                 mode=("native_launcher" if bool(getattr(sys, "frozen", False)) else "python"),
                 executable=current_runtime_executable(),
             )
             process = subprocess.Popen(
                 runtime_command(
-                    stable or fallback,
+                    helper or stable or fallback,
                     action="handoff",
                     workspace=self.layout.workspace,
                     operation_id=operation_id,
@@ -1109,65 +1172,114 @@ def _cleanup_success(
         shutil.rmtree(operation_staging)
 
 
-def _acquire_handoff_lock(path: Path) -> int | None:
-    for _attempt in range(2):
+def _create_handoff_lock_direct(path: Path, payload: bytes) -> int:
+    descriptor = os.open(
+        path,
+        os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+        0o600,
+    )
+    try:
+        os.write(descriptor, payload)
+        os.fsync(descriptor)
+        protect_path(path)
+    except Exception:
+        os.close(descriptor)
         try:
-            descriptor = os.open(
-                path,
-                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                0o600,
-            )
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+    return descriptor
+
+
+def _create_handoff_lock(path: Path, payload: bytes) -> int | None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+    temporary = Path(temporary_name)
+    closed = False
+    try:
+        os.write(descriptor, payload)
+        os.fsync(descriptor)
+        protect_path(temporary)
+        try:
+            os.link(temporary, path)
         except FileExistsError:
-            try:
-                raw_owner = path.read_text(encoding="ascii").strip()
-                try:
-                    lock_owner = json.loads(raw_owner)
-                    owner = int(lock_owner["pid"])
-                    create_time = float(lock_owner["create_time"])
-                except (json.JSONDecodeError, KeyError, TypeError):
-                    # Compatibility with the first lock format, which stored
-                    # only a PID. A live legacy owner remains conservatively
-                    # authoritative because its identity cannot be proven.
-                    owner = int(raw_owner)
-                    create_time = None
-                if create_time is None:
-                    alive = psutil.pid_exists(owner)
-                else:
-                    process = psutil.Process(owner)
-                    alive = abs(process.create_time() - create_time) <= 0.01
-            except (OSError, TypeError, ValueError):
-                alive = False
-            except psutil.NoSuchProcess:
-                alive = False
-            except psutil.AccessDenied:
-                alive = True
-            if alive:
-                return None
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
-            continue
+            os.close(descriptor)
+            closed = True
+            return None
+        except OSError:
+            # Some filesystems have no hard links; use the old exclusive create.
+            os.close(descriptor)
+            closed = True
+            return _create_handoff_lock_direct(path, payload)
         try:
-            owner_payload = json.dumps(
-                {
-                    "pid": os.getpid(),
-                    "create_time": psutil.Process().create_time(),
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            os.write(descriptor, owner_payload.encode("ascii"))
-            os.fsync(descriptor)
             protect_path(path)
         except Exception:
-            os.close(descriptor)
             try:
                 path.unlink()
             except FileNotFoundError:
                 pass
             raise
         return descriptor
+    except Exception:
+        if not closed:
+            os.close(descriptor)
+        raise
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _acquire_handoff_lock(path: Path) -> int | None:
+    owner_payload = json.dumps(
+        {
+            "pid": os.getpid(),
+            "create_time": psutil.Process().create_time(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("ascii")
+    for _attempt in range(2):
+        try:
+            descriptor = _create_handoff_lock(path, owner_payload)
+        except FileExistsError:
+            descriptor = None
+        if descriptor is not None:
+            return descriptor
+        try:
+            raw_owner = path.read_text(encoding="ascii").strip()
+            try:
+                lock_owner = json.loads(raw_owner)
+                owner = int(lock_owner["pid"])
+                create_time = float(lock_owner["create_time"])
+            except (json.JSONDecodeError, KeyError, TypeError):
+                # Compatibility with the first lock format, which stored
+                # only a PID. A live legacy owner remains conservatively
+                # authoritative because its identity cannot be proven.
+                owner = int(raw_owner)
+                create_time = None
+            if create_time is None:
+                alive = psutil.pid_exists(owner)
+            else:
+                process = psutil.Process(owner)
+                alive = abs(process.create_time() - create_time) <= 0.01
+        except (OSError, TypeError, ValueError):
+            alive = False
+        except psutil.NoSuchProcess:
+            alive = False
+        except psutil.AccessDenied:
+            alive = True
+        if alive:
+            return None
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
     return None
 
 

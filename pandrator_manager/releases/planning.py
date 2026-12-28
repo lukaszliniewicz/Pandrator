@@ -13,7 +13,11 @@ from ..components import ComponentRegistry
 from ..context import ManagerContext
 from ..errors import ManagerError, RevisionConflict
 from ..launcher_runtime import native_manager_installation
-from ..legacy_data import LegacyDataInventory, legacy_data_inventory
+from ..legacy_data import (
+    LegacyDataInventory,
+    legacy_data_inventory,
+    legacy_item_copied,
+)
 from ..models import (
     ConfirmationRequirement,
     OperationKind,
@@ -137,7 +141,11 @@ class ReleasePlanner:
                         "database:pandrator",
                         "data:pandrator",
                     ),
-                    estimated_disk_bytes=legacy_inventory.size_bytes,
+                    estimated_disk_bytes=sum(
+                        item.size_bytes
+                        for item in legacy_inventory.items
+                        if not legacy_item_copied(self.context.layout, item)
+                    ),
                     inputs={"inventory": legacy_inventory.as_dict()},
                     expected_outputs=(
                         "known legacy data copied without overwrites",

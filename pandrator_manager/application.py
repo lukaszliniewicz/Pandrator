@@ -465,10 +465,15 @@ class ManagerApplication:
         """Plan a failed operation's intent again, for review. Starts nothing."""
 
         operation = self.store.get_operation(operation_id)
-        if operation.state not in {
-            OperationState.FAILED,
-            OperationState.CANCELLED,
-        } and not operation.recovery.get("left_out"):
+        if (
+            operation.state
+            not in {
+                OperationState.FAILED,
+                OperationState.CANCELLED,
+            }
+            and not operation.recovery.get("left_out")
+            and not operation.recovery.get("failed_start")
+        ):
             raise ConflictError(
                 "Only an operation that failed or was cancelled can be tried again.",
                 {"operation_id": operation_id, "state": operation.state.value},

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass
@@ -15,7 +16,49 @@ import requests
 
 from ..context import CancellationSignal, CancellationToken
 from ..failures import RETRY_DELAYS, IncompleteDownload, is_transient, name_download
+from ..file_lock import FileLock
 from ..tls import select_ca_bundle
+
+
+def _write_part_data(
+    handle,
+    digest,
+    data: bytes,
+    *,
+    total_written: int,
+    whole_size: int | None,
+    maximum_bytes: int,
+    on_progress: Callable[[int, int | None], None] | None,
+) -> None:
+    if total_written > maximum_bytes:
+        raise ValueError("Artifact exceeds the configured maximum size.")
+    digest.update(data)
+    handle.write(data)
+    if on_progress is not None:
+        on_progress(total_written, whole_size)
+
+
+def _is_broken_stream(error: BaseException) -> bool:
+    names: set[str] = set()
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        names.add(type(current).__name__)
+        current = current.__cause__ or current.__context__
+    if names.intersection(
+        {
+            "IncompleteRead",
+            "ProtocolError",
+            "ChunkedEncodingError",
+            "ConnectionResetError",
+            "ConnectionAbortedError",
+            "BrokenPipeError",
+            "ReadTimeoutError",
+        }
+    ):
+        return True
+    return isinstance(error, (requests.RequestException, ConnectionError, TimeoutError))
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +151,7 @@ class ArtifactDownloader:
             raise FileNotFoundError(
                 "The verified artifact is not available in the local cache."
             )
-
+        self._cleanup_stale_parts(destination)
         for delay in (*self.retry_delays, None):
             try:
                 self._fetch(spec, destination)
@@ -131,84 +174,340 @@ class ArtifactDownloader:
                 return
             time.sleep(min(0.2, left))
 
-    def _fetch(self, spec: ArtifactSpec, destination: Path) -> None:
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{destination.name}.",
-            suffix=".part",
-            dir=destination.parent,
+    @staticmethod
+    def _part_path(spec: ArtifactSpec, destination: Path) -> Path:
+        return destination.parent / (
+            f".{destination.name}.{spec.sha256.lower()[:16]}.part"
         )
-        os.close(descriptor)
-        temporary = Path(temporary_name)
-        digest = hashlib.sha256()
-        written = 0
+
+    @staticmethod
+    def _cleanup_stale_parts(destination: Path) -> None:
+        cutoff = time.time() - 14 * 24 * 60 * 60
         try:
-            with self._open_https(spec.url) as response:
-                response.raise_for_status()
+            candidates = list(destination.parent.glob(".*.part"))
+        except OSError:
+            return
+        for candidate in candidates:
+            try:
+                if candidate.is_file() and candidate.stat().st_mtime < cutoff:
+                    candidate.unlink()
+            except OSError:
+                continue
+
+    def _hash_part(self, part: Path) -> tuple[int, hashlib._Hash]:
+        digest = hashlib.sha256()
+        size = 0
+        with part.open("rb") as handle:
+            while True:
+                self.cancellation.raise_if_requested()
+                chunk = handle.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                digest.update(chunk)
+        return size, digest
+
+    @staticmethod
+    def _response_chunks(response):
+        raw = getattr(response, "raw", None)
+        if raw is not None and hasattr(raw, "read1"):
+            try:
+                while True:
+                    chunk = raw.read1(1024 * 1024, decode_content=True)
+                    if not chunk:
+                        return
+                    yield chunk
+            except TypeError:
+                pass
+        yield from response.iter_content(chunk_size=1024 * 1024)
+
+    @staticmethod
+    def _parse_content_range(value: str | None) -> tuple[int, int, int] | None:
+        if not value:
+            return None
+        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", value.strip())
+        if match is None:
+            return None
+        start, end, total = (int(group) for group in match.groups())
+        if start > end or end >= total:
+            return None
+        return start, end, total
+
+    def _fetch(self, spec: ArtifactSpec, destination: Path) -> None:
+        deterministic = self._part_path(spec, destination)
+        lock = FileLock(deterministic.with_name(deterministic.name + ".lock"))
+        try:
+            locked = lock.acquire()
+        except OSError:
+            locked = False
+        if locked:
+            part = deterministic
+        else:
+            descriptor, random_name = tempfile.mkstemp(
+                prefix=f".{destination.name}.",
+                suffix=".part",
+                dir=destination.parent,
+            )
+            os.close(descriptor)
+            part = Path(random_name)
+        try:
+            self._fetch_part(spec, destination, part, resume=locked)
+        finally:
+            if not locked:
+                try:
+                    part.unlink()
+                except FileNotFoundError:
+                    pass
+            else:
+                lock.release()
+
+    def _fetch_part(
+        self,
+        spec: ArtifactSpec,
+        destination: Path,
+        part: Path,
+        *,
+        resume: bool,
+    ) -> None:
+        n = 0
+        digest = hashlib.sha256()
+        if resume and part.is_file():
+            n, digest = self._hash_part(part)
+            if spec.size_bytes is not None and n >= spec.size_bytes:
+                if (
+                    n == spec.size_bytes
+                    and digest.hexdigest().lower() == spec.sha256.lower()
+                ):
+                    os.replace(part, destination)
+                    return
+                part.unlink(missing_ok=True)
+                n = 0
+                digest = hashlib.sha256()
+            elif n > self.maximum_bytes:
+                part.unlink(missing_ok=True)
+                raise ValueError("Artifact exceeds the configured maximum size.")
+        range_restart_used = False
+        digest_restart_used = False
+        while True:
+            headers = {"Accept-Encoding": "identity"}
+            if n > 0:
+                headers["Range"] = f"bytes={n}-"
+            with self._open_https(spec.url, headers=headers) as response:
+                status = response.status_code
+                if status == 416 and n > 0 and not range_restart_used:
+                    part.unlink(missing_ok=True)
+                    n = 0
+                    digest = hashlib.sha256()
+                    range_restart_used = True
+                    continue
+                if status not in {200, 206}:
+                    response.raise_for_status()
                 final_scheme = urlparse(response.url).scheme.lower()
                 if final_scheme != "https":
                     raise ValueError("Artifact redirect left HTTPS.")
-                declared = response.headers.get("Content-Length")
-                if response.headers.get("Content-Encoding", "identity") != "identity":
-                    # The length of the compressed answer, not of the file.
-                    declared = None
-                if declared:
-                    declared_size = int(declared)
-                    if declared_size > self.maximum_bytes:
-                        raise ValueError(
-                            "Artifact exceeds the configured maximum size."
+                if status == 206:
+                    parsed = self._parse_content_range(
+                        response.headers.get("Content-Range")
+                    )
+                    fits = False
+                    start = end = total = None
+                    if parsed is not None:
+                        start, end, total = parsed
+                        content_length = response.headers.get("Content-Length")
+                        length_ok = True
+                        if content_length is not None:
+                            try:
+                                length_ok = (
+                                    int(content_length) == end - start + 1
+                                )
+                            except ValueError:
+                                length_ok = False
+                        metadata_ok = (
+                            spec.size_bytes is None or total == spec.size_bytes
                         )
-                    if (
-                        spec.size_bytes is not None
-                        and declared_size != spec.size_bytes
-                    ):
-                        raise ValueError(
-                            "Artifact Content-Length does not match signed metadata."
+                        fits = (
+                            start == n
+                            and length_ok
+                            and metadata_ok
+                            and total <= self.maximum_bytes
                         )
-                with temporary.open("wb") as handle:
-                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if start == n and metadata_ok and total > self.maximum_bytes:
+                            raise ValueError(
+                                "Artifact exceeds the configured maximum size."
+                            )
+                    if not fits or start is None or end is None or total is None:
+                        if range_restart_used:
+                            raise ValueError(
+                                "Artifact Content-Range does not fit the download."
+                            )
+                        part.unlink(missing_ok=True)
+                        n = 0
+                        digest = hashlib.sha256()
+                        range_restart_used = True
+                        continue
+                    whole_size = total
+                    expected_response = end - start + 1
+                    response_declared = expected_response
+                    received_start = n
+                    continued = n > 0
+                    mode = "ab" if n > 0 else "wb"
+                else:
+                    if n > 0:
+                        n = 0
+                        digest = hashlib.sha256()
+                    encoding = response.headers.get("Content-Encoding", "identity")
+                    declared_header = (
+                        response.headers.get("Content-Length")
+                        if encoding == "identity"
+                        else None
+                    )
+                    declared_size = None
+                    if declared_header:
+                        declared_size = int(declared_header)
+                        if declared_size > self.maximum_bytes:
+                            raise ValueError(
+                                "Artifact exceeds the configured maximum size."
+                            )
+                        if (
+                            spec.size_bytes is not None
+                            and declared_size != spec.size_bytes
+                        ):
+                            raise ValueError(
+                                "Artifact Content-Length does not match signed metadata."
+                            )
+                    whole_size = (
+                        declared_size if declared_size is not None else spec.size_bytes
+                    )
+                    response_declared = declared_size
+                    expected_response = declared_size
+                    received_start = 0
+                    continued = False
+                    mode = "wb"
+                received = 0
+                pending = bytearray()
+                with part.open(mode) as handle:
+                    iterator = self._response_chunks(response)
+                    while True:
+                        if self.cancellation.requested and pending:
+                            data = bytes(pending)
+                            pending.clear()
+                            received += len(data)
+                            _write_part_data(
+                                handle,
+                                digest,
+                                data,
+                                total_written=received_start + received,
+                                whole_size=whole_size,
+                                maximum_bytes=self.maximum_bytes,
+                                on_progress=self.on_progress,
+                            )
                         self.cancellation.raise_if_requested()
+                        try:
+                            chunk = next(iterator)
+                        except StopIteration:
+                            break
+                        except Exception as error:
+                            if not _is_broken_stream(error):
+                                raise
+                            if pending:
+                                data = bytes(pending)
+                                pending.clear()
+                                received += len(data)
+                                _write_part_data(
+                                    handle,
+                                    digest,
+                                    data,
+                                    total_written=received_start + received,
+                                    whole_size=whole_size,
+                                    maximum_bytes=self.maximum_bytes,
+                                    on_progress=self.on_progress,
+                                )
+                            raise IncompleteDownload(
+                                "Artifact download ended early: "
+                                f"{received_start + received} of "
+                                f"{whole_size or 'an unknown number of'} bytes."
+                            ) from error
                         if not chunk:
                             continue
-                        written += len(chunk)
-                        if written > self.maximum_bytes:
-                            raise ValueError("Artifact exceeds the configured maximum size.")
-                        digest.update(chunk)
-                        handle.write(chunk)
-                        if self.on_progress is not None:
-                            self.on_progress(written, int(declared) if declared else spec.size_bytes)
+                        pending.extend(chunk)
+                        if len(pending) >= 1024 * 1024:
+                            data = bytes(pending)
+                            pending.clear()
+                            received += len(data)
+                            _write_part_data(
+                                handle,
+                                digest,
+                                data,
+                                total_written=received_start + received,
+                                whole_size=whole_size,
+                                maximum_bytes=self.maximum_bytes,
+                                on_progress=self.on_progress,
+                            )
+                    if pending:
+                        data = bytes(pending)
+                        pending.clear()
+                        received += len(data)
+                        _write_part_data(
+                            handle,
+                            digest,
+                            data,
+                            total_written=received_start + received,
+                            whole_size=whole_size,
+                            maximum_bytes=self.maximum_bytes,
+                            on_progress=self.on_progress,
+                        )
                     handle.flush()
                     os.fsync(handle.fileno())
-            if declared and written < int(declared):
+            total_written = received_start + received
+            if status == 206:
+                if (
+                    expected_response is not None
+                    and received < expected_response
+                ) or total_written < int(whole_size or 0):
+                    raise IncompleteDownload(
+                        f"Artifact download ended early: {total_written} of {whole_size} bytes."
+                    )
+            elif response_declared is not None and received < response_declared:
                 raise IncompleteDownload(
-                    f"Artifact download ended early: {written} of {declared} bytes."
+                    f"Artifact download ended early: {received} of {response_declared} bytes."
                 )
-            if spec.size_bytes is not None and written != spec.size_bytes:
+            if spec.size_bytes is not None and total_written != spec.size_bytes:
+                part.unlink(missing_ok=True)
+                if continued and not digest_restart_used:
+                    digest_restart_used = True
+                    n = 0
+                    digest = hashlib.sha256()
+                    continue
                 raise ValueError(
-                    f"Artifact size mismatch: expected {spec.size_bytes}, received {written}."
+                    f"Artifact size mismatch: expected {spec.size_bytes}, received {total_written}."
                 )
             if digest.hexdigest().lower() != spec.sha256.lower():
+                part.unlink(missing_ok=True)
+                if continued and not digest_restart_used:
+                    digest_restart_used = True
+                    n = 0
+                    digest = hashlib.sha256()
+                    continue
                 raise ValueError("Artifact SHA-256 verification failed.")
-            os.replace(temporary, destination)
-        finally:
-            try:
-                temporary.unlink()
-            except FileNotFoundError:
-                pass
+            os.replace(part, destination)
+            return
 
-    def _open_https(self, url: str):
+    def _open_https(self, url: str, headers: Mapping[str, str] | None = None):
         current = url
         redirect_statuses = {301, 302, 303, 307, 308}
         for redirect_count in range(self.maximum_redirects + 1):
             self.cancellation.raise_if_requested()
             if urlparse(current).scheme.lower() != "https":
                 raise ValueError("Artifact redirect left HTTPS.")
-            response = self.session.get(
-                current,
-                stream=True,
-                timeout=(30, 300),
-                allow_redirects=False,
-                verify=self.verify,
-            )
+            options = {
+                "stream": True,
+                "timeout": (30, 300),
+                "allow_redirects": False,
+                "verify": self.verify,
+            }
+            if headers is not None:
+                options["headers"] = dict(headers)
+            response = self.session.get(current, **options)
             if response.status_code not in redirect_statuses:
                 return response
             location = response.headers.get("Location")
