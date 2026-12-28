@@ -146,7 +146,6 @@ def register_voice_handlers(
                 "voice.unpublish": "unpublish_voice",
                 "rvc.model.upload": "upload_rvc_model",
                 "rvc.convert": "convert_with_rvc",
-                "training.xtts": "train_xtts",
             },
         ),
         payload_contracts=_contracts(
@@ -173,7 +172,6 @@ def register_voice_handlers(
                     "index_artifact_id",
                 ),
                 "rvc.convert": ("source_artifact_id",),
-                "training.xtts": ("training_id", "source_artifact_id"),
             }
         ),
     )

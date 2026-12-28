@@ -1,7 +1,5 @@
-<script lang="ts">
-  import AdvancedTools from '$lib/AdvancedTools.svelte';
-</script>
+<svelte:head>
+  <title>Not found · Pandrator</title>
+</svelte:head>
 
-<div class="mx-auto max-w-7xl">
-  <AdvancedTools mode="training" onback={() => history.back()} />
-</div>
+<p class="muted text-sm">This page is not available.</p>

@@ -323,7 +323,7 @@ def test_user_and_unrelated_admin_http_denials_precede_bodies_probe_queue_and_re
                     json=payload,
                     headers={**auth, "Idempotency-Key": "denied-local-tool"},
                 )
-                assert response.status_code in {403, 404}, (path, response.get_json())
+                assert response.status_code in {403, 404, 405}, (path, response.get_json())
 
     _result, sql = capture_sql(f.case.database, requests)
     assert protected_body_queries(sql) == []
@@ -554,7 +554,7 @@ def assert_unpublished(t, role):
         )
 
 
-def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(tools, monkeypatch):
+def test_registered_owner_rvc_jobs_survive_browser_logout_without_training(tools, monkeypatch):
     t = tools
     calls = fake_local_services(t, monkeypatch)
     upload = enqueue_rvc(t, "rvc.model.upload", t.owner)
@@ -562,14 +562,16 @@ def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(
     with execution_actor_scope(t.owner):
         run, training = t.f.services.training.start(training_payload(t))
     assert t.f.users.owner.post("/api/v1/auth/logout", headers=t.f.users.oh).status_code == 200
-    for _job in (upload, conversion, training):
+    for _job in (upload, conversion):
         run_one(t)
-    for queued in (upload, conversion, training):
+    for queued in (upload, conversion):
         actual = t.f.services.jobs.get(queued.id)
         assert actual.status == "succeeded", actual.error_message
-    assert calls["upload"] == calls["conversion"] == calls["trainer"] == 1
+    run_one(t)
+    assert t.f.services.jobs.get(training.id).error_code == "unknown_job_kind"
+    assert calls["upload"] == calls["conversion"] == 1 and calls["trainer"] == 0
     with t.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, run.id).status == "succeeded"
+        assert session.get_one(m.TrainingRun, run.id).status == "failed"
         outputs = list(
             session.scalars(
                 select(m.Artifact).where(
@@ -577,7 +579,7 @@ def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(
                 )
             )
         )
-        assert len(outputs) == 3 and all(row.workspace_id == t.workspace for row in outputs)
+        assert len(outputs) == 2 and all(row.workspace_id == t.workspace for row in outputs)
     with execution_actor_scope(t.owner), t.f.case.database.snapshot_session() as session:
         with pytest.raises(AccessDenied):
             require_local_tool_workspace(session, Op.RVC_READ)
@@ -669,21 +671,23 @@ def test_repeated_rvc_conversion_never_rewrites_a_registered_file(tools, monkeyp
     assert (unchanged.st_ino, unchanged.st_mtime_ns) == (first.st_ino, first.st_mtime_ns)
 
 
-def test_registered_token_natural_expiry_preserves_conversion_and_training(tools, monkeypatch):
+def test_registered_token_natural_expiry_preserves_conversion_without_training(tools, monkeypatch):
     t = tools
     actor, token = api_owner(t)
     calls = fake_local_services(t, monkeypatch)
     conversion = enqueue_rvc(t, "rvc.convert", actor)
     with execution_actor_scope(actor):
-        _run, training = t.f.services.training.start(training_payload(t))
+        run, training = t.f.services.training.start(training_payload(t))
     with t.f.case.database.immediate_session() as session:
         session.get_one(m.ApiToken, token.id).expires_at = m.utcnow() - timedelta(seconds=1)
     run_one(t)
     run_one(t)
-    for queued in (conversion, training):
-        actual = t.f.services.jobs.get(queued.id)
-        assert actual.status == "succeeded", actual.error_message
-    assert calls["conversion"] == calls["trainer"] == 1
+    assert t.f.services.jobs.get(conversion.id).status == "succeeded"
+    assert t.f.services.jobs.get(training.id).status == "failed"
+    assert t.f.services.jobs.get(training.id).error_code == "unknown_job_kind"
+    assert calls["conversion"] == 1 and calls["trainer"] == 0
+    with t.f.case.database.snapshot_session() as session:
+        assert session.get_one(m.TrainingRun, run.id).status == "failed"
     with execution_actor_scope(actor), t.f.case.database.snapshot_session() as session:
         with pytest.raises(AccessDenied):
             require_local_tool_workspace(session, Op.RVC_READ)
@@ -739,41 +743,6 @@ def test_late_rvc_conversion_account_loss_blocks_export_and_registration(tools, 
     assert t.f.services.jobs.get(queued.id).status == "failed"
     assert calls["conversion"] == 1 and exports == []
     assert_unpublished(t, "rvc_audio")
-
-
-def test_training_late_role_loss_before_trainer_and_publication_keeps_failure_bookkeeping(
-    tools, monkeypatch
-):
-    t = tools
-    calls = fake_local_services(t, monkeypatch)
-    with execution_actor_scope(t.owner):
-        run, queued = t.f.services.training.start(training_payload(t, "trainer-gate"))
-
-    def before_trainer(message):
-        if message == "Validating XTTS trainer":
-            with t.f.case.database.immediate_session() as session:
-                session.get_one(m.User, t.owner.user_id).is_instance_admin = False
-
-    run_one(t, kind="training.xtts", progress_hook=before_trainer)
-    assert t.f.services.jobs.get(queued.id).status == "failed" and calls["trainer"] == 0
-    with t.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, run.id).status == "failed"
-    with t.f.case.database.immediate_session() as session:
-        session.get_one(m.User, t.owner.user_id).is_instance_admin = True
-
-    def before_publish():
-        with t.f.case.database.immediate_session() as session:
-            session.get_one(m.User, t.owner.user_id).is_instance_admin = False
-
-    calls = fake_local_services(t, monkeypatch, before_publish=before_publish)
-    with execution_actor_scope(t.owner):
-        second, job = t.f.services.training.start(training_payload(t, "publication-gate"))
-    run_one(t)
-    assert t.f.services.jobs.get(job.id).status == "failed" and calls["trainer"] == 1
-    with t.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, second.id).status == "failed"
-    assert not (t.f.services.paths.models / "xtts" / "publication-gate").exists()
-    assert_unpublished(t, "xtts_model")
 
 
 def test_training_execution_header_refuses_deleted_input_before_any_body(tools):

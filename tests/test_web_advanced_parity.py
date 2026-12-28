@@ -96,26 +96,20 @@ class AdvancedApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         return response.get_json()["artifact_id"]
 
-    def test_training_creation_is_durable_and_cancelable(self):
+    def test_training_routes_are_gone(self):
         source_id = self.upload("training.wav")
         created = self.client.post(
             "/api/v1/training",
             json={"model_name": "narrator", "source_artifact_id": source_id, "settings": {"epochs": 2}},
             headers={"X-CSRF-Token": self.csrf},
         )
-        self.assertEqual(created.status_code, 202)
-        payload = created.get_json()
-        self.assertEqual(payload["kind"], "training.xtts")
-        canceled = self.client.post(
-            f"/api/v1/training/{payload['training_id']}/cancel",
-            headers={"X-CSRF-Token": self.csrf},
-        )
-        self.assertEqual(canceled.status_code, 202)
+        self.assertEqual(created.status_code, 405)
+        listed = self.client.get("/api/v1/training")
+        self.assertEqual(listed.status_code, 404)
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
-            record = session.get(TrainingRun, payload["training_id"])
-            self.assertEqual(record.status, "canceled")
-            self.assertEqual(session.get(Job, record.job_id).status, "canceled")
+            self.assertEqual(session.scalars(select(TrainingRun)).all(), [])
+            self.assertEqual(session.scalars(select(Job)).all(), [])
 
     def test_optimization_review_creates_a_new_immutable_artifact(self):
         database = self.app.extensions["pandrator"]["database"]
@@ -137,28 +131,13 @@ class AdvancedApiTests(unittest.TestCase):
         self.assertTrue(reviewed.metadata_json["reviewed"])
         self.assertEqual("Room one oh one", json.loads(reviewed_path.read_text(encoding="utf-8"))[0]["text"])
 
-    def test_interrupted_training_can_retry_with_the_same_sources_and_settings(self):
-        source_id = self.upload("training.wav")
-        text_id = self.upload("training.txt", b"Transcript")
-        created = self.client.post(
-            "/api/v1/training",
-            json={"model_name": "narrator", "source_artifact_id": source_id, "source_text_artifact_id": text_id, "settings": {"epochs": 3}},
-            headers={"X-CSRF-Token": self.csrf},
-        ).get_json()
-        database = self.app.extensions["pandrator"]["database"]
-        with database.session() as session:
-            previous = session.get(TrainingRun, created["training_id"])
-            previous.status = "interrupted"
-        retried = self.client.post(
-            f"/api/v1/training/{created['training_id']}/retry",
-            headers={"X-CSRF-Token": self.csrf},
-        )
-        self.assertEqual(202, retried.status_code)
-        with database.session() as session:
-            record = session.get(TrainingRun, retried.get_json()["training_id"])
-            self.assertEqual(source_id, record.source_artifact_id)
-            self.assertEqual(text_id, record.source_text_artifact_id)
-            self.assertEqual({"epochs": 3}, record.settings_json)
+    def test_training_retry_and_cancel_routes_are_gone(self):
+        for suffix in ("/synthetic/retry", "/synthetic/cancel"):
+            response = self.client.post(
+                f"/api/v1/training{suffix}",
+                headers={"X-CSRF-Token": self.csrf},
+            )
+            self.assertEqual(405, response.status_code)
 
     def test_rvc_upload_and_conversion_are_managed_jobs(self):
         weights = self.upload("voice.pth")

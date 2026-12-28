@@ -2101,7 +2101,6 @@ SCHEMA_MODELS = {
         ManagerRuntimeRequest,
         RvcModelUploadRequest,
         RvcConvertRequest,
-        TrainingCreateRequest,
         SettingUpdate,
         BundleExportRequest,
         BundleImportRequest,

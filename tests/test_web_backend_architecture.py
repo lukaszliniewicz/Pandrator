@@ -117,9 +117,9 @@ class BackendArchitectureTests(unittest.TestCase):
 
     def test_route_contract_is_partitioned_without_losing_rules(self):
         rules = list(self.app.url_map.iter_rules())
-        self.assertEqual(421, len(rules))
+        self.assertEqual(417, len(rules))
         self.assertEqual(
-            415,
+            411,
             sum(rule.rule.startswith("/api/") for rule in rules),
         )
         self.assertTrue({
@@ -414,7 +414,7 @@ class BackendArchitectureTests(unittest.TestCase):
     def test_workflow_job_registry_has_domain_ownership_and_late_binding(self):
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         registry = handlers.handler_registry
-        self.assertEqual(50, len(registry))
+        self.assertEqual(49, len(registry))
         self.assertIn("generation.admit", registry)
         self.assertIn("outputs.refresh", registry)
         self.assertIn("voice.google_design", registry)
@@ -534,10 +534,9 @@ class BackendArchitectureTests(unittest.TestCase):
             "voice.transcribe": "transcribe_voice", "voice.normalize_recording": "normalize_voice_recording",
             "voice.publish": "publish_voice", "voice.unpublish": "unpublish_voice",
             "rvc.model.upload": "upload_rvc_model", "rvc.convert": "convert_with_rvc",
-            "training.xtts": "train_xtts",
         }
         payload = {key: "test" for key in (
-            "voice_id", "sample_artifact_id", "source_artifact_id", "service_id", "pth_artifact_id", "index_artifact_id", "training_id"
+            "voice_id", "sample_artifact_id", "source_artifact_id", "service_id", "pth_artifact_id", "index_artifact_id"
         )}
         progress, cancel = lambda *_args: None, threading.Event()
         for kind, name in registrations.items():

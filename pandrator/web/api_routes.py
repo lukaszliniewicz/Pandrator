@@ -170,7 +170,6 @@ from .speech_optimization_dispatch_routes import (
     register_speech_optimization_dispatch_routes,
 )
 from .subtitle_sources import SubtitleValidationError
-from .training_routes import register_training_routes
 from .transcription_readiness_routes import register_transcription_readiness_routes
 from .upload_publication import publish_multipart_upload
 from .uploads import (
@@ -2429,8 +2428,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 resource_keys=["service:rvc", "gpu:default"],
             )
         return jsonify(_job_payload(job)), 202
-
-    register_training_routes(app, context)
 
     @app.get("/_app/<path:asset_path>")
     def frontend_asset(asset_path: str):

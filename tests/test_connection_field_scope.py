@@ -1737,7 +1737,7 @@ def test_rvc_convert_connection_fields_need_the_workspace_manage_role(case, monk
     assert len(calls) == 1
 
 
-def test_training_connection_fields_need_the_workspace_manage_role(case, monkeypatch):
+def test_training_route_is_not_offered(case, monkeypatch):
     shared = _shared(case, monkeypatch)
     members = shared.members
     api = case.app.test_client()
@@ -1747,13 +1747,10 @@ def test_training_connection_fields_need_the_workspace_manage_role(case, monkeyp
         "source_artifact_id": str(uuid.uuid4()),
         "settings": {"api_base": "https://team.invalid"},
     }
-    for client, headers in ((members.alice, members.ah), (api, shared.token)):
+    for client, headers in ((members.alice, members.ah), (api, shared.token), (members.owner, members.oh)):
         response = client.post("/api/v1/training", json=payload, headers=headers)
-        assert response.status_code == 403, response.get_json()
+        assert response.status_code in {404, 405}, response.get_json(silent=True)
     assert calls == []
-    with pytest.raises(Reached):
-        members.owner.post("/api/v1/training", json=payload, headers=members.oh)
-    assert len(calls) == 1
 
 
 def test_every_connection_scope_call_in_the_routes_names_a_workspace():

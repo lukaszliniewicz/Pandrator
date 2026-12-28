@@ -9,7 +9,6 @@
     Activity,
     FileAudio,
     Boxes,
-    GraduationCap,
     Repeat2,
     ChevronLeft,
     ChevronRight,
@@ -88,7 +87,6 @@
           { href: '/pronunciations', label: 'Pronunciations', icon: Languages },
           { href: '/providers', label: 'Providers & services', icon: Plug },
           { href: '/rvc', label: 'RVC conversion', icon: Repeat2 },
-          { href: '/training', label: 'XTTS training', icon: GraduationCap },
           { href: '/activity', label: 'Activity & logs', icon: Activity },
           {
             href: '/settings',

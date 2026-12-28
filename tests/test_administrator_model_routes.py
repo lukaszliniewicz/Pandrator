@@ -108,8 +108,6 @@ MUTATIONS = [
     ("POST", "/api/v1/rvc/models"),
     ("POST", "/api/v1/services/tts/xtts/models"),
     ("DELETE", "/api/v1/services/tts/xtts/models/synthetic"),
-    ("POST", "/api/v1/training"),
-    ("POST", "/api/v1/training/synthetic/retry"),
 ]
 
 

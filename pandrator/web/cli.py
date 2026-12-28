@@ -59,7 +59,6 @@ from .models import (
 )
 from .openapi import build_openapi_document
 from .process_guard import another_live_worker, worker_liveness_dir
-from .schemas import TrainingCreateRequest
 from .sessions import SessionService
 from .sound_project_service import ProjectSoundService
 from .sound_registration import register_sound_jobs
@@ -67,7 +66,6 @@ from .sound_resolution_service import SoundResolutionService
 from .sound_service import SoundService
 from .startup_gate import StartupGate
 from .subtitle_review import SubtitleReviewService
-from .training_lifecycle import TrainingService
 from .tts_providers import TtsProviderRegistry
 from .worker_shutdown import worker_termination
 from .workflow_handlers import WorkflowHandlers
@@ -204,13 +202,6 @@ def command_remote(args) -> int:
             settings = json.loads(args.settings)
             settings["rvc_model"] = args.model
             result = _remote_api(args, "POST", "/rvc/convert", payload={"source_artifact_id": args.artifact_id, "session_id": args.session_id, "settings": settings})
-    elif command == "training":
-        if args.training_command == "list":
-            result = _remote_api(args, "GET", "/training")
-        elif args.training_command == "cancel":
-            result = _remote_api(args, "POST", f"/training/{args.training_id}/cancel")
-        else:
-            result = _remote_api(args, "POST", "/training", payload={"model_name": args.model_name, "source_artifact_id": args.artifact_id, "source_text_artifact_id": args.text_artifact_id, "settings": json.loads(args.settings)})
     elif command == "auth":
         if args.auth_command != "automation-client":
             raise RuntimeError(
@@ -1093,50 +1084,6 @@ def command_rvc_convert(args) -> int:
         database.dispose()
 
 
-def command_training_list(args) -> int:
-    paths, database = _database(args)
-    try:
-        records = TrainingService(database, paths, JobQueue(database)).list(limit=None)
-        payload = [
-            {"id": item["id"], "model_name": item["model_name"], "status": item["status"],
-             "job_id": item["job_id"], "source_artifact_id": item["source_artifact_id"],
-             "output_artifact_id": item["output_artifact_id"], "error": item["error_message"]}
-            for item in records
-        ]
-    finally:
-        database.dispose()
-    _emit(payload, args.json)
-    return 0
-
-
-def command_training_start(args) -> int:
-    paths, database = _database(args)
-    try:
-        request = TrainingCreateRequest(
-            model_name=args.model_name,
-            source_artifact_id=args.artifact_id,
-            source_text_artifact_id=args.text_artifact_id,
-            settings=json.loads(args.settings),
-        )
-        record, job = TrainingService(database, paths, JobQueue(database)).start(request)
-        payload = _job_dict(job)
-        payload["training_id"] = record.id
-    finally:
-        database.dispose()
-    _emit(payload, args.json)
-    return 0
-
-
-def command_training_cancel(args) -> int:
-    paths, database = _database(args)
-    try:
-        result = TrainingService(database, paths, JobQueue(database)).cancel(args.training_id)
-    finally:
-        database.dispose()
-    _emit(result, args.json)
-    return 0
-
-
 def command_export_create(args) -> int:
     _, database = _database(args)
     try:
@@ -1390,20 +1337,6 @@ def build_parser() -> argparse.ArgumentParser:
     rvc_convert.add_argument("--session-id")
     rvc_convert.add_argument("--settings", default="{}")
     rvc_convert.set_defaults(handler=command_rvc_convert)
-
-    training = commands.add_parser("training", help="Manage durable XTTS training runs.")
-    training_commands = training.add_subparsers(dest="training_command", required=True)
-    training_list = training_commands.add_parser("list")
-    training_list.set_defaults(handler=command_training_list)
-    training_start = training_commands.add_parser("start")
-    training_start.add_argument("model_name")
-    training_start.add_argument("artifact_id")
-    training_start.add_argument("--text-artifact-id")
-    training_start.add_argument("--settings", default="{}")
-    training_start.set_defaults(handler=command_training_start)
-    training_cancel = training_commands.add_parser("cancel")
-    training_cancel.add_argument("training_id")
-    training_cancel.set_defaults(handler=command_training_cancel)
 
     export = commands.add_parser("export", help="Queue a session export.")
     export_commands = export.add_subparsers(dest="export_command", required=True)

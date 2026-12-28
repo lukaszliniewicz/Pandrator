@@ -2071,8 +2071,8 @@ def _request_magpie_audio(
         "response_format": "wav",
     }
 
-    def request_options() -> dict[str, object]:
-        options: dict[str, object] = {
+    def request_options() -> _native_speech_http.SpeechCandidatePostOptions:
+        options: _native_speech_http.SpeechCandidatePostOptions = {
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         }
@@ -4107,10 +4107,10 @@ def text_to_audio(
                 silero_api_key = _resolve_silero_api_key(tts_settings)
 
                 def silero_request_options(
-                    data: dict[str, object] = data,
+                    data: Mapping[str, _native_speech_http.JsonValue] = data,
                     api_key: str = silero_api_key,
-                ) -> dict[str, object]:
-                    options: dict[str, object] = {
+                ) -> _native_speech_http.SpeechCandidatePostOptions:
+                    options: _native_speech_http.SpeechCandidatePostOptions = {
                         "json": data,
                         "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
                     }
