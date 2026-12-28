@@ -340,6 +340,13 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
             self.assertIn('"', command)
             configure_tray_autostart(self.layout, enabled=False)
             self.assertFalse(tray_autostart_status(self.layout)["installed"])
+            # The batch file of an older version starts the tray as well.
+            batch = tray_autostart_module._tray_autostart_path(self.layout)
+            batch.parent.mkdir(parents=True, exist_ok=True)
+            batch.write_text("@echo off", encoding="utf-8")
+            self.assertTrue(tray_autostart_status(self.layout)["installed"])
+            configure_tray_autostart(self.layout, enabled=False)
+            self.assertFalse(tray_autostart_status(self.layout)["installed"])
 
     def test_the_tray_entry_loads_in_glib_with_special_characters(self):
         if not Path("/usr/bin/python3").is_file():
