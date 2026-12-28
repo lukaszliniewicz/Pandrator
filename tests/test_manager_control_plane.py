@@ -24,12 +24,9 @@ import requests
 
 from pandrator_manager import __version__
 from pandrator_manager.api import create_api
-from pandrator_manager.api.app import (
-    RECOVERY_COOKIE,
-    _browser_handoff_url,
-    _scoped_recovery_cookie_name,
-)
+from pandrator_manager.api.app import _scoped_recovery_cookie_name
 from pandrator_manager.application import create_application
+from pandrator_manager.application_runtime import browser_handoff_url
 from pandrator_manager.auth import (
     RecoverySessionManager,
     derive_browser_session_keys,
@@ -805,38 +802,41 @@ class SupervisorIntegrationTests(unittest.TestCase):
 
 class RecoverySessionManagerTests(unittest.TestCase):
     def test_transient_and_remembered_expiry_are_enforced_and_sliding(self):
-        now = [1_000.0]
-        sessions = RecoverySessionManager(
-            token_ttl_seconds=10,
-            session_ttl_seconds=60,
-            remembered_idle_ttl_seconds=120,
-            remembered_absolute_ttl_seconds=300,
-            touch_interval_seconds=30,
-            clock=lambda: now[0],
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            now = [1_000.0]
+            sessions = RecoverySessionManager(
+                store=application.store,
+                token_ttl_seconds=10,
+                session_ttl_seconds=60,
+                remembered_idle_ttl_seconds=120,
+                remembered_absolute_ttl_seconds=300,
+                touch_interval_seconds=30,
+                clock=lambda: now[0],
+            )
 
-        transient = sessions.exchange(
-            sessions.mint_launch_token(),
-            remember=False,
-        )
-        self.assertIsNotNone(transient)
-        now[0] += 61
-        self.assertFalse(sessions.validate(transient.session_id))
+            transient = sessions.exchange(
+                sessions.mint_launch_token(),
+                remember=False,
+            )
+            self.assertIsNotNone(transient)
+            now[0] += 61
+            self.assertIsNone(sessions.authenticate(transient.session_id))
 
-        now[0] = 2_000
-        remembered = sessions.exchange(
-            sessions.mint_launch_token(),
-            remember=True,
-        )
-        self.assertIsNotNone(remembered)
-        now[0] = 2_100
-        touched = sessions.authenticate(remembered.session_id)
-        self.assertIsNotNone(touched)
-        self.assertEqual(2_220, touched.expires_at)
-        now[0] = 2_210
-        self.assertTrue(sessions.validate(remembered.session_id))
-        now[0] = 2_301
-        self.assertFalse(sessions.validate(remembered.session_id))
+            now[0] = 2_000
+            remembered = sessions.exchange(
+                sessions.mint_launch_token(),
+                remember=True,
+            )
+            self.assertIsNotNone(remembered)
+            now[0] = 2_100
+            touched = sessions.authenticate(remembered.session_id)
+            self.assertIsNotNone(touched)
+            self.assertEqual(2_220, touched.expires_at)
+            now[0] = 2_210
+            self.assertIsNotNone(sessions.authenticate(remembered.session_id))
+            now[0] = 2_301
+            self.assertIsNone(sessions.authenticate(remembered.session_id))
 
     def test_foreign_security_context_does_not_delete_session(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -868,7 +868,7 @@ class ApiContractTests(unittest.TestCase):
             manager_instance_id="api-test",
         )
         self.secret = "s" * 43
-        self.sessions = RecoverySessionManager()
+        self.sessions = RecoverySessionManager(store=self.application.store)
         self.api = create_api(
             self.application,
             self.supervisor,
@@ -1188,6 +1188,17 @@ class ApiContractTests(unittest.TestCase):
         )
         self.assertEqual(exchange.status_code, 200)
         exchanged_csrf = exchange.get_json()["csrf_token"]
+        with closing(
+            sqlite3.connect(self.application.context.layout.database)
+        ) as database:
+            stored = database.execute(
+                "SELECT 1 FROM api_idempotency WHERE idempotency_key=?",
+                ("recovery-key",),
+            ).fetchone()
+        self.assertIsNone(stored)
+        document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
+        scheme = document["components"]["securitySchemes"]["managerBrowserSession"]
+        self.assertIsNotNone(self.client.get_cookie(scheme["name"]))
         resumed = self.client.get("/v1/session")
         self.assertEqual(resumed.status_code, 200)
         self.assertEqual(exchanged_csrf, resumed.get_json()["csrf_token"])
@@ -1254,8 +1265,6 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("Authorization required", source)
         self.assertIn('fetch("/v1/session"', source)
         self.assertIn("Browser remembered", source)
-        self.assertIn('typeof crypto.randomUUID === "function"', source)
-        self.assertIn("crypto.getRandomValues", source)
         self.assertIn("buildComponentDetails", source)
         self.assertIn("function openSoftwareMaintenance()", source)
         self.assertIn("function renderMcpAccess()", source)
@@ -1265,7 +1274,16 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('"voice_design"', source)
         self.assertIn('"emotion_steering"', source)
         self.assertIn('"/v1/diagnostics/bundle"', source)
-        self.assertIn("operation.error_message", source)
+        request_script = self.client.get("/recovery/request.js")
+        self.addCleanup(request_script.close)
+        self.assertEqual(request_script.status_code, 200)
+        request_source = request_script.get_data(as_text=True)
+        self.assertIn('typeof crypto.randomUUID === "function"', request_source)
+        self.assertIn("crypto.getRandomValues", request_source)
+        operations_script = self.client.get("/recovery/operations.js")
+        self.addCleanup(operations_script.close)
+        self.assertEqual(operations_script.status_code, 200)
+        self.assertIn("operation.error_message", operations_script.get_data(as_text=True))
         self.assertIn("Copy issue summary", html)
         self.assertIn("Save a report for support", html)
         self.assertNotIn('"gpu_required", "GPU required"', source)
@@ -1286,7 +1304,7 @@ class ApiContractTests(unittest.TestCase):
     def test_legacy_application_launch_falls_back_to_owner_login(self):
         legacy = mock.Mock(status_code=405)
         self.assertEqual(
-            _browser_handoff_url(
+            browser_handoff_url(
                 legacy,
                 "http://192.168.1.164:8097",
             ),
@@ -1295,7 +1313,7 @@ class ApiContractTests(unittest.TestCase):
         current = mock.Mock(status_code=200)
         current.json.return_value = {"token": "one-use-token"}
         self.assertEqual(
-            _browser_handoff_url(
+            browser_handoff_url(
                 current,
                 "https://pandrator.example/",
             ),
@@ -1344,7 +1362,7 @@ class ApiContractTests(unittest.TestCase):
                 return_value=[api_service, mcp_service, worker_service],
             ),
             mock.patch(
-                "pandrator_manager.api.app.requests.Session"
+                "pandrator_manager.application_runtime.requests.Session"
             ) as session_factory,
         ):
             outbound = session_factory.return_value.__enter__.return_value
@@ -1406,7 +1424,7 @@ class ApiContractTests(unittest.TestCase):
             # Known services: a start would reach the supervisor.
             mock.patch.object(self.supervisor, "spec", return_value=mock.Mock()),
             mock.patch.object(self.supervisor, "start") as start,
-            mock.patch("pandrator_manager.api.app.requests.Session") as session_factory,
+            mock.patch("pandrator_manager.application_runtime.requests.Session") as session_factory,
         ):
             session_factory.return_value.__enter__.return_value.post.return_value = handoff
             response = self.client.post(
@@ -1529,27 +1547,8 @@ class ApiContractTests(unittest.TestCase):
         restarts = store.latest_service_events("service.restarted", since=since)
         self.assertEqual({"fake.service"}, set(restarts))
         self.assertEqual(kept.cursor, restarts["fake.service"].cursor)
-        # A client that stopped reading there has missed deleted events.
         first, last = store.event_bounds()
         self.assertEqual(100, last - first + 1)
-        response = self.client.get(
-            f"/v1/events?after={kept.cursor}", headers=self.auth
-        )
-        self.assertEqual(409, response.status_code)
-
-    def test_event_retention_reports_when_a_snapshot_is_required(self):
-        self.application.store.event_retention = 100
-        for index in range(105):
-            self.application.store.append_event(
-                "test.event",
-                {"index": index},
-            )
-        response = self.client.get(
-            "/v1/events?after=1",
-            headers=self.auth,
-        )
-        self.assertEqual(response.status_code, 409)
-        self.assertTrue(response.get_json()["error"]["snapshot_required"])
 
     def test_unknown_routes_and_unexpected_errors_use_redacted_json(self):
         missing = self.client.get("/v1/not-a-route", headers=self.auth)
@@ -1845,65 +1844,18 @@ class DurableBrowserSessionTests(unittest.TestCase):
             self.assertEqual(200, client_b.get("/v1/session").status_code)
             self.assertIsNotNone(client_b.get_cookie(cookie_b))
 
-    def test_valid_legacy_cookie_migrates_without_deleting_legacy_cookie(self):
+    def test_invalid_scoped_cookie_is_deleted(self):
         with tempfile.TemporaryDirectory() as directory:
             api, _application = self._api(directory)
-            authorized, _payload = self._authorize(api, key="legacy-source")
             scoped_cookie = self._cookie_name()
-            raw_cookie = authorized.get_cookie(scoped_cookie).value
-
-            migrated = api.test_client()
-            migrated.set_cookie(RECOVERY_COOKIE, raw_cookie)
-            resumed = migrated.get("/v1/session")
-
-            self.assertEqual(200, resumed.status_code)
-            self.assertIsNotNone(migrated.get_cookie(RECOVERY_COOKIE))
-            self.assertEqual(raw_cookie, migrated.get_cookie(scoped_cookie).value)
-            self.assertNotIn(
-                f"{RECOVERY_COOKIE}=;",
-                resumed.headers.get("Set-Cookie", ""),
-            )
-
-    def test_invalid_foreign_legacy_cookie_is_not_deleted_or_revoked(self):
-        exposure_a = EndpointExposure(port=18111)
-        exposure_b = EndpointExposure(port=18112)
-        with tempfile.TemporaryDirectory() as directory:
-            api_a, _application_a = self._api(directory, exposure=exposure_a)
-            api_b, _application_b = self._api(directory, exposure=exposure_b)
-            client_a, _payload = self._authorize(api_a, key="foreign-source")
-            raw_cookie = client_a.get_cookie(
-                self._cookie_name(exposure=exposure_a)
-            ).value
-
-            foreign = api_b.test_client()
-            foreign.set_cookie(RECOVERY_COOKIE, raw_cookie)
-            rejected = foreign.get("/v1/session")
-
-            self.assertEqual(401, rejected.status_code)
-            self.assertIsNotNone(foreign.get_cookie(RECOVERY_COOKIE))
-            self.assertEqual(200, client_a.get("/v1/session").status_code)
-
-    def test_invalid_scoped_cookie_does_not_fall_back_to_legacy_cookie(self):
-        with tempfile.TemporaryDirectory() as directory:
-            api, _application = self._api(directory)
-            authorized, _payload = self._authorize(api, key="scoped-source")
-            scoped_cookie = self._cookie_name()
-            raw_cookie = authorized.get_cookie(scoped_cookie).value
-
             mixed = api.test_client()
-            mixed.set_cookie(RECOVERY_COOKIE, raw_cookie)
             mixed.set_cookie(scoped_cookie, "x" * 32)
             rejected = mixed.get("/v1/session")
 
             self.assertEqual(401, rejected.status_code)
             self.assertIsNone(mixed.get_cookie(scoped_cookie))
-            self.assertIsNotNone(mixed.get_cookie(RECOVERY_COOKIE))
             self.assertIn(
                 f"{scoped_cookie}=;",
-                rejected.headers.get("Set-Cookie", ""),
-            )
-            self.assertNotIn(
-                f"{RECOVERY_COOKIE}=;",
                 rejected.headers.get("Set-Cookie", ""),
             )
 
@@ -1944,33 +1896,6 @@ class ManagerLockTests(unittest.TestCase):
 
 
 class DaemonClientIntegrationTests(unittest.TestCase):
-    def test_manager_stops_with_a_connected_event_stream(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-            client = ManagerClient.ensure_running(directory, timeout_seconds=20)
-            owner = psutil.Process(client.descriptor.pid)
-            response = None
-            try:
-                application = create_application(client.layout.workspace)
-                application.context.event_sink.emit("fixture.ready", {})
-                response = client.request(
-                    "GET", "/v1/events", stream=True, timeout=(3, 5)
-                )
-                first_line = next(response.iter_lines(chunk_size=1))
-                self.assertTrue(first_line.startswith(b"id: "))
-                client.stop_manager()
-                owner.wait(timeout=10)
-                self.assertFalse(client.layout.descriptor.exists())
-                self.assertFalse(client.layout.instance_lock.exists())
-                content = (client.layout.logs / "manager.log").read_text(encoding="utf-8")
-                self.assertNotIn("Bad file descriptor", content)
-                self.assertNotIn("Traceback", content)
-            finally:
-                if response is not None:
-                    response.close()
-                if client.layout.descriptor.exists():
-                    client.stop_manager()
-                owner.wait(timeout=10)
-
     def test_a_newer_download_takes_over_from_a_running_manager(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             client = ManagerClient.ensure_running(directory, timeout_seconds=20)
@@ -2031,7 +1956,9 @@ class DaemonClientIntegrationTests(unittest.TestCase):
             client = ManagerClient.ensure_running(directory, timeout_seconds=20)
             descriptor = client.layout.descriptor
             self.assertTrue(client.status()["ready"])
-            self.assertFalse(client.capabilities()["tray_required"])
+            self.assertFalse(
+                client.request("GET", "/v1/capabilities").json()["tray_required"]
+            )
             self.assertTrue(descriptor.is_file())
             original_request = client.request
 

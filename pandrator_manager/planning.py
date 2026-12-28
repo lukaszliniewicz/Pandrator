@@ -105,19 +105,6 @@ class Planner:
             desired,
         )
 
-    def inspect_all(
-        self,
-        desired: dict[str, DesiredComponentState] | None = None,
-    ) -> dict[str, ComponentInspection]:
-        desired = desired or {}
-        return {
-            definition.id: self.inspect(
-                definition.id,
-                desired.get(definition.id),
-            )
-            for definition in self.registry.definitions()
-        }
-
     def normalize_desired(
         self,
         desired: dict[str, DesiredComponentState],
@@ -137,10 +124,6 @@ class Planner:
         ]
         for component_id in self.registry.resolve_dependencies(requested_present):
             normalized.setdefault(component_id, DesiredComponentState())
-        try:
-            self.registry.validate_selection(normalized)
-        except ValueError as error:
-            raise PlannerValidationError(str(error)) from error
         return normalized
 
     def _unknown_component(self, name: str) -> str:
@@ -486,18 +469,6 @@ class Planner:
             else:
                 tasks = ()
 
-            if tasks and desired_state.present and definition.license_name:
-                confirmations.append(
-                    ConfirmationRequirement(
-                        kind="license",
-                        key=f"license:{component_id}",
-                        message=(
-                            f"Review and accept the {definition.license_name} terms "
-                            f"for {definition.label}."
-                        ),
-                        url=definition.license_url,
-                    )
-                )
             task_groups[component_id] = tasks
 
         tasks = self._link_component_dependencies(task_groups)
@@ -523,8 +494,6 @@ class Planner:
                         for check in preflight
                     ]
                 },
-                verification={"strategy": "repeat_before_mutation"},
-                rollback={"strategy": "none"},
             )
             needs_pixi = any(
                 task.kind == "stage_component"
@@ -543,12 +512,6 @@ class Planner:
                     dependencies=(preflight_task.id,),
                     resource_locks=("runtime-tool:pixi",),
                     inputs={"tool": "pixi", "version": PIXI_VERSION},
-                    expected_outputs=("bin/pixi",),
-                    verification={
-                        "strategy": "version_command",
-                        "version": PIXI_VERSION,
-                    },
-                    rollback={"strategy": "restore_previous_runtime_tool"},
                 )
                 if needs_pixi
                 else None
@@ -610,8 +573,6 @@ class Planner:
                             else "rollback"
                         )
                     },
-                    verification={"strategy": "supervisor_health"},
-                    rollback={"strategy": "stop_started_application"},
                 ),
             )
         if not tasks:

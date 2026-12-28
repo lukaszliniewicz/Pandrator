@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..components.slots import active_component_path
+from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
 from ..models import HealthState, ManagedProcessSpec, TaskSpec, TaskState
@@ -34,7 +35,6 @@ from .application_recovery import (
 )
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
-from .task_files import _atomic_json
 
 
 @dataclass(frozen=True, slots=True)

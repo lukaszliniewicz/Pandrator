@@ -187,7 +187,6 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 dependencies=dependencies,
                 startup_timeout_seconds=5,
                 shutdown_timeout_seconds=1,
-                required=True,
                 readiness=HealthProbeSpec(
                     kind="tcp",
                     host="127.0.0.1",
@@ -217,7 +216,6 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 dependencies=dependencies,
                 startup_timeout_seconds=3,
                 shutdown_timeout_seconds=1,
-                required=service_id != PANDRATOR_MCP_SERVICE,
             )
 
         api = spec(PANDRATOR_API_SERVICE)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from difflib import get_close_matches
 from pathlib import Path
 
@@ -52,17 +52,6 @@ class AudioCppModelPackage:
     strip_prefix: str = ""
     role: str = "model"
 
-    def __setstate__(self, state: list[object] | tuple[object, ...]) -> None:
-        """Read slot pickles made before the optional role field existed."""
-
-        names = tuple(field.name for field in fields(self))
-        if not isinstance(state, (list, tuple)) or len(state) not in {len(names) - 1, len(names)}:
-            raise ValueError("Invalid audio.cpp package pickle state.")
-        for name, value in zip(names, state, strict=False):
-            object.__setattr__(self, name, value)
-        if len(state) == len(names) - 1:
-            object.__setattr__(self, "role", "model")
-
     @property
     def config_path(self) -> str:
         if self.family in {"pocket_tts", "minimax_music3", "xtts_v2"} or (
@@ -104,7 +93,3 @@ def unknown_models_message(unknown: Iterable[str], supported: Iterable[str]) -> 
         lines.append(f"Unknown model: {name}.{hint}")
     lines.append("List the model names with: pandrator-manager models")
     return "\n".join(lines)
-
-
-# Preserve the historical class path for serialized package records.
-AudioCppModelPackage.__module__ = "pandrator_manager.components.audiocpp"

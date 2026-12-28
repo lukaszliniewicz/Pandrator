@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true,
+    "noImplicitAny": false,
+    "strictNullChecks": true,
+    "useUnknownInCatchVariables": false
+  },
+  "include": [
+    "recovery_ui/static/app.js",
+    "recovery_ui/static/models.js",
+    "recovery_ui/static/request.js",
+    "recovery_ui/static/store.js",
+    "recovery_ui/static/operations.js"
+  ]
+}

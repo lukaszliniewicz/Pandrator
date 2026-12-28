@@ -27,9 +27,6 @@ from ..tray_lifecycle import (
     _claim_tray_instance as _claim_tray_instance,
 )
 from ..tray_lifecycle import (
-    _tray_instance_path as _tray_instance_path,
-)
-from ..tray_lifecycle import (
     stop_tray_background as stop_tray_background,
 )
 from ..workspace_selection import default_workspace

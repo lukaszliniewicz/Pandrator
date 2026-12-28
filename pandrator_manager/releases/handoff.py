@@ -10,7 +10,6 @@ failure.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -20,12 +19,11 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import psutil
@@ -34,6 +32,20 @@ from pydantic import Field
 from .._version import __version__
 from ..auth import protect_path, read_client_secret
 from ..context import WorkspaceLayout
+from ..control_files import (
+    OPERATION_ID_PATTERN,
+    acquire_handoff_lock,
+    atomic_json,
+    detached_process_options,
+    is_link_or_junction,
+    move_path,
+    remove_tree,
+    require_regular_file,
+    restart_previous_manager,
+    safe_control_directory,
+    verify_authentication,
+    write_authenticated_json,
+)
 from ..errors import ConflictError, ManagerError, UnsafePathError
 from ..launcher_runtime import (
     LauncherRuntime,
@@ -57,27 +69,18 @@ from .authority import VerifiedRelease
 from .bundles import validate_release_bundle
 from .handoff_process import LaunchedManagerProcess
 from .slots import (
-    _atomic_json,
-    _durable_replace,
     _restore_sqlite,
     _snapshot_sqlite,
 )
-from .trust import canonical_json
 
-_OPERATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
-_OPERATION_ID = re.compile(_OPERATION_ID_PATTERN)
+_OPERATION_ID = re.compile(OPERATION_ID_PATTERN)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class _ProcessOptions(TypedDict, total=False):
-    creationflags: int
-    start_new_session: bool
-
-
 class ManagerHandoffPayload(StrictModel):
     schema_version: Literal[1] = 1
-    operation_id: str = Field(pattern=_OPERATION_ID_PATTERN)
+    operation_id: str = Field(pattern=OPERATION_ID_PATTERN)
     workspace: str
     expected_revision: int = Field(ge=0)
     channel: Literal["stable", "beta", "nightly"]
@@ -107,7 +110,7 @@ class ManagerHandoffEnvelope(StrictModel):
 
 class ManagerPreparationPayload(StrictModel):
     schema_version: Literal[1] = 1
-    operation_id: str = Field(pattern=_OPERATION_ID_PATTERN)
+    operation_id: str = Field(pattern=OPERATION_ID_PATTERN)
     workspace: str
     expected_revision: int = Field(ge=0)
     product: Literal["pandrator-manager"]
@@ -151,28 +154,24 @@ def cleanup_manager_helpers(layout: WorkspaceLayout) -> None:
     """Remove update helpers left by earlier Manager starts, ignoring failures."""
 
     root = manager_helpers_root(layout)
-    if not os.path.lexists(root) or _is_link_or_junction(root) or not root.is_dir():
+    if not os.path.lexists(root) or is_link_or_junction(root) or not root.is_dir():
         return
     try:
         children = tuple(root.iterdir())
     except OSError:
         return
     for child in children:
-        if _is_link_or_junction(child) or not child.is_dir():
+        if is_link_or_junction(child) or not child.is_dir():
             continue
         try:
-            shutil.rmtree(child)
+            # The helper of this very start may still run: the next one removes it.
+            remove_tree(child, attempts=1)
         except OSError:
             continue
     try:
         root.rmdir()
     except OSError:
         pass
-
-
-def _is_link_or_junction(path: Path) -> bool:
-    junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or bool(junction is not None and junction())
 
 
 def _safe_handoff_directory(
@@ -188,39 +187,20 @@ def _safe_handoff_directory(
             {"path": str(directory)},
             500,
         )
-    if os.path.lexists(directory):
-        if _is_link_or_junction(directory) or not directory.is_dir():
-            raise ManagerError(
-                "unsafe_manager_handoff",
-                "The manager handoff path is not a real directory.",
-                {"path": str(directory)},
-                409,
-            )
-        if directory.resolve(strict=True) != directory:
-            raise ManagerError(
-                "unsafe_manager_handoff",
-                "The manager handoff directory resolves unexpectedly.",
-                {"path": str(directory)},
-                409,
-            )
-    elif create:
-        try:
-            directory.mkdir(mode=0o700)
-        except FileExistsError:
-            return _safe_handoff_directory(layout)
-    if create:
-        protect_path(directory, directory=True)
-    return directory
+    return safe_control_directory(
+        directory,
+        create=create,
+        error_code="unsafe_manager_handoff",
+        label="manager handoff",
+    )
 
 
 def _require_regular_control_file(path: Path, *, label: str) -> None:
-    if os.path.lexists(path) and (_is_link_or_junction(path) or not path.is_file()):
-        raise ManagerError(
-            "unsafe_manager_handoff",
-            f"The {label} is not a regular file.",
-            {"path": str(path)},
-            409,
-        )
+    require_regular_file(
+        path,
+        description=label,
+        error_code="unsafe_manager_handoff",
+    )
 
 
 def _validated_operation_id(operation_id: str) -> str:
@@ -253,27 +233,13 @@ def preparation_journal_path(
     return layout.require_within(path, roots=(layout.state,))
 
 
-def _authentication(payload: Mapping[str, Any], secret: str) -> str:
-    return hmac.new(
-        secret.encode("utf-8"),
-        canonical_json(payload),
-        hashlib.sha256,
-    ).hexdigest()
-
-
 def _write_envelope(
     path: Path,
     payload: ManagerHandoffPayload,
     secret: str,
 ) -> None:
     raw_payload = payload.model_dump(mode="json")
-    _atomic_json(
-        path,
-        {
-            "payload": raw_payload,
-            "authentication": _authentication(raw_payload, secret),
-        },
-    )
+    write_authenticated_json(path, raw_payload, secret)
     protect_path(path.parent, directory=True)
     protect_path(path)
 
@@ -284,13 +250,7 @@ def _write_preparation_journal(
     secret: str,
 ) -> None:
     raw_payload = payload.model_dump(mode="json")
-    _atomic_json(
-        path,
-        {
-            "payload": raw_payload,
-            "authentication": _authentication(raw_payload, secret),
-        },
-    )
+    write_authenticated_json(path, raw_payload, secret)
     protect_path(path.parent, directory=True)
     protect_path(path)
 
@@ -325,11 +285,11 @@ def read_handoff(
             500,
         )
     secret = read_client_secret(layout.credential)
-    expected = _authentication(
+    if not verify_authentication(
         envelope.payload.model_dump(mode="json"),
+        envelope.authentication,
         secret,
-    )
-    if not hmac.compare_digest(expected, envelope.authentication):
+    ):
         raise ManagerError(
             "invalid_manager_handoff",
             "The pending manager handoff failed authentication.",
@@ -385,11 +345,11 @@ def read_preparation_journal(
             500,
         ) from error
     secret = read_client_secret(layout.credential)
-    expected = _authentication(
+    if not verify_authentication(
         envelope.payload.model_dump(mode="json"),
+        envelope.authentication,
         secret,
-    )
-    if not hmac.compare_digest(expected, envelope.authentication):
+    ):
         raise ManagerError(
             "invalid_manager_handoff",
             "The manager handoff preparation journal failed authentication.",
@@ -469,7 +429,7 @@ def _validate_reviewed_manager_preparation(
 
 def _move_prepared_manager_release(staged: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    _durable_replace(staged, destination)
+    move_path(staged, destination, durable=True)
 
 
 def _handoff_payload(
@@ -790,7 +750,7 @@ def rollback_prepared_manager_handoff(
                 500,
             )
         if slot.exists():
-            shutil.rmtree(slot)
+            remove_tree(slot)
     if os.path.lexists(descriptor):
         _require_regular_control_file(
             descriptor,
@@ -821,7 +781,7 @@ class ManagerHandoffCoordinator:
         log_path = self.layout.logs / "manager-handoff.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log = log_path.open("ab", buffering=0)
-        options = _process_options()
+        options = detached_process_options()
         try:
             stable = installed_launcher(self.layout)
             helper: LauncherRuntime | None = None
@@ -887,14 +847,6 @@ def _wait_for_old_manager(payload: ManagerHandoffPayload, timeout: float) -> Non
     raise TimeoutError("The retiring manager did not exit before handoff.")
 
 
-def _process_options() -> _ProcessOptions:
-    if os.name == "nt":
-        return {
-            "creationflags": (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
-        }
-    return {"start_new_session": True}
-
-
 def _probe_new_runtime(
     payload: ManagerHandoffPayload,
     probe_database: Path,
@@ -928,7 +880,7 @@ def _probe_new_runtime(
             payload.operation_id,
         ]
     )
-    options: _ProcessOptions = (
+    options: dict[str, Any] = (
         {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     )
     result = subprocess.run(
@@ -1169,137 +1121,18 @@ def _cleanup_success(
             operation_staging,
             roots=(layout.staging,),
         )
-        shutil.rmtree(operation_staging)
-
-
-def _create_handoff_lock_direct(path: Path, payload: bytes) -> int:
-    descriptor = os.open(
-        path,
-        os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-        0o600,
-    )
-    try:
-        os.write(descriptor, payload)
-        os.fsync(descriptor)
-        protect_path(path)
-    except Exception:
-        os.close(descriptor)
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-        raise
-    return descriptor
-
-
-def _create_handoff_lock(path: Path, payload: bytes) -> int | None:
-    """Make the lock appear with its owner already written; None if there is one."""
-
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-    )
-    temporary = Path(temporary_name)
-    try:
-        try:
-            os.write(descriptor, payload)
-            os.fsync(descriptor)
-        finally:
-            # Windows deletes neither name of a file that is open.
-            os.close(descriptor)
-        protect_path(temporary)
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            return None
-        except OSError:
-            # Some filesystems have no hard links; use the old exclusive create.
-            return _create_handoff_lock_direct(path, payload)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return os.open(path, os.O_RDWR)
-
-
-def _acquire_handoff_lock(path: Path) -> int | None:
-    owner_payload = json.dumps(
-        {
-            "pid": os.getpid(),
-            "create_time": psutil.Process().create_time(),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("ascii")
-    for _attempt in range(2):
-        try:
-            descriptor = _create_handoff_lock(path, owner_payload)
-        except FileExistsError:
-            descriptor = None
-        if descriptor is not None:
-            return descriptor
-        try:
-            raw_owner = path.read_text(encoding="ascii").strip()
-            try:
-                lock_owner = json.loads(raw_owner)
-                owner = int(lock_owner["pid"])
-                create_time = float(lock_owner["create_time"])
-            except (json.JSONDecodeError, KeyError, TypeError):
-                # Compatibility with the first lock format, which stored
-                # only a PID. A live legacy owner remains conservatively
-                # authoritative because its identity cannot be proven.
-                owner = int(raw_owner)
-                create_time = None
-            if create_time is None:
-                alive = psutil.pid_exists(owner)
-            else:
-                process = psutil.Process(owner)
-                alive = abs(process.create_time() - create_time) <= 0.01
-        except (OSError, TypeError, ValueError):
-            alive = False
-        except psutil.NoSuchProcess:
-            alive = False
-        except psutil.AccessDenied:
-            alive = True
-        if alive:
-            return None
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-    return None
+        remove_tree(operation_staging)
 
 
 def _restart_previous_manager(
     payload: ManagerHandoffPayload,
 ) -> subprocess.Popen:
-    command = (
-        [
-            payload.old_python,
-            "daemon",
-            "--workspace",
-            payload.workspace,
-            "--handoff-child",
-            payload.operation_id,
-        ]
-        if payload.old_runtime_mode == "native_launcher"
-        else [
-            payload.old_python,
-            "-m",
-            "pandrator_manager.daemon",
-            "--workspace",
-            payload.workspace,
-            "--handoff-child",
-            payload.operation_id,
-        ]
-    )
-    return subprocess.Popen(
-        command,
+    return restart_previous_manager(
+        python=payload.old_python,
+        runtime_mode=payload.old_runtime_mode,
+        workspace=payload.workspace,
+        operation_id=payload.operation_id,
         cwd=payload.old_cwd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        shell=False,
-        **_process_options(),
     )
 
 
@@ -1319,7 +1152,7 @@ def _rollback_handoff(
         pass
     pointer = layout.root / "manager" / "current.json"
     if isinstance(payload.previous_pointer, dict):
-        _atomic_json(pointer, payload.previous_pointer)
+        atomic_json(pointer, payload.previous_pointer)
     else:
         try:
             pointer.unlink()
@@ -1334,9 +1167,9 @@ def _rollback_handoff(
         roots=(layout.manager_versions,),
     )
     if slot.exists():
-        shutil.rmtree(slot)
+        remove_tree(slot)
     failure_report = database_backup.parent / "failure.json"
-    _atomic_json(
+    atomic_json(
         failure_report,
         {
             "operation_id": payload.operation_id,
@@ -1368,7 +1201,7 @@ def run_handoff(
         lock_path,
         label="manager handoff lock",
     )
-    lock_descriptor = _acquire_handoff_lock(lock_path)
+    lock_descriptor = acquire_handoff_lock(lock_path)
     if lock_descriptor is None:
         return 0
     backup_root = layout.backups / operation_id / "manager-handoff"
@@ -1399,7 +1232,7 @@ def run_handoff(
         shutil.copy2(database_backup, probe_database)
         _probe_new_runtime(payload, probe_database)
         pointer = layout.root / "manager" / "current.json"
-        _atomic_json(
+        atomic_json(
             pointer,
             {
                 "product": "pandrator-manager",
@@ -1438,7 +1271,7 @@ def run_handoff(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             shell=False,
-            **_process_options(),
+            **detached_process_options(),
         )
         launched = LaunchedManagerProcess(
             process, native_launcher=payload.new_runtime_mode == "native_launcher"

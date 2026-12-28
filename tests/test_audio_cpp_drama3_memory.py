@@ -17,10 +17,8 @@ from pandrator_manager.models import (
     DesiredComponentState,
     OperationKind,
 )
-from pandrator_manager.operations.handlers import (
-    FilesystemTaskHandler,
-    OperationTaskContext,
-)
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
 DRAMA_MODEL_ID = "fish_drama3_small_iq3_xxs"
 QWEN_MODEL_ID = "qwen3_tts_1_7b_base_q8_0"
@@ -177,9 +175,8 @@ def test_legacy_stage_task_defaults_to_native_memory_profile(tmp_path):
             "pandrator_manager.operations.handlers.CommandRunner.run",
             side_effect=install_model,
         ),
-        mock.patch.object(
-            FilesystemTaskHandler,
-            "_sha256_file",
+        mock.patch(
+            "pandrator_manager.operations.staging_tasks._sha256_file",
             return_value=package.sha256[0],
         ),
         mock.patch(

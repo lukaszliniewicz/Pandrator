@@ -57,14 +57,16 @@ class ManagerDoctorTests(unittest.TestCase):
     def test_invalid_release_pointer_and_unsafe_ownership_are_errors(self):
         slot = self.layout.app_versions / "1.0.0"
         slot.mkdir(parents=True)
-        self.application.store.save_release_slot(
-            product="pandrator",
-            version="1.0.0",
-            slot_path=slot,
-            manifest_digest="a" * 64,
-            active=True,
-            healthy=True,
-        )
+        with self.application.store.transaction(write=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO release_slots(
+                    product, version, slot_path, manifest_digest,
+                    active, healthy, installed_at
+                ) VALUES (?, ?, ?, ?, 1, 1, 0)
+                """,
+                ("pandrator", "1.0.0", str(slot.resolve(strict=False)), "a" * 64),
+            )
         pointer = self.layout.root / "app" / "current.json"
         pointer.parent.mkdir(parents=True, exist_ok=True)
         pointer.write_text(

@@ -147,7 +147,6 @@ class ManagerApplication:
                 "components",
                 "planning",
                 "durable_operations",
-                "event_replay",
                 "doctor",
                 "diagnostic_bundle",
                 "legacy_import",
@@ -267,10 +266,7 @@ class ManagerApplication:
         detected = detect_compute(self.context)
         result: list[dict[str, Any]] = []
         for definition in self.registry.definitions():
-            desired, persisted_inspection = stored.get(
-                definition.id,
-                (None, None),
-            )
+            desired = stored.get(definition.id, (None, None))[0]
             inspection = self._inspect_stored(definition.id, desired)
             result.append(
                 {
@@ -287,11 +283,6 @@ class ManagerApplication:
                             definition,
                             detected=detected,
                         )
-                    ),
-                    "previous_inspection": (
-                        persisted_inspection.model_dump(mode="json")
-                        if persisted_inspection is not None
-                        else None
                     ),
                 }
             )
@@ -326,25 +317,6 @@ class ManagerApplication:
                     ),
                 }
             )
-
-    def probe(
-        self,
-        component_ids: tuple[str, ...] | None = None,
-        *,
-        persist: bool = True,
-    ) -> dict[str, ComponentInspection]:
-        stored = self.store.component_records()
-        selected = component_ids or tuple(
-            definition.id for definition in self.registry.definitions()
-        )
-        inspections: dict[str, ComponentInspection] = {}
-        for component_id in selected:
-            desired = stored.get(component_id, (None, None))[0]
-            inspection = self._inspect_stored(component_id, desired)
-            inspections[component_id] = inspection
-            if persist:
-                self.store.save_component(inspection, desired=desired)
-        return inspections
 
     def plan(
         self,
@@ -579,6 +551,7 @@ def create_application(
     if ensure_layout:
         layout.ensure_base_directories()
     store = ManagerStore(layout.database)
+    store.prune_old_records()
     context = ManagerContext(layout=layout)
     application = ManagerApplication(
         context=context,

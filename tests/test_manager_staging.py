@@ -37,7 +37,8 @@ from pandrator_manager.models import (
     OperationKind,
 )
 from pandrator_manager.operations import source_tasks
-from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
 
 class NativeModelStagingTests(unittest.TestCase):

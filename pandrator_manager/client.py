@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
-import os
 import subprocess
 import sys
 import threading
 import time
 import uuid
 from pathlib import Path
-from typing import TypedDict
 from urllib.parse import urlsplit
 
 import requests
@@ -19,6 +17,7 @@ from packaging.version import InvalidVersion, Version
 
 from .auth import read_client_secret
 from .context import WorkspaceLayout
+from .control_files import detached_process_options, is_loopback
 from .desktop import host_process_environment
 from .launcher_runtime import (
     LauncherRuntime,
@@ -52,19 +51,6 @@ from .uninstall import (
     uninstall_helper_running,
     uninstall_statuses,
 )
-
-
-class _DetachedProcessOptions(TypedDict, total=False):
-    creationflags: int
-    start_new_session: bool
-
-
-def _detached_process_options() -> _DetachedProcessOptions:
-    if os.name == "nt":
-        return {
-            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        }
-    return {"start_new_session": True}
 
 
 def _is_newer(version: str | None, than: str | None) -> bool:
@@ -128,13 +114,12 @@ class ManagerClient:
         parsed = urlsplit(descriptor.base_url)
         try:
             host = str(parsed.hostname or "").split("%", 1)[0]
-            address = ipaddress.ip_address(host)
+            ipaddress.ip_address(host)
             port = parsed.port
         except ValueError as error:
             raise ManagerUnavailable(
                 "Manager descriptor contains an unsafe endpoint."
             ) from error
-        mapped = getattr(address, "ipv4_mapped", None)
         if (
             parsed.scheme != "http"
             or port is None
@@ -143,10 +128,7 @@ class ManagerClient:
             or parsed.path not in {"", "/"}
             or parsed.query
             or parsed.fragment
-            or not (
-                address.is_loopback
-                or (mapped is not None and mapped.is_loopback)
-            )
+            or not is_loopback(host)
         ):
             raise ManagerUnavailable("Manager descriptor contains an unsafe endpoint.")
         identity = ProcessIdentity(
@@ -396,7 +378,7 @@ class ManagerClient:
                 shell=False,
                 cwd=cwd,
                 env=host_process_environment(),
-                **_detached_process_options(),
+                **detached_process_options(),
             )
         except Exception:
             log.close()
@@ -469,12 +451,6 @@ class ManagerClient:
 
     def status(self) -> dict:
         return self.request("GET", "/v1/status").json()
-
-    def inventory(self) -> dict:
-        return self.request("GET", "/v1/inventory").json()
-
-    def capabilities(self) -> dict:
-        return self.request("GET", "/v1/capabilities").json()
 
     def components(self) -> list[dict]:
         return self.request("GET", "/v1/components").json()["items"]

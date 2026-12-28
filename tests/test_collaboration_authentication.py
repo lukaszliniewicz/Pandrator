@@ -14,7 +14,7 @@ from pandrator.web.accounts.commands import AccountActor, AccountCommandError, A
 from pandrator.web.api import create_app
 from pandrator.web.auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES
 from pandrator.web.models import AppSetting, AuditEvent, User
-from pandrator_manager.api.app import _browser_handoff_url
+from pandrator_manager.application_runtime import browser_handoff_url
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 
 PASSWORD = "disposable test password for named login"
@@ -216,7 +216,7 @@ def test_manager_plain_handoff_preserves_existing_browser_identity():
     response = Response()
     response.status_code = 200
     response._content = b'{"login_required": true}'
-    assert _browser_handoff_url(response, "http://127.0.0.1:8010") == "http://127.0.0.1:8010/"
+    assert browser_handoff_url(response, "http://127.0.0.1:8010") == "http://127.0.0.1:8010/"
 
 
 def test_public_login_payload_is_bounded_and_password_errors_omit_input(case):

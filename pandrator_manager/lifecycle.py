@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .context import ManagerContext, WorkspaceLayout
+from .context import ManagerContext
+from .control_files import is_link_or_junction
 from .errors import ManagerError, RevisionConflict
 from .launcher_runtime import external_cleanup_runtime
 from .legacy_data import legacy_data_inventory
@@ -27,19 +28,6 @@ from .models import (
 
 # Longest the size of the user data is counted for a plan that deletes it.
 _COUNT_SECONDS = 3.0
-
-
-def external_cleanup_runtime_available(
-    context_or_layout: ManagerContext | WorkspaceLayout,
-) -> bool:
-    """A Python runtime or staged native launcher must survive root removal."""
-
-    layout = (
-        context_or_layout.layout
-        if isinstance(context_or_layout, ManagerContext)
-        else context_or_layout
-    )
-    return external_cleanup_runtime(layout) is not None
 
 
 def resolve_export_destination(
@@ -125,10 +113,7 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
             if late():
                 return total, files, True
             selected = current / name
-            junction = getattr(selected, "is_junction", None)
-            if selected.is_symlink() or bool(
-                junction is not None and junction()
-            ):
+            if is_link_or_junction(selected):
                 raise ManagerError(
                     "unsafe_data_export",
                     "Data export refuses symbolic links.",
@@ -265,7 +250,6 @@ class LifecyclePlanner:
             kind="stop_all_services",
             label="Stop all positively owned managed services",
             resource_locks=("service:all", "lifecycle:uninstall"),
-            rollback={"strategy": "restore_prior_desired_services"},
         )
         tasks: list[TaskSpec] = [stop]
         previous = stop.id
@@ -281,16 +265,6 @@ class LifecyclePlanner:
                 ),
                 estimated_disk_bytes=legacy_inventory.size_bytes,
                 inputs={"inventory": legacy_inventory.as_dict()},
-                expected_outputs=(
-                    "known legacy data copied without overwrites",
-                ),
-                verification={
-                    "strategy": "atomic_copy_and_digest_or_sqlite_backup",
-                    "sources_retained_until_uninstall_commit": True,
-                },
-                rollback={
-                    "strategy": "remove_only_operation_created_copies",
-                },
             )
             tasks.append(reconcile)
             previous = reconcile.id
@@ -313,27 +287,6 @@ class LifecyclePlanner:
                     "destination": str(destination),
                     "source": str(self.context.layout.data),
                 },
-                expected_outputs=("atomic ZIP data export",),
-                verification={
-                    "strategy": "zip_crc_and_member_containment",
-                    "source_bytes": (
-                        data_bytes
-                        + (
-                            legacy_inventory.size_bytes
-                            if reconcile_legacy
-                            else 0
-                        )
-                    ),
-                    "source_files": (
-                        data_files
-                        + (
-                            legacy_inventory.file_count
-                            if reconcile_legacy
-                            else 0
-                        )
-                    ),
-                },
-                rollback={"strategy": "remove_operation_created_export"},
             )
             tasks.append(export)
             previous = export.id
@@ -349,10 +302,6 @@ class LifecyclePlanner:
                     str(destination) if destination is not None else None
                 ),
             },
-            expected_outputs=("authenticated pending uninstall handoff",),
-            verification={"strategy": "external_runtime_and_hmac_descriptor"},
-            rollback={"strategy": "remove_pending_uninstall_descriptor"},
-            cancellation_boundary=False,
         )
         tasks.append(handoff)
         confirmations = [
