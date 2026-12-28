@@ -15,6 +15,7 @@ import pandrator_mcp.registrations.session_settings as settings_owner
 import pandrator_mcp.registrations.sessions as session_owner
 import pandrator_mcp.server as adapter
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
+from tests.mcp_test_support import shared_server
 from tests.test_mcp_generic_dispatch_validation import failure_value
 from tests.test_mcp_media_edit_registration import fixture_runtime
 
@@ -366,10 +367,8 @@ CASES = [
 ]
 
 
-async def invoke(runtime: Any, tool: str, arguments: dict[str, Any], protocol: str) -> Any:
-    async with Client(
-        adapter.build_server(runtime), mode=protocol, raise_exceptions=False
-    ) as client:
+async def invoke(server: Any, tool: str, arguments: dict[str, Any], protocol: str) -> Any:
+    async with Client(server, mode=protocol, raise_exceptions=False) as client:
         return await client.call_tool(tool, arguments)
 
 
@@ -405,7 +404,7 @@ def test_main_dto_validation_runs_under_request_and_stdout_guard(
     observed: list[dict[str, str]] = []
     install_probe(monkeypatch, model, observed)
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
-    result = asyncio.run(invoke(runtime, tool, arguments, protocol))
+    result = asyncio.run(invoke(adapter.build_server(runtime), tool, arguments, protocol))
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert calls == application.mock_calls == []
     captured = capsys.readouterr()
@@ -469,7 +468,7 @@ def test_main_valid_input_reaches_original_handler_with_typed_arguments(
 
     monkeypatch.setattr(binding_for_model(model), handler, controlled)
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
-    result = asyncio.run(invoke(runtime, tool, arguments, "2026-07-28"))
+    result = asyncio.run(invoke(adapter.build_server(runtime), tool, arguments, "2026-07-28"))
     assert not result.is_error
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert calls == application.mock_calls == []
@@ -555,7 +554,8 @@ def test_main_domain_failures_are_typed_and_do_not_expose_inputs(
 ) -> None:
     runtime, calls, application = fixture_runtime(tmp_path)
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
-    result = asyncio.run(invoke(runtime, tool, arguments, protocol))
+    server = shared_server(runtime, "main validation")
+    result = asyncio.run(invoke(server, tool, arguments, protocol))
     assert calls == application.mock_calls == []
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     failure = failure_value(result, tool)
@@ -575,7 +575,7 @@ def test_nested_cue_dto_validation_runs_under_guard(
     tool = "pandrator_patch_subtitle_cues"
     arguments = next(c[3] for c in CASES if c[0] == tool)
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
-    result = asyncio.run(invoke(runtime, tool, arguments, protocol))
+    result = asyncio.run(invoke(adapter.build_server(runtime), tool, arguments, protocol))
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert calls == application.mock_calls == []
     captured = capsys.readouterr()

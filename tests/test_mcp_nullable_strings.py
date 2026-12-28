@@ -14,7 +14,7 @@ from mcp import Client
 from mcp.types import TextContent
 
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
-from pandrator_mcp.server import build_server
+from tests.mcp_test_support import shared_server
 from tests.test_mcp_generic_dispatch_registration import CASES as DISPATCH_CASES
 from tests.test_mcp_generic_dispatch_registration import PAYLOAD
 from tests.test_mcp_media_edit_registration import fixture_runtime
@@ -151,7 +151,9 @@ async def invoke(
     if value is not OMITTED:
         arguments[case.parameter] = value
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
-    async with Client(build_server(runtime), mode=protocol, raise_exceptions=False) as client:
+    async with Client(
+        shared_server(runtime, "media edit"), mode=protocol, raise_exceptions=False
+    ) as client:
         result = await client.call_tool(case.tool, arguments)
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     return result, calls, application

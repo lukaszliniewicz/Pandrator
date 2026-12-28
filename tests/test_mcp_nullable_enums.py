@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from mcp import Client
 
-from pandrator_mcp.server import build_server
+from tests.mcp_test_support import shared_server
 from tests.test_mcp_media_edit_registration import fixture_runtime
 from tests.test_mcp_transcription_registration import CASES as TRANSCRIPTION_CASES
 from tests.test_mcp_transcription_registration import INITIALIZE, TRANSCRIBE
@@ -81,7 +81,8 @@ def test_native_nullable_enum_rejects_invalid_token_before_application(
     runtime, _, application = fixture_runtime(tmp_path)
 
     async def invoke():
-        async with Client(build_server(runtime), mode=protocol, raise_exceptions=False) as client:
+        server = shared_server(runtime, "media edit")
+        async with Client(server, mode=protocol, raise_exceptions=False) as client:
             return await client.call_tool(tool, {**arguments, parameter: value})
 
     result = asyncio.run(invoke())
@@ -113,7 +114,8 @@ def test_native_transcription_enum_retains_choice_and_nullable_defaults(
         arguments[parameter] = value
 
     async def invoke():
-        async with Client(build_server(runtime), mode=protocol, raise_exceptions=False) as client:
+        server = shared_server(runtime, "transcription")
+        async with Client(server, mode=protocol, raise_exceptions=False) as client:
             return await client.call_tool("pandrator_transcribe", arguments)
 
     result = asyncio.run(invoke())
@@ -137,7 +139,8 @@ def test_generated_performance_enum_retains_choice_and_nullable_defaults(
         arguments["context_mode"] = value
 
     async def invoke():
-        async with Client(build_server(runtime), mode=protocol, raise_exceptions=False) as client:
+        server = shared_server(runtime, "media edit")
+        async with Client(server, mode=protocol, raise_exceptions=False) as client:
             return await client.call_tool("pandrator_preview_performance_plan", arguments)
 
     result = asyncio.run(invoke())
@@ -156,7 +159,7 @@ def test_sdk_convenience_call_also_rejects_null_enum_text(
     from mcp.server.mcpserver.exceptions import ToolError
 
     runtime, _, application = fixture_runtime(tmp_path)
-    server = build_server(runtime)
+    server = shared_server(runtime, "media edit")
     with pytest.raises(ToolError):
         asyncio.run(server.call_tool(tool, {**arguments, parameter: "null"}))
     assert application.mock_calls == []
