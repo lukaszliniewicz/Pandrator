@@ -520,7 +520,7 @@
             }}
           />
           {#if alternateLanguageIssue}<p
-              class="mt-2 text-sm text-red-600"
+              class="mt-2 text-sm text-[var(--danger)]"
               role="alert"
             >
               {alternateLanguageIssue}
@@ -659,18 +659,20 @@
         {/if}
       </div>
       {#if alternateService?.online === false}<p
-          class="mt-3 text-sm text-red-500"
+          class="mt-3 text-sm text-[var(--danger)]"
         >
           This speech service is currently unavailable.
         </p>{/if}
       {#if alternateRvc.enabled && !rvcModels.length}<p
-          class="mt-3 text-sm text-red-500"
+          class="mt-3 text-sm text-[var(--danger)]"
         >
           No RVC models are available. Add one in RVC management first.
         </p>{/if}
     </fieldset>
     {#if alternateError}
-      <p class="mt-3 text-sm text-red-600" role="alert">{alternateError}</p>
+      <p class="mt-3 text-sm text-[var(--danger)]" role="alert">
+        {alternateError}
+      </p>
     {/if}
     <footer class="mt-6 flex justify-end gap-3">
       <button class="action" disabled={submitting} onclick={() => close()}

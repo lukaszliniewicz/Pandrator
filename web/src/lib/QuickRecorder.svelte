@@ -123,7 +123,7 @@
     <label class="block text-sm"
       >Microphone
       <select
-        class="mt-2 w-full"
+        class="input mt-2 w-full"
         bind:value={deviceId}
         disabled={disabled || starting || recording}
       >

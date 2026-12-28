@@ -225,7 +225,7 @@
           <div class="border-t border-[var(--line)] px-4 py-3 text-xs">
             <strong>Validator report</strong>
             {#each plan.validation.errors ?? [] as message}<p
-                class="mt-1 text-red-600"
+                class="mt-1 text-[var(--danger)]"
               >
                 {message}
               </p>{/each}
@@ -244,7 +244,7 @@
         Historical run · read-only speech delivery.
       </p>{/if}{#if error}<p
         role="alert"
-        class="px-4 py-2 text-sm text-red-600"
+        class="px-4 py-2 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}{/snippet}

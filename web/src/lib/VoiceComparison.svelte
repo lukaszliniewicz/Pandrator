@@ -333,7 +333,7 @@
       </div>{/snippet}
     {#snippet notices()}{#if checkError}<p
           role="alert"
-          class="px-4 py-2 text-sm text-red-600"
+          class="px-4 py-2 text-sm text-[var(--danger)]"
         >
           {checkError}
         </p>{/if}{/snippet}
@@ -406,7 +406,10 @@
                   >{/if}
               {/if}
             {/if}
-            {#if errors[voice.key]}<p role="alert" class="text-sm text-red-600">
+            {#if errors[voice.key]}<p
+                role="alert"
+                class="text-sm text-[var(--danger)]"
+              >
                 {errors[voice.key]}
               </p>{/if}
             {#if results[voice.key]?.context === context}<div
@@ -436,16 +439,3 @@
     </div>
   </ReviewWorkspace>
 {/if}
-
-<style>
-  .input {
-    min-width: 0;
-    min-height: 2.75rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    padding: 0.6rem 0.7rem;
-    font-weight: 400;
-    font-size: 0.875rem;
-  }
-</style>

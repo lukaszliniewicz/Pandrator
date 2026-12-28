@@ -141,10 +141,7 @@
             disabled={saving}
           />
         </label>
-        {#if error}<p
-            class="text-sm text-red-700 dark:text-red-300"
-            role="alert"
-          >
+        {#if error}<p class="text-sm text-[var(--danger)]" role="alert">
             {error}
           </p>{/if}
         <button class="btn btn-primary w-full" type="submit" disabled={saving}

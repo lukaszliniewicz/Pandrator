@@ -908,7 +908,7 @@
                     value={item.value}>{item.label}</option
                   >{/each}</select
               >{#if sameLanguage}<span
-                  class="mt-2 block text-xs font-normal text-red-600"
+                  class="mt-2 block text-xs font-normal text-[var(--danger)]"
                   role="alert"
                   >The source is already in this language. Choose another one.</span
                 >{/if}</label
@@ -1023,7 +1023,7 @@
               disabled={creating ||
                 Boolean(createdSessionId) ||
                 !languageSelectionValid}
-              class="flex items-center gap-2 rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-600"
+              class="flex items-center gap-2 rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)]"
               ><Trash2 size={15} />
               {creating ? 'Replacing...' : 'Replace older project'}</button
             >

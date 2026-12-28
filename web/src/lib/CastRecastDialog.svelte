@@ -145,7 +145,7 @@
                   · {item.unverified_count} unverified{/if}{#if item.overridden_count}
                   · {item.overridden_count} use an explicit override{/if}</span
               >
-              {#if item.error}<span class="block text-xs text-red-700"
+              {#if item.error}<span class="block text-xs text-[var(--danger)]"
                   >{item.error}</span
                 >{/if}
             </span>
@@ -188,7 +188,10 @@
                 ? 'segment'
                 : 'segments'}. Overlapping selections are counted once.</span
             >{/if}
-          {#if preview.blocked_reason}<p role="alert" class="mt-2 text-red-700">
+          {#if preview.blocked_reason}<p
+              role="alert"
+              class="mt-2 text-[var(--danger)]"
+            >
               {preview.blocked_reason}
             </p>{/if}
         {/if}
@@ -201,7 +204,9 @@
     {:else if loading}<p role="status" class="muted mt-4">
         Checking the current recordings…
       </p>{/if}
-    {#if error}<p role="alert" class="mt-3 text-sm text-red-700">{error}</p>
+    {#if error}<p role="alert" class="mt-3 text-sm text-[var(--danger)]">
+        {error}
+      </p>
       <button
         class="btn mt-2"
         disabled={sending}

@@ -51,7 +51,9 @@
       >
     </div>
   </div>
-  {#if error}<p role="alert" class="text-sm text-red-600">{error}</p>{/if}
+  {#if error}<p role="alert" class="text-sm text-[var(--danger)]">
+      {error}
+    </p>{/if}
   {#if context.session && ['audiobook', 'voiceover'].includes(context.session.workflow_kind)}
     <VoiceSetupCard
       {sessionId}

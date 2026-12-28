@@ -239,7 +239,10 @@
             />{/if}
         {/each}
       </div>
-      {#if languageProblem}<p class="mt-3 text-sm text-red-600" role="alert">
+      {#if languageProblem}<p
+          class="mt-3 text-sm text-[var(--danger)]"
+          role="alert"
+        >
           {languageProblem}
         </p>{/if}
       <div class="mt-4 flex flex-wrap items-center gap-3">

@@ -53,6 +53,47 @@ test('core authenticated surfaces have no serious or critical WCAG violations', 
   }
 });
 
+for (const theme of ['light', 'dark'] as const)
+  test(`Quick Transcribe and the sounds can be read in ${theme} mode`, async ({
+    page
+  }) => {
+    test.setTimeout(90_000);
+    await page.addInitScript(
+      (chosen) => localStorage.setItem('pandrator-theme', chosen),
+      theme
+    );
+    await signIn(page);
+    await page.goto('/transcribe');
+    const format = page.getByLabel('Output format');
+    await expect(format).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    // The browser's own frame is reset away: a field without the class has none.
+    await expect(format).toHaveCSS('border-top-width', '1px');
+    await expectNoBlockingViolations(page);
+
+    await page.goto('/sounds');
+    await expect(
+      page.getByRole('heading', { name: 'Sounds & Music' })
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: 'Search', exact: true })
+    ).toBeVisible();
+    await expectNoBlockingViolations(page);
+  });
+
+test('a page set to dark is dark before the app has loaded', async ({
+  page
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('pandrator-theme', 'dark')
+  );
+  await page.route('**/_app/**/*.js', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
 test('modal focus enters, remains contained, closes with Escape, and returns to its opener', async ({
   page
 }) => {

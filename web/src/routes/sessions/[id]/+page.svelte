@@ -62,7 +62,7 @@
       >
         Loading language controls…
       </p>{/if}
-    {#if context.error}<p class="text-sm text-red-500" role="alert">
+    {#if context.error}<p class="text-sm text-[var(--danger)]" role="alert">
         {context.error}
       </p>{/if}
     {#each openedLanguages as language (language.id)}

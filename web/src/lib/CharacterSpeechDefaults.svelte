@@ -227,7 +227,9 @@
     onintensity={(value) =>
       (direction = { ...direction, emotion_intensity: value })}
   />
-  {#if error}<p class="text-sm text-red-700" role="alert">{error}</p>{/if}
+  {#if error}<p class="text-sm text-[var(--danger)]" role="alert">
+      {error}
+    </p>{/if}
   <div class="flex flex-wrap gap-2">
     <button
       class="btn btn-primary btn-sm"

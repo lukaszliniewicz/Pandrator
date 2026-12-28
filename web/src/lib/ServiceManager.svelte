@@ -556,7 +556,7 @@
       </div>
     </div>
     {#if error}<p
-        class="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm text-red-600"
+        class="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}
@@ -715,7 +715,7 @@
                       {/if}
                     {/if}
                     {#if configuredRecord(service)}<button
-                        class="btn btn-sm btn-secondary text-red-500"
+                        class="btn btn-sm btn-secondary text-[var(--danger)]"
                         onclick={() => removeService(service)}>Remove</button
                       >{/if}
                   </div>

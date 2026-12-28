@@ -99,12 +99,15 @@
     >
   </div>
 {/if}
-{#if speechCatalogues.error}<p role="alert" class="text-sm text-red-600">
+{#if speechCatalogues.error}<p
+    role="alert"
+    class="text-sm text-[var(--danger)]"
+  >
     Could not refresh speech services: {speechCatalogues.error}
   </p>{/if}
 {#if speechCatalogues.serviceErrors[ttsSelection.selectedTtsService?.id ?? '']}<p
     role="alert"
-    class="text-sm text-red-600"
+    class="text-sm text-[var(--danger)]"
   >
     Could not check the selected provider: {speechCatalogues.serviceErrors[
       ttsSelection.selectedTtsService?.id ?? ''
@@ -155,7 +158,7 @@
       class="muted text-xs"
       role="status">Provider availability has not been checked yet.</span
     >{:else if ttsSelection.selectedTtsService && !ttsSelection.selectedTtsServiceUsable}<span
-      class="text-xs font-semibold text-red-500"
+      class="text-xs font-semibold text-[var(--danger)]"
       role="status"
       >{ttsSelection.selectedTtsService.availability_reason ||
         `${ttsSelection.selectedTtsService.name} is unavailable. Refresh availability or choose another provider.`}</span
@@ -287,7 +290,7 @@
                   type="button"
                   onclick={() => actions.removeXttsModel(model)}
                   disabled={Boolean(activity.deletingXttsModelId)}
-                  class="rounded-lg border border-red-300 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50"
+                  class="rounded-lg border border-red-400/40 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-50"
                   >{activity.deletingXttsModelId === model.id
                     ? 'Removing…'
                     : 'Remove'}</button
@@ -340,7 +343,7 @@
             /> Uploading model…{:else}<CloudUpload size={14} /> Upload and select{/if}</button
         >
         {#if activity.xttsModelUploadError}<p
-            class="basis-full rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-800"
+            class="basis-full rounded-lg border border-red-400/40 bg-red-500/10 p-3 text-xs text-[var(--danger)]"
             role="alert"
           >
             {activity.xttsModelUploadError}
@@ -399,7 +402,10 @@
         )?.id ?? '';
   }}
 />
-{#if ttsSelection.ttsLanguageIssue}<p class="text-sm text-red-600" role="alert">
+{#if ttsSelection.ttsLanguageIssue}<p
+    class="text-sm text-[var(--danger)]"
+    role="alert"
+  >
     {ttsSelection.ttsLanguageIssue}
   </p>{:else if !ttsSelection.selectedTtsLanguageSupport || ttsSelection.selectedTtsLanguageSupport.coverage !== 'exact'}
   <p class="muted text-xs" role="note">
@@ -548,7 +554,7 @@
         >
           <LoaderCircle size={14} class="animate-spin" /> Loading saved voices…
         </p>{:else if speechCatalogues.voiceError}<p
-          class="mt-3 text-sm text-red-600"
+          class="mt-3 text-sm text-[var(--danger)]"
           role="alert"
         >
           Could not load saved voices: {speechCatalogues.voiceError}
@@ -743,7 +749,7 @@
       </div>
     {/if}
     {#if ttsSelection.invalidTextContext}
-      <p class="mt-2 text-xs text-red-500" role="status">
+      <p class="mt-2 text-xs text-[var(--danger)]" role="status">
         Use 0–20 context blocks and a budget of 0–16,000 characters.
       </p>
     {/if}
@@ -796,7 +802,7 @@
   </label>
 </div>
 {#if ttsSelection.invalidTtsRetries}
-  <p class="text-xs text-red-500" role="status">
+  <p class="text-xs text-[var(--danger)]" role="status">
     Use 1–20 speech attempts and a retry time limit of 1–3600 seconds.
   </p>
 {/if}

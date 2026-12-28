@@ -876,7 +876,7 @@
         <LoaderCircle size={16} class="animate-spin" />Loading current
         directions…
       </p>{/if}
-    {#if error}<p class="text-sm text-red-700" role="alert">
+    {#if error}<p class="text-sm text-[var(--danger)]" role="alert">
         {error}
         {#if !context && !frozen}<button
             class="underline"
@@ -1092,7 +1092,7 @@
                         >More voices</button
                       >{/if}
                     {#if voiceError}<p
-                        class="text-xs text-red-700"
+                        class="text-xs text-[var(--danger)]"
                         role="alert"
                       >
                         {voiceError}
@@ -1235,7 +1235,10 @@
             >
               Show actual compiled {instructionTransportName(capabilities)}
             </button>
-            {#if detailsError}<p class="text-xs text-red-700" role="alert">
+            {#if detailsError}<p
+                class="text-xs text-[var(--danger)]"
+                role="alert"
+              >
                 {detailsError}
               </p>{/if}
             {#if currentPreview?.parts.some((part) => part.input !== undefined) || candidate}
@@ -1396,7 +1399,10 @@
           {#if detailsLoading}<p class="muted text-xs" role="status">
               Loading effective instructions…
             </p>{/if}
-          {#if detailsError}<p class="text-xs text-red-700" role="alert">
+          {#if detailsError}<p
+              class="text-xs text-[var(--danger)]"
+              role="alert"
+            >
               {detailsError}
             </p>{/if}
           <p class="text-sm">

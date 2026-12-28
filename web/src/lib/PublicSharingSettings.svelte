@@ -56,10 +56,7 @@
     Optional access for people outside your team. Keep this off for a normal
     local installation.
   </p>
-  {#if error}<p
-      role="alert"
-      class="mt-3 text-sm text-red-700 dark:text-red-300"
-    >
+  {#if error}<p role="alert" class="mt-3 text-sm text-[var(--danger)]">
       {error}
     </p>{/if}
   {#if notice}<p role="status" class="mt-3 text-sm">{notice}</p>{/if}

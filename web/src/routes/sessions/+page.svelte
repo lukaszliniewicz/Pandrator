@@ -434,7 +434,7 @@
                           onclick={() => restore(group.source!)}
                           ><ArchiveRestore size={15} />Restore shared source</button
                         >{:else}<button
-                          class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs text-red-500"
+                          class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs text-[var(--danger)]"
                           onclick={() => trash(group.source!)}
                           ><Trash2 size={15} />Trash shared source</button
                         >
@@ -465,7 +465,7 @@
                       Source preparation, transcription and correction
                     </p>
                     {#if group.source?.trashed_at}<p
-                        class="mt-1 text-xs text-red-500"
+                        class="mt-1 text-xs text-[var(--danger)]"
                       >
                         Shared source is in Trash.
                       </p>{/if}
@@ -551,13 +551,14 @@
           onclick={() => restore(item)}
           class="tool"><ArchiveRestore size={16} />Restore</button
         >{/if}<button
-        class="tool text-red-600"
+        class="tool text-[var(--danger)]"
         onclick={() => (deleteTarget = item)}
         ><Trash2 size={16} />{item.status === 'purging'
           ? 'Retry deletion'
           : 'Delete permanently'}</button
-      >{:else}<button onclick={() => trash(item)} class="tool text-red-500"
-        ><Trash2 size={16} />Trash</button
+      >{:else}<button
+        onclick={() => trash(item)}
+        class="tool text-[var(--danger)]"><Trash2 size={16} />Trash</button
       >{/if}
   {/if}
   <button

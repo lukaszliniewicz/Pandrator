@@ -1645,7 +1645,7 @@
                   >{/if}<button
                   onclick={requestDeleteVoice}
                   disabled={deletingVoice || !canEdit}
-                  class="stt-control font-semibold text-red-600 disabled:opacity-40"
+                  class="stt-control font-semibold text-[var(--danger)] disabled:opacity-40"
                   ><Trash2 size={15} />
                   {deletingVoice ? 'Deleting…' : 'Delete voice'}</button
                 >{/if}
@@ -1797,7 +1797,7 @@
               otherwise. Each transcript remains editable before you save it.
             </p>
             {#if sampleLanguageProblem}<p
-                class="mb-3 text-sm text-red-600"
+                class="mb-3 text-sm text-[var(--danger)]"
                 role="alert"
               >
                 {sampleLanguageProblem}
@@ -1999,7 +1999,7 @@
                         disabled={!canEdit ||
                           !workspaceId ||
                           Boolean(removingProviders[item.serviceId])}
-                        class="flex items-center gap-2 rounded-xl border border-red-400/50 px-3 py-2 text-xs font-semibold text-red-600 disabled:opacity-40"
+                        class="flex items-center gap-2 rounded-xl border border-red-400/50 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
                       >
                         {#if removingProviders[item.serviceId]}<LoaderCircle
                             size={14}
@@ -2071,13 +2071,13 @@
                     !devices.length ||
                     starting ||
                     !canRecord}
-                  class="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2 font-semibold text-white disabled:opacity-40"
+                  class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-40"
                   ><Mic size={16} />
                   {starting ? 'Connecting…' : 'Record'}</button
                 >{:else}<button
                   onclick={stopRecording}
                   disabled={stopping}
-                  class="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2 font-semibold text-white disabled:opacity-60"
+                  class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-60"
                   ><Square size={15} />
                   {stopping ? 'Finishing…' : `Stop · ${seconds}s`}</button
                 >{/if}
@@ -2237,7 +2237,7 @@
                         disabled={Boolean(deletingSamples[sample.id]) ||
                           !canEdit}
                         aria-label="Delete voice sample"
-                        class="flex items-center gap-1.5 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold text-red-600 disabled:opacity-40"
+                        class="flex items-center gap-1.5 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
                         ><Trash2 size={15} />
                         {deletingSamples[sample.id]
                           ? 'Removing…'

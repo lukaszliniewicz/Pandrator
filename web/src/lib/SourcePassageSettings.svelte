@@ -52,7 +52,7 @@
         >
         {#if state.errors[control.key]}<span
             role="alert"
-            class="mt-1 block font-normal text-red-600"
+            class="mt-1 block font-normal text-[var(--danger)]"
             >{state.errors[control.key]}</span
           >{/if}
       </div>
@@ -103,7 +103,10 @@
             : 'Rebuild as new branch'}</button
         >
       </div>
-      {#if state.statusError}<p role="alert" class="mt-2 text-xs text-red-600">
+      {#if state.statusError}<p
+          role="alert"
+          class="mt-2 text-xs text-[var(--danger)]"
+        >
           {state.statusError}
         </p>{/if}
       {#if state.status}<p role="status" class="muted mt-2 text-xs">
@@ -111,7 +114,10 @@
             ? `Pinned passages: ${state.status.passage_count ?? 'unknown'} · policy ${state.status.policy_version ?? 'unknown'}`
             : 'No pinned passages for this source yet.'}
         </p>{/if}
-      {#if state.previewError}<p role="alert" class="mt-2 text-xs text-red-600">
+      {#if state.previewError}<p
+          role="alert"
+          class="mt-2 text-xs text-[var(--danger)]"
+        >
           {state.previewError}
         </p>{/if}
       {#if state.preview}<div
@@ -131,7 +137,10 @@
                 </li>{/each}
             </ul>{/if}
         </div>{/if}
-      {#if state.rebuildError}<p role="alert" class="mt-2 text-xs text-red-600">
+      {#if state.rebuildError}<p
+          role="alert"
+          class="mt-2 text-xs text-[var(--danger)]"
+        >
           {state.rebuildError}
         </p>{/if}
       {#if state.rebuildResult}<div

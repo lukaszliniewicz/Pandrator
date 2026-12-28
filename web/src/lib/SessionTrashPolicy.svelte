@@ -60,7 +60,7 @@
     Keep deleted projects for recovery, or choose when to remove them
     permanently.
   </p>
-  {#if error}<p role="alert" class="mt-3 text-sm text-red-600">
+  {#if error}<p role="alert" class="mt-3 text-sm text-[var(--danger)]">
       {error} <button class="underline" onclick={load}>Reload policy</button>
     </p>{/if}
   {#if policy && canManage}
