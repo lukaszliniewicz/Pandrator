@@ -16,7 +16,7 @@ from unittest import mock
 import psutil
 
 from pandrator.runtime import DataPaths
-from pandrator.web.cli import _database, command_worker
+from pandrator.web.cli import command_worker
 from pandrator.web.process_guard import (
     WorkerLiveness,
     WorkerPresence,
@@ -99,23 +99,6 @@ class WorkerPresenceTests(unittest.TestCase):
             self.assertEqual(0, result)
             self.assertIn("Another Pandrator worker appears to be active", stderr.getvalue())
             self.assertEqual("existing", json.loads(paths.worker_presence.read_text(encoding="utf-8"))["worker_id"])
-
-    def test_serve_database_warns_when_foreign_supervisor_is_live(self):
-        with tempfile.TemporaryDirectory() as directory:
-            paths = DataPaths.from_value(directory).ensure()
-            paths.instance_lock.write_text(
-                json.dumps({"pid": os.getpid(), "instance_id": "foreign"}),
-                encoding="utf-8",
-            )
-            arguments = SimpleNamespace(data_dir=directory, command="serve")
-            stderr = io.StringIO()
-            with mock.patch.dict(os.environ, {"PANDRATOR_SUPERVISOR_INSTANCE": ""}), redirect_stderr(stderr):
-                _paths, database = _database(arguments)
-            database.dispose()
-
-            self.assertIn("owned by running Pandrator supervisor", stderr.getvalue())
-            self.assertIn("Starting another web supervisor", stderr.getvalue())
-
 
 class WorkerLivenessTests(unittest.TestCase):
     def test_record_proves_this_process_while_its_context_is_held(self):

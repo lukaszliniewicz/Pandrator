@@ -111,10 +111,6 @@ class DataPaths:
         return self.root / "secrets.json"
 
     @property
-    def instance_lock(self) -> Path:
-        return self.root / "pandrator.instance.lock"
-
-    @property
     def worker_presence(self) -> Path:
         """Advisory record used to detect overlapping standalone workers."""
         return self.root / "pandrator.worker.presence.json"
