@@ -19103,6 +19103,8 @@ export interface operations {
                 view?: "full" | "compact" | "summary";
                 /** @description Compatibility parameter. A true value returns 409; use explicit POST refresh. */
                 refresh?: boolean;
+                /** @description Include the provider profiles in the full view. */
+                include_profiles?: boolean;
                 /** @description Restrict the payload to one service (id or name, mutually exclusive with services). */
                 service_id?: string;
                 /** @description Comma-separated service ids or names (at most 20, mutually exclusive with service_id). */
@@ -19185,6 +19187,8 @@ export interface operations {
             query?: {
                 /** @description Full configuration, compact UI choices, or a small approved summary without connection credentials, large catalogues or model schemas. */
                 view?: "full" | "compact" | "summary";
+                /** @description Include the provider profiles in the full view. */
+                include_profiles?: boolean;
                 /** @description Restrict the payload to one service (id or name, mutually exclusive with services). */
                 service_id?: string;
                 /** @description Comma-separated service ids or names (at most 20, mutually exclusive with service_id). */
