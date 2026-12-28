@@ -343,6 +343,80 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(["metadata"], phases.call_args.kwargs["phase_names"])
         self.assertIs(phase_callback, pipeline.call_args.kwargs["progress_callback"])
 
+    def test_prepared_narration_with_old_text_settings_stays_current(self):
+        from pandrator.web.jobs import JobQueue
+        from pandrator.web.workflow_source import PREPARATION_SETTINGS_KEY
+        from pandrator.web.workflows import WorkflowService
+
+        source_path = self.session_dir / "legacy-text-settings.txt"
+        source_path.write_text("A sentence. Another sentence.", encoding="utf-8")
+        source = self.artifacts.register(
+            source_path,
+            kind="text",
+            role="clean_text",
+            session_id=self.session.id,
+        )
+        settings = WorkspaceSettingsService(self.database)
+        settings.update(
+            self.session.id,
+            "text",
+            0,
+            {
+                "enable_sentence_splitting": False,
+                "disable_paragraph_detection": True,
+            },
+        )
+        records = [{"text": "A sentence. Another sentence."}]
+        payload = dict(
+            WorkflowService(self.database, JobQueue(self.database))
+            .resolve_stage(self.session.id, "prepare_text")
+            .payload
+        )
+        payload["source_artifact_id"] = source.id
+        with mock.patch(
+            "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
+        ) as preprocess:
+            prepared = self.handlers.prepare_text(payload, self.progress, threading.Event())
+        options = preprocess.call_args.args[1]
+        self.assertNotIn("enable_sentence_splitting", options)
+        self.assertNotIn("disable_paragraph_detection", options)
+        artifact, _path = self.artifacts.resolve(prepared["artifact_id"])
+        stored = dict(artifact.metadata_json[PREPARATION_SETTINGS_KEY])
+        self.assertNotIn("enable_sentence_splitting", stored)
+        self.assertNotIn("disable_paragraph_detection", stored)
+
+        # A narration prepared by 0.21.3 recorded the two old settings.
+        with self.database.session() as db:
+            row = db.get(Artifact, artifact.id)
+            metadata = dict(row.metadata_json)
+            metadata[PREPARATION_SETTINGS_KEY] = {
+                **stored,
+                "enable_sentence_splitting": False,
+                "disable_paragraph_detection": True,
+            }
+            row.metadata_json = metadata
+
+        def state():
+            return {
+                entry["stage"]: entry
+                for entry in self.handlers.prerequisite_freshness(
+                    self.session.id, "generate_audio"
+                )
+            }["prepare_text"]
+
+        current = state()
+        self.assertTrue(current["settings_match"])
+        self.assertEqual([], current["changed_fields"])
+        self.assertEqual("preparation_settings", current["settings_evidence"])
+
+        with mock.patch(
+            "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
+        ):
+            self.handlers.prepare_text(payload, self.progress, threading.Event())
+        current = state()
+        self.assertTrue(current["settings_match"])
+        self.assertEqual([], current["changed_fields"])
+
     def test_prepare_text_fallbacks_match_canonical_text_defaults(self):
         source_path = self.session_dir / "cleaned.txt"
         source_path.write_text("LOUD HEADING\n\nNarration.", encoding="utf-8")

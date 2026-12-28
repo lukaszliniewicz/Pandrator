@@ -639,12 +639,6 @@ def _narration_options(
         "max_sentence_length": budget["target_chars"],
         "max_segment_words": budget.get("target_words"),
         "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
-        "enable_sentence_splitting": bool(
-            settings.get(
-                "enable_sentence_splitting",
-                text_defaults["enable_sentence_splitting"],
-            )
-        ),
         "enable_sentence_appending": bool(
             settings.get(
                 "enable_sentence_appending",

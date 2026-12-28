@@ -76,7 +76,6 @@ export class StageSettingsDraft {
   epubTableMode = $state<'headers' | 'rows' | 'skip'>('headers');
   epubImageMode = $state<'descriptions' | 'captions' | 'skip'>('descriptions');
   maxIterations = $state(53);
-  splitSentences = $state(true);
   appendSentences = $state(true);
   audiobookDialogueFlow = $state<'auto' | 'off'>('auto');
   maxSentenceLength = $state(200);
