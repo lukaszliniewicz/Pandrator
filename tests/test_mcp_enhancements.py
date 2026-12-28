@@ -65,9 +65,12 @@ def test_workflow_direct_mode_and_canonical_execution_action():
     assert outcome.next_actions[0].arguments == {
         "plan_id": "p",
         "plan_digest": "digest",
-        "accepted_confirmations": ["provider"],
+        "accepted_confirmations": [],
         "idempotency_key": "workflow-plan:p",
     }
+    assert [
+        item.code for item in outcome.next_actions[0].needs_your_users_consent
+    ] == ["provider"]
 
 
 def test_workflow_plan_passes_reuse_and_rerun_stages():
