@@ -76,8 +76,7 @@ def safe_upload_filename(original: str) -> str:
             suffix = f".{candidate}"
             stem_source = display[:dot]
     stem = secure_filename(stem_source) or "upload"
-    while len(stem.encode("utf-8")) > UPLOAD_STEM_MAX_BYTES:
-        stem = stem[:-1]
+    stem = stem.encode("utf-8")[:UPLOAD_STEM_MAX_BYTES].decode("utf-8", "ignore")
     stem = stem.rstrip("._-") or "upload"
     if stem.upper() in _RESERVED_UPLOAD_STEMS:
         stem = "upload"

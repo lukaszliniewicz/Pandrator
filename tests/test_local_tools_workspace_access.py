@@ -582,6 +582,40 @@ def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(
             require_local_tool_workspace(session, Op.RVC_READ)
 
 
+def test_a_model_of_another_workspace_is_not_overwritten(tools, monkeypatch):
+    t = tools
+    calls = fake_local_services(t, monkeypatch)
+    first = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    assert t.f.services.jobs.get(first.id).result_json["replaced"] is False
+    again = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    assert t.f.services.jobs.get(again.id).result_json["replaced"] is True
+    with t.f.case.database.immediate_session() as session:
+        receipt = session.scalars(select(m.Artifact).where(m.Artifact.role == "rvc_model")).one()
+        parents = session.scalars(
+            select(m.ArtifactEdge.parent_artifact_id).where(
+                m.ArtifactEdge.child_artifact_id == receipt.id
+            )
+        ).all()
+        assert set(parents) == {t.weights.id, t.index.id}
+        name = Path(receipt.relative_path).parent.name
+        session.add(
+            m.Artifact(
+                workspace_id=t.foreign,
+                kind="model",
+                role="rvc_model",
+                relative_path=f"models/other/{name.upper()}/pandrator-model.json",
+            )
+        )
+    refused = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t)
+    outcome = t.f.services.jobs.get(refused.id)
+    assert outcome.status == "failed"
+    assert "Another workspace has an RVC model" in str(outcome.error_message)
+    assert calls["upload"] == 2
+
+
 def test_repeated_rvc_conversion_never_rewrites_a_registered_file(tools, monkeypatch):
     t = tools
     fake_local_services(t, monkeypatch)

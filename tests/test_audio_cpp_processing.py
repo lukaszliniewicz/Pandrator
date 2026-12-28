@@ -540,6 +540,21 @@ def test_long_separation_budget_preserves_explicit_limits():
         proc._timeout_seconds({"audio_cpp_timeout_seconds": float("nan")}, duration_seconds=1380)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"C:\Users\Alice Smith\private\models\a.gguf",
+        "/home/alice smith/private/models/a.gguf",
+        r"\\server\Alice Smith\private\models\a.gguf",
+    ],
+)
+def test_a_folder_with_a_space_is_shortened_like_any_other(path):
+    text = proc._redact_native_text(f"error: cannot open '{path}': 3 tokens/s, see {path} now")
+    assert "mith" not in text and "private" not in text
+    assert text.count(".../models/a.gguf") == 2
+    assert "3 tokens/s" in text and text.endswith(" now")
+
+
 def test_child_failure_message_shows_a_redacted_short_reason(tmp_path):
     script = fake_program(
         tmp_path / "audiocpp_cli",
