@@ -480,7 +480,9 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _launcher_log_path(layout: WorkspaceLayout | None) -> Path:
-    if layout is not None:
+    # Never into a folder without an installation: an empty one that the person
+    # chose would no longer be empty, and be taken for something else next time.
+    if layout is not None and layout.database.is_file():
         return layout.logs / "launcher.log"
     return launcher_settings_directory() / "launcher.log"
 
@@ -581,28 +583,15 @@ def _default_launcher_command() -> str:
 def _clear_completed_uninstalls(layout: WorkspaceLayout) -> None:
     """An explicit setup installs again, even after a finished uninstall."""
 
-    from .uninstall import (
-        clear_uninstall_status,
-        uninstall_status_path,
-        uninstall_statuses,
-    )
+    from .uninstall import clear_uninstall_status, uninstall_statuses
 
     for status in uninstall_statuses(layout):
         if not str(status.get("status") or "").startswith("succeeded"):
             continue
         operation_id = str(status.get("operation_id") or "")
-        if not operation_id:
-            continue
-        remaining = clear_uninstall_status(layout, operation_id)
-        if remaining is not None and str(
-            remaining.get("status") or ""
-        ).startswith("succeeded"):
-            # Setup must not fail for ever when a scanner still holds the
-            # finished uninstall's residue.
-            try:
-                uninstall_status_path(layout, operation_id).unlink()
-            except OSError:
-                pass
+        if operation_id:
+            # What a scanner still holds keeps its record for the next setup.
+            clear_uninstall_status(layout, operation_id)
 
 
 def _hand_over_to_installed_launcher(
@@ -918,8 +907,18 @@ def _run_launcher_command(
                 "no_installation",
                 f"There is no Pandrator installation in {layout.root}.",
             )
-        client = ManagerClient.ensure_running(layout.workspace)
+        client = ManagerClient.ensure_running(
+            layout.workspace,
+            reinstall=args.command == "setup",
+        )
         if args.command == "open":
+            if getattr(sys, "frozen", False):
+                # Without the login entry nothing else has started the icon.
+                from .tray import launch_tray_background
+                from .tray_lifecycle import tray_process_running
+
+                if not tray_process_running(layout):
+                    launch_tray_background(layout)
             return _open_pandrator(
                 layout,
                 client,

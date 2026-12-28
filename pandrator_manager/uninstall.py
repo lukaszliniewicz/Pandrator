@@ -22,6 +22,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -48,6 +49,7 @@ from .control_files import (
 from .control_files import (
     atomic_json as _atomic_json,
 )
+from .desktop import host_process_environment
 from .desktop_entry import remove_desktop_entry
 from .errors import ManagerError
 from .failures import explain_uninstall
@@ -674,6 +676,9 @@ class UninstallHandoffCoordinator:
                 stderr=subprocess.STDOUT,
                 shell=False,
                 cwd=str(control),
+                # Not the Manager's own temporary folder: that one lies in the
+                # installation, which cannot be moved away from under a helper.
+                env=host_process_environment(),
                 **detached_process_options(),
             )
         finally:
@@ -1050,6 +1055,67 @@ def run_uninstall_handoff(
             uninstall_control_root(layout).rmdir()
 
 
+
+def _remove_integrations(layout: WorkspaceLayout) -> str | None:
+    """Take Pandrator out of the login and the menus; why not, if it failed."""
+
+    problems = []
+    for remove in (
+        partial(configure_tray_autostart, layout, enabled=False),
+        partial(remove_desktop_entry, layout),
+    ):
+        try:
+            remove()
+        except Exception as error:
+            problems.append(str(error) or type(error).__name__)
+    return "; ".join(problems) or None
+
+
+def _finish_uninstall(
+    layout: WorkspaceLayout,
+    payload: UninstallHandoffPayload,
+    operation_id: str,
+    quarantine: Path,
+) -> dict[str, Any]:
+    """Clear what is left after the commit, and describe what could not be cleared."""
+
+    integrations_error = _remove_integrations(layout)
+    quarantine_error = None
+    try:
+        if quarantine.exists():
+            _remove_quarantine(quarantine)
+    except Exception as error:
+        quarantine_error = str(error) or type(error).__name__
+    helper_error = _retire_cleanup_runtime(layout, payload)
+    residue = (
+        str(quarantine)
+        if quarantine.exists()
+        else payload.cleanup_executable
+        if helper_error
+        else None
+    )
+    problems = [
+        value
+        for value in (
+            integrations_error,
+            quarantine_error,
+            f"cleanup launcher: {helper_error}" if helper_error else None,
+        )
+        if value
+    ]
+    return {
+        "status": "succeeded_with_cleanup_residue" if problems else "succeeded",
+        "operation_id": operation_id,
+        "purged_data": payload.purge_data,
+        "preserved_data": None if payload.purge_data else str(layout.data),
+        "export_data": payload.export_data,
+        "cleanup_residue": residue if problems else None,
+        "integrations_left": bool(integrations_error),
+        "message": "; ".join(problems) or None,
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def _run_uninstall_handoff(
     layout: WorkspaceLayout,
     operation_id: str,
@@ -1075,55 +1141,9 @@ def _run_uninstall_handoff(
                 raise RuntimeError(
                     "The uninstall commit marker does not match the handoff."
                 )
-            configure_tray_autostart(layout, enabled=False)
-            cleanup_error = None
-            try:
-                remove_desktop_entry(layout)
-            except Exception as error:
-                cleanup_error = str(error)
-            try:
-                if quarantine.exists():
-                    _remove_quarantine(quarantine)
-            except Exception as error:
-                cleanup_error = "; ".join(
-                    value for value in (cleanup_error, str(error)) if value
-                )
-            helper_error = _retire_cleanup_runtime(layout, payload)
-            if helper_error:
-                cleanup_error = "; ".join(
-                    value
-                    for value in (
-                        cleanup_error,
-                        f"cleanup launcher: {helper_error}",
-                    )
-                    if value
-                )
             _write_status(
                 status_path,
-                {
-                    "status": (
-                        "succeeded_with_cleanup_residue"
-                        if cleanup_error
-                        else "succeeded"
-                    ),
-                    "operation_id": operation_id,
-                    "purged_data": payload.purge_data,
-                    "preserved_data": (
-                        None if payload.purge_data else str(layout.data)
-                    ),
-                    "export_data": payload.export_data,
-                    "cleanup_residue": (
-                        (
-                            str(quarantine)
-                            if quarantine.exists()
-                            else payload.cleanup_executable
-                        )
-                        if cleanup_error
-                        else None
-                    ),
-                    "message": cleanup_error,
-                    "finished_at": datetime.now(timezone.utc).isoformat(),
-                },
+                _finish_uninstall(layout, payload, operation_id, quarantine),
             )
             _cleanup_control(layout, operation_id)
             return 0
@@ -1159,60 +1179,12 @@ def _run_uninstall_handoff(
             },
             secret,
         )
-        configure_tray_autostart(layout, enabled=False)
-        cleanup_error = None
-        try:
-            remove_desktop_entry(layout)
-        except Exception as error:
-            cleanup_error = str(error)
-        try:
-            if quarantine.exists():
-                _remove_quarantine(quarantine)
-        except Exception as error:
-            cleanup_error = "; ".join(
-                value for value in (cleanup_error, str(error)) if value
-            )
-        helper_error = _retire_cleanup_runtime(layout, payload)
-        if helper_error:
-            cleanup_error = "; ".join(
-                value
-                for value in (
-                    cleanup_error,
-                    f"cleanup launcher: {helper_error}",
-                )
-                if value
-            )
+        finished = _finish_uninstall(layout, payload, operation_id, quarantine)
         try:
             layout.root.rmdir()
         except OSError:
             pass
-        _write_status(
-            status_path,
-            {
-                "status": (
-                    "succeeded_with_cleanup_residue"
-                    if cleanup_error
-                    else "succeeded"
-                ),
-                "operation_id": operation_id,
-                "purged_data": payload.purge_data,
-                "preserved_data": (
-                    None if payload.purge_data else str(layout.data)
-                ),
-                "export_data": payload.export_data,
-                "cleanup_residue": (
-                    (
-                        str(quarantine)
-                        if quarantine.exists()
-                        else payload.cleanup_executable
-                    )
-                    if cleanup_error
-                    else None
-                ),
-                "message": cleanup_error,
-                "finished_at": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        _write_status(status_path, finished)
         _cleanup_control(layout, operation_id)
         return 0
     except Exception as error:
@@ -1361,9 +1333,20 @@ def recover_uninstall_cleanup(
     if status.get("status") != "succeeded_with_cleanup_residue":
         return status
 
+    integrations_left = bool(status.get("integrations_left"))
+    if integrations_left:
+        # The entries of a newer installation in the same place are its own.
+        if (
+            not layout.database.is_file()
+            and _remove_integrations(layout) is not None
+        ):
+            return status
+        status = {**status, "integrations_left": False}
     raw_residue = status.get("cleanup_residue")
     if not isinstance(raw_residue, str) or not raw_residue:
-        return status
+        if not integrations_left:
+            return status
+        return _record_recovered(layout, operation_id, status)
     residue = Path(raw_residue).resolve(strict=False)
     control = _safe_control_root(layout).resolve(strict=False)
     quarantine = (control / f"{operation_id}.quarantine").resolve(
@@ -1400,19 +1383,22 @@ def recover_uninstall_cleanup(
     if os.path.lexists(residue):
         return status
 
-    recovered = dict(status)
-    recovered.update(
-        {
-            "status": "succeeded",
-            "cleanup_residue": None,
-            "message": None,
-            "cleanup_recovered_at": datetime.now(timezone.utc).isoformat(),
-        }
-    )
-    _write_status(
-        uninstall_status_path(layout, operation_id),
-        recovered,
-    )
+    return _record_recovered(layout, operation_id, status)
+
+
+def _record_recovered(
+    layout: WorkspaceLayout,
+    operation_id: str,
+    status: dict[str, Any],
+) -> dict[str, Any]:
+    recovered = {
+        **status,
+        "status": "succeeded",
+        "cleanup_residue": None,
+        "message": None,
+        "cleanup_recovered_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write_status(uninstall_status_path(layout, operation_id), recovered)
     return recovered
 
 

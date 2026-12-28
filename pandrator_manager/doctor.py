@@ -742,13 +742,15 @@ class ManagerDoctor:
                 reason=str(error),
             )
             return
+        # A systemd unit that is written but not enabled starts nothing.
+        manager_starts = status.installed and status.enabled is not False
         preference = read_start_at_login_preference(layout)
         tray = tray_autostart_status(layout)
         tray_installed = bool(tray.get("installed"))
         start_enabled = (
             preference if preference is not None else tray_installed
         )
-        if preference is True and not (tray_installed or status.installed):
+        if preference is True and not (tray_installed or manager_starts):
             check_status = "warning"
             message = (
                 "Pandrator is set to start when you log in, but the login "
@@ -759,7 +761,7 @@ class ManagerDoctor:
             check_status = "pass"
             message = "Pandrator starts when you log in."
             repairable = False
-        elif status.installed:
+        elif manager_starts:
             check_status = "pass"
             message = "Per-user manager autostart is installed."
             repairable = False

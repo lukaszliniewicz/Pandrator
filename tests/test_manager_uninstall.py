@@ -19,6 +19,8 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.desktop import HOST_TEMP_MARKER
+from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import install_stable_launcher
@@ -192,6 +194,40 @@ class ManagerUninstallTests(unittest.TestCase):
         pending = self.application.store.get_operation(operation.id)
         self.assertEqual(pending.state, OperationState.HANDOFF_PENDING)
         return operation
+
+    def test_the_helper_does_not_work_in_a_folder_it_moves_away(self):
+        # A packaged helper is unpacked in its temporary folder. In that of the
+        # Manager, inside "state", Windows refuses to move "state" away.
+        operation = self._pending_operation(self._plan())
+        own = self.layout.state / "temp" / "process-manager"
+        variables = platform_temp_variables()
+        environment = {
+            **dict.fromkeys(variables, str(own)),
+            HOST_TEMP_MARKER: json.dumps(dict.fromkeys(variables, "/persons/own")),
+        }
+        process = mock.Mock(pid=4)
+        process.poll.return_value = None
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(subprocess, "Popen", return_value=process) as start,
+        ):
+            uninstall_module.UninstallHandoffCoordinator(
+                self.layout, shutdown_callback=mock.Mock()
+            )(
+                None,
+                {
+                    "handoff_descriptor": str(
+                        uninstall_module.uninstall_control_root(self.layout)
+                        / f"{operation.id}.pending.json"
+                    )
+                },
+            )
+            ManagerClient.start_daemon(self.layout.workspace)
+        self.assertEqual(2, start.call_count)
+        for call in start.call_args_list:
+            for variable in variables:
+                self.assertEqual("/persons/own", call.kwargs["env"][variable])
 
     def test_uninstall_task_overrides_and_fresh_handoff_bindings_survive_rollback(self):
         inspected: list[Path] = []
@@ -822,6 +858,43 @@ class ManagerUninstallTests(unittest.TestCase):
             read_uninstall_status(self.layout, operation_id)
         )
 
+    def test_a_menu_entry_that_could_not_be_removed_is_tried_again(self):
+        operation_id = "menu-left"
+        workspace = Path(self.temporary.name) / "removed"
+        workspace.mkdir()
+        layout = WorkspaceLayout.from_value(workspace)
+        uninstall_module._safe_control_root(layout, create=True)
+        payload = mock.Mock(
+            purge_data=False, export_data=None, cleanup_executable="helper"
+        )
+        quarantine = Path(self.temporary.name) / "nothing.quarantine"
+        remove = mock.Mock(side_effect=PermissionError("menu is read-only"))
+        login = mock.Mock()
+        with (
+            mock.patch.object(uninstall_module, "remove_desktop_entry", remove),
+            mock.patch.object(uninstall_module, "configure_tray_autostart", login),
+            mock.patch.object(
+                uninstall_module, "_retire_cleanup_runtime", return_value=None
+            ),
+        ):
+            finished = uninstall_module._finish_uninstall(
+                layout, payload, operation_id, quarantine
+            )
+            self.assertEqual("succeeded_with_cleanup_residue", finished["status"])
+            self.assertIn("menu is read-only", finished["message"])
+            uninstall_module._write_status(
+                uninstall_module.uninstall_status_path(layout, operation_id),
+                finished,
+            )
+            still = clear_uninstall_status(layout, operation_id)
+            assert still is not None
+            self.assertEqual("succeeded_with_cleanup_residue", still["status"])
+            remove.side_effect = None
+            cleared = clear_uninstall_status(layout, operation_id)
+        assert cleared is not None
+        self.assertEqual("succeeded", cleared["status"])
+        self.assertIsNone(read_uninstall_status(layout, operation_id))
+
     def test_clear_status_preserves_unexpected_residue_journal(self):
         operation_id = "unexpected-residue"
         control = uninstall_module._safe_control_root(
@@ -1025,6 +1098,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertFalse(layout.root.exists())
         self.assertFalse(control.exists())
 
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_uninstall_removes_the_menu_entry(self):
         from pandrator_manager.desktop_entry import (
             install_desktop_entry,
@@ -1557,7 +1631,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(export.is_file())
         clear_uninstall_status(self.layout, operation.id)
 
-    def test_tray_cleanup_failure_is_journaled_and_resume_retries(self):
+    def test_a_login_entry_that_could_not_be_removed_is_tried_again(self):
         operation = self._pending_operation(self._plan())
         configure_tray = self.tray_configurator
         registration = configure_tray(self.layout, enabled=True)
@@ -1588,20 +1662,22 @@ class ManagerUninstallTests(unittest.TestCase):
                 side_effect=fail_once,
             ),
         ):
-            interrupted = uninstall_module.run_uninstall_handoff(
+            finished = uninstall_module.run_uninstall_handoff(
                 self.layout.workspace,
                 operation.id,
             )
 
-        self.assertEqual(interrupted, 3)
+        # The rest is gone, and nobody has to keep it for the sake of one entry.
+        self.assertEqual(finished, 0)
         self.assertEqual(attempts, 1)
         self.assertTrue(registration.is_file())
-        self.assertEqual(pending_uninstalls(self.layout), (operation.id,))
-        read_uninstall_handoff(self.layout, operation.id)
-        self.assertTrue(uninstall_module._commit_path(self.layout, operation.id).is_file())
+        self.assertEqual(pending_uninstalls(self.layout), ())
+        self.assertFalse(self.layout.database.exists())
         status = read_uninstall_status(self.layout, operation.id)
         assert status is not None
-        self.assertEqual(status["status"], "cleanup_interrupted")
+        self.assertEqual(status["status"], "succeeded_with_cleanup_residue")
+        self.assertTrue(status["integrations_left"])
+        self.assertIsNone(status["cleanup_residue"])
         self.assertEqual(
             (self.layout.data / "user.txt").read_bytes(),
             data_before,
@@ -1618,16 +1694,11 @@ class ManagerUninstallTests(unittest.TestCase):
                 side_effect=fail_once,
             ),
         ):
-            resumed = uninstall_module.run_uninstall_handoff(
-                self.layout.workspace,
-                operation.id,
-            )
+            completed = clear_uninstall_status(self.layout, operation.id)
 
-        self.assertEqual(resumed, 0)
         self.assertEqual(attempts, 2)
         self.assertFalse(registration.exists())
-        self.assertEqual(pending_uninstalls(self.layout), ())
-        completed = read_uninstall_status(self.layout, operation.id)
+        self.assertIsNone(read_uninstall_status(self.layout, operation.id))
         assert completed is not None
         self.assertEqual(completed["status"], "succeeded")
         self.assertEqual(
