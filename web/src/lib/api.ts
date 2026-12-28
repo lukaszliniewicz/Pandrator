@@ -52,17 +52,26 @@ export type TypedApiOptions<P extends ApiPath, M extends ApiMethod<P>> = Omit<
 export type ServerState = 'ready' | 'starting' | 'away';
 
 /** Whether Pandrator answers, asked without anything that could start work. */
-export async function askServer(): Promise<ServerState> {
+export async function askServer(): Promise<{
+  state: ServerState;
+  version: string;
+}> {
   try {
     const response = await fetch(projectLinkUrl('/api/v1/health'), {
       cache: 'no-store',
       signal: AbortSignal.timeout(5_000)
     });
-    if (!response.ok) return 'away';
-    const health = (await response.json()) as { ready?: boolean };
-    return health.ready === false ? 'starting' : 'ready';
+    if (!response.ok) return { state: 'away', version: '' };
+    const health = (await response.json()) as {
+      ready?: boolean;
+      version?: string;
+    };
+    return {
+      state: health.ready === false ? 'starting' : 'ready',
+      version: health.version ?? ''
+    };
   } catch {
-    return 'away';
+    return { state: 'away', version: '' };
   }
 }
 

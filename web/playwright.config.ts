@@ -36,7 +36,9 @@ export default defineConfig({
     cwd: fileURLToPath(new URL('..', import.meta.url)),
     url: `${baseURL}/api/v1/health`,
     reuseExistingServer: !process.env.CI,
-    timeout: 45_000
+    timeout: 45_000,
+    // Time to delete its data folder; without this it is killed outright.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 8_000 }
   },
   projects: [
     {

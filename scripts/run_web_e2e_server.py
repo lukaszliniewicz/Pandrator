@@ -8,6 +8,8 @@ import io
 import json
 import os
 import shutil
+import signal
+import sys
 import tempfile
 import threading
 import uuid
@@ -33,6 +35,9 @@ def main() -> None:
 
     root = Path(tempfile.mkdtemp(prefix="pandrator-playwright-"))
     atexit.register(lambda: shutil.rmtree(root, ignore_errors=True))
+    # Playwright ends the server with SIGTERM, which alone would skip what is
+    # registered here and leave the folder behind.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     # Browser tests must not initialize GPU drivers on the host desktop. Tests
     # that need a hardware-specific UI state supply their own capability fixture.
     gpu_probe = patch(

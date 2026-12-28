@@ -9,7 +9,7 @@ import pytest
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import WorkspaceSetting
+from pandrator.web.models import SessionSetting, WorkspaceSetting
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -88,3 +88,25 @@ def test_the_title_an_older_version_saved_is_passed_over(api):
     found = output(api, project(api))
     assert (found["title"], found["genre"]) == ("", "Essay")
     assert api("GET", "/api/v1/defaults/output")[1]["value"] == {"genre": "Essay"}
+    # What was read can be sent back with a change.
+    stored = api("GET", "/api/v1/settings/defaults.output")[1]
+    assert stored["value"] == {"genre": "Essay"}
+    status, answer = save_defaults(api, {**stored["value"], "genre": "Memoir"})
+    assert status == 200, answer
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_an_empty_format_is_no_choice(api, empty):
+    book, dub = project(api), project(api, "voiceover")
+    with api.database.session() as session:
+        session.add(
+            WorkspaceSetting(
+                workspace_id=initial_personal_workspace(session).id,
+                key="defaults.output",
+                value_json={"format": empty},
+                revision=1,
+            )
+        )
+        session.add(SessionSetting(session_id=book, section="output", value_json={"format": empty}))
+    assert output(api, book)["format"] == "m4b"
+    assert output(api, dub)["format"] == "wav"

@@ -907,6 +907,13 @@ def output_builtin_defaults(workflow_kind: str | None) -> dict[str, Any]:
     return BUILTIN_DEFAULTS["output"]
 
 
+def without_empty_format(value: dict[str, Any]) -> dict[str, Any]:
+    """An empty format is no choice: the one of the kind of project holds."""
+    if "format" in value and not value["format"]:
+        return {key: item for key, item in value.items() if key != "format"}
+    return value
+
+
 def without_single_work_details(value: dict[str, Any]) -> dict[str, Any]:
     return {
         key: item for key, item in value.items() if key not in SINGLE_WORK_OUTPUT_KEYS

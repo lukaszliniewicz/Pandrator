@@ -14,7 +14,9 @@ const LONGEST_DELAY_MS = 15_000;
 /** Looks after the page from the moment its live updates end until they are back. */
 export class ConnectionWatch {
   private timer?: ReturnType<typeof setTimeout>;
-  private running = 0;
+  private running = false;
+  /** Counted up at every start, so an answer to an earlier one is known. */
+  private run = 0;
   private missed = 0;
   private attempts = 0;
 
@@ -22,20 +24,26 @@ export class ConnectionWatch {
 
   start() {
     if (this.running) return;
-    this.running = Date.now();
+    this.running = true;
+    this.run += 1;
     this.missed = 0;
     this.attempts = 0;
-    void this.look(this.running);
+    void this.look(this.run);
+  }
+
+  get watching() {
+    return this.running;
   }
 
   stop() {
-    this.running = 0;
+    this.running = false;
     clearTimeout(this.timer);
   }
 
   private async look(run: number) {
+    const over = () => !this.running || this.run !== run;
     const state = await this.options.ask();
-    if (this.running !== run) return;
+    if (over()) return;
     if (state === 'away') {
       this.missed += 1;
       if (this.missed > 1) this.options.report(state);
@@ -48,7 +56,7 @@ export class ConnectionWatch {
       this.attempts += 1;
       delay = Math.min(LONGEST_DELAY_MS, this.attempts * 5_000);
       await this.options.recover().catch(() => undefined);
-      if (this.running !== run) return;
+      if (over()) return;
     }
     this.timer = setTimeout(() => void this.look(run), delay);
   }

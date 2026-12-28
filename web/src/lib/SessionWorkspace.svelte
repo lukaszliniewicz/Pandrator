@@ -613,6 +613,7 @@
   );
 
   let transcriptionAnswer = $state<TranscriptionAnswer | null>(null);
+  let transcriptionChecking = $state(true);
   let settingsSaved = $state(0);
 
   /** Before the first transcription, while it can still be prepared. */
@@ -630,6 +631,8 @@
     error = '';
     try {
       await persistSection('stt', { stt_engine: id });
+      // The settings dialog keeps what it read, and the run would send that.
+      delete stageSettings.transcribe;
       settingsSaved += 1;
       await load({ initial: false });
     } catch (caught) {
@@ -1317,7 +1320,8 @@
             (stage.key === 'transcribe' &&
               session.workflow_kind !== 'media_edit' &&
               asksForTranscription(stage) &&
-              transcriptionAnswer?.state === 'missing')}
+              (transcriptionChecking ||
+                transcriptionAnswer?.state === 'missing'))}
           runLabel={stage.key === 'generate_audio' && workspaceMode === 'review'
             ? simpleMode && !speechPlan?.selected_revision_id
               ? 'Prepare speech'
@@ -1362,6 +1366,7 @@
                 version={settingsSaved}
                 onuse={(id) => void chooseEngine(id)}
                 bind:answer={transcriptionAnswer}
+                bind:checking={transcriptionChecking}
               />
             {/if}
             {#if scope === 'all' && stage.key === 'translate' && stage.included && session.workflow_kind !== 'audiobook'}
