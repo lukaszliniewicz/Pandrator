@@ -43,8 +43,49 @@ from .upload_identity import (
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
 MAX_CHUNK_SIZE = 16 * 1024 * 1024
 DEFAULT_MAX_UPLOAD_SIZE = 100 * 1024 * 1024 * 1024
+UPLOAD_STEM_MAX_BYTES = 100
+_UPLOAD_SUFFIX = re.compile(r"[A-Za-z0-9]{1,16}")
+_UPLOAD_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_UPLOAD_UUID_PREFIX = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-"
+)
+_RESERVED_UPLOAD_STEMS = frozenset({
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
+})
 
 logger = logging.getLogger(__name__)
+
+
+def upload_display_name(original: str) -> str:
+    """Return a client-facing base name without paths or control characters."""
+    name = str(original or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = _UPLOAD_CONTROL.sub("", name).strip()
+    return name if name not in {"", ".", ".."} else "upload"
+
+
+def safe_upload_filename(original: str) -> str:
+    """Return a bounded ASCII file name with the original's safe suffix."""
+    display = upload_display_name(original)
+    suffix = ""
+    stem_source = display
+    dot = display.rfind(".")
+    if dot > 0:
+        candidate = display[dot + 1 :]
+        if _UPLOAD_SUFFIX.fullmatch(candidate):
+            suffix = f".{candidate}"
+            stem_source = display[:dot]
+    stem = secure_filename(stem_source) or "upload"
+    stem = stem.encode("utf-8")[:UPLOAD_STEM_MAX_BYTES].decode("utf-8", "ignore")
+    stem = stem.rstrip("._-") or "upload"
+    if stem.upper() in _RESERVED_UPLOAD_STEMS:
+        stem = "upload"
+    return f"{stem}{suffix}"
+
+
+def strip_upload_uuid_prefix(filename: str) -> str:
+    """Remove one storage UUID prefix left by an earlier export or import."""
+    return _UPLOAD_UUID_PREFIX.sub("", filename, count=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +205,7 @@ class ChunkUploadService:
     ) -> UploadSessionRecord:
         if type(attach_to_session) is not bool or (not attach_to_session and session_id is None):
             raise ValueError("Staged uploads require an explicit session and a strict boolean flag.")
-        safe_name = secure_filename(filename) or f"upload-{uuid.uuid4()}"
+        display_name = upload_display_name(filename)
         size_bytes = int(size_bytes)
         chunk_size = max(1024 * 1024, min(int(chunk_size), MAX_CHUNK_SIZE))
         if size_bytes <= 0 or size_bytes > max_size:
@@ -197,7 +238,7 @@ class ChunkUploadService:
                 attach_to_session=attach_to_session,
                 workspace_id=ownership.workspace_id,
                 project_id=ownership.project_id,
-                filename=safe_name,
+                filename=display_name,
                 mime_type=mime_type,
                 size_bytes=size_bytes,
                 chunk_size=chunk_size,
@@ -435,7 +476,8 @@ class ChunkUploadService:
                 raise ValueError(f"Upload is incomplete; missing {len(missing)} chunk(s).")
             directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
             assembled = directory / f"assembled-{uuid.uuid4()}.part"
-            destination = self.paths.uploads / f"{uuid.uuid4()}-{record.filename}"
+            safe_name = safe_upload_filename(record.filename)
+            destination = self.paths.uploads / f"{uuid.uuid4()}-{safe_name}"
             digest = hashlib.sha256()
             size = 0
             try:
@@ -476,7 +518,7 @@ class ChunkUploadService:
                     artifact.content_hash = actual_hash
                     asset = self.sources.ensure_for_artifact_in_session(
                         session, artifact.id, display_name=current.filename,
-                        kind=Path(current.filename).suffix.lower().lstrip(".") or "file",
+                        kind=Path(safe_name).suffix.lower().lstrip(".") or "file",
                         workspace_id=current.workspace_id,
                     )
                     attachment = (

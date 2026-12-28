@@ -11,12 +11,23 @@ import re
 import shutil
 import subprocess
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 _BACKENDS_LINE = re.compile(r"(?im)^\s*backends\s*:\s*([^\r\n]*)$")
+_VERSION_LINE = re.compile(r"(?m)^\s*audio\.cpp\s*(\d+\.\d+\.\d+)(?:\s|$)")
 _PROBE_TIMEOUT_SECONDS = 5.0
 _lock = threading.Lock()
-_backends: dict[tuple[str, int, int], frozenset[str]] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class CliProbe:
+    version: str | None
+    backends: frozenset[str]
+    error: str | None = None
+
+
+_probes: dict[tuple[str, int, int], CliProbe] = {}
 
 
 def find_cli(configured: str) -> Path | None:
@@ -44,17 +55,22 @@ def find_cli(configured: str) -> Path | None:
     return Path(found) if found else None
 
 
-def compiled_backends(executable: Path) -> frozenset[str]:
-    """The backends the program says it was built with; empty if unknown."""
+def probe(executable: Path, *, timeout: float = _PROBE_TIMEOUT_SECONDS) -> CliProbe:
+    """Run one version probe and cache only a successful, understood answer."""
 
     try:
         status = executable.stat()
     except OSError:
-        return frozenset()
-    key = (str(executable), status.st_mtime_ns, status.st_size)
+        return CliProbe(None, frozenset(), "audio.cpp version probe could not run.")
+    try:
+        resolved = str(executable.resolve())
+    except OSError:
+        resolved = str(executable)
+    key = (resolved, status.st_mtime_ns, status.st_size)
     with _lock:
-        if key in _backends:
-            return _backends[key]
+        cached = _probes.get(key)
+    if cached is not None:
+        return cached
     try:
         completed = subprocess.run(
             [str(executable), "--version"],
@@ -62,21 +78,47 @@ def compiled_backends(executable: Path) -> frozenset[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=_PROBE_TIMEOUT_SECONDS,
+            timeout=timeout,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        return CliProbe(
+            None, frozenset(), f"audio.cpp version probe timed out after {timeout:g} seconds."
+        )
     except (OSError, subprocess.SubprocessError):
-        return frozenset()
+        return CliProbe(None, frozenset(), "audio.cpp version probe could not run.")
     output = completed.stdout if isinstance(completed.stdout, str) else ""
-    match = _BACKENDS_LINE.search(output)
+    match = _VERSION_LINE.search(output) if completed.returncode == 0 else None
     if match is None:
-        return frozenset()
-    result = frozenset(
-        item.lower() for item in re.split(r"[,\s]+", match.group(1)) if item
-    )
+        return CliProbe(None, frozenset(), "Could not determine the audio.cpp version.")
+    version = match.group(1)
+    backend_match = _BACKENDS_LINE.search(output)
+    if backend_match is None:
+        backends = frozenset({"cpu"})
+    else:
+        names = {
+            item.strip().lower()
+            for item in re.split(r"[,\s]+", backend_match.group(1))
+            if item.strip()
+        }
+        backends = frozenset(names) if names else frozenset()
+    try:
+        after = executable.stat()
+    except OSError:
+        return CliProbe(None, frozenset(), "audio.cpp version probe could not run.")
+    if (after.st_mtime_ns, after.st_size) != (status.st_mtime_ns, status.st_size):
+        return CliProbe(
+            None, frozenset(), "audio.cpp runtime changed during version detection; retry."
+        )
+    result = CliProbe(version, backends)
     with _lock:
-        _backends[key] = result
+        _probes[key] = result
     return result
+
+
+def compiled_backends(executable: Path) -> frozenset[str]:
+    """The backends the program says it was built with; empty if unknown."""
+    return probe(executable).backends
 
 
 def usable_backend(executable: Path, backend: str) -> str:

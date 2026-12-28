@@ -22,6 +22,7 @@ import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
 from ..audio_cpp_assets import AudioAssetsError
 from ..audio_cpp_assets import resolve_executable as resolve_audio_cpp_executable
 from ..audio_cpp_execution import native_audio_cpp_guard
+from ..audio_cpp_processing import native_error_tail
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from .stt_languages import PARAKEET_V3_LANGUAGE_CODES, normalize_stt_language
 
@@ -514,13 +515,7 @@ def _run_tool(
 
 
 def _native_error_tail(error: BaseException, *, max_chars: int = 600) -> str:
-    raw = getattr(error, "stderr", None)
-    if raw is None:
-        return ""
-    value = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-    markers = ("error", "failed", "missing", "invalid", "unknown", "not found", "unsupported", "fatal", "unable", "cannot", "no speech detected")
-    lines = [line.strip() for line in value.splitlines() if any(marker in line.lower() for marker in markers)]
-    return "; ".join(lines[-5:])[:max_chars]
+    return native_error_tail(error, max_chars=max_chars)
 
 
 def capabilities(settings: dict | None = None) -> dict:

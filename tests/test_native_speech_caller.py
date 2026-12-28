@@ -46,8 +46,7 @@ def settings(provider: str, monkeypatch: pytest.MonkeyPatch) -> dict[str, object
     if provider == "silero":
         return {"service": "Silero", "silero_model": "v3_en", "speaker": "en_0", "language": "en"}
     if provider in {"magpie", "xtts", "voxcpm", "fishs2", "voxtral", "kokoro", "chatterbox"}:
-        if provider in {"voxcpm", "fishs2", "voxtral", "kokoro"}:
-            monkeypatch.setenv(f"{provider.upper()}_API_KEY", "fixture-key")
+        monkeypatch.setenv("FIXTURE_CALLER_KEY", "fixture-key")
         return {
             "service": {
                 "magpie": "Magpie",
@@ -57,7 +56,10 @@ def settings(provider: str, monkeypatch: pytest.MonkeyPatch) -> dict[str, object
                 "voxtral": "Voxtral",
                 "kokoro": "Kokoro",
                 "chatterbox": "Chatterbox",
-            }[provider]
+            }[provider],
+            "provider_configs": [
+                {"id": provider, "api_key_env": "FIXTURE_CALLER_KEY"}
+            ],
         }
     monkeypatch.setenv("FIXTURE_CALLER_KEY", "fixture-key")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "fixture-key")

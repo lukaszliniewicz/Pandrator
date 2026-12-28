@@ -63,9 +63,9 @@ def workspace(tmp_path):
         database.dispose()
 
 
-def upload(workspace, *, filename="new.txt", session=True):
+def upload(workspace, *, filename="new.txt", session=True, data_bytes=b"new source bytes"):
     client, headers, session_id, _, _ = workspace
-    data = {"file": (io.BytesIO(b"new source bytes"), filename)}
+    data = {"file": (io.BytesIO(data_bytes), filename)}
     if session:
         data["session_id"] = session_id
     return client.post("/api/v1/uploads", data=data, headers=headers)
@@ -400,3 +400,151 @@ def test_chunk_initialization_replay_reuses_directory_and_rows(workspace):
     assert replay.get_json() == initial.get_json()
     assert replay.headers["Idempotency-Replayed"] == "true"
     assert snapshot(workspace) == before
+
+
+def _chunked_upload(workspace, filename, payload):
+    client, headers, session_id, _, _ = workspace
+    initialized = client.post(
+        "/api/v1/uploads/init",
+        json={
+            "session_id": session_id,
+            "filename": filename,
+            "size_bytes": len(payload),
+        },
+        headers=headers,
+    )
+    assert initialized.status_code == 201, initialized.get_json()
+    upload_id = initialized.get_json()["id"]
+    chunk_size = initialized.get_json()["chunk_size"]
+    chunk_headers = {**headers, "Content-Type": "application/octet-stream"}
+    for index, start in enumerate(range(0, len(payload), chunk_size)):
+        response = client.put(
+            f"/api/v1/uploads/{upload_id}/chunks/{index}",
+            data=payload[start : start + chunk_size],
+            headers=chunk_headers,
+        )
+        assert response.status_code == 200, response.get_json()
+    return client.post(f"/api/v1/uploads/{upload_id}/complete", headers=headers)
+
+
+def _clean_source(app, session_id, artifact_id):
+    import threading
+
+    from pandrator.web import models as m
+
+    handlers = app.extensions["pandrator"]["workflow_handlers"]
+    result = handlers.clean_source(
+        {
+            "session_id": session_id,
+            "source_artifact_id": artifact_id,
+            "settings": {},
+        },
+        lambda *_args: None,
+        threading.Event(),
+    )
+    database = app.extensions["pandrator"]["database"]
+    with database.snapshot_session() as session:
+        artifact = session.get(m.Artifact, result["artifact_id"])
+    path = app.extensions["pandrator"]["paths"].managed_path(artifact.relative_path)
+    return result, path.read_text(encoding="utf-8")
+
+
+def test_non_ascii_and_long_names_upload_clean_and_keep_their_suffix(workspace):
+    client, headers, session_id, _, _ = workspace
+    names = [
+        "Война и мир.txt",
+        "日本語.txt",
+        "Żółć łąka.txt",
+        "a" * 300 + ".txt",
+    ]
+    app = client.application
+    for name in names:
+        body_text = f"Text of {name}\nSecond line."
+        for route in ("multipart", "chunked"):
+            if route == "multipart":
+                response = upload(workspace, filename=name, data_bytes=body_text.encode("utf-8"))
+            else:
+                response = _chunked_upload(workspace, name, body_text.encode("utf-8"))
+            assert response.status_code == 201, (name, route, response.get_json())
+            result = response.get_json()
+            with workspace[3].session() as session:
+                artifact = session.get(Artifact, result["artifact_id"])
+                asset = session.get(SourceAsset, result["source_asset_id"])
+                assert artifact is not None and asset is not None
+                assert artifact.relative_path.endswith(".txt")
+                assert artifact.mime_type == "text/plain"
+                assert artifact.metadata_json["original_filename"] == name
+                assert asset.display_name == name
+                assert asset.kind == "txt"
+                path = workspace[4].managed_path(artifact.relative_path)
+                assert path.name.endswith(".txt")
+                assert len(path.name.encode("utf-8")) <= 255
+            _, cleaned = _clean_source(app, session_id, result["artifact_id"])
+            assert cleaned.strip() == body_text
+
+
+def test_chunked_non_latin_mp4_is_classified_as_video(workspace):
+    client, headers, session_id, _, _ = workspace
+    response = _chunked_upload(workspace, "Война.mp4", b"\x00\x00\x00\x18ftypmp42")
+    assert response.status_code == 201, response.get_json()
+    result = response.get_json()
+    with workspace[3].session() as session:
+        artifact = session.get(Artifact, result["artifact_id"])
+        asset = session.get(SourceAsset, result["source_asset_id"])
+        assert artifact.mime_type == "video/mp4"
+        assert asset.kind == "mp4"
+        assert asset.display_name == "Война.mp4"
+        assert artifact.metadata_json["original_filename"] == "Война.mp4"
+    from pandrator.web.source_resolution import resolve_primary_source
+
+    with workspace[3].session() as session:
+        primary = resolve_primary_source(session, session_id)
+        assert primary.profile == "video"
+        assert primary.mime_type == "video/mp4"
+    workflow = client.get(f"/api/v1/sessions/{session_id}/workflow").get_json()
+    assert workflow["sources"][0]["filename"] == "Война.mp4"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../evil.txt",
+        "..\\evil.txt",
+        "CON.txt",
+        "report.txt.",
+        "bad\x00name.txt",
+    ],
+)
+def test_hostile_upload_names_clean_their_path_and_control_characters(workspace, name):
+    client, headers, session_id, _, _ = workspace
+    for route in ("multipart", "chunked"):
+        if route == "multipart":
+            response = upload(workspace, filename=name)
+        else:
+            response = _chunked_upload(workspace, name, b"hostile")
+        assert response.status_code == 201, (name, route, response.get_json())
+        result = response.get_json()
+        with workspace[3].session() as session:
+            artifact = session.get(Artifact, result["artifact_id"])
+            asset = session.get(SourceAsset, result["source_asset_id"])
+            relative = artifact.relative_path
+            assert "\\" not in relative
+            assert ".." not in relative.split("/")
+            assert "\x00" not in relative
+            assert not relative.endswith(".")
+            basename = Path(relative).name
+            assert basename.upper().split(".", 1)[0] not in {"CON", "PRN", "AUX", "NUL"}
+            display = str(artifact.metadata_json["original_filename"])
+            assert "/" not in display and "\\" not in display and "\x00" not in display
+            assert asset.display_name == display
+
+
+def test_safe_upload_filename_strips_control_characters_and_caps_bytes():
+    from pandrator.web.uploads import safe_upload_filename, upload_display_name
+
+    assert upload_display_name("dir/\x07file\tname.txt") == "filename.txt"
+    mixed = "m\u00e9\u65e5\x00" + "x" * 300 + ".epub"
+    safe = safe_upload_filename(mixed)
+    assert safe.endswith(".epub")
+    assert len(safe.encode("utf-8")) <= 101 + len(".epub")
+    assert all(32 <= ord(char) < 127 for char in safe)

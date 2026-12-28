@@ -16,6 +16,7 @@ import pytest
 
 from pandrator.logic import audio_cpp_processing as proc
 from pandrator.logic.cancellable_process import ProcessCancelled
+from tests.fake_programs import fake_program
 
 
 def make_wav(path: Path, seconds: float = 1.0, rate: int = 44100, channels: int = 2):
@@ -537,3 +538,45 @@ def test_long_separation_budget_preserves_explicit_limits():
     assert proc._timeout_seconds({}, duration_seconds=86400) == 86400
     with pytest.raises(proc.AudioProcessingError):
         proc._timeout_seconds({"audio_cpp_timeout_seconds": float("nan")}, duration_seconds=1380)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"C:\Users\Alice Smith\private\models\a.gguf",
+        "/home/alice smith/private/models/a.gguf",
+        r"\\server\Alice Smith\private\models\a.gguf",
+    ],
+)
+def test_a_folder_with_a_space_is_shortened_like_any_other(path):
+    text = proc._redact_native_text(f"error: cannot open '{path}': 3 tokens/s, see {path} now")
+    assert "mith" not in text and "private" not in text
+    assert text.count(".../models/a.gguf") == 2
+    assert "3 tokens/s" in text and text.endswith(" now")
+
+
+def test_the_reason_between_two_paths_is_kept():
+    assert proc._redact_native_text(
+        "error: /home/alice b/in/input.wav does not match /home/alice/m/model.gguf, "
+        r"nor C:\\Users\\Al B\\x\\y.wav or D:\\z\\w.wav"
+    ) == "error: .../in/input.wav does not match .../m/model.gguf, nor .../x/y.wav or .../z/w.wav"
+
+
+def test_child_failure_message_shows_a_redacted_short_reason(tmp_path):
+    script = fake_program(
+        tmp_path / "audiocpp_cli",
+        stderr="error: out of memory while loading "
+        "/home/someone/private/models/model.gguf api_key=sk-secret-value\n",
+        exit_code=1,
+    )
+    with pytest.raises(proc.AudioProcessingError) as caught:
+        proc._run_child(
+            [str(script)], {}, threading.Event(), None, purpose="generation"
+        )
+    message = str(caught.value)
+    assert "out of memory" in message
+    assert "sk-secret-value" not in message
+    assert "[REDACTED]" in message
+    assert "/home/someone/private" not in message
+    assert "model.gguf" in message
+    assert "audio.cpp generation failed" in message

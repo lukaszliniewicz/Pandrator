@@ -1999,49 +1999,68 @@ def should_show_xtts_advanced_settings(tts_settings: dict) -> bool:
     return _is_xtts_target(model_name, endpoint)
 
 
+# The usual variable of a provider holds the key of that provider, so no other
+# address gets it. A server of one's own has a key saved for it, or a variable
+# with a name of its own.
+_PROVIDER_VARIABLE_HOSTS = {
+    "OPENAI_API_KEY": ("api.openai.com",),
+    "GEMINI_API_KEY": ("googleapis.com",),
+    "ELEVENLABS_API_KEY": ("elevenlabs.io",),
+    "AZURE_SPEECH_KEY": (
+        "speech.microsoft.com",
+        "cognitiveservices.azure.com",
+        "speech.azure.us",
+        "speech.azure.cn",
+    ),
+}
+
+
+def _variable_belongs_to_address(variable: str, address: str) -> bool:
+    hosts = _PROVIDER_VARIABLE_HOSTS.get(variable)
+    if hosts is None or not address:
+        return True
+    try:
+        host = urlsplit(address if "://" in address else f"//{address}").hostname or ""
+    except ValueError:
+        return False
+    return any(host == item or host.endswith(f".{item}") for item in hosts)
+
+
+def _resolve_tts_api_key(config: Mapping[str, object] | None, *, default_env: str = "") -> str:
+    """The key saved in Connections; without one, the key in the environment."""
+    values = config or {}
+    saved = str(values.get("api_key") or "").strip()
+    if saved:
+        return saved
+    variable = str(values.get("api_key_env") or default_env).strip()
+    address = str(values.get("base_url") or values.get("api_base") or "")
+    if (
+        not variable
+        or not tts_environment_credentials_allowed()
+        or not _variable_belongs_to_address(variable, address)
+    ):
+        return ""
+    return os.getenv(variable, "").strip()
+
+
 def _resolve_openai_audio_api_key(endpoint: Mapping[str, object]) -> str:
-    key_env = str(endpoint.get("api_key_env", "") or "").strip()
-    if key_env and tts_environment_credentials_allowed():
-        env_value = os.getenv(key_env, "").strip()
-        if env_value:
-            return env_value
-
-    explicit_key = str(endpoint.get("api_key", "") or "").strip()
-    if explicit_key:
-        return explicit_key
-
-    return XTTS_OPENAI_PLACEHOLDER_API_KEY
+    return _resolve_tts_api_key(endpoint) or XTTS_OPENAI_PLACEHOLDER_API_KEY
 
 
 def _configured_endpoint_auth_headers(endpoint: dict[str, object]) -> dict[str, str]:
-    key_env = str(endpoint.get("api_key_env", "") or "").strip()
-    if key_env and tts_environment_credentials_allowed():
-        env_value = os.getenv(key_env, "").strip()
-        if env_value:
-            auth_mode = str(endpoint.get("auth_mode") or "").lower()
-            if auth_mode == "subscription-key":
-                return {"Ocp-Apim-Subscription-Key": env_value}
-            if auth_mode == "api-key":
-                return {"api-key": env_value}
-            return _openai_auth_headers(env_value)
-
-    explicit_key = str(endpoint.get("api_key", "") or "").strip()
-    if not explicit_key:
+    key = _resolve_tts_api_key(endpoint)
+    if not key:
         return {}
-    if str(endpoint.get("auth_mode") or "").lower() == "subscription-key":
-        return {"Ocp-Apim-Subscription-Key": explicit_key}
-    if str(endpoint.get("auth_mode") or "").lower() == "api-key":
-        return {"api-key": explicit_key}
-    return _openai_auth_headers(explicit_key)
+    auth_mode = str(endpoint.get("auth_mode") or "").lower()
+    if auth_mode == "subscription-key":
+        return {"Ocp-Apim-Subscription-Key": key}
+    if auth_mode == "api-key":
+        return {"api-key": key}
+    return _openai_auth_headers(key)
 
 
 def _resolve_azure_speech_api_key(endpoint: dict[str, object]) -> str:
-    key_env = str(endpoint.get("api_key_env") or "AZURE_SPEECH_KEY").strip()
-    if key_env and tts_environment_credentials_allowed():
-        environment_key = os.getenv(key_env, "").strip()
-        if environment_key:
-            return environment_key
-    return str(endpoint.get("api_key") or "").strip()
+    return _resolve_tts_api_key(endpoint, default_env="AZURE_SPEECH_KEY")
 
 
 def _canonical_azure_speech_model(endpoint: dict[str, object], value: str) -> str:
@@ -2243,22 +2262,14 @@ def _elevenlabs_auth_headers(api_key: str, *, audio: bool = False) -> dict[str, 
 
 
 def _resolve_elevenlabs_api_key(tts_settings: dict | None = None) -> str:
-    service = get_service_config(tts_settings or {}, ELEVENLABS_PROVIDER) or {}
-    key_env = str(service.get("api_key_env") or "ELEVENLABS_API_KEY").strip()
-    if key_env and tts_environment_credentials_allowed():
-        value = os.getenv(key_env, "").strip()
-        if value:
-            return value
-    return str(service.get("api_key") or "").strip()
+    return _resolve_tts_api_key(
+        get_service_config(tts_settings or {}, ELEVENLABS_PROVIDER),
+        default_env="ELEVENLABS_API_KEY",
+    )
 
 
 def _resolve_elevenlabs_endpoint_api_key(endpoint: dict[str, object]) -> str:
-    key_env = str(endpoint.get("api_key_env") or "").strip()
-    if key_env and tts_environment_credentials_allowed():
-        value = os.getenv(key_env, "").strip()
-        if value:
-            return value
-    return str(endpoint.get("api_key") or "").strip()
+    return _resolve_tts_api_key(endpoint)
 
 
 def _elevenlabs_catalog_status(error: BaseException) -> int:
@@ -2427,14 +2438,11 @@ def get_elevenlabs_voice_catalog(
 def _resolve_service_api_key(
     tts_settings: dict | None, service_id: str, default_env: str
 ) -> str:
-    service = get_service_config(tts_settings or {}, service_id) or {}
-    key_env = str(service.get("api_key_env") or default_env).strip()
-    if key_env and tts_environment_credentials_allowed():
-        api_key = os.getenv(key_env, "").strip()
-        if api_key:
-            return api_key
-    explicit_key = str(service.get("api_key") or "").strip()
-    return explicit_key or XTTS_OPENAI_PLACEHOLDER_API_KEY
+    service = get_service_config(tts_settings or {}, service_id)
+    return (
+        _resolve_tts_api_key(service, default_env=default_env)
+        or XTTS_OPENAI_PLACEHOLDER_API_KEY
+    )
 
 
 def _resolve_voxcpm_api_key(tts_settings: dict | None = None) -> str:
@@ -4530,13 +4538,7 @@ def _credential_material_for_retry_scope(
     service: Mapping[str, object], *, vertex: bool = False
 ) -> tuple[str, str, str]:
     """Return account identity and Vertex project hints without refreshing auth."""
-    key_env = str(service.get("api_key_env") or "").strip()
-    credential = (
-        os.getenv(key_env, "").strip()
-        if key_env and tts_environment_credentials_allowed() else ""
-    )
-    if not credential:
-        credential = str(service.get("api_key") or "").strip()
+    credential = _resolve_tts_api_key(service)
 
     credential_info: dict[str, object] = {}
     if vertex and credential:

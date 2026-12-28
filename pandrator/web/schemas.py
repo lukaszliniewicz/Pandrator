@@ -694,7 +694,7 @@ class StageSelectionUpdate(StrictModel):
 
 class ChunkUploadInitialize(StrictModel):
     attach_to_session: StrictBool = True
-    filename: str = Field(min_length=1, max_length=255)
+    filename: str = Field(min_length=1, max_length=1024)
     size_bytes: int = Field(gt=0)
     mime_type: str | None = Field(default=None, max_length=160)
     session_id: str | None = None

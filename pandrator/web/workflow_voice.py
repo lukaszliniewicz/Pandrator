@@ -1363,29 +1363,86 @@ def upload_rvc_model(
         raise ValueError("The RVC index artifact must be an .index or .idx file.")
     if not rvc_handler.is_rvc_available():
         raise RuntimeError("The RVC service is not available.")
-    progress(0.15, "Installing RVC model")
+    original_name = str(
+        (pth_artifact.metadata_json or {}).get("original_filename") or pth_path.name
+    )
+    requested_name = rvc_handler.rvc_model_name(original_name)
+    model_root = context.paths.models / "rvc"
+    replacing = (model_root / requested_name).exists()
+    with context.database.session() as session:
+        # All workspaces share the models of the RVC service and their names.
+        recorded = [
+            row
+            for row in session.execute(
+                select(
+                    Artifact.relative_path, Artifact.workspace_id, Artifact.content_hash
+                ).where(Artifact.role == "rvc_model")
+            ).all()
+            if Path(row.relative_path).parent.name.casefold() == requested_name.casefold()
+        ]
+    if replacing and any(row.workspace_id != workspace_id for row in recorded):
+        raise ValueError(
+            f"Another workspace has an RVC model called {requested_name}. "
+            "Give the .pth file another name and upload it again."
+        )
+    progress(
+        0.15,
+        f"Replacing RVC model {requested_name}" if replacing else "Installing RVC model",
+    )
     with context.database.session() as session:
         _local_tool_worker_workspace(
             session, payload, LocalToolOperation.RVC_MODEL_WRITE,
             artifact_ids=[pth_artifact.id, index_artifact.id], expected_workspace_id=workspace_id,
         )
-    model_root = context.paths.models / "rvc"
     model_root.mkdir(parents=True, exist_ok=True)
+    if rvc_handler.replaced_rvc_model_is_kept(str(model_root), requested_name):
+        # The last installation of this name stopped half-way. Its model counts
+        # only if it was recorded; otherwise the one before it comes back.
+        manifest = model_root / requested_name / "pandrator-model.json"
+        if manifest.is_file() and sha256_file(manifest) in {
+            row.content_hash for row in recorded
+        }:
+            rvc_handler.discard_replaced_rvc_model(str(model_root), requested_name)
+        else:
+            rvc_handler.restore_replaced_rvc_model(str(model_root), requested_name)
     with context.database.session() as session:
         _local_tool_worker_workspace(
             session, payload, LocalToolOperation.RVC_MODEL_WRITE,
             artifact_ids=[pth_artifact.id, index_artifact.id], expected_workspace_id=workspace_id,
         )
     model_name = rvc_handler.upload_rvc_model(
-        str(pth_path), str(index_path), str(model_root)
+        str(pth_path), str(index_path), str(model_root), model_name=requested_name
     )
     if cancel_event.is_set():
+        rvc_handler.restore_replaced_rvc_model(str(model_root), model_name)
         return {}
-    manifest = model_root / model_name / "pandrator-model.json"
+    try:
+        artifact_id, artifact_path = _record_rvc_model(
+            context, payload, model_root / model_name / "pandrator-model.json",
+            pth_artifact_id=pth_artifact.id, index_artifact_id=index_artifact.id,
+            model_name=model_name, workspace_id=workspace_id,
+        )
+    except BaseException:
+        rvc_handler.restore_replaced_rvc_model(str(model_root), model_name)
+        raise
+    rvc_handler.discard_replaced_rvc_model(str(model_root), model_name)
+    progress(1.0, "RVC model ready")
+    return {
+        "model_name": model_name,
+        "artifact_id": artifact_id,
+        "path": artifact_path,
+        "replaced": replacing,
+    }
+
+
+def _record_rvc_model(
+    context: VoiceWorkflowContext, payload: dict[str, Any], manifest: Path, *,
+    pth_artifact_id: str, index_artifact_id: str, model_name: str, workspace_id: str,
+) -> tuple[str, str]:
     with context.database.immediate_session() as session:
         current_workspace = _local_tool_worker_workspace(
             session, payload, LocalToolOperation.RVC_MODEL_WRITE,
-            artifact_ids=[pth_artifact.id, index_artifact.id],
+            artifact_ids=[pth_artifact_id, index_artifact_id],
             expected_workspace_id=workspace_id,
         )
         manifest.write_text(
@@ -1393,8 +1450,8 @@ def upload_rvc_model(
                 {
                     "kind": "rvc",
                     "model_name": model_name,
-                    "weights_artifact_id": pth_artifact.id,
-                    "index_artifact_id": index_artifact.id,
+                    "weights_artifact_id": pth_artifact_id,
+                    "index_artifact_id": index_artifact_id,
                 },
                 indent=2,
             )
@@ -1407,18 +1464,12 @@ def upload_rvc_model(
             kind="model",
             role="rvc_model",
             workspace_id=current_workspace,
-            parent_ids=[pth_artifact.id, index_artifact.id],
+            parent_ids=[pth_artifact_id, index_artifact_id],
+            replace_parent_ids=True,
             metadata={"model_name": model_name},
         )
         session.flush()
-        artifact_id = artifact.id
-        artifact_path = artifact.relative_path
-    progress(1.0, "RVC model ready")
-    return {
-        "model_name": model_name,
-        "artifact_id": artifact_id,
-        "path": artifact_path,
-    }
+        return artifact.id, artifact.relative_path
 
 
 def convert_with_rvc(
