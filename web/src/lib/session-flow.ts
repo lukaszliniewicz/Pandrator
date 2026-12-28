@@ -56,6 +56,12 @@ export type SpeechPlanRevision = {
   audio_reuse_checked?: boolean;
   audio_settings_stale_segment_count?: number | null;
   audio_identity_unknown_segment_count?: number | null;
+  /** Edits of the version before that preparing this one could not keep. */
+  not_carried?: {
+    texts?: number;
+    removed_blocks?: number;
+    node_kinds?: number;
+  };
   source_artifact_id: string | null;
 };
 export type SpeechPlanState = {

@@ -395,6 +395,12 @@ def test_a_removed_block_split_differently_is_narrated_again(case):
     assert _revision(case, new_revision).operation_json["not_carried"] == {
         "removed_blocks": 1
     }
+    shown = {
+        item["id"]: item.get("not_carried")
+        for item in revision_history(case["services"]["database"], case["session_id"])["items"]
+    }
+    assert shown[new_revision] == {"removed_blocks": 1}
+    assert shown[revision] is None
 
 
 def test_removals_of_equal_lines_follow_the_line_at_their_own_place(case):

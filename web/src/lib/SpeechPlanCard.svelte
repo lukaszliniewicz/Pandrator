@@ -12,6 +12,7 @@
   import NarrationPlanSettings from './NarrationPlanSettings.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
   import AudioReuseNotice from './AudioReuseNotice.svelte';
+  import { notCarriedText } from './not-carried';
   import { openSpeechPlanEditor, type SpeechPlanState } from './session-flow';
   let {
     inputControls,
@@ -43,6 +44,7 @@
   const selected = $derived(
     plan?.items.find((item) => item.id === plan.selected_revision_id)
   );
+  const notCarried = $derived(notCarriedText(selected?.not_carried));
 </script>
 
 <section
@@ -114,6 +116,13 @@
             the plan reviewed from Speech plans.
           {/if}
         </p>
+        {#if notCarried}<p
+            class="text-sm text-amber-700"
+            role="status"
+            data-testid="speech-plan-not-carried"
+          >
+            {notCarried}
+          </p>{/if}
       {/if}
       <AudioReuseNotice
         settingsStale={selected?.audio_settings_stale_segment_count ??
