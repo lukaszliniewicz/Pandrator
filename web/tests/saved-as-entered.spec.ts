@@ -221,3 +221,49 @@ test('Translate asks for the language that nobody chose', async ({ page }) => {
   ).json();
   expect(saved.override.target_language).toBe('de');
 });
+
+test('a pronunciation is kept for one project and found again', async ({
+  page
+}) => {
+  await signIn(page);
+  const headers = await mutationHeaders(page);
+  const mark = crypto.randomUUID().slice(0, 8);
+  const created = await page.request.post('/api/v1/sessions', {
+    headers,
+    data: { name: `Book ${mark}`, workflow_kind: 'audiobook' }
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  await page.goto('/pronunciations');
+  const editor = page.getByRole('dialog');
+  const add = async (phonetic: string) => {
+    await page.getByRole('button', { name: 'Add pronunciation' }).click();
+    await editor.getByLabel('Written form').fill(`Imaoka ${mark}`);
+    await editor.getByLabel('Structured pronunciation').fill(phonetic);
+    await editor.getByLabel('Scope').selectOption({ label: 'One project' });
+    await editor.getByRole('combobox', { name: 'Project' }).selectOption({
+      label: `Book ${mark}`
+    });
+    await editor.getByRole('button', { name: 'Save pronunciation' }).click();
+  };
+  await add('ee-mah-oh-kah');
+  await expect(editor).toHaveCount(0);
+
+  await page.getByLabel('Scope filter').selectOption({ label: 'Project' });
+  await page.getByRole('button', { name: 'Filter' }).click();
+  const entry = page.locator('article').filter({ hasText: `Imaoka ${mark}` });
+  await expect(entry).toContainText(`Book ${mark}`);
+
+  // The reason for a refusal stands in the dialog, not behind it.
+  await add('ee-ma');
+  await expect(editor.getByRole('alert')).toBeVisible();
+  await expect(editor.getByLabel('Structured pronunciation')).toHaveValue(
+    'ee-ma'
+  );
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+
+  await entry.getByRole('button', { name: `Edit Imaoka ${mark}` }).click();
+  await editor.getByLabel('Structured pronunciation').fill('ee-mao-kah');
+  await editor.getByRole('button', { name: 'Save pronunciation' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(entry).toContainText('ee-mao-kah');
+});
