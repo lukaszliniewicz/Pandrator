@@ -179,8 +179,7 @@
     'mix_voice_lufs',
     'mix_ducking',
     'mix_attack_ms',
-    'mix_release_ms',
-    'mix_audio_bitrate'
+    'mix_release_ms'
   ];
   const audioSyncKeys = [
     'synchronization_delay_ms',

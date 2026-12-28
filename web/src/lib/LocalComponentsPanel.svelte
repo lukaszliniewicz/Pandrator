@@ -83,8 +83,6 @@
       id: string;
       label: string;
       description?: string;
-      license_name?: string | null;
-      license_url?: string | null;
       usage_note?: string;
       estimated_download_bytes?: number | null;
       model_info?: AudioCppModelInfo;

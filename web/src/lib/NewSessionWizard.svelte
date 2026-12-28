@@ -28,7 +28,7 @@
   import { modalFocus } from './modal-focus';
   import LanguagePicker from './LanguagePicker.svelte';
   import TranscriptionStart from './TranscriptionStart.svelte';
-  import { translationLanguageName } from './translation-project-display';
+  import { languageLabel } from './language-registry';
   let {
     initialKind = 'audiobook',
     startAtSource = false,
@@ -1020,7 +1020,7 @@
           </div>
           {#if multilingual}<p class="mt-4 text-sm">
               <strong
-                >{targetLanguages.map(translationLanguageName).join(', ') ||
+                >{targetLanguages.map(languageLabel).join(', ') ||
                   'Choose target languages'}</strong
               >
               · {multilingualVoiceover

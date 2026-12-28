@@ -1,3 +1,5 @@
+import { remember, remembered } from './browser-storage';
+
 export type PassageTextLayer = 'display' | 'speech';
 
 export type PassageBoundary = {
@@ -75,26 +77,13 @@ export function passagePieces(text: string, layer?: PassageLayer) {
   return pieces;
 }
 
-/** Display preference only. Unavailable browser storage must never block editing. */
 export function readPassageVisibility(): boolean {
-  try {
-    return (
-      globalThis.localStorage?.getItem(
-        'pandrator.generation.passage-boundaries'
-      ) !== 'hidden'
-    );
-  } catch {
-    return true;
-  }
+  return remembered('pandrator.generation.passage-boundaries') !== 'hidden';
 }
 
 export function savePassageVisibility(visible: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(
-      'pandrator.generation.passage-boundaries',
-      visible ? 'shown' : 'hidden'
-    );
-  } catch {
-    /* The current drawer preference still works without storage. */
-  }
+  remember(
+    'pandrator.generation.passage-boundaries',
+    visible ? 'shown' : 'hidden'
+  );
 }

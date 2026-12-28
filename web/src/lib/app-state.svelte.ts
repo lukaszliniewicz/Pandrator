@@ -1,5 +1,6 @@
 import { isJobStatus } from './job-status';
 import { errorMessage } from './errors';
+import { remember, remembered } from './browser-storage';
 import {
   ApiError,
   askServer,
@@ -75,7 +76,6 @@ class AppState {
   readonly jobsResource = new ResourceState<JobRecord[]>([]);
   readonly capabilitiesResource = new ResourceState<RuntimeCapabilities>({});
   eventsHealthy = $state(false);
-  remoteAccess = $state(false);
   securityWarning = $state('');
   sidebarCollapsed = $state(false);
   mobileSessionNavigation = $state<{
@@ -123,16 +123,8 @@ class AppState {
     return this.jobsResource.value;
   }
 
-  get jobsState(): LoadState {
-    return this.jobsResource.status;
-  }
-
   get capabilities() {
     return this.capabilitiesResource.value;
-  }
-
-  get capabilitiesState(): LoadState {
-    return this.capabilitiesResource.status;
   }
 
   get isAdministrator() {
@@ -188,20 +180,14 @@ class AppState {
       if (revision !== this.authenticationRevision || !this.authenticated)
         return;
       this.workspaces = result.items;
-      const remembered = (() => {
-        try {
-          return (
-            localStorage.getItem(browserStorageKey('active-workspace')) ?? ''
-          );
-        } catch {
-          return '';
-        }
-      })();
       const requested =
         location.pathname === '/sessions'
           ? new URLSearchParams(location.search).get('workspace')
           : null;
-      const selected = requested || this.activeWorkspaceId || remembered;
+      const selected =
+        requested ||
+        this.activeWorkspaceId ||
+        remembered(browserStorageKey('active-workspace'));
       this.activeWorkspaceId =
         result.items.find((item) => item.id === selected)?.id ??
         result.items.find((item) => item.kind === 'personal')?.id ??
@@ -221,11 +207,7 @@ class AppState {
     )
       return;
     this.activeWorkspaceId = id;
-    try {
-      localStorage.setItem(browserStorageKey('active-workspace'), id);
-    } catch {
-      /* Optional preference. */
-    }
+    remember(browserStorageKey('active-workspace'), id);
     this.mobileSessionNavigation = null;
   }
 
@@ -279,7 +261,6 @@ class AppState {
     // that asks who is signed in, each time the window is looked at again.
     if (JSON.stringify(this.principal) !== JSON.stringify(next))
       this.principal = next;
-    this.remoteAccess = Boolean(status.remote_access);
     this.securityWarning = String(status.security_warning ?? '');
     setCsrfToken(status.csrf_token);
   }

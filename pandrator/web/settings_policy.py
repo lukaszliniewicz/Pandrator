@@ -20,13 +20,6 @@ from pandrator.logic.tts_retry import (
     DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
 )
 
-from .tts_optimization import (
-    DEFAULT_FIRST_PROMPT,
-    DEFAULT_PROMPT,
-    DEFAULT_SECOND_PROMPT,
-    DEFAULT_THIRD_PROMPT,
-)
-
 SETTING_SECTIONS = (
     "text",
     "stt",
@@ -58,7 +51,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "llm_tts_optimization": False,
         "llm_tts_document_optimization": False,
         "apply_reviewed_pronunciations": True,
-        "llm_processing_enabled": False,
         "llm_tts_batch_size": 3,
         "llm_tts_document_batch_size": 8,
         "tts_optimization_model": "",
@@ -68,11 +60,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "llm_tts_annotation_only": False,
         "speech_plan_min_retention": 0.9,
         "speech_plan_save_proposals": True,
-        "llm_multi_stage": False,
-        "combined_prompt": DEFAULT_PROMPT,
-        "first_prompt": DEFAULT_FIRST_PROMPT,
-        "second_prompt": DEFAULT_SECOND_PROMPT,
-        "third_prompt": DEFAULT_THIRD_PROMPT,
     },
     "stt": {
         "stt_engine": "auto",
@@ -129,7 +116,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "hard_gap_ms": 1500,
         "sentence_boundary_threshold": 0.25,
         "clamp_overlaps": False,
-        "boundary_correction_enabled": False,
     },
     "source_passages": dict(_SOURCE_PASSAGE_DEFAULTS),
     "correction": {
@@ -159,7 +145,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "web_research_blocked_domains": "",
         "web_research_max_iterations": 8,
         "web_research_timeout_seconds": 90,
-        "web_research_source_chars": 14000,
         "web_research_result_chars": 10000,
     },
     "translation": {
@@ -194,13 +179,10 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "web_research_blocked_domains": "",
         "web_research_max_iterations": 8,
         "web_research_timeout_seconds": 90,
-        "web_research_source_chars": 14000,
         "web_research_result_chars": 10000,
     },
     "tts": {
         "service": DEFAULT_TTS_SERVICE_ID,
-        "use_external_server": False,
-        "external_server_url": "",
         "model": "",
         "language": "en",
         "voice": "",
@@ -253,12 +235,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "fishs2_min_tokens_before_end": None,
         "fishs2_n_threads": None,
         "fishs2_verbose": None,
-        "fishs2_chunk_length": 200,
-        "fishs2_latency": "balanced",
-        "fishs2_normalize": True,
-        "fishs2_prosody_volume": 0,
-        "fishs2_normalize_loudness": True,
-        "kokoro_default_voices": {"en": "af_heart"},
         "silero_stress_mode": "auto",
         "silero_sample_rate": 48000,
         "voxtral_max_frames": 1024,
@@ -379,7 +355,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "mix_ducking": "strong",
         "mix_attack_ms": 25,
         "mix_release_ms": 350,
-        "mix_audio_bitrate": "192k",
         "title": "",
         "artist": "",
         "album": "",

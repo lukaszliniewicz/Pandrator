@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorMessage } from '$lib/errors';
+  import { remember, remembered } from '$lib/browser-storage';
   import '../app.css';
   import { page } from '$app/state';
   import { afterNavigate, goto, onNavigate } from '$app/navigation';
@@ -121,7 +122,7 @@
   function toggleTheme() {
     theme = theme === 'light' ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('pandrator-theme', theme);
+    remember('pandrator-theme', theme);
   }
   function sidebarFocus(node: HTMLElement, enabled: boolean) {
     let focus: ReturnType<typeof modalFocus>;
@@ -189,8 +190,7 @@
     // Chosen in app.html, before the first paint.
     theme =
       document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-    appState.sidebarCollapsed =
-      localStorage.getItem('pandrator-sidebar') === 'collapsed';
+    appState.sidebarCollapsed = remembered('pandrator-sidebar') === 'collapsed';
     if (!page.url.pathname.startsWith('/share/')) void appState.initialize();
     const tabletQuery = matchMedia(
       '(min-width: 768px) and (max-width: 1023px)'
@@ -220,11 +220,10 @@
   });
 
   $effect(() => {
-    if (typeof localStorage !== 'undefined')
-      localStorage.setItem(
-        'pandrator-sidebar',
-        appState.sidebarCollapsed ? 'collapsed' : 'expanded'
-      );
+    remember(
+      'pandrator-sidebar',
+      appState.sidebarCollapsed ? 'collapsed' : 'expanded'
+    );
   });
 </script>
 

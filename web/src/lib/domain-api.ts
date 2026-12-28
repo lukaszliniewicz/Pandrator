@@ -8,7 +8,6 @@ import {
   type UploadProgressCallback,
   type UploadTransferCompleteCallback
 } from './api';
-import type { SpeechPreview } from './speech-annotations';
 import {
   fetchTtsCatalogue,
   fetchTtsServiceDetail,
@@ -51,7 +50,6 @@ import type {
   ProviderRecord,
   RuntimeCapabilities,
   RvcModelCatalogue,
-  ResolvedSettings,
   SessionRecord,
   SessionSource,
   SettingsPayload,
@@ -67,7 +65,6 @@ import type {
   SubtitleEvidenceRoute,
   SubtitleEvidenceRouteOption,
   SubtitleSplitInspection,
-  TtsCatalogue,
   TtsCompactCatalogue,
   XttsModelCatalogue,
   XttsModelDeletion,
@@ -549,19 +546,6 @@ export const sessionApi = {
       headers: { 'If-Match': `"${revision}"` },
       body: { value }
     }),
-  resolveSettings: (
-    sessionId: string,
-    sections: string[],
-    overrides: Record<string, unknown> = {}
-  ) =>
-    typedApiJson<
-      '/api/v1/sessions/{sessionId}/settings/resolve',
-      'post',
-      ResolvedSettings
-    >('/api/v1/sessions/{sessionId}/settings/resolve', 'post', {
-      path: { sessionId },
-      body: { sections, overrides }
-    }),
   defaults: (
     section: string,
     scope: { workspaceId?: string; sessionId?: string } = {}
@@ -705,8 +689,6 @@ export const sessionApi = {
       'post',
       { path: { jobId } }
     ),
-  ttsCatalogue: (refresh = false, scope?: SpeechCatalogueScope) =>
-    fetchTtsCatalogue<TtsCatalogue>(refresh, scope),
   ttsCatalogueCompact: (refresh = false, scope?: SpeechCatalogueScope) =>
     fetchTtsCatalogue<TtsCompactCatalogue>(refresh, scope, 'compact'),
   ttsServiceDetail: fetchTtsServiceDetail,
@@ -1258,8 +1240,6 @@ export const artifactApi = {
 };
 
 export const jobApi = {
-  list: (limit = 100, scope: { sessionId?: string; kind?: string } = {}) =>
-    appApi.jobs(limit, scope),
   exports: async (sessionId: string, limit = 8) => {
     const pages = await Promise.all(
       ['export.create', 'export.variant'].map((kind) =>
@@ -1334,15 +1314,6 @@ export const generationApi = {
       path: { sessionId },
       signal
     }),
-  previewSpeech: (sessionId: string, revisionId: string, segmentId: string) =>
-    apiJson<SpeechPreview>(
-      `/sessions/${encodeURIComponent(sessionId)}/speech-plan/preview`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision_id: revisionId, segment_id: segmentId })
-      }
-    ),
   runs: (
     sessionId: string,
     signal?: AbortSignal,

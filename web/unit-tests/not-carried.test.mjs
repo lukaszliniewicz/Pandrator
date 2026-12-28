@@ -17,7 +17,10 @@ const { notCarriedText } = await import(
 test('names what a newly prepared plan could not keep', () => {
   assert.equal(notCarriedText(undefined), '');
   assert.equal(notCarriedText({ texts: 0 }), '');
-  assert.match(notCarriedText({ texts: 1 }), /: 1 corrected text\. /);
+  const single = notCarriedText({ texts: 1 });
+  assert.match(single, /: 1 corrected text\. /);
+  assert.ok(!single.includes('divided into blocks differently'));
+  assert.ok(single.endsWith('The version before still has your edits.'));
   assert.match(
     notCarriedText({ texts: 2, removed_blocks: 1, node_kinds: 3 }),
     /: 2 corrected texts, 1 removed block and 3 chapter or section marks\. /

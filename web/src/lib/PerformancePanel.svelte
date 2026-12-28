@@ -148,14 +148,12 @@
     sessionId,
     revisionId,
     initialOpen = false,
-    workspace = false,
     busy = false,
     onchanged
   }: {
     sessionId: string;
     revisionId: string;
     initialOpen?: boolean;
-    workspace?: boolean;
     busy?: boolean;
     onchanged?: () => void;
   } = $props();
@@ -176,9 +174,7 @@
     casting = $state(false),
     vocalizations = $state(false),
     settingsBaseline = $state('');
-  let analysisPurpose = $state<AnalysisPurpose>(
-    untrack(() => (workspace ? 'speakers' : 'delivery'))
-  );
+  let analysisPurpose = $state<AnalysisPurpose>(untrack(() => 'speakers'));
   let analysisPreferences = $state<
     Record<AnalysisPurpose, AnalysisPreferences>
   >({
@@ -208,7 +204,6 @@
   let textArea = $state<HTMLTextAreaElement>(),
     selectionStart = $state(0),
     selectionEnd = $state(0);
-  let defaultsOpen = $state(untrack(() => !workspace));
   let analysisOpen = $state(false);
   let analysisSection = $state<HTMLDetailsElement>();
   let phraseDirection = $state('');
@@ -432,13 +427,6 @@
     routeNavigation = false;
     if (editorDirty) navigation = next;
     else void next();
-  }
-  export function requestClose(next: () => void) {
-    if (pending) return;
-    if (editorDirty || settingsDirty || castDraft?.dirty) {
-      routeNavigation = true;
-      navigation = next;
-    } else next();
   }
   function applySettings(settings: SettingsPayload) {
     general = String(settings.effective.generation_prompt ?? '');
@@ -866,8 +854,7 @@
 />
 <details
   open={opened}
-  class:annotation-workspace={workspace}
-  class="speech-controls mt-5 border-t border-[var(--line)] pt-5 sm:rounded-2xl sm:border sm:p-4"
+  class="annotation-workspace speech-controls mt-5 border-t border-[var(--line)] pt-5 sm:rounded-2xl sm:border sm:p-4"
   ontoggle={(event) => {
     opened = event.currentTarget.open;
     if (event.currentTarget.open && !stored && !pending) void load();
@@ -880,18 +867,13 @@
   >
   <div class="panel-body mt-4 space-y-5">
     <p class="muted text-sm">
-      {#if workspace}Select words in a block to label dialogue, choose a speaker
-        or direct a phrase. Save each block, then adopt the reviewed draft for
-        future audio. To change the spoken wording, open <a
-          class="underline"
-          href={`/sessions/${encodeURIComponent(sessionId)}/generation?inspect=speech`}
-          >Generation</a
-        >.
-      {:else}Add speakers and directions here, or open the <a
-          class="underline"
-          href={`/sessions/${encodeURIComponent(sessionId)}/speech`}
-          >annotation workspace</a
-        > for a larger editing view.{/if}
+      Select words in a block to label dialogue, choose a speaker or direct a
+      phrase. Save each block, then adopt the reviewed draft for future audio.
+      To change the spoken wording, open <a
+        class="underline"
+        href={`/sessions/${encodeURIComponent(sessionId)}/generation?inspect=speech`}
+        >Generation</a
+      >.
       {selected?.settings.workflow_kind === 'voiceover'
         ? ' Voiceover parts share their block’s timing window.'
         : ''}
@@ -914,10 +896,7 @@
           onchanged?.();
         }}
       />
-      <details
-        bind:open={defaultsOpen}
-        class="rounded-xl border border-[var(--line)] p-4"
-      >
+      <details class="rounded-xl border border-[var(--line)] p-4">
         <summary class="cursor-pointer font-semibold"
           >Generation defaults</summary
         >
@@ -1155,15 +1134,15 @@
         onclick={() => navigate(() => create('manual'))}
         >Create manual draft</button
       >
-      {#if workspace}<button
-          class="btn btn-secondary"
-          onclick={() => {
-            if (analysisSection) {
-              analysisSection.open = true;
-              analysisSection.scrollIntoView({ block: 'start' });
-            }
-          }}>AI / MCP analysis</button
-        >{/if}{#if selected && !selected.stale}<button
+      <button
+        class="btn btn-secondary"
+        onclick={() => {
+          if (analysisSection) {
+            analysisSection.open = true;
+            analysisSection.scrollIntoView({ block: 'start' });
+          }
+        }}>AI / MCP analysis</button
+      >{#if selected && !selected.stale}<button
           class="btn btn-secondary"
           disabled={blocked}
           onclick={() => navigate(() => create('manual', selectedSource()))}
@@ -1202,7 +1181,7 @@
         >
       </div>{/if}
     {#if history.length}<label class="block text-sm"
-        >{workspace ? 'Annotation draft' : 'Analysis version'}<select
+        >Annotation draft<select
           class="input mt-1 w-full"
           disabled={blocked}
           value={selected?.id ?? ''}
@@ -1221,7 +1200,7 @@
     {#if selected}
       <p class="muted text-sm">
         {selected.analysed_count} of {selected.total}
-        {workspace ? 'annotated' : 'analysed'} · {selected.locked_count}
+        annotated · {selected.locked_count}
         protected{selected.job_status
           ? ` · Analysis ${selected.job_status}`
           : ''}.
@@ -1303,7 +1282,6 @@
         <nav
           aria-label="Speech blocks"
           tabindex="0"
-          class:workspace-blocks={workspace}
           class="max-h-48 overflow-auto rounded-xl border border-[var(--line)] divide-y divide-[var(--line)]"
         >
           {#each selected?.items ?? [] as unit}<button
@@ -1360,7 +1338,7 @@
                 >Select words to mark dialogue or direct a phrase</span
               ><textarea
                 class="input mt-1 w-full whitespace-pre-wrap"
-                rows={workspace ? 8 : 4}
+                rows="8"
                 readonly
                 value={currentUnit.spoken_text}
                 bind:this={textArea}
@@ -1368,7 +1346,7 @@
                   updateSelection();
                 }}></textarea></label
             >
-            {#if workspace && xmlMode && textRuns.length}
+            {#if xmlMode && textRuns.length}
               <section
                 class="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4"
                 aria-label="Annotated text preview"

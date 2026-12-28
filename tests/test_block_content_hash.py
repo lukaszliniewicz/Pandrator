@@ -340,7 +340,6 @@ class _OptimisationPass:
             "llm_concurrent_calls": 1,
             "llm_tts_batch_size": 1,
             "apply_reviewed_pronunciations": False,
-            "combined_prompt": "Speak: ",
         }
 
     @staticmethod
@@ -374,9 +373,21 @@ def test_the_optimisation_pass_moves_the_signature_of_every_revision_that_lists_
                 revision: _signatures(session, revision),
                 shared_revision: _signatures(session, shared_revision),
             }
-        with patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            return_value=pass_._response(),
+        from types import SimpleNamespace
+
+        from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
+
+        planned = SimpleNamespace(
+            text="Doctor Jones",
+            plan={"prompt_revision": SPEECH_PROMPT_REVISION},
+            responses=[],
+        )
+        with (
+            patch(
+                "pandrator.web.speech_planning.plan_speech_text",
+                return_value=planned,
+            ),
+            patch.object(pass_.handlers, "_save_speech_plan_proposals", return_value=[]),
         ):
             output, _model = pass_.handlers._optimize_generation_texts(
                 pass_.session.id,
@@ -385,7 +396,7 @@ def test_the_optimisation_pass_moves_the_signature_of_every_revision_that_lists_
                 {
                     "llm_tts_optimization": True,
                     "apply_reviewed_pronunciations": False,
-                    "speech_optimization_mode": "legacy",
+                    "speech_optimization_mode": "guarded",
                 },
                 threading.Event(),
                 lambda *_args: None,

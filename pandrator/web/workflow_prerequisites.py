@@ -26,7 +26,10 @@ from .models import (
     SessionSetting,
     SessionSource,
     SourceAsset,
+    WorkspaceSetting,
 )
+from .settings_identity import settings_workspace_id
+from .settings_policy import adapt_runtime_settings
 from .source_resolution import resolve_primary_source
 from .workflow_fingerprints import (
     _stage_settings_fingerprint,
@@ -37,6 +40,17 @@ from .workflow_inputs import workflow_transformations
 
 # Saved reviews of one stage form a chain; a longer one is not plausible.
 _REVISION_CHAIN_LIMIT = 50
+
+_STAGE_SECTIONS: dict[str, tuple[str, ...]] = {
+    "clean_source": ("source_cleaning", "text"),
+    "transcribe": ("stt", "subtitles"),
+    "correct": ("correction", "subtitles"),
+    "translate": ("translation", "subtitles"),
+    "optimize_tts": ("text",),
+    "prepare_text": ("text", "audio"),
+    "generate_audio": ("text", "tts", "audio", "rvc", "output"),
+    "export": ("output", "audio", "subtitles"),
+}
 
 
 def _settings_hash(settings: dict[str, Any]) -> str:
@@ -50,6 +64,14 @@ def _settings_hash(settings: dict[str, Any]) -> str:
             default=str,
         ).encode("utf-8")
     ).hexdigest()
+
+
+def _stage_settings(stage_key: str, resolved: dict[str, Any]) -> dict[str, Any]:
+    """A stage's settings, flat, from the resolved sections."""
+    settings: dict[str, Any] = {}
+    for section in _STAGE_SECTIONS.get(stage_key, ()):
+        settings.update(adapt_runtime_settings(section, resolved.get(section, {})))
+    return settings
 
 
 def _derives_from(session: Session, source_id: str, artifact_id: str, role: str) -> bool:
@@ -478,6 +500,29 @@ class WorkflowPrerequisiteService:
                 changed_fields = ["target_language"]
                 stored = {"target_language": stored_language}
                 current = {"target_language": expected_language}
+        if (
+            not settings_match
+            and settings_reason is None
+            and stage_key in {"clean_source", "transcribe"}
+        ):
+            recorded = metadata.get("requested_settings")
+            current = _stage_settings_fingerprint(stage_key, settings)
+            if isinstance(recorded, dict):
+                stored = _stage_settings_fingerprint(stage_key, recorded)
+                # A key that only one side has follows from another that differs.
+                changed_fields = sorted(
+                    key for key in set(stored) & set(current) if stored[key] != current[key]
+                )
+                if changed_fields:
+                    settings_reason = "settings_changed"
+                    stored = {key: stored[key] for key in changed_fields}
+                    current = {key: current[key] for key in changed_fields}
+                else:
+                    settings_match = True
+                    settings_evidence = "recorded_settings"
+            elif self._settings_untouched_since(session_id, stage_key, current, existing):
+                settings_match = True
+                settings_evidence = "settings_untouched"
         if not settings_match and settings_reason is None:
             # A legacy artifact can still be safely reused when its exact raw
             # hash matches. Without that evidence, continuation will rerun it.
@@ -525,6 +570,42 @@ class WorkflowPrerequisiteService:
             "current": current,
             "settings_evidence": settings_evidence,
         }
+
+    def _settings_untouched_since(
+        self, session_id: str, stage_key: str, current: dict[str, Any], existing: Artifact
+    ) -> bool:
+        """Whether nobody saved the stage's settings after its result was made.
+
+        An update of Pandrator adds, removes and changes defaults. That alone is
+        no reason to make a finished text again.
+        """
+        from .workspace_settings import WorkspaceSettingsService
+
+        sections = _STAGE_SECTIONS[stage_key]
+        saved, _ = WorkspaceSettingsService(self.database).resolve(session_id, list(sections))
+        if _stage_settings_fingerprint(stage_key, _stage_settings(stage_key, saved)) != current:
+            # This run asks for other settings than the saved ones.
+            return False
+        with self.database.session() as session:
+            workspace_id = settings_workspace_id(session, session_id=session_id)
+            saved_since = session.scalar(
+                select(SessionSetting.section)
+                .where(
+                    SessionSetting.session_id == session_id,
+                    SessionSetting.section.in_(sections),
+                    SessionSetting.updated_at > existing.created_at,
+                )
+                .limit(1)
+            ) or session.scalar(
+                select(WorkspaceSetting.key)
+                .where(
+                    WorkspaceSetting.workspace_id == workspace_id,
+                    WorkspaceSetting.key.in_([f"defaults.{section}" for section in sections]),
+                    WorkspaceSetting.updated_at > existing.created_at,
+                )
+                .limit(1)
+            )
+        return saved_since is None
 
     def _preparation_settings(
         self, session_id: str, settings: dict[str, Any], existing: Artifact
@@ -650,10 +731,10 @@ class WorkflowPrerequisiteService:
         One entry per prerequisite stage that has a selected artifact, in
         workflow order.  ``settings_evidence`` states what a reuse rests on:
         ``settings_hash``, ``settings_fingerprint``, ``dispatch_result``,
-        ``preparation_settings``, ``current_settings_unavailable``, or ``None``
+        ``preparation_settings``, ``recorded_settings``, ``settings_untouched``
+        (nobody saved them since), ``current_settings_unavailable``, or ``None``
         when nothing matched.
         """
-        from .settings_policy import adapt_runtime_settings
         from .workflows import AUDIOBOOK_STAGES, DUBBING_STAGES, MEDIA_EDIT_STAGES
         from .workspace_settings import WorkspaceSettingsService
 
@@ -722,30 +803,18 @@ class WorkflowPrerequisiteService:
             and definition.job_kind
             and definition.key in stage_keys
         ]
-        section_map: dict[str, tuple[str, ...]] = {
-            "clean_source": ("source_cleaning", "text"),
-            "transcribe": ("stt", "subtitles"),
-            "correct": ("correction", "subtitles"),
-            "translate": ("translation", "subtitles"),
-            "optimize_tts": ("text",),
-            "prepare_text": ("text", "audio"),
-            "generate_audio": ("text", "tts", "audio", "rvc", "output"),
-            "export": ("output", "audio", "subtitles"),
-        }
         settings_service = WorkspaceSettingsService(self.database)
         sections = list(
             dict.fromkeys(
                 section
                 for definition in runnable
-                for section in section_map.get(definition.key, ())
+                for section in _STAGE_SECTIONS.get(definition.key, ())
             )
         )
         resolved, _ = settings_service.resolve(session_id, sections)
         evaluated: list[dict[str, Any]] = []
         for definition in runnable:
-            stage_settings: dict[str, Any] = {}
-            for section in section_map.get(definition.key, ()):
-                stage_settings.update(adapt_runtime_settings(section, resolved.get(section, {})))
+            stage_settings = _stage_settings(definition.key, resolved)
             input_roles = self._continuation_input_roles(
                 definition.key,
                 definition.prerequisite_roles,

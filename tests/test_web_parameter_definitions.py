@@ -51,16 +51,6 @@ def test_key_semantics_and_known_caveats_are_explained():
         in PARAMETER_DEFINITIONS["tts"]["speech_block_max_chars"]["applicability"]
     )
     assert "4x" in PARAMETER_DEFINITIONS["audio"]["synchronization_speed"]["caveat"]
-    assert (
-        "current consumer"
-        in PARAMETER_DEFINITIONS["subtitles"]["boundary_correction_enabled"][
-            "caveat"
-        ].lower()
-    )
-    assert (
-        "current consumer"
-        in PARAMETER_DEFINITIONS["tts"]["kokoro_default_voices"]["caveat"].lower()
-    )
     assert PARAMETER_DEFINITIONS["tts"]["speed"]["unit"] == "provider-defined"
     assert "destructive" in PARAMETER_DEFINITIONS["text"]["remove_diacritics"]["caveat"]
     assert PARAMETER_DEFINITIONS["correction"]["timing_context_mode"]["choices"] == [
@@ -118,10 +108,6 @@ def test_duplicate_names_are_returned_once_per_section():
 
 def test_query_is_case_insensitive_and_searches_metadata():
     assert _items(query="mOsS")
-    assert _items(query="CURRENT CONSUMER") == [
-        PARAMETER_DEFINITIONS["subtitles"]["boundary_correction_enabled"],
-        PARAMETER_DEFINITIONS["tts"]["kokoro_default_voices"],
-    ]
 
 
 def test_blank_filters_do_not_count_as_an_actual_filter():
@@ -157,10 +143,79 @@ def test_truncation_and_counts_are_reported_before_limiting():
 
 
 def test_results_are_defensive_copies_and_json_serializable():
-    result = describe_parameters(names=["kokoro_default_voices"])
-    result["items"][0]["default"]["en"] = "mutated"
+    result = describe_parameters(names=["elevenlabs_voice_settings"])
+    result["items"][0]["default"]["mutated"] = True
     result["available_sections"].append("mutated")
-    fresh = describe_parameters(names=["kokoro_default_voices"])
-    assert fresh["items"][0]["default"] == {"en": "af_heart"}
+    fresh = describe_parameters(names=["elevenlabs_voice_settings"])
+    assert fresh["items"][0]["default"] == {}
     assert "mutated" not in fresh["available_sections"]
     json.dumps(fresh)
+
+
+def test_every_builtin_default_is_described_and_read():
+    import ast
+    from pathlib import Path
+
+    from pandrator.web.settings_policy import RUNTIME_SETTING_ALIASES
+
+    root = Path(__file__).resolve().parents[1]
+    source = ast.parse((root / "pandrator/web/settings_policy.py").read_text(encoding="utf-8"))
+    skip_ranges = []
+    for node in source.body:
+        target = getattr(node, "target", None) or (
+            getattr(node, "targets", [None])[0]
+        )
+        if getattr(target, "id", "") in {"BUILTIN_DEFAULTS", "RUNTIME_SETTING_ALIASES"}:
+            skip_ranges.append((node.lineno, node.end_lineno))
+    names = set()
+    prefixes = set()
+    for path in sorted(root.glob("pandrator*/**/*.py")):
+        relative = path.relative_to(root).as_posix()
+        if (
+            relative == "pandrator/web/parameter_definitions.py"
+            or relative.startswith("tests/")
+            or "/tests/" in relative
+        ):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.JoinedStr)
+                and node.values
+                and isinstance(node.values[0], ast.Constant)
+                and isinstance(node.values[0].value, str)
+            ):
+                prefix = node.values[0].value
+                if len(prefix) > 1 and prefix.endswith("_"):
+                    prefixes.add(prefix)
+            name = None
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                name = node.value
+            elif isinstance(node, ast.Attribute):
+                name = node.attr
+            elif isinstance(node, ast.keyword):
+                name = node.arg
+            elif isinstance(node, ast.arg):
+                name = node.arg
+            if not name:
+                continue
+            if relative == "pandrator/web/settings_policy.py" and any(
+                start <= node.lineno <= end for start, end in skip_ranges
+            ):
+                continue
+            names.add(name)
+    unread = []
+    for section in SETTING_SECTIONS:
+        for name in BUILTIN_DEFAULTS[section]:
+            assert PARAMETER_DEFINITIONS[section][name]["description"]
+            candidates = [name]
+            alias = RUNTIME_SETTING_ALIASES.get(section, {}).get(name)
+            if alias:
+                candidates.append(alias)
+            if not any(
+                candidate in names
+                or any(candidate.startswith(prefix) for prefix in prefixes)
+                for candidate in candidates
+            ):
+                unread.append(f"{section}.{name}")
+    assert unread == []

@@ -9,6 +9,7 @@
     CirclePlus,
     Scissors
   } from '@lucide/svelte';
+  import { remember, remembered } from '$lib/browser-storage';
   import { appState } from '$lib/app-state.svelte';
   import { settingApi } from '$lib/admin-api';
   import { WORKFLOW_LABELS } from '$lib/library-display';
@@ -56,12 +57,12 @@
   });
   onMount(async () => {
     if (!appState.isAdministrator) return;
-    if (sessionStorage.getItem('pandrator-guided-creation-shown')) return;
+    if (remembered('pandrator-guided-creation-shown', 'sessionStorage')) return;
     try {
       const setting = await settingApi.get<WebPreferences>('web.preferences');
       if (setting.value?.show_startup_wizard) {
         wizard = true;
-        sessionStorage.setItem('pandrator-guided-creation-shown', '1');
+        remember('pandrator-guided-creation-shown', '1', 'sessionStorage');
       }
     } catch {
       /* Startup guidance is optional when preferences are unavailable. */

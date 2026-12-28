@@ -69,7 +69,6 @@ export type GenerationLoadOptions = {
 
 export type GenerationLoadResult = {
   selectedRunId: string;
-  shouldExpand: boolean;
   /** A canceled or superseded request must not restore its old view selection. */
   discarded?: boolean;
 };
@@ -253,7 +252,6 @@ export class GenerationStore {
       if (this.scope(options) !== this.loadedScope)
         return {
           selectedRunId: options.selectedRunId,
-          shouldExpand: false,
           discarded: true
         };
     }
@@ -277,7 +275,6 @@ export class GenerationStore {
       if (controller.signal.aborted)
         return {
           selectedRunId: options.selectedRunId,
-          shouldExpand: false,
           discarded: true
         };
       let cursor = keep ? this.startOrdinal : (options.startOrdinal ?? 0);
@@ -308,7 +305,6 @@ export class GenerationStore {
       if (controller.signal.aborted || isStaleLoad(epoch, this.loadEpoch))
         return {
           selectedRunId: options.selectedRunId,
-          shouldExpand: false,
           discarded: true
         };
       const merge = keep && previous.plan_revision_id === next.plan_revision_id;
@@ -371,12 +367,11 @@ export class GenerationStore {
         this.freshRows.set(item.id, this.cacheEpoch);
       this.assembly = assembly.item;
       this.status = this.payload.total ? 'ready' : 'empty';
-      return { selectedRunId: options.selectedRunId, shouldExpand: false };
+      return { selectedRunId: options.selectedRunId };
     } catch (caught) {
       if (controller.signal.aborted)
         return {
           selectedRunId: options.selectedRunId,
-          shouldExpand: false,
           discarded: true
         };
       this.error = errorMessage(caught);
@@ -412,7 +407,6 @@ export class GenerationStore {
   ): Promise<GenerationLoadResult> {
     const discarded = {
       selectedRunId: options.selectedRunId,
-      shouldExpand: false,
       discarded: true
     };
     if (this.scope(options) !== this.loadedScope) return discarded;
@@ -464,7 +458,7 @@ export class GenerationStore {
       for (const item of page.items)
         this.freshRows.set(item.id, this.cacheEpoch);
       this.status = this.payload.total ? 'ready' : 'empty';
-      return { selectedRunId: options.selectedRunId, shouldExpand: false };
+      return { selectedRunId: options.selectedRunId };
     } catch (caught) {
       if (controller.signal.aborted) return discarded;
       this.error = errorMessage(caught);

@@ -44,7 +44,6 @@
   let {
     sessionId,
     activeRevisionId,
-    showTrigger = true,
     disabled = false,
     onrestore,
     onselect,
@@ -52,7 +51,6 @@
   }: {
     sessionId: string;
     activeRevisionId: string | null;
-    showTrigger?: boolean;
     disabled?: boolean;
     onrestore: (revisionId: string) => Promise<unknown>;
     onselect?: (revisionId: string) => Promise<unknown>;
@@ -251,12 +249,6 @@
   }
 </script>
 
-{#if showTrigger}<button
-    type="button"
-    class="btn"
-    disabled={!activeRevisionId}
-    onclick={openHistory}>Speech plans</button
-  >{/if}
 {#if open}
   <ReviewWorkspace
     closeLabel="Close speech-plan history"

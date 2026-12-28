@@ -139,16 +139,12 @@ for (const overlap of ['progress', 'reload']) {
     );
   }
 }
-for (const change of ['selection', 'session', 'server-revision', 'failure']) {
+for (const change of ['selection', 'server-revision', 'failure']) {
   const store = new WorkflowStore('a'),
     pending = gate();
   store.replace(snapshot());
   transport.stageArtifacts = () => pending.promise;
   const loading = store.loadStageHistory('transcribe');
-  if (change === 'session') {
-    store.retarget('b');
-    store.replace({ ...snapshot(), session_id: 'b' });
-  }
   if (change === 'selection' || change === 'failure') {
     const next = snapshot();
     next.stages[0].selection_revision = 3;
@@ -175,7 +171,7 @@ for (const change of ['selection', 'session', 'server-revision', 'failure']) {
   );
   assert.equal(store.historyLoading.transcribe, false);
 }
-console.log('workflow-history: 7 current-store/selection/session cases passed');
+console.log('workflow-history: 6 current-store/selection cases passed');
 
 for (const cost of [0, 0.025, null]) {
   const store = new WorkflowStore('a');
