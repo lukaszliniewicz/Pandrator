@@ -29,9 +29,15 @@ from pandrator.web.jobs import (
     JobQueue,
     Worker,
 )
+from pandrator.web.model_base import as_utc
 from pandrator.web.models import Job, JobEvent, ResourceClaim, utcnow
 from pandrator.web.process_guard import WorkerLiveness, worker_liveness_dir
-from pandrator.web.storage_admission import StoragePressure
+from pandrator.web.storage_admission import (
+    StorageAdmission,
+    StorageJobLease,
+    StoragePressure,
+    StorageRequirement,
+)
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -106,8 +112,8 @@ def call_promptly(function: Callable[[], Any], timeout: float) -> tuple[bool, An
     return True, outcome["value"]
 
 
-@pytest.mark.parametrize("expiry", ["past", "missing"])
-def test_expired_or_missing_lease_cannot_renew_job_progress_or_resource_claims(tmp_path, expiry):
+@pytest.mark.parametrize("expiry", ["revoked", "missing"])
+def test_revoked_or_missing_lease_cannot_renew_job_progress_or_resource_claims(tmp_path, expiry):
     database = Database(prepare_web_test_data_root(tmp_path).database)
     try:
         queue = JobQueue(database)
@@ -121,7 +127,11 @@ def test_expired_or_missing_lease_cannot_renew_job_progress_or_resource_claims(t
         with database.immediate_session() as session:
             stored = session.get(Job, job.id)
             assert stored is not None
-            stored.lease_expires_at = utcnow() - timedelta(seconds=1) if expiry == "past" else None
+            if expiry == "revoked":
+                stored.lease_generation += 1
+                stored.lease_owner = "successor"
+            else:
+                stored.lease_expires_at = None
         with database.snapshot_session() as session:
             stored = session.get(Job, job.id)
             claim = session.get(ResourceClaim, "synthetic:lease-expiry")
@@ -193,8 +203,8 @@ def test_live_matching_lease_still_renews_without_an_additional_read(tmp_path):
         database.dispose()
 
 
-@pytest.mark.parametrize("expiry", ["past", "missing"])
-def test_expired_owner_cannot_acquire_new_resource_claims(tmp_path, expiry):
+@pytest.mark.parametrize("expiry", ["revoked", "missing"])
+def test_revoked_owner_cannot_acquire_new_resource_claims(tmp_path, expiry):
     database = Database(prepare_web_test_data_root(tmp_path).database)
     try:
         queue = JobQueue(database)
@@ -204,7 +214,11 @@ def test_expired_owner_cannot_acquire_new_resource_claims(tmp_path, expiry):
         with database.immediate_session() as unit:
             stored = unit.get(Job, job.id)
             assert stored is not None
-            stored.lease_expires_at = utcnow() - timedelta(seconds=1) if expiry == "past" else None
+            if expiry == "revoked":
+                stored.lease_generation += 1
+                stored.lease_owner = "successor"
+            else:
+                stored.lease_expires_at = None
         assert not queue.acquire_resources(
             job.id, "worker", ["synthetic:acquire"],
             lease_generation=claimed.lease_generation,
@@ -265,11 +279,11 @@ def test_worker_stops_after_resource_authority_is_lost(tmp_path):
         database.dispose()
 
 
-def test_expired_resource_cannot_be_revived_by_a_live_job(tmp_path):
+def test_revoked_resource_cannot_be_revived_by_a_live_job(tmp_path):
     database = Database(prepare_web_test_data_root(tmp_path).database)
     try:
         queue = JobQueue(database)
-        key = "synthetic:expired-resource"
+        key = "synthetic:revoked-resource"
         job = queue.enqueue("noop", resource_keys=[key])
         claimed = queue.claim("worker")
         assert claimed is not None
@@ -277,7 +291,8 @@ def test_expired_resource_cannot_be_revived_by_a_live_job(tmp_path):
         with database.immediate_session() as unit:
             claim = unit.get(ResourceClaim, key)
             assert claim is not None
-            claim.expires_at = utcnow() - timedelta(seconds=1)
+            claim.lease_owner = "successor"
+            claim.lease_generation = claimed.lease_generation + 1
             expired_at = claim.expires_at
         assert not queue.heartbeat_resources(
             job.id, "worker", lease_generation=claimed.lease_generation, expected_keys=[key],
@@ -286,6 +301,42 @@ def test_expired_resource_cannot_be_revived_by_a_live_job(tmp_path):
             claim = unit.get(ResourceClaim, key)
             assert claim is not None
             assert claim.expires_at.replace(tzinfo=None) == expired_at.replace(tzinfo=None)
+    finally:
+        database.dispose()
+
+
+def test_a_passed_lease_and_claim_still_renew_for_their_owner(tmp_path):
+    """Sleeping past the clock does not revoke a live owner's claim."""
+
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        key = "synthetic:sleep-resource"
+        job = queue.enqueue("noop", resource_keys=[key])
+        claimed = queue.claim("worker")
+        assert claimed is not None
+        assert queue.acquire_resources(job.id, "worker", [key], lease_generation=claimed.lease_generation)
+        with database.immediate_session() as unit:
+            stored = unit.get(Job, job.id)
+            assert stored is not None
+            stored.lease_expires_at = utcnow() - timedelta(seconds=600)
+            claim = unit.get(ResourceClaim, key)
+            assert claim is not None
+            claim.expires_at = utcnow() - timedelta(seconds=600)
+        assert queue.heartbeat(
+            job.id, "worker", lease_generation=claimed.lease_generation,
+            progress=0.7, detail="after waking",
+        )
+        assert queue.heartbeat_resources(
+            job.id, "worker", lease_generation=claimed.lease_generation, expected_keys=[key],
+        )
+        with database.snapshot_session() as unit:
+            stored = unit.get(Job, job.id)
+            claim = unit.get(ResourceClaim, key)
+            assert stored is not None and claim is not None
+            assert stored.progress == 0.7 and stored.progress_detail == "after waking"
+            assert stored.lease_expires_at is not None and as_utc(stored.lease_expires_at) > utcnow()
+            assert as_utc(claim.expires_at) > utcnow()
     finally:
         database.dispose()
 
@@ -330,12 +381,16 @@ def test_a_dead_owner_is_reaped_inside_the_long_lease(tmp_path, accessor, owner_
         database.dispose()
 
 
-def test_a_passed_lease_is_reaped_even_when_its_owner_is_alive(tmp_path):
+def test_a_passed_lease_of_a_live_owner_gets_the_reaping_grace(tmp_path, monkeypatch):
+    """A sleeping worker's passed lease survives until its grace ends, then is reaped."""
+
+    monkeypatch.setattr(jobs, "PASSED_LEASE_GRACE_HEARTBEATS", 0)
     database = Database(prepare_web_test_data_root(tmp_path).database)
     try:
         queue = JobQueue(database)
         job = queue.enqueue("noop")
-        assert queue.claim("live-worker") is not None
+        claimed = queue.claim("live-worker")
+        assert claimed is not None
         with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
             with database.immediate_session() as session:
                 stored = session.get(Job, job.id)
@@ -347,6 +402,33 @@ def test_a_passed_lease_is_reaped_even_when_its_owner_is_alive(tmp_path):
                 "worker_lease_expired",
                 None,
             )
+    finally:
+        database.dispose()
+
+
+def test_a_beat_during_the_grace_renews_a_passed_lease(tmp_path):
+    """The monitor and the reaper cannot both go on: a beat renews, and the reaper spares it."""
+
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop", max_attempts=2)
+        claimed = queue.claim("live-worker")
+        assert claimed is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
+            with database.immediate_session() as session:
+                stored = session.get(Job, job.id)
+                assert stored is not None
+                stored.lease_expires_at = utcnow() - timedelta(seconds=1)
+            # The reaper sees the passed lease first but spares it for the grace.
+            assert queue.get(job.id).status == "running"
+            assert queue.claim("other-worker") is None
+            # The owner's beat then renews without looking at the clock.
+            assert queue.heartbeat(
+                job.id, "live-worker", lease_generation=claimed.lease_generation,
+            )
+            assert queue.get(job.id).status == "running"
+            assert job_state(database, job.id)[:2] == ("running", None)
     finally:
         database.dispose()
 
@@ -667,5 +749,161 @@ def test_a_worker_claims_nothing_until_its_predecessors_leases_end(tmp_path):
                 # The next retry ends the predecessor's lease before claiming.
                 assert worker.run_once() is True
         assert job_state(database, held.id)[:2] == ("failed", "worker_lease_expired")
+    finally:
+        database.dispose()
+
+
+@pytest.mark.parametrize("minutes", [4, 6, 60])
+def test_a_job_survives_a_long_sleep_with_a_take_being_written(
+    tmp_path, monkeypatch, minutes
+):
+    """The clock passing the lease while a handler runs changes no owner."""
+
+    real_utcnow = jobs.utcnow
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("test.sleep", resource_keys=["synthetic:sleep-gpu"])
+        seen: dict[str, Any] = {}
+
+        def handler(payload, progress, cancel):
+            progress(0.5, "half way")
+            monkeypatch.setattr(
+                jobs, "utcnow", lambda: real_utcnow() + timedelta(minutes=minutes)
+            )
+            # On waking the handler writes a take under a storage lease and
+            # asks the reaper whether its job is still its own.
+            lease = StorageJobLease(
+                payload["_job_id"], "sleeper", payload["_lease_generation"]
+            )
+            StorageAdmission(database).reserve(
+                lease, [StorageRequirement(tmp_path, 1024)]
+            )
+            progress(0.9, "wrote a take")
+            seen["reaper"] = queue.get(job.id).status
+            seen["told_to_stop"] = cancel.wait(0.2)
+            return {"ok": True}
+
+        worker = Worker(queue, "sleeper", {"test.sleep": handler})
+        with worker.serving():
+            worker.run_once()
+        done = queue.get(job.id)
+        assert seen == {"reaper": "running", "told_to_stop": False}
+        assert (done.status, done.error_code, done.result_json) == (
+            "succeeded",
+            None,
+            {"ok": True},
+        )
+        assert done.progress == 1.0 and done.progress_detail == "wrote a take"
+    finally:
+        database.dispose()
+
+
+def test_a_live_worker_that_stops_beating_is_replaced_after_grace(tmp_path, monkeypatch):
+    """Grace protects a sleeping worker, not one whose process hangs."""
+
+    monkeypatch.setattr(jobs, "PASSED_LEASE_GRACE_HEARTBEATS", 3)
+    monkeypatch.setattr(jobs, "WORKER_HEARTBEAT_SECONDS", 0.02)
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop")
+        assert queue.claim("quiet-worker") is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "quiet-worker"):
+            with database.immediate_session() as session:
+                stored = session.get(Job, job.id)
+                assert stored is not None
+                stored.lease_expires_at = utcnow() - timedelta(seconds=1)
+            assert queue.get(job.id).status == "running"
+            time.sleep(0.12)
+            assert queue.get(job.id).status == "failed"
+            assert job_state(database, job.id) == ("failed", "worker_lease_expired", None)
+    finally:
+        database.dispose()
+
+
+def test_two_workers_never_own_one_job(tmp_path):
+    """Once the reaper takes over, the generation fences every old write."""
+
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        key = "synthetic:two-owners"
+        job = queue.enqueue("noop", resource_keys=[key], max_attempts=2)
+        old = queue.claim("old-worker")
+        assert old is not None
+        assert queue.acquire_resources(
+            job.id, "old-worker", [key], lease_generation=old.lease_generation
+        )
+        give_last_beat_ago(database, job.id, "old-worker", 40)
+        new = queue.claim("new-worker")
+        assert new is not None and new.lease_generation == old.lease_generation + 1
+        assert not queue.heartbeat(
+            job.id, "old-worker", lease_generation=old.lease_generation
+        )
+        assert not queue.heartbeat_resources(
+            job.id, "old-worker", lease_generation=old.lease_generation, expected_keys=[key]
+        )
+        assert not queue.defer_for_storage(
+            job.id, "old-worker", lease_generation=old.lease_generation, detail="late"
+        )
+        assert not queue.defer_for_resources(
+            job.id, "old-worker", lease_generation=old.lease_generation
+        )
+        assert queue.heartbeat(
+            job.id, "new-worker", lease_generation=new.lease_generation
+        )
+        assert queue.acquire_resources(
+            job.id, "new-worker", [key], lease_generation=new.lease_generation
+        )
+        assert job_state(database, job.id) == ("running", None, "new-worker")
+    finally:
+        database.dispose()
+
+
+def test_cancel_during_a_step_longer_than_the_lease_keeps_the_gpu_claim(tmp_path, monkeypatch):
+    """A slow handler that ignores cancellation keeps its claim until it ends."""
+
+    monkeypatch.setattr(jobs, "WORKER_LEASE_SECONDS", 3)
+    monkeypatch.setattr(jobs, "WORKER_HEARTBEAT_SECONDS", 0.1)
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("slow", resource_keys=["gpu:default"])
+        started = threading.Event()
+        release_handler = threading.Event()
+
+        def slow(_payload, progress, _cancel):
+            progress(0.1, "started")
+            started.set()
+            assert release_handler.wait(20)
+            return {"finished": True}
+
+        worker = Worker(queue, "gpu-worker", {"slow": slow, "noop": lambda *_: {}})
+        runner = threading.Thread(target=worker.run_forever, args=(0.05,), daemon=True)
+        runner.start()
+        try:
+            assert started.wait(10)
+            queue.request_cancel(job.id)
+            # Longer than the original lease: only the renewed claim keeps it.
+            assert not threading.Event().wait(4.0)
+            with database.snapshot_session() as session:
+                claim = session.get(ResourceClaim, "gpu:default")
+                assert claim is not None and as_utc(claim.expires_at) > utcnow()
+            assert job_state(database, job.id) == ("cancel_requested", None, "gpu-worker")
+            assert queue.claim("other-worker") is None
+            release_handler.set()
+            deadline = time.monotonic() + 10
+            while queue.get(job.id).status == "cancel_requested" and time.monotonic() < deadline:
+                time.sleep(0.05)
+            worker.stop()
+            runner.join(timeout=10)
+            assert job_state(database, job.id)[0] == "canceled"
+            other = queue.enqueue("noop", resource_keys=["gpu:default"])
+            assert queue.claim("other-worker").id == other.id
+        finally:
+            release_handler.set()
+            worker.stop()
+            runner.join(timeout=10)
     finally:
         database.dispose()

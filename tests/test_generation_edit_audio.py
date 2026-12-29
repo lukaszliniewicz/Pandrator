@@ -332,6 +332,11 @@ def test_cancel_queued_replacement_releases_temporary_pause(case):
     generation = case.app.extensions["pandrator"]["generation"]
     result = generation.cancel(child["id"])
     assert result["status"] == "canceled"
+    # No queue transition releases the parent in its own transaction.
+    with case.database.session() as session:
+        assert session.get(GenerationRun, child["id"]).resume_source_on_completion
+        assert session.get(GenerationRun, original["id"]).status == "pausing"
+    case.app.extensions["pandrator"]["jobs"].reconcile()
     with case.database.session() as session:
         root = session.get(GenerationRun, original["id"])
         assert root.status == "queued"
@@ -371,6 +376,7 @@ def test_cancel_last_replacement_transfers_resume_to_waiting_sibling(case):
                          speech_plan_revision_id=revision)
     generation = case.app.extensions["pandrator"]["generation"]
     generation.cancel(second["id"])
+    case.app.extensions["pandrator"]["jobs"].reconcile()
     with case.database.session() as session:
         assert session.get(GenerationRun, original["id"]).pause_requested
         assert session.get(GenerationRun, first["id"]).resume_source_on_completion
@@ -412,6 +418,7 @@ def test_terminal_replacement_waits_for_resumed_sibling(
             assert worker.run_once()
     elif terminal == "canceled":
         generation.cancel(second["id"])
+        services["jobs"].reconcile()
     else:
         with case._fake_tts([], [], batch_size=1):
             assert worker.run_once()
@@ -501,6 +508,7 @@ def test_running_sibling_consumes_permission_transferred_after_claim(case, edite
                 Job, first["job_id"]
             ).payload_json
         generation.cancel(second["id"])
+        handlers.jobs.reconcile()
         with case.database.session() as session:
             assert session.get(GenerationRun, first["id"]).resume_source_on_completion
             assert session.get(Job, first["job_id"]).payload_json[

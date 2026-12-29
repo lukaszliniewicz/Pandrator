@@ -80,7 +80,7 @@ def running_edit_ancestor(session: Any, revision_id: str) -> GenerationRun | Non
         if candidate.cancel_requested:
             continue
         if candidate.status in {"paused", "pausing"} and not (
-            regeneration_baton_descendants(session, candidate.id)
+            regeneration_baton_descendants(session, candidate.id, candidate.session_id)
         ):
             continue  # An explicit user pause must remain an explicit pause.
         return candidate

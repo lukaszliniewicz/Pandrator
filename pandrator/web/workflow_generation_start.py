@@ -198,9 +198,23 @@ def run_reviewable_generation(
     }
     snapshot["source_artifact_id"] = source_artifact.id
     snapshot["speech_plan_revision_id"] = plan_revision_id
-    # A workflow run always voices the whole plan, so a later "Continue
-    # unfinished audio" completes one voiceover and gets its timing repair.
-    snapshot["generation_selection_scope"] = "plan"
+    missing_only = bool(payload.get("missing_only"))
+    completes_generation_run_id = str(
+        payload.get("completes_generation_run_id") or ""
+    )
+    if missing_only:
+        # A continuation of an interrupted voiceover speaks only what is
+        # missing and completes the run that stopped.
+        snapshot["missing_only"] = True
+        if completes_generation_run_id:
+            snapshot["completes_generation_run_id"] = completes_generation_run_id
+        snapshot["generation_selection_scope"] = (
+            "completion" if completes_generation_run_id else "blocks"
+        )
+    else:
+        # A workflow run voices the whole plan, so a later "Continue
+        # unfinished audio" completes one voiceover and gets its timing repair.
+        snapshot["generation_selection_scope"] = "plan"
     if expected_revision_id and expected_revision_id != plan_revision_id:
         raise RevisionConflict(
             "The selected speech plan revision changed before workflow generation could start."
@@ -221,7 +235,6 @@ def run_reviewable_generation(
             session, plan_revision_id, snapshot, guard_revision=bool(expected_revision_id)
         )
         snapshot["generation_audio_identities"] = plan_audio_identities(session, plan_revision_id, snapshot)
-    frozen_hash = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     with context.database.immediate_session() as session:
         if cancel_event.is_set():
             # Stop before the run exists, so a cancel during the pass leaves no
@@ -231,6 +244,36 @@ def run_reviewable_generation(
             raise MediaProcessCancelled("Audio generation was canceled.")
         assert_current_revision(session, plan_revision_id)
         require_snapshot_guard(session, session_id, plan_revision_id, guard)
+        from .generation_edit_audio import capture_selection_guards
+
+        snapshot["generation_selection_guards"] = capture_selection_guards(
+            session, plan_revision_id
+        )
+        generate_segment_ids: list[str] = []
+        if missing_only:
+            from .generation_selection import compute_selection
+
+            selection = compute_selection(
+                session, plan_revision_id, snapshot, "missing"
+            )
+            generate_segment_ids = list(selection["generate_segment_ids"])
+            snapshot["generation_request_segment_ids"] = list(generate_segment_ids)
+            if not generate_segment_ids and not (
+                completes_generation_run_id and selection["total_count"]
+            ):
+                # A run that speaks nothing has a use only where it finishes the
+                # voiceover that stopped: its status and its timing repair.
+                raise ValueError(
+                    selection["blocked_reason"]
+                    or "There are no speech blocks to generate."
+                )
+        # Hash the frozen snapshot only after its selection guards and request
+        # ids are recorded, in the same order as the generation workspace.
+        frozen_hash = hashlib.sha256(
+            json.dumps(
+                snapshot, ensure_ascii=False, sort_keys=True, default=str
+            ).encode("utf-8")
+        ).hexdigest()
         sequence_number = (
             int(
                 session.scalar(
@@ -249,6 +292,7 @@ def run_reviewable_generation(
             sequence_number=sequence_number,
             operation="generate",
             status="queued",
+            output_generation_run_id=completes_generation_run_id or None,
             settings_snapshot_json=snapshot,
             settings_hash=frozen_hash,
         )
@@ -261,7 +305,7 @@ def run_reviewable_generation(
         return context.run_generation(
             {
                 "generation_run_id": run_id,
-                "segment_ids": [],
+                "segment_ids": generate_segment_ids,
                 "operation": "generate",
                 # The running job's heartbeats read pace and retries from the
                 # progress state opened under this ID.

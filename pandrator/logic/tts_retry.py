@@ -174,6 +174,10 @@ def normalize_retry_timeout_seconds(value: Any) -> int:
     return max(1, min(3600, timeout))
 
 
+class TtsRetryPaused(RuntimeError):
+    """A pause ended the wait between two attempts."""
+
+
 class TtsRetryBudgetExceeded(TimeoutError):
     """A retry operation has no elapsed budget left for another action."""
 
@@ -321,7 +325,7 @@ class TtsRetryGate:
         self,
         *,
         clock: Callable[[], float] = time.monotonic,
-        waiter: Callable[[float, Any | None], bool] | None = None,
+        waiter: Callable[..., bool] | None = None,
     ) -> None:
         self._clock = clock
         self._waiter = waiter or self._default_waiter
@@ -329,11 +333,12 @@ class TtsRetryGate:
         self._states: dict[str, _GateState] = {}
 
     @staticmethod
-    def _default_waiter(delay: float, cancel_event: Any | None) -> bool:
-        if cancel_event is not None and hasattr(cancel_event, "wait"):
-            return not bool(cancel_event.wait(delay))
-        time.sleep(delay)
-        return True
+    def _default_waiter(
+        delay: float, cancel_event: Any | None, pause_event: Any | None = None
+    ) -> bool:
+        from . import retry_utils
+
+        return retry_utils.wait_for_retry(delay, cancel_event, pause_event=pause_event)
 
     @staticmethod
     def _safe_delay(delay: Any) -> float:
@@ -361,6 +366,7 @@ class TtsRetryGate:
         *,
         cancel_event: Any | None = None,
         budget: TtsRetryBudget | None = None,
+        pause_event: Any | None = None,
     ) -> TtsRetryAdmission | None:
         """Wait outside the state lock, rechecking peer cooldown extensions."""
         while True:
@@ -391,7 +397,12 @@ class TtsRetryGate:
                         "The TTS retry budget cannot accommodate the provider's "
                         "shared rate-limit cooldown."
                     )
-            if not self._waiter(delay, cancel_event):
+            waited = (
+                self._waiter(delay, cancel_event)
+                if pause_event is None
+                else self._waiter(delay, cancel_event, pause_event)
+            )
+            if not waited:
                 return None
             if budget is not None and budget.remaining_seconds() <= 0:
                 raise TtsRetryBudgetExceeded(

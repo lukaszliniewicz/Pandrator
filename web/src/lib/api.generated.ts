@@ -7496,6 +7496,26 @@ export interface components {
         };
         /** GenerationActivitySummary */
         GenerationActivitySummary: {
+            /**
+             * Error Message
+             * @default null
+             */
+            error_message?: string | null;
+            /**
+             * Failed Count
+             * @default 0
+             */
+            failed_count?: number;
+            /**
+             * Failed Ordinals
+             * @default []
+             */
+            failed_ordinals?: number[];
+            /**
+             * Failed Segment Ids
+             * @default []
+             */
+            failed_segment_ids?: string[];
             /** Id */
             id: string;
             /**
@@ -7503,6 +7523,21 @@ export interface components {
              * @default null
              */
             job_id?: string | null;
+            /**
+             * Kept Previous Count
+             * @default 0
+             */
+            kept_previous_count?: number;
+            /**
+             * Kept Previous Ordinals
+             * @default []
+             */
+            kept_previous_ordinals?: number[];
+            /**
+             * Kept Previous Segment Ids
+             * @default []
+             */
+            kept_previous_segment_ids?: string[];
             /** Progress */
             progress: number;
             /** Progress Detail */
@@ -7914,6 +7949,11 @@ export interface components {
         GenerationSummary: {
             active_run: components["schemas"]["GenerationActivitySummary"] | null;
             assembly: components["schemas"]["GenerationActivitySummary"] | null;
+            /**
+             * Changed After Recording
+             * @default 0
+             */
+            changed_after_recording?: number;
             /**
              * Included Total
              * @description Nonexcluded blocks in the active plan.

@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from sqlalchemy import event, select
 
-import pandrator.web.jobs as jobs
 from pandrator.web.database import Database
 from pandrator.web.jobs import JobQueue, Worker
 from pandrator.web.models import AgentRun, Job, JobEvent, utcnow
@@ -67,10 +66,13 @@ def _set_lease(
     with database.session() as session:
         job = session.get(Job, job_id)
         assert job is not None
-        if state == "expired":
+        if state == "past":
             job.lease_expires_at = utcnow() - timedelta(seconds=1)
         elif state == "missing":
             job.lease_expires_at = None
+        elif state == "taken_over":
+            job.lease_owner = "successor"
+            job.lease_generation += 1
         else:
             raise AssertionError(f"Unexpected lease state: {state}")
 
@@ -115,8 +117,8 @@ def _snapshot(database: Database, job_id: str):
     return job_state, events, runs
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
-def test_expired_or_missing_lease_cannot_complete_through_wrapper(
+@pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
+def test_revoked_or_missing_lease_cannot_complete_through_wrapper(
     runtime, lease_state: str
 ) -> None:
     database, queue = runtime
@@ -135,8 +137,8 @@ def test_expired_or_missing_lease_cannot_complete_through_wrapper(
     assert _snapshot(database, claimed.id) == before
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
-def test_expired_or_missing_lease_cannot_complete_in_session(
+@pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
+def test_revoked_or_missing_lease_cannot_complete_in_session(
     runtime, lease_state: str
 ) -> None:
     database, queue = runtime
@@ -157,9 +159,9 @@ def test_expired_or_missing_lease_cannot_complete_in_session(
     assert _snapshot(database, claimed.id) == before
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
+@pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
 @pytest.mark.parametrize("max_attempts", [1, 2])
-def test_expired_or_missing_lease_cannot_fail_or_schedule_retry(
+def test_revoked_or_missing_lease_cannot_fail_or_schedule_retry(
     runtime, lease_state: str, max_attempts: int
 ) -> None:
     database, queue = runtime
@@ -178,8 +180,8 @@ def test_expired_or_missing_lease_cannot_fail_or_schedule_retry(
     assert _snapshot(database, claimed.id) == before
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
-def test_expired_or_missing_lease_cannot_defer_for_resources(
+@pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
+def test_revoked_or_missing_lease_cannot_defer_for_resources(
     runtime, lease_state: str
 ) -> None:
     database, queue = runtime
@@ -197,9 +199,9 @@ def test_expired_or_missing_lease_cannot_defer_for_resources(
     assert _snapshot(database, claimed.id) == before
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
+@pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
 @pytest.mark.parametrize("job_status", ["running", "cancel_requested"])
-def test_expired_or_missing_lease_cannot_acknowledge_cancellation(
+def test_revoked_or_missing_lease_cannot_acknowledge_cancellation(
     runtime, lease_state: str, job_status: str
 ) -> None:
     database, queue = runtime
@@ -220,8 +222,8 @@ def test_expired_or_missing_lease_cannot_acknowledge_cancellation(
     assert _snapshot(database, claimed.id) == before
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
-def test_expired_or_missing_lease_cannot_update_linked_agent_runs(
+@pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
+def test_revoked_or_missing_lease_cannot_update_linked_agent_runs(
     runtime, lease_state: str
 ) -> None:
     database, queue = runtime
@@ -369,20 +371,12 @@ def test_identical_atomic_success_acknowledgement_is_idempotent(
     assert _snapshot(database, claimed.id) == after_first
 
 
-def test_completion_waiting_for_writer_refuses_lease_expired_while_blocked(
-    runtime, monkeypatch: pytest.MonkeyPatch
+def test_completion_waiting_for_writer_refuses_takeover_while_blocked(
+    runtime,
 ) -> None:
     database, queue = runtime
     claimed, _, _ = _claimed_job(database, queue)
-    start = utcnow()
-    expiry = start + timedelta(seconds=1)
-    with database.session() as session:
-        job = session.get(Job, claimed.id)
-        assert job is not None
-        job.lease_expires_at = expiry
-
-    fake_now = [start]
-    monkeypatch.setattr(jobs, "utcnow", lambda: fake_now[0])
+    takeover = {"generation": claimed.lease_generation}
     begin_attempted = threading.Event()
 
     def signal_completion_begin(_connection, _cursor, statement, _parameters, _context, _many):
@@ -402,8 +396,13 @@ def test_completion_waiting_for_writer_refuses_lease_expired_while_blocked(
                     lease_generation=claimed.lease_generation,
                 )
                 assert begin_attempted.wait(30)
-                fake_now[0] = expiry + timedelta(microseconds=1)
-                writer.rollback()
+                writer.execute(
+                    "UPDATE jobs SET lease_owner = 'successor', "
+                    "lease_generation = lease_generation + 1 WHERE id = ?",
+                    (claimed.id,),
+                )
+                writer.commit()
+                takeover["generation"] += 1
                 with pytest.raises(
                     RuntimeError,
                     match="^Job lease is no longer owned by this worker\\.$",
@@ -414,5 +413,35 @@ def test_completion_waiting_for_writer_refuses_lease_expired_while_blocked(
 
     state, events, _ = _snapshot(database, claimed.id)
     assert state[0] == "running"
-    assert state[2] == expiry.replace(tzinfo=None)
+    assert state[1] == "successor"
+    assert state[3] == takeover["generation"]
     assert not any(row[1] == "job.succeeded" for row in events)
+
+
+@pytest.mark.parametrize("operation", ["complete", "fail", "defer"])
+def test_a_passed_lease_of_the_same_generation_still_owns_its_write(
+    runtime, operation: str
+) -> None:
+    """Sleeping past the expiry changes no owner, so the write still belongs to it."""
+
+    database, queue = runtime
+    claimed, _, _ = _claimed_job(database, queue)
+    _set_lease(database, claimed.id, "past")
+    if operation == "complete":
+        queue.complete(
+            claimed.id, "owner", {"result": "after sleep"},
+            lease_generation=claimed.lease_generation,
+        )
+        assert _snapshot(database, claimed.id)[0][0] == "succeeded"
+    elif operation == "fail":
+        assert queue.fail(
+            claimed.id, "owner", "after_sleep", "After sleep",
+            lease_generation=claimed.lease_generation,
+        )
+        assert _snapshot(database, claimed.id)[0][0] == "queued"
+    else:
+        assert queue.defer_for_resources(
+            claimed.id, "owner", lease_generation=claimed.lease_generation,
+            retry_delay_seconds=0.1,
+        )
+        assert _snapshot(database, claimed.id)[0][0] == "queued"

@@ -619,6 +619,24 @@ def build_workflow_snapshot(
                 current.id,
             ):
                 job_by_kind[job.kind] = job
+        continue_job = job_by_kind.get("workflow.continue")
+        continue_payload = (
+            continue_job.payload_json
+            if continue_job is not None and isinstance(continue_job.payload_json, dict)
+            else {}
+        )
+        continue_target = str(continue_payload.get("target_stage") or "generate_audio")
+        from .workflow_stage_types import stage_key_from_input
+
+        continue_target_key = stage_key_from_input(continue_target)
+        stage_keys = [definition.key for definition in definitions]
+        # A run up to a later stage makes the narration on its way there.
+        continued_keys = {continue_target_key}
+        if (
+            continue_target_key in stage_keys
+            and "generate_audio" in stage_keys[: stage_keys.index(continue_target_key)]
+        ):
+            continued_keys.add("generate_audio")
         generation_plan_revision_id = (
             generation_run.plan_revision_id
             if generation_job is not None and generation_run is not None
@@ -696,7 +714,11 @@ def build_workflow_snapshot(
             active = (
                 generation_job
                 if definition.key == "generate_audio" and generation_job is not None
+                else continue_job
+                if continue_job is not None and definition.key in continued_keys
                 else job_by_kind.get(effective_definition.job_kind or "")
+                if effective_definition.job_kind != "workflow.continue"
+                else None
             )
             agent_kind = {
                 "correct": "correction",

@@ -36,6 +36,7 @@ def _take_payload(
     *,
     audio_settings: Mapping[str, Any] | None = None,
     allow_assembly_silences: bool = True,
+    is_current: bool = True,
 ) -> dict[str, Any]:
     raw_metadata = (artifact.metadata_json or {}) if artifact is not None else {}
     metadata = raw_metadata if isinstance(raw_metadata, Mapping) else {}
@@ -85,6 +86,7 @@ def _take_payload(
         "rendered_voices": rendered_voices,
         "assembly_silences": assembly_silences,
         "is_reused": bool(metadata.get("generation_run_id") and metadata["generation_run_id"] != take.generation_run_id),
+        "is_current": is_current,
     }
 
 
@@ -587,6 +589,16 @@ class GenerationSegmentReader:
                     )
                 })
 
+            from .generation_failure_reads import standing_failures_for_segments
+            from .speech_plan_audio_reuse import take_words_match
+
+            failures = standing_failures_for_segments(
+                session,
+                session_id,
+                [item.id for item in rows],
+                plan_revision_id=plan_revision_id
+                or (rows[0].plan_revision_id if rows else None),
+            )
             items = [
                 {
                     "id": item.id,
@@ -627,6 +639,7 @@ class GenerationSegmentReader:
                     "marked": item.marked,
                     "removed": item.removed,
                     "status": item.status,
+                    "failure": failures.get(item.id),
                     "revision": item.revision,
                     **({"history_take_id": pinned.get(item.id)} if pinned is not None else {}),
                     "takes": [
@@ -639,6 +652,15 @@ class GenerationSegmentReader:
                                 session_record.workflow_kind == "audiobook"
                                 and item.node_kind != "subtitle_cue"
                             ),
+                            is_current=not (take.is_active and item.status == "stale")
+                            and take_words_match(
+                                artifact_for_take.metadata_json
+                                if (artifact_for_take := artifacts_by_id.get(str(take.artifact_id or "")))
+                                is not None
+                                else {},
+                                item,
+                            )
+                            is not False,
                         )
                         for take in takes_by_segment.get(item.id, [])
                     ],

@@ -26,6 +26,7 @@ from .models import (
     DispatchRun,
     Document,
     DocumentRevision,
+    GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
     Job,
@@ -651,6 +652,17 @@ def enrich_project_payload(
                     selected_tts_model_lifecycle(resolved["tts"], {})
                 )
                 generation = _stage_state(stages.get("generate_audio"))
+                from .generation_summary import _changed_after_recording
+
+                with (nullcontext(session) if session is not None else database.snapshot_session()) as readiness_db:
+                    generation["changed_after_recording"] = _changed_after_recording(
+                        readiness_db,
+                        readiness_db.scalar(
+                            select(GenerationPlan.active_revision_id).where(
+                                GenerationPlan.session_id == sid
+                            )
+                        ),
+                    )
                 run = next(
                     (
                         r

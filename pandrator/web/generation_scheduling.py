@@ -95,6 +95,7 @@ def clear_regeneration_baton(
 def regeneration_baton_descendants(
     session: Session,
     source_run_id: str,
+    session_id: str,
 ) -> list[GenerationRun]:
     """Find baton-bearing regeneration descendants, including legacy chains.
 
@@ -102,6 +103,7 @@ def regeneration_baton_descendants(
     completed child commits its terminal status immediately before it
     consumes this flag in the resume transaction; filtering on status
     would leave a race in which a replacement request misses the baton.
+    The session ID keeps the JSON snapshot lookup inside one project.
     """
     pending = {source_run_id}
     visited: set[str] = set()
@@ -114,6 +116,7 @@ def regeneration_baton_descendants(
         descendants = list(
             session.scalars(
                 select(GenerationRun).where(
+                    GenerationRun.session_id == session_id,
                     (
                         GenerationRun.source_generation_run_id.in_(parent_ids)
                         | GenerationRun.settings_snapshot_json["interrupted_generation_run_id"]
@@ -132,9 +135,10 @@ def regeneration_baton_descendants(
 def revoke_regeneration_batons(
     session: Session,
     source_run_id: str,
+    session_id: str,
 ) -> list[GenerationRun]:
     """Revoke all existing batons below a root before assigning a replacement."""
-    batons = regeneration_baton_descendants(session, source_run_id)
+    batons = regeneration_baton_descendants(session, source_run_id, session_id)
     for child in batons:
         clear_regeneration_baton(session, child)
     return batons
@@ -261,15 +265,15 @@ def interrupt_generation(
     """Temporarily yield to a replacement without overriding an explicit pause."""
     if operation == "regenerate":
         if source.status in {"queued", "running"}:
-            revoke_regeneration_batons(session, source.id)
+            revoke_regeneration_batons(session, source.id, source.session_id)
             source.pause_requested = True
             source.status = "pausing"
             source.updated_at = utcnow()
             return source.id
         if source.status in {"pausing", "paused"} and regeneration_baton_descendants(
-            session, source.id
+            session, source.id, source.session_id
         ):
-            revoke_regeneration_batons(session, source.id)
+            revoke_regeneration_batons(session, source.id, source.session_id)
             source.pause_requested = True
             source.updated_at = utcnow()
             return source.id

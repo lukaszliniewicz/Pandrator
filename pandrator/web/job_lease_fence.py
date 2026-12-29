@@ -7,11 +7,14 @@ the run's restored status) are fenced with this check in the same transaction.
 
 from __future__ import annotations
 
+from typing import TypeGuard
+
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from .job_execution import current_job_lease
-from .model_base import as_utc
-from .models import Job, utcnow
+from .models import Job
 
 #: A worker still owns a job its user asked to stop until it settles the stop.
 OWNED_JOB_STATUSES = frozenset({"running", "cancel_requested"})
@@ -22,6 +25,46 @@ class JobLeaseLost(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("The worker no longer holds this job.")
+
+
+def owns_job_lease(
+    job: Job | None,
+    worker_id: str,
+    lease_generation: int,
+    *,
+    statuses: frozenset[str] = OWNED_JOB_STATUSES,
+) -> TypeGuard[Job]:
+    """Whether this worker still owns the exact lease generation of a job.
+
+    The expiry timestamp is not a fence: after the computer sleeps, the wall
+    clock can pass it while the owner is still alive. Only the reaper judges
+    time; a takeover, cancellation or completion changes the status, owner or
+    generation, and one of those fences every write.
+    """
+
+    return bool(
+        job is not None
+        and job.status in statuses
+        and job.lease_owner == worker_id
+        and job.lease_generation == lease_generation
+        and job.lease_expires_at is not None
+    )
+
+
+def job_lease_owned_filter(
+    worker_id: str,
+    lease_generation: int,
+    *,
+    statuses: frozenset[str] = OWNED_JOB_STATUSES,
+) -> ColumnElement[bool]:
+    """SQL form of ``owns_job_lease``, for queries and conditional updates."""
+
+    return and_(
+        Job.status.in_(statuses),
+        Job.lease_owner == worker_id,
+        Job.lease_generation == lease_generation,
+        Job.lease_expires_at.is_not(None),
+    )
 
 
 def job_lease_held(
@@ -37,13 +80,11 @@ def job_lease_held(
     if lease is None:
         return True
     job = session.get(Job, lease["job_id"], populate_existing=True)
-    return bool(
-        job is not None
-        and job.status in statuses
-        and job.lease_owner == lease["owner_id"]
-        and job.lease_generation == lease["lease_generation"]
-        and job.lease_expires_at is not None
-        and as_utc(job.lease_expires_at) > utcnow()
+    return owns_job_lease(
+        job,
+        lease["owner_id"],
+        lease["lease_generation"],
+        statuses=statuses,
     )
 
 
@@ -58,4 +99,11 @@ def require_job_lease(session: Session) -> None:
         raise JobLeaseLost()
 
 
-__all__ = ["OWNED_JOB_STATUSES", "JobLeaseLost", "job_lease_held", "require_job_lease"]
+__all__ = [
+    "OWNED_JOB_STATUSES",
+    "JobLeaseLost",
+    "job_lease_held",
+    "job_lease_owned_filter",
+    "owns_job_lease",
+    "require_job_lease",
+]

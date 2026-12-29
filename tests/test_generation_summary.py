@@ -166,6 +166,7 @@ def test_no_plan_and_empty_plan(summary_case):
     assert read(summary_case) == {
         "session_id": session_id, "plan_revision_id": None,
         "plan_source_role": None, "total": 0, "included_total": 0,
+        "changed_after_recording": 0,
         "active_run": None, "assembly": None,
     }
     revision_id, _ = add_plan(summary_case)
@@ -277,6 +278,9 @@ def test_worker_run_precedes_newer_queued_run(summary_case, status):
         "progress_detail": "Generating block 2",
         "job_id": run_job_id(summary_case, worker_id),
         "usage": None,
+        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
+        "kept_previous_count": 0, "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [], "error_message": None,
     }
 
 
@@ -585,6 +589,9 @@ def test_verified_repair_child_reports_actual_worker_progress(summary_case):
         "progress_detail": "Generating block 2",
         "job_id": run_job_id(summary_case, child_id),
         "usage": None,
+        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
+        "kept_previous_count": 0, "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [], "error_message": None,
     }
 
 
@@ -627,10 +634,16 @@ def test_latest_assembly_and_cross_session_isolation(summary_case):
     assert result["active_run"] == {
         "id": run_id, "status": "running", "progress": 0.0, "progress_detail": None,
         "job_id": None, "usage": None,
+        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
+        "kept_previous_count": 0, "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [], "error_message": None,
     }
     assert result["assembly"] == {
         "id": newest_id, "status": "running", "progress": 0.0, "progress_detail": None,
         "job_id": None, "usage": None,
+        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
+        "kept_previous_count": 0, "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [], "error_message": None,
     }
     with services.database.session() as db:
         ownership = job_creation_ownership(db, session_id=session_id)
@@ -690,8 +703,10 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
             event.remove(services.database.engine, "before_cursor_execute", statement)
             event.remove(Session, "loaded_as_persistent", loaded)
         assert hydrated == []
-        assert len(statements) == 6  # Explicit snapshot BEGIN and five SELECTs.
-        assert all("audio_takes" not in sql for sql in statements)
+        assert len(statements) == 7  # Explicit snapshot BEGIN and six SELECTs.
+        # One scalar count query checks takes changed after recording; it
+        # hydrates no ORM objects.
+        assert sum("audio_takes" in sql for sql in statements) == 1
         settings_queries = [sql for sql in statements if "settings_json" in sql.lower()]
         assert len(settings_queries) == 1
         selected_columns = settings_queries[0].partition("FROM")[0].lower()
@@ -706,6 +721,8 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
         assert all(
             "_json" not in sql or "settings_json" in sql.lower()
             or sql in usage_queries
+            or "audio_takes" in sql
+            or "jobs.result_json" in sql
             for sql in statements
         )
         assert sum("LIMIT" in sql for sql in statements) == 2

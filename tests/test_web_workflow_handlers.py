@@ -4556,7 +4556,7 @@ A single reviewed cue.
         observed = {}
 
         def progress(_value, detail=None):
-            if detail == "Generated segment 1 of 1":
+            if detail == "Generated passage 1 of 1":
                 generation.cancel(run_id)
                 with self.database.session() as db:
                     observed["updated_at"] = db.get(GenerationRun, run_id).updated_at
@@ -4633,7 +4633,7 @@ A single reviewed cue.
         observed = {}
 
         def progress(_value, detail=None):
-            if detail == "Generated segment 1 of 1":
+            if detail == "Generated passage 1 of 1":
                 response = (
                     service.request_pause(run_id) if action == "pause" else service.cancel(run_id)
                 )
@@ -4856,7 +4856,7 @@ A single reviewed cue.
         observed = {}
 
         def progress(_value, detail=None):
-            if detail == "Generated segment 1 of 2":
+            if detail == "Generated passage 1 of 2":
                 with self.database.session() as db:
                     segment = plan_blocks.block_by_id(db, segment_ids[0])
                     take = db.scalar(select(AudioTake).where(
@@ -4937,9 +4937,9 @@ A single reviewed cue.
             )
 
         self.assertEqual("completed", result["status"])
-        self.assertEqual(0.0, next(value for value, detail in updates if detail == "Generating speech: 1 of 2"))
-        self.assertEqual(0.5, next(value for value, detail in updates if detail == "Generated segment 1 of 2"))
-        self.assertEqual(1.0, next(value for value, detail in updates if detail == "Generated segment 2 of 2"))
+        self.assertEqual(0.0, next(value for value, detail in updates if detail == "Generating speech: passage 1 of 2"))
+        self.assertEqual(0.5, next(value for value, detail in updates if detail == "Generated passage 1 of 2"))
+        self.assertEqual(1.0, next(value for value, detail in updates if detail == "Generated passage 2 of 2"))
 
     def test_generation_streams_negotiated_batches_and_commits_each_take_in_order(self):
         revision_id, segment_ids = self.handlers._store_generation_plan(
