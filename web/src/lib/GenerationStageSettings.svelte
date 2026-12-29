@@ -365,7 +365,7 @@
             >
           </div>
           <progress
-            class="h-2 w-full overflow-hidden rounded-full accent-[var(--accent)]"
+            class="w-full"
             max="1"
             value={activity.xttsModelUploadProgress}
             aria-label="XTTS model upload progress"

@@ -82,6 +82,7 @@ def build_source_document(
     pdf_config: pdf_adapter.PDFIngestionConfig | None = None,
     artifact_dir: str | None = None,
     progress_callback=None,
+    stop_event=None,
 ) -> SourceDocument:
     """Index a PDF source."""
     return pdf_adapter.build_source_document(
@@ -89,4 +90,5 @@ def build_source_document(
         config=pdf_config,
         artifact_dir=artifact_dir,
         progress_callback=progress_callback,
+        stop_event=stop_event,
     )

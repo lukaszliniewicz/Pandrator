@@ -6,6 +6,7 @@ from math import ceil
 from typing import Any
 
 from .models import SubtitleSegment
+from .speaker_presence import document_has_speaker_labels
 from .subtitle_finalization import SubtitleFinalizationConfig, finalize_segments
 from .subtitle_rebalancing import rebalance_display_cues
 from .text_units import join_fragments
@@ -38,6 +39,7 @@ def project_subtitle_display(
     groups = [
         (dict(item), 1) for item in sorted(values, key=lambda v: int(v["start_ms"]))
     ]
+    labels_expected = document_has_speaker_labels(values, timing_words)
     timeline_end = max(int(item["end_ms"]) for item in values)
 
     def render(item: dict[str, Any]) -> list[dict[str, Any]]:
@@ -123,7 +125,8 @@ def project_subtitle_display(
             gap = int(b["start_ms"]) - int(a["end_ms"])
             span = max(int(a["end_ms"]), int(b["end_ms"])) - int(a["start_ms"])
             if (
-                not a.get("speaker")
+                (labels_expected and not a.get("speaker"))
+                or (gap < 0 and not a.get("speaker"))
                 or signature(a) != signature(b)
                 or gap > config.phrase_gap_ms
                 or ac + bc > 3

@@ -465,15 +465,11 @@ def _assert_success(case, result):
         assert session.get(ArtifactEdge, (case.source.id, artifact.id)) is not None
         if case.stage == "translation":
             assert metadata["backend"] == ("deepl" if case.mode == "deepl-translation" else "llm")
-        if case.mode == "deepl-translation":
-            assert "agent_run_id" not in result
-        else:
-            assert metadata["agent_run_id"] == result["agent_run_id"]
+        assert metadata["agent_run_id"] == result["agent_run_id"]
     assert (case.paths.root / result["path"]).is_file()
     assert {str(path): path.read_bytes() for path in case.protected_files} == case.before["files"]
-    if case.mode != "deepl-translation":
-        run = _run_state(case, "completed")
-        assert run.result_artifact_id == result["artifact_id"]
+    run = _run_state(case, "completed")
+    assert run.result_artifact_id == result["artifact_id"]
 
 
 @pytest.mark.parametrize("case", MODES, indirect=True)
@@ -655,7 +651,11 @@ def test_successful_research_merges_final_knowledge_and_completes_stage(case):
     )
     entries = {item["source"]: item for item in glossary["payload"]["entries"]}
     assert entries["Nautilus"]["target"] == "Verified Nautilus"
-    assert entries["Locked"]["target"] == "Manual seed" and entries["Locked"]["locked"] is True
+    if case.stage == "correction":
+        assert entries["Locked"]["target"] == "Manual seed" and entries["Locked"]["locked"] is True
+    else:
+        # The manual list of this run (empty here) replaces earlier manual entries.
+        assert "Locked" not in entries
     artifact, _ = case.artifacts.resolve(result["artifact_id"])
     assert (
         artifact.metadata_json["research"]["summary"]

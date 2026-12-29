@@ -31,9 +31,16 @@
   let error = $state('');
   let showHistory = $state(false);
   let mounted = $state(false);
+  let moreError = $state('');
   let request = 0;
   let lastRefresh = 0;
   let controller: AbortController | undefined;
+  const PAGE = 50;
+  /** A file made between two pages moves the later ones down by one. */
+  const unknownIn = (known: SharedProjectFile[], next: SharedProjectFile[]) => {
+    const ids = new Set(known.map((file) => file.id));
+    return next.filter((file) => !ids.has(file.id));
+  };
   const languages = $derived(
     source
       ? [
@@ -67,17 +74,29 @@
     jpg: 'image/jpeg'
   };
 
-  async function load(sourceId: string, requestedLanguage: string) {
-    const current = ++request;
-    controller?.abort();
-    controller = new AbortController();
-    loading = true;
+  function clear() {
     source = null;
     group = null;
     files = [];
     preview = null;
     offset = 0;
     hasMore = false;
+  }
+  /**
+   * In the background everything stays as it is until the answer is there: a
+   * recording plays on, and files loaded further down the list are kept.
+   */
+  async function load(
+    sourceId: string,
+    requestedLanguage: string,
+    background = false
+  ) {
+    const current = ++request;
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
+    loading = true;
+    if (!background) clear();
     error = '';
     lastRefresh = Date.now();
     try {
@@ -93,27 +112,32 @@
       const languageId = ids.has(requestedLanguage)
         ? requestedLanguage
         : (payload.project?.source_session_id ?? record.id);
-      const value = await projectSharingApi.files(
-        languageId,
-        0,
-        controller.signal
-      );
+      const reached = languageId === selectedId ? offset : 0;
+      const found: SharedProjectFile[] = [];
+      let last: SharedProjectFile[] = [];
+      for (let from = 0; from <= reached; from += PAGE) {
+        last = (await projectSharingApi.files(languageId, from, signal)).items;
+        found.push(...unknownIn(found, last));
+        if (last.length < PAGE) break;
+      }
       if (request !== current) return;
       source = record;
       group = payload.project;
       selectedId = languageId;
-      files = value.items;
-      hasMore = value.items.length === 50;
+      files = found;
+      offset = reached;
+      hasMore = last.length === PAGE;
     } catch (caught) {
-      if (request === current) {
-        source = null;
-        group = null;
-        files = [];
-        error =
-          caught instanceof ApiError && caught.status === 404
-            ? 'This project is unavailable or your viewing access has changed.'
-            : errorMessage(caught);
-      }
+      if (request !== current) return;
+      const refused =
+        caught instanceof ApiError &&
+        (caught.status === 403 || caught.status === 404);
+      // A short fault of the network is no reason to take the page away.
+      if (background && !refused) return;
+      clear();
+      error = refused
+        ? 'This project is unavailable or your viewing access has changed.'
+        : errorMessage(caught);
     } finally {
       if (request === current) loading = false;
     }
@@ -122,18 +146,19 @@
     if (loading || !selectedId || !hasMore) return;
     const current = request;
     loading = true;
+    moreError = '';
     try {
       const value = await projectSharingApi.files(
         selectedId,
-        offset + 50,
+        offset + PAGE,
         controller?.signal
       );
       if (request !== current) return;
-      offset += 50;
-      files = [...files, ...value.items];
-      hasMore = value.items.length === 50;
+      offset += PAGE;
+      files = [...files, ...unknownIn(files, value.items)];
+      hasMore = value.items.length === PAGE;
     } catch (caught) {
-      if (request === current) error = errorMessage(caught);
+      if (request === current) moreError = errorMessage(caught);
     } finally {
       if (request === current) loading = false;
     }
@@ -148,7 +173,8 @@
       return;
     void load(
       page.params.id ?? '',
-      page.url.searchParams.get('language') ?? ''
+      page.url.searchParams.get('language') ?? '',
+      Boolean(source)
     );
   }
   $effect(() => {
@@ -229,7 +255,7 @@
       <button
         class="btn btn-secondary"
         disabled={loading}
-        onclick={() => void load(page.params.id ?? '', selectedId)}
+        onclick={() => void load(page.params.id ?? '', selectedId, true)}
         ><RefreshCw size={16} />Refresh</button
       >
     </div>
@@ -299,6 +325,9 @@
         onclick={() => void more()}
         >{loading ? 'Loading…' : 'Load more files'}</button
       >{/if}
+    {#if moreError}<p role="alert" class="mt-2 text-sm text-[var(--danger)]">
+        {moreError}
+      </p>{/if}
   {/if}
 </div>
 {#if preview}<ArtifactPreview

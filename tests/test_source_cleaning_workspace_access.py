@@ -578,12 +578,12 @@ def test_converted_scratch_and_clean_output_share_unique_operation_directory(
     context = replace(context, _operation_dir=allocate)
     converted_paths = []
 
-    def convert(input_path, output_path):
+    def convert(input_path, output_path, **_kwargs):
         assert Path(input_path) == source_path
         output = Path(output_path)
         converted_paths.append(output)
         output.write_text("Converted scratch text.", encoding="utf-8")
-        return True
+        return None
 
     monkeypatch.setattr(file_handler, "convert_doc_to_text", convert)
     with execution_actor_scope(None):

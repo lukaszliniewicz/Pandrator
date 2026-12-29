@@ -86,9 +86,9 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                             "rvc_audio",
                         )
                     )
-                ).order_by(Artifact.updated_at.desc(), Artifact.created_at.desc())
+                ).order_by(Artifact.updated_at.desc(), Artifact.created_at.desc(), Artifact.id)
             else:
-                statement = statement.order_by(Artifact.created_at.desc())
+                statement = statement.order_by(Artifact.created_at.desc(), Artifact.id)
             if request.args.get("include_deleted") != "true":
                 statement = statement.where(Artifact.state != "deleted")
             requested_session = str(request.args.get("session_id") or "")

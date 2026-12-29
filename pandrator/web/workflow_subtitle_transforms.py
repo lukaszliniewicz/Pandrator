@@ -358,6 +358,10 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     research_result = None
     run_store = None
     agent_run = None
+    glossary_enabled = False
+    glossary_languages: dict[str, str] = {}
+    manual_glossary: dict[str, str] = {}
+    glossary_store = None
     base_instructions = str(payload.get("instructions") or settings.get("instructions") or "")
     translation_backend = str(
         settings.get("translation_backend") or settings.get("backend") or "llm"
@@ -376,19 +380,48 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             credential_id="deepl",
             session_id=session_id,
         )
-        result = translate_srt_file_deepl_with_result(
-            session_dir,
-            processing_path,
-            settings,
-            auth_key=credential.resolved_value(),
-            speaker_by_subtitle=speaker_by_subtitle,
-            cancel_event=cancel_event,
-            progress_callback=context._scaled_progress_callback(
-                progress,
-                processing_start,
-                0.9,
-            ),
+        run_store, agent_run, persist_checkpoint = context._begin_agentic_operation(
+            payload=payload,
+            kind="translation",
+            source_artifact=source_artifact,
+            requested_settings=requested_settings,
+            instructions=base_instructions,
+            usage_settings=settings,
         )
+        try:
+            result = translate_srt_file_deepl_with_result(
+                session_dir,
+                processing_path,
+                settings,
+                auth_key=credential.resolved_value(),
+                speaker_by_subtitle=speaker_by_subtitle,
+                cancel_event=cancel_event,
+                progress_callback=context._scaled_progress_callback(
+                    progress,
+                    processing_start,
+                    0.9,
+                ),
+                completed_units=agent_run.completed_units,
+                on_unit_completed=lambda key, output: persist_checkpoint(
+                    key,
+                    output,
+                    phase="translation",
+                    usage_stage="translation",
+                    usage_settings=settings,
+                ),
+            )
+        except Exception as error:
+            _record_spent_usage(
+                context,
+                payload,
+                session_id=session_id,
+                stage="translation",
+                settings=settings,
+                error=error,
+                agent_run_id=agent_run.id,
+            )
+            run_store.fail(agent_run.id, error, interrupted=cancel_event.is_set())
+            raise
     else:
         settings = context._with_database_llm_settings(
             settings, "translation", session_id=session_id
@@ -422,36 +455,20 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             from .knowledge import KnowledgeLedgerStore
 
             glossary_store = KnowledgeLedgerStore(context.database)
-            manual_glossary = normalize_glossary(settings.get("glossary"))
-            if manual_glossary:
-                glossary_store.merge_glossary(
-                    session_id,
-                    source_language=str(
-                        settings.get("original_language")
-                        or settings.get("source_language")
-                        or "auto"
-                    ),
-                    target_language=str(settings.get("target_language") or ""),
-                    entries=[
-                        {"source": source, "target": target}
-                        for source, target in manual_glossary.items()
-                    ],
-                    origin="manual",
-                    locked=True,
-                )
-            glossary_payload = glossary_store.get(
-                session_id,
-                "glossary",
-                source_language=str(
-                    settings.get("original_language") or settings.get("source_language") or "auto"
+            glossary_languages = {
+                "source_language": str(
+                    settings.get("original_language")
+                    or settings.get("source_language")
+                    or "auto"
                 ),
-                target_language=str(settings.get("target_language") or ""),
-            )["payload"]
+                "target_language": str(settings.get("target_language") or ""),
+            }
+            glossary_enabled = bool(settings.get("glossary_enabled", False))
+            manual_glossary = normalize_glossary(settings.get("glossary"))
             glossary_seed = [
-                dict(item)
-                for item in glossary_payload.get("entries", [])
-                if isinstance(item, dict) and str(item.get("status") or "active") != "disabled"
-            ]
+                {"source": source, "target": target}
+                for source, target in manual_glossary.items()
+            ] if glossary_enabled else []
             if research_result is not None:
                 glossary_seed.extend(research_result.glossary)
             processing_start = 0.2 if research_result is not None else 0.05
@@ -495,12 +512,8 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             if result.glossary:
                 glossary_store.merge_glossary(
                     session_id,
-                    source_language=str(
-                        settings.get("original_language")
-                        or settings.get("source_language")
-                        or "auto"
-                    ),
-                    target_language=str(settings.get("target_language") or ""),
+                    source_language=glossary_languages["source_language"],
+                    target_language=glossary_languages["target_language"],
                     entries=[
                         {"source": source, "target": target}
                         for source, target in result.glossary.items()
@@ -588,6 +601,23 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             remember_completed_translation_for_generation(session, session_id)
             if cancel_event.is_set():
                 raise InterruptedError("Subtitle translation was canceled.")
+        if translation_backend != "deepl" and glossary_enabled:
+            # The manual list of a published translation is authoritative on
+            # every run; removed terms must not survive in the ledger.
+            from .knowledge import KnowledgeLedgerStore
+
+            KnowledgeLedgerStore(context.database).merge_glossary(
+                session_id,
+                source_language=glossary_languages["source_language"],
+                target_language=glossary_languages["target_language"],
+                entries=[
+                    {"source": source, "target": target}
+                    for source, target in manual_glossary.items()
+                ],
+                origin="manual",
+                locked=True,
+                replace_origin="manual",
+            )
         if run_store is not None and agent_run is not None:
             run_store.finish(agent_run.id, artifact_id=artifact.id)
         else:

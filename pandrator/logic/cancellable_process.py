@@ -23,9 +23,21 @@ def _stop_process(process: subprocess.Popen[bytes] | subprocess.Popen[str]) -> N
         return
     try:
         if os.name == "nt":
-            process.terminate()
-        else:
-            os.killpg(process.pid, signal.SIGTERM)
+            # On Windows a converter can spawn children of its own; terminate
+            # the whole tree, not just the direct child.
+            taskkill = os.path.join(
+                os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"
+            )
+            subprocess.run(
+                [taskkill, "/T", "/F", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=10.0,
+            )
+            process.wait(timeout=10.0)
+            return
+        os.killpg(process.pid, signal.SIGTERM)
         process.wait(timeout=2.0)
         return
     except (OSError, ProcessLookupError, subprocess.TimeoutExpired):

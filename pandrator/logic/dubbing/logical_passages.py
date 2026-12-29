@@ -36,6 +36,8 @@ from .source_sentence_assessment import (
     is_supported_source_language,
     source_clause_rank,
 )
+from .speaker_presence import document_has_speaker_labels
+from .speaker_presence import same_speaker as _same_speaker
 from .text_units import join_fragments
 
 _SPACE_RE = re.compile(r"\s+")
@@ -513,9 +515,11 @@ def build_source_passages(
             fallback_claimed.update(word.row["id"] for word in matched.values())
         aligned.append((cue, tokens, matched))
 
+    labels_expected = document_has_speaker_labels(ordered_cues, ordered_words)
     output: list[dict[str, Any]] = []
     for group in _aligned_runs(aligned, language_code=language_code, pause_ms=pause_ms,
-                               min_chars=min(min_chars, max_chars)):
+                               min_chars=min(min_chars, max_chars),
+                               labels_expected=labels_expected):
         output.extend(_project_run(group, min_chars=min(min_chars, max_chars),
                                    max_chars=max_chars, max_span_ms=max_span_ms,
                                    pause_ms=pause_ms, lookahead_chars=sentence_lookahead_chars,
@@ -539,7 +543,8 @@ def _reliable_cue(record: tuple) -> bool:
 
 
 def _aligned_runs(aligned: list[tuple], *, language_code: str, pause_ms: int,
-                 min_chars: int = DEFAULT_MIN_CHARS) -> list[list[tuple]]:
+                 min_chars: int = DEFAULT_MIN_CHARS,
+                 labels_expected: bool = True) -> list[list[tuple]]:
     """Remove verified cue-container edges before looking for sentence endings.
 
     Never flatten an uncertain cue, overlapping evidence, or a speaker change.
@@ -572,7 +577,9 @@ def _aligned_runs(aligned: list[tuple], *, language_code: str, pause_ms: int,
             budget = 0
             continue
         reliable = _reliable_cue(previous) and _reliable_cue(record)
-        same_speaker = bool(_speaker(left_cue).strip()) and _speaker(left_cue) == _speaker(cue)
+        same_speaker = _same_speaker(
+            _speaker(left_cue), _speaker(cue), labels_expected=labels_expected
+        )
         gap = (matched[0].start_ms - left_matched[len(left_tokens)-1].end_ms) if reliable else 0
         # Hold a short genuine seam only for bounded structures, assessed
         # with the same rule as in-run selection against the follower head

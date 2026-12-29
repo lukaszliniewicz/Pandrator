@@ -25,8 +25,8 @@ container selected for export.
 Text-native documents produce the most predictable extraction. PDFs can be
 text-native, scanned, multi-column, or visually structured in a way that does
 not map cleanly to reading order. OCR and AI-assisted cleanup are optional and
-must be reviewed. MOBI conversion needs Calibre; other Manager operations do
-not require it.
+must be reviewed. DOCX and MOBI conversion needs Calibre from
+calibre-ebook.com; other Manager operations do not require it.
 
 Keep the original artifact and treat cleaned text as a new reviewable stage.
 For the format branches, PDF/OCR controls, EPUB spine and navigation behavior,

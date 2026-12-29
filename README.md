@@ -166,8 +166,8 @@ to your host.
 
 ### Audiobooks and narration
 
-- Import TXT, PDF, EPUB, DOCX, MOBI, or pasted text. MOBI conversion needs
-  optional Calibre.
+- Import TXT, PDF, EPUB, DOCX, MOBI, or pasted text. DOCX and MOBI conversion
+  needs optional Calibre from calibre-ebook.com.
 - Prepare documents with extraction, OCR, chapter detection, text cleanup,
   and optional AI assistance.
 - Adjust pronunciation and speech text, generate in segments, compare takes,

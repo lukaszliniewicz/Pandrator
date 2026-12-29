@@ -49,16 +49,16 @@ def test_midphrase_word_pause_and_soft_capacity_do_not_force_cut():
     assert result[0]["source_word_ids"] == [w["id"] for w in words]
 
 
-@pytest.mark.parametrize("issue", ["speaker", "unknown_speaker", "missing", "confidence", "overlap", "long_pause"])
+@pytest.mark.parametrize("issue", ["speaker", "partly_unlabelled", "missing", "confidence", "overlap", "long_pause"])
 def test_source_seam_requires_reliable_complete_nonoverlapping_evidence(issue):
     cues, words = _timed_fixture(["A local religious", "controversy became public."], gaps=[2160])
     if issue == "speaker":
         cues[1]["speaker"] = "B"
-    elif issue == "unknown_speaker":
-        for cue in cues:
-            cue["speaker"] = ""
+    elif issue == "partly_unlabelled":
+        cues[1]["speaker"] = ""
         for word in words:
-            word["speaker"] = ""
+            if word["segment_id"] == "c1":
+                word["speaker"] = ""
     elif issue == "missing":
         words.pop(1)
     elif issue == "confidence":
@@ -75,6 +75,16 @@ def test_source_seam_requires_reliable_complete_nonoverlapping_evidence(issue):
     assert len(result) == 2
     assert [r["text"] for r in result] == [c["text"] for c in cues]
     assert "unresolved_source_seam" in result[0]["boundary_flags"]
+
+
+def test_document_without_any_speaker_labels_joins_unfinished_passages():
+    cues, words = _timed_fixture(
+        ["A local religious", "controversy became public."], gaps=[2160], speaker=""
+    )
+    result = build_source_passages(cues, words)
+    assert len(result) == 1
+    assert result[0]["text"] == "A local religious controversy became public."
+    assert result[0]["source_cue_ids"] == ["c0", "c1"]
 
 
 def test_source_seam_does_not_chain_moderate_hesitations():

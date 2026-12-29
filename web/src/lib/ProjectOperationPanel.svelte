@@ -394,24 +394,13 @@
                 max="1"
                 value={child.progress}
               ></progress>{/if}
-            {#if child.preview}<details class="mt-2">
-                <summary class="cursor-pointer font-semibold"
-                  >Captured inputs, settings and provider requirements</summary
-                >
-                <pre
-                  class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--paper)] p-3 text-xs">{JSON.stringify(
-                    child.preview,
-                    null,
-                    2
-                  )}</pre>
-              </details>{/if}
             {#if child.result?.download_url}<a
                 class="mt-2 inline-block font-semibold text-[var(--accent)]"
-                href={child.result.download_url}
+                href={projectLinkUrl(child.result.download_url)}
                 download>Download completed output</a
               >{:else if child.retained?.result?.download_url}<a
                 class="mt-2 inline-block font-semibold text-[var(--accent)]"
-                href={child.retained.result.download_url}
+                href={projectLinkUrl(child.retained.result.download_url)}
                 download>Download preserved output</a
               >{/if}
           </li>

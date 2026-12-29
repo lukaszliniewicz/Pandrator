@@ -1349,6 +1349,142 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual("pl", artifact.metadata_json["language"])
         self.assertEqual("", artifact.metadata_json["model"])
 
+    def test_glossary_switch_and_removal_take_effect_on_the_next_translation(self):
+        from pandrator.logic import llm_handler
+        from pandrator.web.knowledge import KnowledgeLedgerStore
+
+        source_path = self.paths.uploads / "glossary-source.srt"
+        source_path.write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\nThe Guild meets today.\n",
+            encoding="utf-8",
+        )
+        source = self.artifacts.register(
+            source_path, kind="srt", role="transcription", session_id=self.session.id
+        )
+        prompts = []
+
+        def complete(**kwargs):
+            prompts.append(kwargs["messages"][-1]["content"])
+            return llm_handler.ChatCompletionResult(
+                content='[{"cue_id": 1, "text": "ZLE spotyka się dziś."}]'
+            )
+
+        base = {
+            "translation_backend": "llm",
+            "original_language": "en",
+            "target_language": "pl",
+            "translation_model": "openai/gpt-test",
+        }
+        store = KnowledgeLedgerStore(self.database)
+        with mock.patch.object(
+            llm_handler, "chat_completion_with_metadata", side_effect=complete
+        ):
+            self.handlers.translate(
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {
+                        **base,
+                        "glossary": "Guild = ZLE",
+                        "glossary_enabled": True,
+                    },
+                },
+                self.progress,
+                threading.Event(),
+            )
+            self.assertIn('"Guild": "ZLE"', prompts[-1])
+            ledger = store.get(
+                self.session.id, "glossary", source_language="en", target_language="pl"
+            )
+            self.assertEqual(
+                ["manual"],
+                [entry["origin"] for entry in ledger["payload"]["entries"]],
+            )
+
+            # Removing the term from the manual list removes it from the next run.
+            self.handlers.translate(
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {**base, "glossary": "", "glossary_enabled": True},
+                },
+                self.progress,
+                threading.Event(),
+            )
+            self.assertNotIn('"Guild": "ZLE"', prompts[-1])
+            self.assertNotIn("ZLE", prompts[-1])
+            ledger = store.get(
+                self.session.id, "glossary", source_language="en", target_language="pl"
+            )
+            self.assertEqual([], ledger["payload"]["entries"])
+
+            # A term listed while the switch is off is retained but not applied.
+            self.handlers.translate(
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {
+                        **base,
+                        "glossary": "Guild = ZLE",
+                        "glossary_enabled": False,
+                    },
+                },
+                self.progress,
+                threading.Event(),
+            )
+            self.assertNotIn('"Guild": "ZLE"', prompts[-1])
+            self.assertNotIn("ZLE", prompts[-1])
+            ledger = store.get(
+                self.session.id, "glossary", source_language="en", target_language="pl"
+            )
+            self.assertEqual([], ledger["payload"]["entries"])
+
+    def test_cut_off_translation_answer_is_split_once_without_repeating_it(self):
+        from pandrator.logic import llm_handler
+
+        source_path = self.paths.uploads / "cut-source.srt"
+        source_path.write_text(
+            "\n\n".join(
+                f"{index}\n00:00:{index - 1:02d},000 --> 00:00:{index:02d},000\nLine {index}.\n"
+                for index in range(1, 5)
+            ),
+            encoding="utf-8",
+        )
+        source = self.artifacts.register(
+            source_path, kind="srt", role="transcription", session_id=self.session.id
+        )
+        calls = []
+
+        def complete(**kwargs):
+            prompt = kwargs["messages"][-1]["content"]
+            cues = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
+            calls.append([cue["cue_id"] for cue in cues])
+            return llm_handler.ChatCompletionResult(
+                content='[{"cue_id": 1, "text": "Linijka',
+                finish_reason="length",
+            )
+
+        base = {
+            "translation_backend": "llm",
+            "original_language": "en",
+            "target_language": "pl",
+            "translation_model": "openai/gpt-test",
+        }
+        with mock.patch.object(
+            llm_handler, "chat_completion_with_metadata", side_effect=complete
+        ):
+            with self.assertRaisesRegex(ValueError, "token limit"):
+                self.handlers.translate(
+                    {
+                        "session_id": self.session.id,
+                        "source_artifact_id": source.id,
+                        "settings": base,
+                    },
+                    self.progress,
+                    threading.Event(),
+                )
+        self.assertEqual([[1, 2, 3, 4], [1, 2], [1]], calls)
+
     def test_continuation_export_delegates_missing_assembly_to_variant(self):
         with (
             mock.patch.object(

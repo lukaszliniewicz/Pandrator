@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -33,6 +34,11 @@ logger = logging.getLogger(__name__)
 
 _SPEAKER_PREFIX_RE = re.compile(r"^\[(?P<speaker>SPEAKER[^\]]*)\]:\s*", re.IGNORECASE)
 SAME_SPEAKER_OVERLAP_TOLERANCE_MS = 120
+_FUNCTION_WORDS = {word for words in CONJUNCTIONS.values() for word in words} | {
+    "a", "an", "the", "to", "of", "in", "with", "from", "can", "could",
+    "would", "should", "der", "die", "das", "ein", "eine", "mit", "von",
+    "zu", "w", "z", "na", "do",
+}
 
 
 class UnsplittableSpeechBlockError(ValueError):
@@ -462,8 +468,8 @@ def _break_cost(
     """
     if position >= len(text):
         return 0.0
-    before = text[:position].rstrip()
-    after = text[position:].lstrip()
+    before = text[max(0, position - 200) : position].rstrip()
+    after = text[position : position + 200].lstrip()
     if not before:
         return 30.0
     terminal = before.rstrip('\"\'»”’)]}')
@@ -488,10 +494,8 @@ def _break_cost(
         # A bare onset may join a noun phrase, so it earns only a small
         # bonus and only with substantial text behind it.
         cost -= 3.0
-    last_word = re.findall(r"[^\W\d_]+", terminal.casefold())
-    function_words = {word for words in CONJUNCTIONS.values() for word in words}
-    function_words.update({"a", "an", "the", "to", "of", "in", "with", "from", "can", "could", "would", "should", "der", "die", "das", "ein", "eine", "mit", "von", "zu", "w", "z", "na", "do"})
-    if not complete and last_word and last_word[-1] in function_words:
+    last_word = re.findall(r"[^\W\d_]+", terminal[-60:].casefold())
+    if not complete and last_word and last_word[-1] in _FUNCTION_WORDS:
         cost += 20.0
     if not complete and after[:1].islower():
         cost += 5.0
@@ -505,10 +509,50 @@ def _break_cost(
     return cost
 
 
+def _cut_positions(
+    text: str,
+    spans: list[tuple[int, int, int]],
+    language_code: str,
+    *,
+    source_boundaries_only: bool,
+) -> list[int]:
+    """Every place where this text may be cut, its two ends included."""
+    text = str(text or "").strip()
+    # Existing logical passages are atomic author-reviewed units. Group their
+    # original edges, but never invent an internal cut at arbitrary whitespace
+    # or at a stale display-cue seam in rewritten speech.
+    positions = {0, len(text)}
+    if source_boundaries_only:
+        positions.update(
+            end for end in {end for _start, end, _subtitle in spans}
+            if classify_boundary(text[:end], text[end:], language_code=language_code)
+            is not None
+        )
+    else:
+        positions.update(offset for offset, _kind in natural_split_candidates(text, language_code))
+    return sorted(position for position in positions if 0 <= position <= len(text))
+
+
+def _fewest_parts(text: str, positions: list[int], max_chars: int) -> int | None:
+    """How many parts the limit needs at least, or None where two cuts lie too far apart."""
+    text = str(text or "").strip()
+    parts = 1
+    start = 0
+    for left, right in pairwise(positions):
+        if len(text[start:right].strip()) <= max_chars:
+            continue
+        if len(text[left:right].strip()) > max_chars:
+            return None
+        parts += 1
+        start = left
+    return parts
+
+
 def _partition_variant_exact(
     text: str,
     spans: list[tuple[int, int, int]],
     *,
+    candidates: list[int],
     part_count: int,
     min_chars: int,
     max_chars: int,
@@ -544,23 +588,10 @@ def _partition_variant_exact(
     strong_conjunction_breaks = frozenset(
         offset for offset, tier in tiers.items() if tier == "comma_led"
     )
-    # Existing logical passages are atomic author-reviewed units. Group their
-    # original edges, but never invent an internal cut at arbitrary whitespace
-    # or at a stale display-cue seam in rewritten speech.
-    positions = {0, len(text)}
-    if source_boundaries_only:
-        positions.update(
-            end for end in preferred_breaks
-            if classify_boundary(text[:end], text[end:], language_code=language_code)
-            is not None
-        )
-    else:
-        positions.update(offset for offset, _kind in natural_split_candidates(text, language_code))
-
     cue_bonus = 0.0 if deprefer_source_boundaries else 2.0
     break_costs: dict[int, float] = {}
 
-    def solve(candidates: list[int], *, strict_min: bool) -> list[int] | None:
+    def solve(*, strict_min: bool) -> list[int] | None:
         for position in candidates:
             if position not in break_costs:
                 break_costs[position] = _break_cost(
@@ -572,23 +603,26 @@ def _partition_variant_exact(
                     strong_conjunction_breaks,
                 )
         target = len(text) / part_count
-        states: dict[int, tuple[float, list[int]]] = {0: (0.0, [0])}
+        states: dict[int, float] = {0: 0.0}
+        came_from: list[dict[int, int]] = []
         for part_index in range(part_count):
-            next_states: dict[int, tuple[float, list[int]]] = {}
+            next_states: dict[int, float] = {}
+            starts: dict[int, int] = {}
             parts_left = part_count - part_index - 1
-            for start, (base_cost, path) in states.items():
-                for end in candidates:
-                    if end <= start:
-                        continue
+            for start, base_cost in states.items():
+                for candidate in range(bisect_right(candidates, start), len(candidates)):
+                    end = candidates[candidate]
                     if parts_left and end >= len(text):
                         break
                     if not parts_left and end != len(text):
                         continue
+                    if end - start > max_chars + 4 and len(text[start:end].strip()) > max_chars:
+                        break
                     segment = text[start:end].strip()
-                    if not segment or len(segment) > max_chars:
-                        if len(segment) > max_chars:
-                            break
+                    if not segment:
                         continue
+                    if len(segment) > max_chars:
+                        break
                     if (
                         part_count > 1
                         and not source_boundaries_only
@@ -600,8 +634,11 @@ def _partition_variant_exact(
                         continue
                     if strict_min and len(segment) < min_chars:
                         continue
-                    remaining = text[end:].strip()
-                    if parts_left and len(remaining) < parts_left:
+                    if (
+                        parts_left
+                        and len(text) - end < 10 * parts_left
+                        and len(text[end:].strip()) < parts_left
+                    ):
                         continue
                     balance_cost = (
                         (len(segment) - target) / max(target, 1.0)
@@ -611,26 +648,24 @@ def _partition_variant_exact(
                     quality_cost += break_costs[end]
                     total = base_cost + quality_cost
                     existing = next_states.get(end)
-                    if existing is None or total < existing[0]:
-                        next_states[end] = (total, [*path, end])
+                    if existing is None or total < existing:
+                        next_states[end] = total
+                        starts[end] = start
             states = next_states
+            came_from.append(starts)
             if not states:
                 return None
-        result = states.get(len(text))
-        return result[1] if result is not None else None
+        if len(text) not in states:
+            return None
+        path = [len(text)]
+        for starts in reversed(came_from):
+            path.append(starts[path[-1]])
+        return path[::-1]
 
-    def attempt(candidate_positions: list[int]) -> list[int] | None:
-        return solve(candidate_positions, strict_min=True) or solve(
-            candidate_positions, strict_min=False
-        )
-
-    candidates = sorted(
-        position for position in positions if 0 <= position <= len(text)
-    )
     # Linguistic boundaries are mandatory for new cuts, not merely a first
     # attempt before falling back to words. In atomic-passage mode the candidate
     # set must also stay restricted when a reviewed speech variant is supplied.
-    boundaries = attempt(candidates)
+    boundaries = solve(strict_min=True) or solve(strict_min=False)
     if boundaries is None:
         return None
 
@@ -700,6 +735,196 @@ def _partition_break_rule(
     return "hard"
 
 
+def _event_references(event: Mapping[str, Any]) -> set[int]:
+    raw = event.get("source_references")
+    if not isinstance(raw, list):
+        return set()
+    return {int(value) for value in raw}
+
+
+def _caption_lengths(spans: list[tuple[int, int, int]]) -> dict[int, int]:
+    lengths: dict[int, int] = {}
+    for start, end, reference in spans:
+        lengths[reference] = max(lengths.get(reference, 0), end - start)
+    return lengths
+
+
+def _oversized_caption_error(
+    utterance: _SpeechPart,
+    max_chars: int,
+    *,
+    reviewed_speech: bool,
+) -> UnsplittableSpeechBlockError | None:
+    """Name the first caption that cannot fit a voice block on its own."""
+
+    display_lengths = _caption_lengths(utterance.text_spans)
+    speech_lengths = _caption_lengths(utterance.optimized_spans)
+    for reference in sorted(set(utterance.subtitles)):
+        display_length = display_lengths.get(
+            reference, len(utterance.cue_texts.get(reference, ("", ""))[0])
+        )
+        speech_length = speech_lengths.get(
+            reference, len(utterance.cue_texts.get(reference, ("", ""))[1])
+        )
+        if speech_length > max_chars or (not reviewed_speech and display_length > max_chars):
+            return UnsplittableSpeechBlockError(
+                f"Caption {reference} is longer than a voice can speak at once. "
+                "Split it in the editor.",
+                details={
+                    "subtitles": [reference],
+                    "display_length": display_length,
+                    "speech_length": speech_length,
+                    "max_chars": max_chars,
+                },
+            )
+    return None
+
+
+def _whole_caption_parts(
+    utterance: _SpeechPart,
+    max_chars: int,
+    *,
+    reviewed_speech: bool,
+) -> list[_SpeechPart] | None:
+    """Pack whole captions at their edges when no natural seam exists.
+
+    Used only when the linguistic partitioner and the shared-window split have
+    both failed while every individual caption fits the TTS cap. Neighbours with
+    the shortest pause between them are joined first, so that the cuts fall into
+    the longest pauses, never inside a caption.
+    """
+
+    refs = sorted(set(utterance.subtitles))
+    if len(refs) < 2:
+        return None
+    oversized = _oversized_caption_error(
+        utterance, max_chars, reviewed_speech=reviewed_speech
+    )
+    if oversized is not None:
+        raise oversized
+
+    display_lengths = _caption_lengths(utterance.text_spans)
+    speech_lengths = _caption_lengths(utterance.optimized_spans)
+
+    def fits(first: int, last: int) -> bool:
+        group = refs[first : last + 1]
+        return all(
+            sum(lengths.get(reference, 0) for reference in group) + len(group) - 1
+            <= max_chars
+            for lengths in (display_lengths, speech_lengths)
+        )
+
+    def pause_before(index: int) -> int:
+        left_end = utterance.timings.get(refs[index - 1], (0, utterance.end_ms))[1]
+        right_start = utterance.timings.get(refs[index], (utterance.start_ms, 0))[0]
+        return right_start - left_end
+
+    # Close the shortest pauses first, so that the cuts stay in the longest. A
+    # group only grows, so a seam that cannot be closed now never can be later.
+    group_start = list(range(len(refs)))
+    group_end = list(range(len(refs)))
+    seams = set(range(1, len(refs)))
+    for index in sorted(seams, key=lambda index: (pause_before(index), index)):
+        first, last = group_start[index - 1], group_end[index]
+        if fits(first, last):
+            seams.discard(index)
+            group_start[last] = first
+            group_end[first] = last
+    edges = [0, *sorted(seams), len(refs)]
+    groups = [refs[start:end] for start, end in pairwise(edges)]
+    event_ranges = [
+        (min(references), max(references)) if references else None
+        for references in map(_event_references, utterance.formation_events)
+    ]
+
+    result: list[_SpeechPart] = []
+    for part_index, group in enumerate(groups):
+        group_set = set(group)
+        display_spans = [
+            span for span in utterance.text_spans if span[2] in group_set
+        ]
+        speech_spans = [
+            span for span in utterance.optimized_spans if span[2] in group_set
+        ]
+        display_start = min((span[0] for span in display_spans), default=0)
+        display_end = max((span[1] for span in display_spans), default=len(utterance.text))
+        speech_start = min((span[0] for span in speech_spans), default=0)
+        speech_end = max(
+            (span[1] for span in speech_spans), default=len(utterance.optimized_text)
+        )
+        timings = {
+            reference: value
+            for reference, value in utterance.timings.items()
+            if reference in group_set
+        }
+        events = [
+            dict(event)
+            for event, span in zip(utterance.formation_events, event_ranges, strict=True)
+            if span is None or (group[0] <= span[0] and span[1] <= group[-1])
+        ]
+        boundary_before = (
+            dict(utterance.boundary_before)
+            if part_index == 0
+            else _boundary(
+                "keep_boundary",
+                "timing_forced_fragment",
+                "Whole captions packed at their edges; no natural speech seam was found.",
+                measurements={"max_chars": max_chars},
+                source_references=group,
+            )
+        )
+        if len(groups) > 1:
+            events.append(
+                _event(
+                    "split_capacity",
+                    "timing_forced_fragment",
+                    "Whole captions packed at their edges; no natural speech seam was found.",
+                    measurements={
+                        "max_chars": max_chars,
+                        "part_index": part_index,
+                        "part_count": len(groups),
+                    },
+                    source_references=group,
+                )
+            )
+        risk_flags = sorted(set(utterance.risk_flags) | {"timing_forced_fragment"})
+        result.append(
+            _SpeechPart(
+                text=utterance.text[display_start:display_end].strip(),
+                optimized_text=utterance.optimized_text[speech_start:speech_end].strip(),
+                subtitles=group,
+                start_ms=min(
+                    (value[0] for value in timings.values()), default=utterance.start_ms
+                ),
+                end_ms=max(
+                    (value[1] for value in timings.values()), default=utterance.end_ms
+                ),
+                speaker=utterance.speaker,
+                turn_id=utterance.turn_id,
+                speaker_key=utterance.speaker_key,
+                text_spans=_rebase_partition_spans(
+                    utterance.text_spans, display_start, display_end, utterance.text
+                ),
+                optimized_spans=_rebase_partition_spans(
+                    utterance.optimized_spans,
+                    speech_start,
+                    speech_end,
+                    utterance.optimized_text,
+                ),
+                timings=timings,
+                cue_texts={
+                    reference: value
+                    for reference, value in utterance.cue_texts.items()
+                    if reference in group_set
+                },
+                formation_events=events,
+                boundary_before=boundary_before,
+                risk_flags=risk_flags,
+            )
+        )
+    return result
+
+
 def _split_utterance(
     utterance: _SpeechPart,
     language_code: str,
@@ -747,34 +972,42 @@ def _split_utterance(
     # The hard limit protects the text sent to TTS.  When a reviewed speech
     # variant exists, its display subtitle may legitimately be longer; forcing
     # the display copy under the TTS cap would manufacture tiny speech chunks.
+    display_max = max(len(utterance.text), 1) if reviewed_speech else max_chars
+    display_positions = _cut_positions(
+        utterance.text, utterance.text_spans, language_code,
+        source_boundaries_only=preserve_source_boundaries,
+    )
+    same_text = (
+        display_max == max_chars
+        and utterance.text == utterance.optimized_text
+        and utterance.text_spans == utterance.optimized_spans
+    )
+    speech_positions = display_positions if same_text else _cut_positions(
+        utterance.optimized_text, utterance.optimized_spans, language_code,
+        source_boundaries_only=preserve_source_boundaries,
+    )
+    # Character/sentence-count hints can demand unnecessary extra fragments.
+    # Search only feasible natural partitions, starting with the fewest that the
+    # engine cap allows; where two cuts lie too far apart, no number is enough.
+    maximum_parts = min(len(display_positions), len(speech_positions)) - 1
+    if preserve_source_boundaries:
+        maximum_parts = len(utterance.optimized_spans)
+    fewest_display = _fewest_parts(utterance.text, display_positions, display_max)
+    fewest_speech = _fewest_parts(utterance.optimized_text, speech_positions, max_chars)
     part_count = _minimum_part_count(utterance.optimized_text, max_chars)
     if not reviewed_speech:
         part_count = max(part_count, _minimum_part_count(utterance.text, max_chars))
-    # Character/sentence-count hints can demand unnecessary extra fragments.
-    # Search only feasible natural partitions, starting with the minimum needed
-    # by the engine cap. This also bounds work for a long unpunctuated passage.
-    maximum_parts = min(
-        1 + len(natural_split_candidates(utterance.text, language_code)),
-        1 + len(natural_split_candidates(utterance.optimized_text, language_code)),
-    )
-    if preserve_source_boundaries:
-        maximum_parts = len(utterance.optimized_spans)
+    if fewest_speech is None or (fewest_display is None and not preserve_source_boundaries):
+        part_count = max(part_count, maximum_parts + 1)
+    else:
+        part_count = max(part_count, fewest_speech, fewest_display or 1)
     display_parts = None
     speech_parts = None
     while part_count <= maximum_parts:
-        display_parts = _partition_variant_exact(
-            utterance.text,
-            utterance.text_spans,
-            part_count=part_count,
-            min_chars=min_chars,
-            max_chars=(max(len(utterance.text), 1) if reviewed_speech else max_chars),
-            language_code=language_code,
-            source_boundaries_only=preserve_source_boundaries,
-            deprefer_source_boundaries=reviewed_speech,
-        )
         speech_parts = _partition_variant_exact(
             utterance.optimized_text,
             utterance.optimized_spans,
+            candidates=speech_positions,
             part_count=part_count,
             min_chars=min_chars,
             max_chars=max_chars,
@@ -782,6 +1015,20 @@ def _split_utterance(
             source_boundaries_only=preserve_source_boundaries,
             deprefer_source_boundaries=reviewed_speech,
         )
+        if same_text:
+            display_parts = speech_parts
+        elif speech_parts is not None and not preserve_source_boundaries:
+            display_parts = _partition_variant_exact(
+                utterance.text,
+                utterance.text_spans,
+                candidates=display_positions,
+                part_count=part_count,
+                min_chars=min_chars,
+                max_chars=display_max,
+                language_code=language_code,
+                source_boundaries_only=False,
+                deprefer_source_boundaries=reviewed_speech,
+            )
         if preserve_source_boundaries and speech_parts is not None:
             # The speech partition chooses whole source references. Project
             # those same groups onto the display variant, never independently
@@ -801,6 +1048,16 @@ def _split_utterance(
             # Prefer natural subchunks sharing the real envelope over forcing
             # an awkward cut just to keep passage references disjoint.
             return split_with_shared_window()
+        oversized = _oversized_caption_error(
+            utterance, max_chars, reviewed_speech=reviewed_speech
+        )
+        if oversized is not None:
+            raise oversized
+        whole_parts = _whole_caption_parts(
+            utterance, max_chars, reviewed_speech=reviewed_speech
+        )
+        if whole_parts is not None:
+            return whole_parts
         raise UnsplittableSpeechBlockError(
             "Speech text cannot be split into blocks of at most "
             f"{max_chars} characters at a natural boundary "
@@ -912,6 +1169,14 @@ def _split_utterance(
                 risk_flags.append("hard_capacity_split")
             elif "whitespace" in {display_rule, speech_rule}:
                 risk_flags.append("whitespace_capacity_split")
+        reference_set = set(references)
+        own_events = [
+            dict(event)
+            for event in utterance.formation_events
+            if reference_set.intersection(_event_references(event))
+        ]
+        if split_event is not None:
+            own_events.append(split_event)
         result.append(
             _SpeechPart(
                 text=display_text,
@@ -925,11 +1190,12 @@ def _split_utterance(
                 text_spans=display_spans,
                 optimized_spans=speech_spans,
                 timings=timings,
-                cue_texts=dict(utterance.cue_texts),
-                formation_events=[
-                    *utterance.formation_events,
-                    *([split_event] if split_event is not None else []),
-                ],
+                cue_texts={
+                    reference: value
+                    for reference, value in utterance.cue_texts.items()
+                    if reference in reference_set
+                },
+                formation_events=own_events,
                 boundary_before=boundary_before,
                 risk_flags=sorted(set(risk_flags)),
             )

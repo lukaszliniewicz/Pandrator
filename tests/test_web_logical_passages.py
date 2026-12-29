@@ -624,6 +624,82 @@ def test_fork_rebinds_passages_and_materializes_its_own_source(app_case):
         assert session.get(Document, revision.document_id).session_id == fork["id"]
 
 
+def test_unlabelled_import_translates_whole_sentences(app_case):
+    import json
+    from pathlib import Path
+
+    from pandrator.logic import llm_handler
+    from pandrator.logic.dubbing.llm_translation import translate_srt_content
+
+    case = app_case
+    record = case.extension["sessions"].create(
+        "No speaker labels", workflow_kind="voiceover",
+        source_language="en", target_language="de",
+    )
+    rows = [
+        {"id": "a", "start_ms": 0, "end_ms": 2000, "text": "This is a sentence that"},
+        {"id": "b", "start_ms": 2100, "end_ms": 4000, "text": "continues across three"},
+        {"id": "c", "start_ms": 4100, "end_ms": 6000, "text": "separate display captions."},
+    ]
+    artifact, path = register_rows(case, record.id, rows)
+    with case.extension["database"].session() as session:
+        ordinal = 0
+        for row in rows:
+            for local, word in enumerate(row["text"].split()):
+                session.add(
+                    TimedWord(
+                        revision_id=artifact.metadata_json["revision_id"],
+                        ordinal=ordinal,
+                        text=word,
+                        start_ms=row["start_ms"] + local * 200,
+                        end_ms=row["start_ms"] + local * 200 + 150,
+                        speaker="",
+                    )
+                )
+                ordinal += 1
+    handlers = case.extension["workflow_handlers"]
+    prompts = []
+
+    def complete(**kwargs):
+        prompts.append(kwargs["messages"][-1]["content"])
+        cues = json.loads(prompts[-1].rsplit("\nThe subtitles:\n", 1)[1])
+        return llm_handler.ChatCompletionResult(
+            content=json.dumps(
+                [{"cue_id": index + 1, "text": "Ein ganzer Satz."}
+                 for index in range(len(cues))]
+            )
+        )
+
+    settings = {**translation_tests._settings(), "_logical_passages_version": 1}
+    processing_path, passages, _ = handlers._prepare_passage_input(
+        artifact, path, path.parent
+    )
+    assert len(passages) == 1
+    translate_srt_content(
+        Path(processing_path).read_text(encoding="utf-8"), settings,
+        completion_func=complete,
+    )
+    assert len(json.loads(prompts[-1].rsplit("\nThe subtitles:\n", 1)[1])) == 1
+
+    # A document with labels on only some rows keeps the speaker barrier.
+    record_two = case.extension["sessions"].create(
+        "Partly labelled", workflow_kind="voiceover",
+        source_language="en", target_language="de",
+    )
+    partly_labelled = [{**row} for row in rows]
+    partly_labelled[1]["speaker"] = "SPEAKER_00"
+    artifact_two, path_two = register_rows(case, record_two.id, partly_labelled)
+    processing_two, passages_two, _ = handlers._prepare_passage_input(
+        artifact_two, path_two, path_two.parent
+    )
+    assert len(passages_two) == 3
+    translate_srt_content(
+        Path(processing_two).read_text(encoding="utf-8"), settings,
+        completion_func=complete,
+    )
+    assert len(json.loads(prompts[-1].rsplit("\nThe subtitles:\n", 1)[1])) == 3
+
+
 def test_automatic_stage_projection_retains_raw_passages(app_case):
     case = app_case
     _, original, path = source(case)

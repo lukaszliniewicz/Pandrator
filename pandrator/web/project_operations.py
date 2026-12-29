@@ -185,7 +185,7 @@ class TranslationProjectOperationService:
             .limit(1)
         )
 
-    def _generation_capture(self, project_id, principal, branch):
+    def _generation_capture(self, project_id, principal, branch, *, mode="missing"):
         with self.database.session() as db:
             self._authorize(db, project_id, principal, ProjectAction.RUN)
         status = speech_plan_status(self.services, branch["session_id"], summary=True)
@@ -231,18 +231,48 @@ class TranslationProjectOperationService:
                 raise RevisionConflict(
                     "The current speech-plan review no longer matches its content."
                 )
-        prepared = self.services.generation.prepare_start(
-            branch["session_id"],
+        sid = branch["session_id"]
+        stale_only = mode == "missing"
+        selection = self.services.generation.preview_selection(
+            sid,
             speech_plan_revision_id=revision_id,
-            retain_speech_inputs=False,
+            stale_only=stale_only,
         )
-        return prepared, {
+        blocks_total = int(selection["total_count"])
+        blocks_to_generate = int(selection["generate_count"])
+        selection_hash = selection["selection_hash"]
+        guard_fields = (
+            "snapshot_input_hash",
+            "snapshot_guard",
+            "snapshot_source_run_id",
+            "speech_plan_revision_id",
+            "settings_source_identity",
+        )
+        generation_guard = {
+            "mode": mode,
+            "selection_hash": selection_hash,
+            "blocks_total": blocks_total,
+            "blocks_to_generate": blocks_to_generate,
             "revision_id": revision_id,
             "content_signature": status["content_signature"],
             "current_input": {key: source[key] for key in ("artifact_id", "content_hash")},
             "source_compatibility": compatibility,
             "warnings": [TIMING_ONLY_WARNING] if compatibility == "timing_only" else [],
         }
+        if stale_only and blocks_to_generate == 0:
+            return None, generation_guard
+        prepared = self.services.generation.prepare_start(
+            sid,
+            speech_plan_revision_id=revision_id,
+            stale_only=stale_only,
+            expected_selection_hash=selection_hash if stale_only else None,
+            retain_speech_inputs=False,
+        )
+        generation_guard.update({key: prepared.get(key) for key in guard_fields})
+        generation_guard["resolved_settings_hash"] = stable_hash(
+            prepared["resolved_for_new"][0]
+        )
+        return prepared, generation_guard
 
     def _refresh_preflight(
         self,
@@ -575,14 +605,9 @@ class TranslationProjectOperationService:
                     "translation_artifact_id": selected_id,
                     "speech_plan_revision_id": state["revision_id"],
                     "speech_plan_signature": state["content_signature"],
-                    "speech_plan": public_speech_plan(state),
                     "selection_hash": selection["selection_hash"],
                     "settings_fingerprint": settings_fingerprint,
                     "video_target": video_target,
-                    "blocks_total": blocks_total,
-                    "blocks_to_generate": blocks_to_generate,
-                    "estimate": estimate,
-                    "warnings": list(state.get("warnings") or []),
                     "outputs": list(refresh_request["outputs"]),
                     "audio_mode": audio_mode,
                     "override_hold_ids": list(refresh_request["override_hold_ids"]),
@@ -594,7 +619,7 @@ class TranslationProjectOperationService:
 
     def _capture(
         self, project_id, branch_id, action, export_kind, principal, target_identity,
-        refresh_request=None,
+        refresh_request=None, mode="missing",
     ):
         if action == "refresh_outputs" and refresh_request is not None:
             return self._refresh_capture(
@@ -639,30 +664,36 @@ class TranslationProjectOperationService:
                 }
             capture = {"guard": guard}
             if action == "generate":
-                prepared, generation_guard = self._generation_capture(project_id, principal, guard)
-                capture.update(prepared=prepared, generation_guard=generation_guard)
-                snapshot = prepared["frozen_snapshot"]
+                prepared, generation_guard = self._generation_capture(
+                    project_id, principal, guard, mode=mode
+                )
+                capture["generation_guard"] = generation_guard
                 public = {
-                    "speech_plan_revision_id": prepared["speech_plan_revision_id"],
+                    "mode": mode,
+                    "blocks_total": generation_guard["blocks_total"],
+                    "blocks_to_generate": generation_guard["blocks_to_generate"],
+                    "speech_plan_revision_id": generation_guard["revision_id"],
                     "input": generation_guard["current_input"],
                     "source_compatibility": generation_guard["source_compatibility"],
                     "warnings": generation_guard["warnings"],
-                    "settings": self.services.redactor.redact_value(snapshot),
-                    "language_preflight": snapshot.get("tts_language_snapshot", {}),
+                    "language_preflight": {},
                     "required_confirmations": [],
                 }
-                # Use the existing provider disclosure classifier for the selected TTS
-                # snapshot, without creating a generation workflow or preparing text.
-                from .generation_scheduling import generation_resource_keys
+                if prepared is None:
+                    capture["public"] = public
+                    return capture
+                snapshot = prepared["frozen_snapshot"]
+                public["language_preflight"] = snapshot.get("tts_language_snapshot", {})
                 from .workflow_plans import WorkflowExecutionPlanService
                 from .workflows import ResolvedWorkflowStage
 
-                resource_keys = generation_resource_keys(guard["session_id"], snapshot)
+                # Use the existing provider disclosure classifier for the selected TTS
+                # snapshot, without creating a generation workflow or preparing text.
                 disclosures = WorkflowExecutionPlanService._provider_disclosures(
                     ResolvedWorkflowStage(
                         job_kind="generation.run",
                         payload={"resolved_settings_snapshot": snapshot},
-                        resource_keys=tuple(resource_keys),
+                        resource_keys=tuple(generation_resource_keys(guard["session_id"], snapshot)),
                         source_artifact_id=generation_guard["current_input"]["artifact_id"],
                         source_content_hash=generation_guard["current_input"]["content_hash"],
                         **stage_context,
@@ -674,7 +705,7 @@ class TranslationProjectOperationService:
                 public.update(
                     selected_providers=disclosures,
                     external_services=external,
-                    resource_locks=resource_keys,
+                    resource_locks=generation_resource_keys(guard["session_id"], snapshot),
                 )
                 if external:
                     public["required_confirmations"] = ["external_provider", "estimated_cost_unknown"]
@@ -718,6 +749,7 @@ class TranslationProjectOperationService:
         outputs: list[str] | None = None,
         override_hold_ids: list[str] | None = None,
         override_note: str = "",
+        mode: str = "missing",
         _retry_from: dict | None = None,
     ) -> dict:
         if action not in {"translate", "generate", "export", "refresh_outputs"} or export_kind not in {
@@ -727,6 +759,10 @@ class TranslationProjectOperationService:
             raise ValueError(
                 "Choose translate, generate, export or refresh_outputs and a supported export kind."
             )
+        if mode not in {"missing", "all"}:
+            raise ValueError("Choose 'missing' or 'all' for the generation mode.")
+        if mode != "missing" and action != "generate":
+            raise ValueError("Only generate accepts an explicit 'all' mode.")
         if not 1 <= len(selected_branch_ids) <= 20 or len(set(selected_branch_ids)) != len(
             selected_branch_ids
         ):
@@ -779,6 +815,7 @@ class TranslationProjectOperationService:
             "revision": expected_project_revision,
             "action": action,
             "export_kind": export_kind,
+            "mode": mode if action == "generate" else "missing",
             "retry_from": (_retry_from or {}).get("id"),
             "target": target_identity,
         }
@@ -864,11 +901,13 @@ class TranslationProjectOperationService:
                     retained.get("retained"), dict
                 ):
                     retained = retained["retained"]
+                retained_view = deepcopy(retained)
+                retained_view.pop("preview", None)
                 child.update(
                     state="existing",
                     eligible=False,
                     attempt=prior["attempt"],
-                    retained=deepcopy(retained),
+                    retained=retained_view,
                     previous_operation_id=_retry_from["id"],
                 )
             elif prior and prior["state"] not in {"failed", "blocked", "canceled", "skipped"}:
@@ -890,8 +929,18 @@ class TranslationProjectOperationService:
                         principal,
                         target_identity,
                         refresh_request=refresh_request,
+                        mode=mode,
                     )
-                    child["preview"] = captures[branch_id]["public"]
+                    if (
+                        action == "generate"
+                        and mode == "missing"
+                        and captures[branch_id]["public"]["blocks_to_generate"] == 0
+                    ):
+                        child.update(
+                            state="existing",
+                            eligible=False,
+                            reason="Every speech block already has a recording.",
+                        )
                 except (PermissionError, ProjectNotFound):
                     raise
                 except TranslationLanguageConflict as error:
@@ -909,13 +958,14 @@ class TranslationProjectOperationService:
             children.append(child)
         now = m.utcnow()
         private = {
+            "capture_version": 2,
+            "mode": mode if action == "generate" else "missing",
             "project_revision": expected_project_revision,
             "target": deepcopy(target_identity),
             "export_kind": export_kind,
             "captures": captures,
             "previous_operation_id": (_retry_from or {}).get("id"),
             "expires_at": (now + timedelta(minutes=30)).isoformat(),
-            "children": deepcopy(children),
         }
         if refresh_request is not None:
             private["refresh_request"] = deepcopy(refresh_request)
@@ -935,6 +985,7 @@ class TranslationProjectOperationService:
             if reservation.replayed:
                 operation_id = reservation.response[0]["id"]
             else:
+                self._prune_expired_previews(db)
                 db.add(
                     m.TranslationProjectOperation(
                         id=operation_id,
@@ -959,7 +1010,40 @@ class TranslationProjectOperationService:
                 )
         return self.get(operation_id, principal=principal, target_identity=target_identity)
 
+    def _prune_expired_previews(self, db) -> None:
+        """Delete unused expired previews so their captures do not accumulate."""
+
+        now = m.utcnow()
+        expired = list(
+            db.scalars(
+                select(m.TranslationProjectOperation).where(
+                    m.TranslationProjectOperation.status == "preview",
+                    m.TranslationProjectOperation.expires_at <= now,
+                )
+            )
+        )
+        if not expired:
+            return
+        expired_ids = {operation.id for operation in expired}
+        for receipt in db.scalars(
+            select(m.ApiIdempotency).where(
+                m.ApiIdempotency.operation_id == "previewProjectOperation",
+                m.ApiIdempotency.state == "completed",
+            )
+        ):
+            if (
+                isinstance(receipt.response_json, dict)
+                and receipt.response_json.get("id") in expired_ids
+            ):
+                db.delete(receipt)
+        for operation in expired:
+            db.delete(operation)
+
     def _validate_operation(self, db, operation, supplied_digest, target_identity):
+        if int((operation.preview_json or {}).get("capture_version") or 0) < 2:
+            raise ProjectOperationError(
+                "preview_digest_mismatch", "Make a new preview."
+            )
         if not hmac.compare_digest(operation.preview_digest, str(supplied_digest or "")):
             raise ProjectOperationError(
                 "preview_digest_mismatch", "The preview digest does not match."
@@ -1080,7 +1164,9 @@ class TranslationProjectOperationService:
                     ),
                 )
             return {"job_id": response["id"]}
-        preview_prepared = capture["prepared"]
+        generation_guard = capture["generation_guard"]
+        mode = generation_guard.get("mode", "all")
+        stale_only = mode == "missing"
         sid = capture["guard"]["session_id"]
         fresh_prepared = None
         try:
@@ -1098,7 +1184,11 @@ class TranslationProjectOperationService:
                 try:
                     fresh_prepared = self.services.generation.prepare_start(
                         sid,
-                        speech_plan_revision_id=capture["generation_guard"]["revision_id"],
+                        speech_plan_revision_id=generation_guard["revision_id"],
+                        stale_only=stale_only,
+                        expected_selection_hash=generation_guard.get("selection_hash")
+                        if stale_only
+                        else None,
                         before_io=before_preparation_io,
                     )
                 except (ValueError, KeyError):
@@ -1127,6 +1217,7 @@ class TranslationProjectOperationService:
                     if reservation.replayed:
                         response = reservation.response[0]
                     else:
+                        preview_prepared = capture.get("prepared")
                         for field in (
                             "snapshot_input_hash",
                             "snapshot_guard",
@@ -1134,9 +1225,12 @@ class TranslationProjectOperationService:
                             "speech_plan_revision_id",
                             "settings_source_identity",
                         ):
-                            if stable_hash(fresh_prepared.get(field)) != stable_hash(
-                                preview_prepared.get(field)
-                            ):
+                            expected = (
+                                generation_guard.get(field)
+                                if preview_prepared is None
+                                else preview_prepared.get(field)
+                            )
+                            if stable_hash(fresh_prepared.get(field)) != stable_hash(expected):
                                 raise RevisionConflict(
                                     "The generation snapshot or settings source changed after preview."
                                 )
@@ -1181,9 +1275,12 @@ class TranslationProjectOperationService:
                                 "Speech input, content, or review changed after preview."
                             )
                         fresh, _ = self.services.workspace_settings.resolve_in_session(db, sid)
-                        if stable_hash(fresh) != stable_hash(
-                            preview_prepared["resolved_for_new"][0]
-                        ):
+                        expected_settings_hash = (
+                            generation_guard.get("resolved_settings_hash")
+                            if preview_prepared is None
+                            else stable_hash(preview_prepared["resolved_for_new"][0])
+                        )
+                        if stable_hash(fresh) != expected_settings_hash:
                             raise RevisionConflict("Generation settings changed after preview.")
                         response = self.services.generation.start_in_session(
                             db, sid, prepared=fresh_prepared
@@ -1393,11 +1490,14 @@ class TranslationProjectOperationService:
                 },
             )
             children = deepcopy(operation.children_json)
+            captures = (operation.preview_json or {}).get("captures") or {}
             required = {
                 value
                 for child in children
                 if child["eligible"]
-                for value in child.get("preview", {}).get("required_confirmations", [])
+                for value in (captures.get(child["branch_id"], {}).get("public") or {}).get(
+                    "required_confirmations", []
+                )
             }
             if required - set(accepted_confirmations):
                 raise ProjectOperationError(
@@ -1690,6 +1790,11 @@ class TranslationProjectOperationService:
 
     def _operation_view_in_session(self, db, operation) -> dict:
         children = [self._child_view(db, operation, child) for child in operation.children_json]
+        captures = (operation.preview_json or {}).get("captures") or {}
+        for child in children:
+            capture = captures.get(child["branch_id"])
+            if capture is not None and "public" in capture and "preview" not in child:
+                child["preview"] = capture["public"]
         active = any(
             child["state"] in {"queued", "running", "canceling", "awaiting_agent"}
             for child in children

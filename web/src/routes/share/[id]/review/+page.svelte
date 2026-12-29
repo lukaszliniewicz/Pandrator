@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { ApiError, ApiMutationAttempt, createId, apiJson } from '$lib/api';
@@ -14,6 +14,7 @@
     selectProjectLink
   } from '$lib/project-link-context';
   import { guardEditorNavigation } from '$lib/editor-navigation';
+  import ChoiceDialog from '$lib/ChoiceDialog.svelte';
   import UnsavedChangesDialog from '$lib/UnsavedChangesDialog.svelte';
   import { errorMessage } from '$lib/errors';
 
@@ -43,11 +44,21 @@
   let sessionEnded = $state(false);
   let renewalLink = $state('');
   let pendingLeave = $state<(() => void) | null>(null);
+  let pendingImport = $state<{ draft: StoredDraft; clashes: number } | null>(
+    null
+  );
   let latestSubmission = $state<VisitorSubmissionDetail>();
   let submissionKey = $state(createId());
   let submissionSignature = $state('');
   let importing = $state(false);
   let importVersion = 0;
+  let passages = $state<HTMLElement>();
+  const range = $derived.by(() => {
+    if (!preview?.items.length) return `${preview?.total ?? 0} passages`;
+    const first = preview.items[0].ordinal + 1;
+    const last = preview.items.at(-1)!.ordinal + 1;
+    return `Passages ${first} to ${last} of ${preview.total}`;
+  });
   let draftInitialized = false;
   let attempt = new ApiMutationAttempt();
   const changes = $derived(
@@ -250,6 +261,16 @@
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  /** What was typed in passages the file does not mention always stays. */
+  function useFile(draft: StoredDraft, keepTyped: boolean) {
+    const typed = changes;
+    const inFile = new Set(draft.changes.map((change) => change.segment_id));
+    applyDraft(draft);
+    for (const { segment_id, text } of typed)
+      if (keepTyped || !inFile.has(segment_id)) drafts[segment_id] = text;
+    pendingImport = null;
+    notice = 'Corrections loaded from the file.';
+  }
   async function loadDraftFile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
@@ -279,8 +300,15 @@
           'This corrections file was made for another translation target.'
         );
       if (version !== importVersion) return;
-      applyDraft(draft);
-      notice = 'Corrections loaded from the file.';
+      const typed = new Map(
+        changes.map(({ segment_id, text }) => [segment_id, text])
+      );
+      const clashes = draft.changes.filter(
+        ({ segment_id, text }) =>
+          typed.has(segment_id) && typed.get(segment_id) !== text
+      ).length;
+      if (clashes) pendingImport = { draft, clashes };
+      else useFile(draft, true);
     } catch (caught) {
       if (version !== importVersion) return;
       error =
@@ -314,6 +342,13 @@
   async function initial() {
     await load();
     if (preview) await refreshLatestSubmission();
+  }
+  async function turnTo(next: number) {
+    await load(next);
+    if (error) return;
+    await tick();
+    passages?.scrollIntoView({ block: 'start' });
+    passages?.focus({ preventScroll: true });
   }
   async function load(next = offset) {
     loading = true;
@@ -611,8 +646,11 @@
       </p>
     </section>{/if}
   {#if preview && !submitted}<div
-      class="space-y-3"
+      class="scroll-mt-24 space-y-3 outline-none"
+      role="group"
+      tabindex="-1"
       aria-label="Translation passages"
+      bind:this={passages}
     >
       {#each preview.items as item (item.id)}<article
           class="surface rounded-xl p-4"
@@ -636,15 +674,15 @@
       aria-label="Translation pages"
     >
       <span class="mr-auto text-sm"
-        >{preview.total} passages · {changes.length} unsaved changes</span
+        >{range} · {changes.length} unsaved changes</span
       ><button
         class="btn btn-secondary"
         disabled={loading || saving || offset === 0}
-        onclick={() => void load(Math.max(0, offset - 50))}>Previous</button
+        onclick={() => void turnTo(Math.max(0, offset - 50))}>Previous</button
       ><button
         class="btn btn-secondary"
         disabled={loading || saving || offset + 50 >= preview.total}
-        onclick={() => void load(offset + 50)}>Next</button
+        onclick={() => void turnTo(offset + 50)}>Next</button
       >
     </nav>{/if}
 </main>
@@ -661,4 +699,17 @@
     }}
     saveLabel="Submit and leave"
     description="Submit your corrections for project-editor review, discard this unsaved draft, or keep editing."
+  />{/if}
+{#if pendingImport}{@const { draft, clashes } = pendingImport}<ChoiceDialog
+    title="Which text should stay?"
+    description={`The file has a different text for ${clashes === 1 ? 'one passage' : `${clashes} passages`} that you have changed here. Your other corrections stay either way.`}
+    oncancel={() => (pendingImport = null)}
+    choices={[
+      { label: 'Keep mine', onselect: () => useFile(draft, true) },
+      {
+        label: 'Use the file',
+        onselect: () => useFile(draft, false),
+        primary: true
+      }
+    ]}
   />{/if}

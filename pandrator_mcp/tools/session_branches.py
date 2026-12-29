@@ -254,6 +254,7 @@ def preview_translation_project_operation(
         ),
         override_hold_ids=arguments.override_hold_ids,
         override_note=arguments.override_note,
+        mode=arguments.mode,
         idempotency_key=arguments.idempotency_key,
     )
     return ToolOutcome(result={"schema_version": "1", **result})

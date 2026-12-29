@@ -28,6 +28,7 @@ class OperationPreviewRequest(BaseModel):
     )
     override_hold_ids: list[StrictStr] | None = Field(default=None, max_length=50)
     override_note: StrictStr | None = None
+    mode: Literal["missing", "all"] = "missing"
 
 
 class OperationExecuteRequest(BaseModel):
@@ -218,6 +219,7 @@ def register_project_operation_routes(app, context) -> None:
                 outputs=body.outputs,
                 override_hold_ids=body.override_hold_ids or [],
                 override_note=body.override_note or "",
+                mode=body.mode,
                 principal=principal,
                 target_identity=target,
                 idempotency_key=request.headers.get("Idempotency-Key"),

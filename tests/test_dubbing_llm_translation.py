@@ -5,7 +5,8 @@ import time
 import unittest
 from threading import Event, Lock
 from types import SimpleNamespace
-from unittest.mock import patch
+
+import pytest
 
 from pandrator.logic import llm_handler
 from pandrator.logic.dubbing import llm_translation, srt_utils
@@ -131,6 +132,37 @@ class DubbingLLMTranslationTests(unittest.TestCase):
         self.assertNotIn("timing", none_cue)
         self.assertNotIn("start_ms", none_prompt)
 
+    def test_translation_prompt_agrees_with_removal_glossary_and_auto_language(self):
+        prompt = llm_translation.build_translation_task_instructions(
+            subtitle_count=2,
+            source_language="auto",
+            target_language="pl",
+            no_remove_subtitles=True,
+            glossary={"Guild": "ZLE"},
+        )
+        self.assertIn("from the source language (detect it) to Polish", prompt)
+        self.assertNotIn("machine-generated", prompt)
+        self.assertNotIn("[REMOVE]", prompt)
+        self.assertIn("do not remove or mark any subtitle", prompt)
+        self.assertIn(
+            "Output the translation JSON array, then optionally the [GLOSSARY] section.",
+            prompt,
+        )
+        named = llm_translation.build_translation_task_instructions(
+            subtitle_count=2,
+            source_language="en",
+            target_language="de",
+        )
+        self.assertIn("from English to German", named)
+
+    def test_parse_translation_response_accepts_object_form(self):
+        translations, glossary, _speakers = llm_translation.parse_translation_response_details(
+            '{"translations":[{"cue_id":1,"text":"Czesc."}],"glossary_updates":{"Guild":"ZLE"}}',
+            expected_count=1,
+        )
+        self.assertEqual(["Czesc."], translations)
+        self.assertEqual({"Guild": "ZLE"}, glossary)
+
     def test_parse_translation_response_extracts_glossary(self):
         translations, glossary, _speakers = llm_translation.parse_translation_response_details(
             """[
@@ -206,14 +238,21 @@ hello = czesc
         class FakeTranslator:
             def __init__(self):
                 self.target_langs = []
+                self.source_langs = []
+                self.batches = []
 
-            def translate_text(self, text, target_lang):
+            def translate_text(self, text, target_lang, source_lang=None):
                 self.target_langs.append(target_lang)
-                return SimpleNamespace(
-                    text=text.replace("Hello.", "Czesc.").replace(
-                        "Remove this.", "Usun to."
+                self.source_langs.append(source_lang)
+                self.batches.append(list(text))
+                return [
+                    SimpleNamespace(
+                        text=item.replace("Hello.", "Czesc.").replace(
+                            "Remove this.", "Usun to."
+                        )
                     )
-                )
+                    for item in text
+                ]
 
         fake_translator = FakeTranslator()
         responses = llm_translation.translate_blocks_deepl(
@@ -230,6 +269,8 @@ hello = czesc
         )
 
         self.assertEqual(fake_translator.target_langs, ["PL"])
+        self.assertEqual(fake_translator.source_langs, ["EN"])
+        self.assertEqual(fake_translator.batches, [["Hello.", "Remove this."]])
         self.assertEqual(responses[0]["translation"], ["Czesc.", "Usun to."])
         self.assertEqual(responses[0]["original_indices"], [1, 2])
 
@@ -298,6 +339,12 @@ hello = czesc
                 "de",
             ),
         )
+        expected_names = {
+            "pl": "Polish",
+            "de": "German",
+            "AUTO": "the source language (detect it)",
+            "English": "English",
+        }
         for overrides, expected in cases:
             with self.subTest(expected=expected):
                 prompts.clear()
@@ -306,7 +353,7 @@ hello = czesc
                     {**_settings(), **overrides},
                     completion_func=fake_completion,
                 )
-                self.assertIn(f"from {expected} to", prompts[0])
+                self.assertIn(f"from {expected_names[expected]} to", prompts[0])
 
     def test_legacy_speaker_labels_stay_out_of_llm_translation_and_output(self):
         labelled = """1
@@ -472,15 +519,18 @@ Three.
 """
 
         class FakeTranslator:
-            request_text = ""
+            request_text = []
 
-            def translate_text(self, text, target_lang):
-                self.request_text = text
-                return SimpleNamespace(
-                    text=text.replace("Hello.", "Cześć.").replace(
-                        "Goodbye.", "Do widzenia."
+            def translate_text(self, text, target_lang, source_lang=None):
+                self.request_text = list(text)
+                return [
+                    SimpleNamespace(
+                        text=item.replace("Hello.", "Cześć.").replace(
+                            "Goodbye.", "Do widzenia."
+                        )
                     )
-                )
+                    for item in text
+                ]
 
         translator = FakeTranslator()
         result = llm_translation.translate_srt_content_deepl(
@@ -490,7 +540,7 @@ Three.
             translator_factory=lambda _auth_key: translator,
         )
 
-        self.assertEqual(translator.request_text, "Hello.\n\nGoodbye.")
+        self.assertEqual(translator.request_text, ["Hello.", "Goodbye."])
         self.assertNotIn("SPEAKER", result.srt_content.upper())
 
     def test_translate_srt_content_honors_max_subtitles_per_call(self):
@@ -541,38 +591,33 @@ Three.
 
     def test_deepl_reports_each_known_request(self):
         class FakeTranslator:
-            def translate_text(self, text, target_lang):
-                return SimpleNamespace(text=text.upper())
+            def translate_text(self, text, target_lang, source_lang=None):
+                return [SimpleNamespace(text=item.upper()) for item in text]
 
         updates = []
         blocks = [
             [{"index": 1, "text": "one"}],
             [{"index": 2, "text": "two"}],
         ]
-        with patch.object(
-            llm_translation,
-            "_split_deepl_request_texts",
-            return_value=["one", "two"],
-        ):
-            responses = llm_translation.translate_blocks_deepl(
-                blocks,
-                "English",
-                "pl",
-                "test-key",
-                translator_factory=lambda _auth_key: FakeTranslator(),
-                progress_callback=lambda value, detail=None: updates.append(
-                    (value, detail)
-                ),
-            )
+        responses = llm_translation.translate_blocks_deepl(
+            blocks,
+            "English",
+            "pl",
+            "test-key",
+            translator_factory=lambda _auth_key: FakeTranslator(),
+            progress_callback=lambda value, detail=None: updates.append(
+                (value, detail)
+            ),
+        )
 
-        self.assertEqual(["ONE"], responses[0]["translation"])
+        self.assertEqual(["ONE", "TWO"], [responses[0]["translation"][0], responses[1]["translation"][0]])
         completed = [
             (value, detail)
             for value, detail in updates
             if str(detail).startswith("Completed DeepL")
         ]
-        self.assertEqual([0.5, 1.0], [value for value, _detail in completed])
-        self.assertEqual("Completed DeepL request 2 of 2", completed[-1][1])
+        self.assertEqual([1.0], [value for value, _detail in completed])
+        self.assertEqual("Completed DeepL request 1 of 1", completed[-1][1])
 
     def test_translate_srt_content_retries_count_mismatch_and_accounts_for_cost(self):
         calls = []
@@ -886,8 +931,8 @@ Second.
 
     def test_logical_deepl_records_singleton_source_groups(self):
         class FakeTranslator:
-            def translate_text(self, text, target_lang):
-                return SimpleNamespace(text=text.upper())
+            def translate_text(self, text, target_lang, source_lang=None):
+                return [SimpleNamespace(text=item.upper()) for item in text]
 
         result = llm_translation.translate_srt_content_deepl(
             SAMPLE_SRT,
@@ -1125,6 +1170,96 @@ def test_logical_translation_rejects_turn_crossing_for_top_level_and_nested_ids(
                 block=block,
                 known_speakers={"SPEAKER_00", "SPEAKER_01"},
             )
+
+
+def test_deepl_sends_two_thousand_russian_cues_within_the_request_limit():
+    from types import SimpleNamespace
+
+    blocks = [
+        [{"index": index, "text": f"Русский текст номер {index}继续。"}]
+        for index in range(1, 2001)
+    ]
+    bodies = []
+
+    class FakeTranslator:
+        def translate_text(self, texts, target_lang, source_lang=None):
+            assert source_lang == "RU"
+            bodies.append(
+                llm_translation._deepl_request_body_bytes(
+                    list(texts), target_lang, source_lang
+                )
+            )
+            assert len(texts) <= llm_translation.DEEPL_MAX_ITEMS_PER_REQUEST
+            return [SimpleNamespace(text=f"PL {item}") for item in texts]
+
+    responses = llm_translation.translate_blocks_deepl(
+        blocks,
+        "Russian",
+        "pl",
+        "test-key",
+        translator_factory=lambda _key: FakeTranslator(),
+    )
+    assert bodies
+    assert max(bodies) < 128 * 1024
+    translations = [text for response in responses for text in response["translation"]]
+    assert len(translations) == 2000
+    assert translations[0] == "PL Русский текст номер 1继续。"
+    assert translations[-1] == "PL Русский текст номер 2000继续。"
+
+
+def test_deepl_failure_in_the_third_batch_resumes_from_its_checkpoints():
+    from types import SimpleNamespace
+
+    srt = "\n\n".join(
+        f"{index}\n00:{index // 60:02d}:{index % 60:02d},000 --> "
+        f"00:{index // 60:02d}:{index % 60:02d},900\nСтрока {index}.\n"
+        for index in range(1, 141)
+    )
+    checkpoints = {}
+    calls = []
+
+    class FailingTranslator:
+        def translate_text(self, texts, target_lang, source_lang=None):
+            calls.append(list(texts))
+            if len(calls) == 3:
+                raise RuntimeError("DeepL refused the third request")
+            return [SimpleNamespace(text=f"Tłumaczenie {item}") for item in texts]
+
+    class ResumingTranslator:
+        def translate_text(self, texts, target_lang, source_lang=None):
+            calls.append(list(texts))
+            return [SimpleNamespace(text=f"Tłumaczenie {item}") for item in texts]
+
+    settings = {
+        "original_language": "Russian",
+        "target_language": "pl",
+        "max_segments_per_batch": 140,
+    }
+    with pytest.raises(RuntimeError, match="third request"):
+        llm_translation.translate_srt_content_deepl(
+            srt,
+            settings,
+            "test-key",
+            translator_factory=lambda _key: FailingTranslator(),
+            on_unit_completed=lambda key, output: checkpoints.update({key: output}),
+        )
+    first_batch_count = len(calls)
+    assert first_batch_count == 3
+    assert len(checkpoints) == 2
+
+    result = llm_translation.translate_srt_content_deepl(
+        srt,
+        settings,
+        "test-key",
+        translator_factory=lambda _key: ResumingTranslator(),
+        completed_units=checkpoints,
+        on_unit_completed=lambda key, output: checkpoints.update({key: output}),
+    )
+    assert len(calls) == first_batch_count + 1
+    segments = srt_utils.parse_srt(result.srt_content)
+    assert len(segments) == 140
+    assert segments[0].text == "Tłumaczenie Строка 1."
+    assert segments[-1].text == "Tłumaczenie Строка 140."
 
 
 def test_logical_translation_prompt_allows_atomic_merges_without_display_constraints():

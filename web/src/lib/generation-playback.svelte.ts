@@ -1,5 +1,6 @@
 import type { GenerationSegment } from './api-models';
 import type { PlayableTake } from './generation-view-models';
+import { projectLinkUrl } from './project-link-context';
 
 export type PlaybackItem = Pick<
   GenerationSegment,
@@ -146,7 +147,9 @@ export class GenerationPlaybackController<
       return false;
 
     this.activePlayingId = item.id;
-    const audio = new Audio(`/api/v1/artifacts/${take.artifact_id}/content`);
+    const audio = new Audio(
+      projectLinkUrl(`/api/v1/artifacts/${take.artifact_id}/content`)
+    );
     const pauses = includeInternalSilences
       ? (take.assembly_silences ?? []).filter(
           (gap) =>
