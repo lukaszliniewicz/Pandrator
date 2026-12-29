@@ -126,6 +126,18 @@ def test_a_model_can_be_named_with_only_the_variable_set(sent, monkeypatch, name
     assert sent[0].headers["authorization"] == f"Bearer {KEY}"
 
 
+def test_the_effort_of_a_task_is_sent_for_a_model_without_a_record(sent, monkeypatch):
+    monkeypatch.setenv("TRUSTEDROUTER_API_KEY", KEY)
+    answer = llm_handler.process_text(
+        "Hello",
+        "Correct this: ",
+        model_name="trustedrouter/deepseek/deepseek-r1",
+        llm_settings=SimpleNamespace(reasoning_effort="low"),
+    )
+    assert answer == "OK"
+    assert json.loads(sent[0].content)["reasoning_effort"] == "low"
+
+
 @pytest.mark.parametrize("api_base", [BASE, f"{BASE}/models", ""])
 def test_the_public_text_model_list_is_read_without_the_key(sent, api_base):
     found = llm_handler.discover_provider_models(

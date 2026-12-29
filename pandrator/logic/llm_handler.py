@@ -2068,9 +2068,9 @@ def _make_api_request(
         temperature = _model_optional_float(model_record.get("default_temperature"))
         if temperature is not None and temperature <= 2.0:
             request_payload["temperature"] = temperature
-        reasoning_effort = _request_reasoning_effort(model_record, llm_settings)
-        if reasoning_effort:
-            request_payload["reasoning_effort"] = reasoning_effort
+    reasoning_effort = _request_reasoning_effort(model_record, llm_settings)
+    if reasoning_effort:
+        request_payload["reasoning_effort"] = reasoning_effort
     if details.get("provider_key") == TRUSTEDROUTER_PROVIDER_KEY:
         _complete_trustedrouter_request(request_payload)
     request_payload = strip_output_limit_options(request_payload)

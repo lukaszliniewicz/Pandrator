@@ -255,8 +255,12 @@ def is_own_endpoint(
     if not address or not service:
         return False
     try:
-        host = (urlsplit(address if "://" in address else f"//{address}").hostname or "").lower()
+        parts = urlsplit(address if "://" in address else f"//{address}")
+        host = (parts.hostname or "").lower()
     except ValueError:
+        return True
+    # Over plain HTTP the key could be read on the way, so it doesn't go there.
+    if parts.scheme and parts.scheme != "https":
         return True
     return host != service and not host.endswith(f".{service}")
 

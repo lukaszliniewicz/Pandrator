@@ -160,6 +160,9 @@ def test_an_endpoint_of_your_own_gets_only_a_key_meant_for_it(
         ("mistral", {}, "https://mistral.ai.example.org", ""),
         ("trustedrouter", {}, "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY"),
         ("trustedrouter", {}, "https://trustedrouter.com.example.org/v1", ""),
+        # The right server, but anybody on the way could read the key.
+        ("trustedrouter", {}, "http://api.trustedrouter.com/v1", ""),
+        ("openai", {}, "http://api.openai.com/v1", ""),
         ("openai", {}, "http://[", ""),
         ("azure", {}, "https://mine.openai.azure.com", "AZURE_API_KEY"),
     ],
