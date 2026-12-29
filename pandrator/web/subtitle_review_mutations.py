@@ -59,6 +59,13 @@ class SubtitleReviewMutationService:
             **payload.model_dump(mode="json", exclude={"dry_run"}),
         }
         # Absent from older requests, whose stored retry hashes must still match.
+        if not request_payload["replace_document"]:
+            del request_payload["replace_document"]
+        elif payload.source_artifact_id is not None or payload.translation_of_artifact_id is not None:
+            raise ValueError(
+                "replace_document is for captions from a file, without "
+                "source_artifact_id or translation_of_artifact_id."
+            )
         if request_payload["translation_of_artifact_id"] is None:
             del request_payload["translation_of_artifact_id"]
         else:
@@ -102,6 +109,7 @@ class SubtitleReviewMutationService:
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
                 attribution=attribution_from_principal(principal),
+                replace_document=payload.replace_document,
             ),
         )
 

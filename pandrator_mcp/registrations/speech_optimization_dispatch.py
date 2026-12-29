@@ -9,6 +9,7 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..native_text import NativeNullableString
+from ..schemas.common import IdempotencyKey
 from ..schemas.delegation import DelegationContextCapsuleInput, DelegationContextDeltaInput
 from ..schemas.speech_optimization_dispatch import (
     ClaimSpeechOptimizationDispatchBatchInput,
@@ -51,14 +52,7 @@ def register_speech_optimization_dispatch_tools(
     )
     def speech_optimization_dispatch_create_tool(
         session_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         source_artifact_id: Annotated[
             NativeNullableString,
             Field(min_length=1, max_length=80),
@@ -146,14 +140,7 @@ def register_speech_optimization_dispatch_tools(
     )
     def speech_optimization_dispatch_claim_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         packet_format: Literal["standard", "compact"] = "compact",
         known_manifest_hash: Annotated[
@@ -185,14 +172,7 @@ def register_speech_optimization_dispatch_tools(
     def speech_optimization_dispatch_renew_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
     ) -> dict[str, Any]:
         """Renew only the matching speech-text batch lease."""
@@ -217,14 +197,7 @@ def register_speech_optimization_dispatch_tools(
     def speech_optimization_dispatch_release_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Return an unfinished speech-text batch to the ready queue."""
 
@@ -248,14 +221,7 @@ def register_speech_optimization_dispatch_tools(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
         result: SpeechOptimizationDispatchResultInput,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         character_proposals: list[dict[str, Any]] | None = None,
         context_delta: DelegationContextDeltaInput | None = None,
     ) -> dict[str, Any]:
@@ -282,14 +248,7 @@ def register_speech_optimization_dispatch_tools(
     )
     def speech_optimization_dispatch_terminate_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         expected_status: NativeNullableString = None,
         action: Literal["cancelled", "superseded"] = "cancelled",
         reason: str = "Cancelled.",

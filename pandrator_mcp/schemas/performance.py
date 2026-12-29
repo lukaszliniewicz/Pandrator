@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class PerformanceSessionInput(ToolInput):
@@ -48,9 +48,7 @@ class GetPerformancePlanInput(PerformancePlanInput):
 
 
 class PerformanceWriteInput(PerformancePlanInput):
-    idempotency_key: str = Field(
-        min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-    )
+    idempotency_key: IdempotencyKey
 
 
 class CreatePerformancePlanInput(PerformanceSessionInput):
@@ -86,9 +84,7 @@ class CreatePerformancePlanInput(PerformanceSessionInput):
             "only locked ones, so analysis covers only the changed blocks."
         ),
     )
-    idempotency_key: str = Field(
-        min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def structured_purpose_requires_xml(self):

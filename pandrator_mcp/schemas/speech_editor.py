@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 def _hide_signature_default(schema: dict[str, Any]) -> None:
@@ -158,7 +158,7 @@ class ApplySpeechSelectionBatchInput(PreviewSpeechSelectionBatchInput):
         max_length=64,
         pattern=r"^[0-9a-fA-F]{64}$",
     )
-    idempotency_key: str = _IDEMPOTENCY_KEY
+    idempotency_key: IdempotencyKey
 
 
 __all__ = [

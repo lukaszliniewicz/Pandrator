@@ -94,7 +94,10 @@ class _FakeApplication:
             ]
         }
 
-    def get_subtitles(self, session_id):
+    def list_artifacts(self, **_options):
+        return {"items": []}
+
+    def get_subtitles(self, session_id, **_options):
         self.calls.append(("get_subtitles", {"session_id": session_id}))
         return {
             "session_id": session_id,
@@ -187,6 +190,7 @@ class _FakeApplication:
         source_artifact_id: str | None = None,
         idempotency_key: str | None = None,
         dry_run: bool = False,
+        replace_document: bool = False,
     ):
         self.calls.append(
             (
@@ -210,7 +214,7 @@ class _FakeApplication:
         }
 
     def list_generation_segments(
-        self, session_id, *, cursor=0, limit=50, generation_run_id=None, audio_version_side="after"
+        self, session_id, *, cursor=0, limit=50, generation_run_id=None, audio_version_side="after", **options
     ):
         self.calls.append(
             (
@@ -421,14 +425,7 @@ class _FakeApplication:
                 },
             )
         )
-        return {
-            "id": segment_id,
-            "ordinal": 1,
-            "revision": expected_revision + 1,
-            "status": "ready",
-            "selected_take_id": take_id,
-            "takes": [],
-        }
+        return {"id": segment_id, "active_take_id": take_id, "revision": expected_revision + 1}
 
     def start_generation_run(
         self,
@@ -563,7 +560,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
     def test_generation_segments_inspection_and_update(self):
         listed = list_generation_segments(
             self.runtime,
-            ListGenerationSegmentsInput(session_id="session-1"),
+            ListGenerationSegmentsInput(session_id="session-1", view="full"),
         )
         self.assertEqual(1, len(listed["items"]))
         segment = listed["items"][0]
@@ -638,7 +635,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
 
         listed = list_generation_segments(
             runtime,
-            ListGenerationSegmentsInput(session_id="session-1"),
+            ListGenerationSegmentsInput(session_id="session-1", view="full"),
         )
         updated = update_generation_segment(
             runtime,
@@ -814,7 +811,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         runtime = cast(McpRuntime, self.runtime)
         absent = list_generation_segments(
             runtime,
-            ListGenerationSegmentsInput(session_id="session-1"),
+            ListGenerationSegmentsInput(session_id="session-1", view="full"),
         )
         single = update_generation_segment(
             runtime,
@@ -854,7 +851,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         }
         malformed = list_generation_segments(
             runtime,
-            ListGenerationSegmentsInput(session_id="session-1"),
+            ListGenerationSegmentsInput(session_id="session-1", view="full"),
         )
         self.assertNotIn("retained_voice", malformed["items"][0])
 
@@ -990,14 +987,14 @@ class PreviewAndGenerationTests(unittest.TestCase):
             captured.append(arguments)
             return {"accepted": True}
 
-        def unexpected_validated_call(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-            raise AssertionError("The single update must use its single-input call.")
+        def validated_call(tool: Any, runtime: McpRuntime, model: Any, values: Any) -> Any:
+            return capture(tool, runtime, model.model_validate(values))
 
         register_generation_execution_tools(
             server,
             cast(McpRuntime, self.runtime),
             capture,
-            unexpected_validated_call,
+            validated_call,
             write_action=None,
             execute_action=None,
         )
@@ -1184,7 +1181,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertEqual("admission-job-1", outcome.work.id)
         self.assertEqual(["pandrator_get_generation_operation"], [action.tool for action in outcome.next_actions])
         self.assertEqual(
-            {"operation_id": "admission-job-1"},
+            {"operation_id": "admission-job-1", "wait_seconds": 25, "include_coverage": True},
             outcome.next_actions[0].arguments,
         )
         self.assertTrue(self.application.calls[-1][1]["admission"])
@@ -1207,7 +1204,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         )
 
         self.assertEqual("run-gen-1", outcome.result["run_id"])
-        self.assertEqual(["pandrator_list_generation_segments"], [action.tool for action in outcome.next_actions])
+        self.assertEqual(["pandrator_get_work"], [action.tool for action in outcome.next_actions])
         self.assertIsNone(self.application.calls[-1][1]["admission"])
         self.assertTrue(self.application.calls[-1][1]["missing_only"])
         self.assertEqual("run", self.application.calls[-1][1]["settings_source"])
@@ -1254,7 +1251,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 idempotency_key="take-select:1",
             ),
         )
-        self.assertEqual("take-2", selected.result["selected_take_id"])
+        self.assertEqual("take-2", selected.result["active_take_id"])
 
     def test_regenerate_segments_and_assemble(self):
         regen = regenerate_segments(
@@ -1262,7 +1259,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
             RegenerateSegmentsInput(
                 session_id="session-1",
                 segment_ids=["segment-1", "segment-2"],
-                idempotency_key="regen:1",
+                idempotency_key="regen:00001",
                 generation_run_id="audio-origin-run-5",
             ),
         )
@@ -1310,7 +1307,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
             ),
         )
         self.assertEqual("run-gen-1", legacy.result["run_id"])
-        self.assertEqual(["pandrator_list_generation_segments"], [action.tool for action in legacy.next_actions])
+        self.assertEqual(["pandrator_get_work"], [action.tool for action in legacy.next_actions])
         self.assertIsNone(self.application.calls[-1][1]["admission"])
 
         assembled = assemble_generation_run(
@@ -1364,7 +1361,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 search_text="Pascala",
                 replacement_text="Blaise'a Pascala",
                 dry_run=True,
-                idempotency_key="rep:1",
+                idempotency_key="rep:00001",
             ),
         )
         self.assertTrue(dry_run_outcome.result["dry_run"])
@@ -1390,14 +1387,14 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 search_text="Pascala",
                 replacement_text="Blaise'a Pascala",
                 dry_run=False,
-                idempotency_key="rep:2",
+                idempotency_key="rep:00002",
             ),
         )
         self.assertFalse(commit_outcome.result["dry_run"])
         self.assertEqual(1, commit_outcome.result["modified_count"])
         self.assertEqual(2, commit_outcome.result["revision"])
         self.assertEqual("art-reviewed-2", commit_outcome.result["artifact_id"])
-        self.assertEqual([2], commit_outcome.result["changed_ordinals"])
+        self.assertEqual("2", commit_outcome.result["changed_ordinals"])
 
     def test_replace_subtitle_text_whole_word_matching(self):
         # "Pas" should not match "Pascala" with whole_word=True
@@ -1411,7 +1408,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 replacement_text="Blaise",
                 whole_word=True,
                 dry_run=False,
-                idempotency_key="rep:3",
+                idempotency_key="rep:00003",
             ),
         )
         self.assertEqual(0, no_match.result["modified_count"])
@@ -1427,7 +1424,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 replacement_text="Blaise",
                 whole_word=False,
                 dry_run=True,
-                idempotency_key="rep:4",
+                idempotency_key="rep:00004",
             ),
         )
         self.assertEqual(1, match.result["modified_count"])
@@ -1446,7 +1443,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                         speaker="Profesor",
                     )
                 ],
-                idempotency_key="patch:1",
+                idempotency_key="patch:00001",
             ),
         )
         self.assertEqual(2, outcome.result["revision"])

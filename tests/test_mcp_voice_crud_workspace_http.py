@@ -75,7 +75,9 @@ def test_mcp_create_edit_and_sample_list_use_actual_voice_owner(case, monkeypatc
     )
     assert own["workspace_id"] != members.workspace_id
     assert shared.result["workspace_id"] == members.workspace_id
-    assert shared.next_actions[0].arguments == {"workspace_id": members.workspace_id}
+    assert shared.next_actions[0].arguments == {
+        "query": shared.result["id"], "kind": "managed", "workspace_id": members.workspace_id
+    }
     voice_id = shared.result["id"]
     with case.database.immediate_session() as session:
         voice = session.get_one(m.Voice, voice_id)
@@ -88,7 +90,9 @@ def test_mcp_create_edit_and_sample_list_use_actual_voice_owner(case, monkeypatc
     assert edited.result["workspace_id"] == members.workspace_id
     assert edited.result["name"] == "Shared team lead"
     assert "SYNTHETIC PRIVATE PATH" not in str(edited.result)
-    assert edited.next_actions[0].arguments == {"workspace_id": members.workspace_id}
+    assert edited.next_actions[0].arguments == {
+        "query": voice_id, "kind": "managed", "workspace_id": members.workspace_id
+    }
     samples = get_voice_samples(_runtime(alice), GetVoiceSamplesInput(voice_id=voice_id))
     assert samples["workspace_id"] == members.workspace_id and samples["items"] == []
     with pytest.raises(PandratorMcpError):

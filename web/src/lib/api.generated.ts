@@ -11982,6 +11982,12 @@ export interface components {
              * @default null
              */
             expected_source_hash?: string | null;
+            /**
+             * Replace Document
+             * @description These captions come from a file and replace the stage's document as a new revision, with passages of their own. Not with source_artifact_id.
+             * @default false
+             */
+            replace_document?: boolean;
             /** Segments */
             segments: components["schemas"]["SubtitleSegmentInput"][];
             /**
@@ -25237,7 +25243,12 @@ export interface operations {
     };
     getSubtitleComparison: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this stage; available_stages names the others. */
+                stage?: "transcription" | "correction" | "translation" | "tts_optimization";
+                /** @description false leaves the comparison rows out. */
+                rows?: boolean;
+            };
             header?: never;
             path: {
                 sessionId: string;

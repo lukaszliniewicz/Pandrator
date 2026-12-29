@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, StrictInt, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _SESSION_ID = Field(min_length=1, max_length=80)
 _IDENTIFIER = Field(min_length=1, max_length=128)
@@ -47,7 +47,7 @@ class ConfigureAudiobookInput(ToolInput):
         pattern=r"^[0-9a-fA-F]{64}$",
     )
     mode: Literal["single_voice", "multi_voice"]
-    idempotency_key: str = _IDEMPOTENCY_KEY
+    idempotency_key: IdempotencyKey
 
     @field_validator("session_id", mode="before")
     @classmethod
@@ -234,7 +234,7 @@ class ApplySpeechSelectionInput(PreviewSpeechSelectionInput):
         max_length=64,
         pattern=r"^[0-9a-fA-F]{64}$",
     )
-    idempotency_key: str = _IDEMPOTENCY_KEY
+    idempotency_key: IdempotencyKey
 
 
 AUDIOBOOK_INPUT_MODELS = (

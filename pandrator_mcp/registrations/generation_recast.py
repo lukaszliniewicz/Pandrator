@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from ..native_text import NativeNullableString
+from ..schemas.common import IdempotencyKey
 from ..schemas.generation_recast import (
     PreviewRecastInput,
     PreviewUndoRecastInput,
@@ -41,9 +42,7 @@ def register_generation_recast_tools(
     def recast_voices_tool(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         expected_selection_hash: Annotated[str, Field(min_length=1, max_length=128)],
-        idempotency_key: Annotated[str, Field(
-            min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-        )],
+        idempotency_key: IdempotencyKey,
         selector_keys: Annotated[list[str] | None, Field(max_length=1000)] = None,
         speech_plan_revision_id: Annotated[
             NativeNullableString, Field(min_length=1, max_length=80)
@@ -67,9 +66,7 @@ def register_generation_recast_tools(
     def undo_recast_tool(
         generation_run_id: Annotated[str, Field(min_length=1, max_length=80)],
         expected_selection_hash: Annotated[str, Field(min_length=1, max_length=128)],
-        idempotency_key: Annotated[str, Field(
-            min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-        )],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Restore previewed audio choices while preserving the current cast."""
         return validated_call(undo_recast, runtime, UndoRecastInput, {key: value for key, value in locals().items() if key in UndoRecastInput.model_fields})

@@ -12,6 +12,7 @@ from ..context import McpRuntime
 from ..errors import NextAction
 from ..native_enums import native_nullable_enum
 from ..native_text import NativeNullableString
+from ..next_steps import follow_work
 from ..performance_actions import PERFORMANCE_ACTIONS
 from ..results import ToolOutcome
 from ..schemas import performance as schemas
@@ -52,6 +53,8 @@ def performance_action(runtime: McpRuntime, action: str, arguments) -> ToolOutco
                 reason="Claim a bounded batch. The target supplies the selected XML or pSSML contract, read-only context and immutable actionable text.",
             )
         )
+    elif action in {"create", "analyse"} and payload.get("job_id"):
+        next_actions.append(follow_work(str(payload["job_id"])))
     elif (
         action in {"create", "edit", "analyse"}
         or (action == "claim" and payload.get("batch") is None and payload.get("complete") is True)

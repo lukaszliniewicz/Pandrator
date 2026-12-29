@@ -10,6 +10,7 @@ from pydantic import Field
 from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
 from ..native_text import NativeNullableString
+from ..schemas.common import IdempotencyKey
 from ..schemas.source_cleaning_dispatch import (
     ClaimSourceCleaningDispatchBatchInput,
     CreateSourceCleaningDispatchRunInput,
@@ -53,14 +54,7 @@ def register_source_cleaning_dispatch_tools(
     )
     def source_cleaning_dispatch_create_tool(
         session_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         source_artifact_id: Annotated[
             NativeNullableString,
             Field(min_length=1, max_length=80),
@@ -149,14 +143,7 @@ def register_source_cleaning_dispatch_tools(
     )
     def source_cleaning_dispatch_claim_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
@@ -182,14 +169,7 @@ def register_source_cleaning_dispatch_tools(
     def source_cleaning_dispatch_renew_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
     ) -> dict[str, Any]:
         """Renew only the matching editorial phase lease."""
@@ -214,14 +194,7 @@ def register_source_cleaning_dispatch_tools(
     def source_cleaning_dispatch_release_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Return an unfinished editorial phase to the ready queue."""
 
@@ -264,14 +237,7 @@ def register_source_cleaning_dispatch_tools(
             "find_metadata_candidates",
         ],
         arguments: Annotated[dict[str, Any], Field(max_length=100)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         view: Literal["working", "baseline", "source"] = "working",
     ) -> dict[str, Any]:
         """Browse/search the full pinned extraction and authorize returned blocks."""
@@ -299,14 +265,7 @@ def register_source_cleaning_dispatch_tools(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
         result: SourceCleaningDispatchResultInput,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Submit typed proposal decisions and optional phase-scoped operations."""
 
@@ -329,14 +288,7 @@ def register_source_cleaning_dispatch_tools(
     )
     def source_cleaning_dispatch_terminate_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         expected_status: NativeNullableString = None,
         action: Literal["cancelled", "superseded"] = "cancelled",
         reason: str = "Cancelled.",

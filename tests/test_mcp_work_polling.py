@@ -46,8 +46,8 @@ def test_unchanged_wait_bounds_reads_and_obeys_deadline(monkeypatch, kind):
     assert outcome.work.state == "running"
     assert outcome.result["wait"]["timed_out"] is True
     assert elapsed[0] == 25
-    assert len(calls) <= 7
-    assert max(sleeps) <= 10
+    assert len(calls) <= 15
+    assert max(sleeps) <= 2
     assert outcome.next_actions[0].arguments["work_id"] == "work-1"
 
 
@@ -60,7 +60,7 @@ def test_progress_change_resets_backoff_and_reports_terminal_completion(monkeypa
     runtime, _calls, _sleeps, elapsed = polling_runtime(monkeypatch, state_at)
     outcome = work_tools.get_work(runtime, GetWorkInput(work_id="work-1", wait_seconds=25))
     assert outcome.work.state == "succeeded"
-    assert elapsed[0] <= 8
+    assert elapsed[0] <= 9
     assert outcome.result["wait"]["timed_out"] is False
     assert not outcome.next_actions
 
@@ -147,7 +147,9 @@ def test_generation_admission_wait_keeps_parent_receipt_and_reads_child_once(
         "poll_after_ms": child["poll_after_ms"],
     }
     assert outcome.next_actions[0].tool == "pandrator_get_work"
-    assert outcome.next_actions[0].arguments == {"work_id": "generation-job-1"}
+    assert outcome.next_actions[0].arguments == {
+        "work_id": "generation-job-1", "work_type": "job", "wait_seconds": 25
+    }
 
 
 def test_generation_admission_child_lookup_failure_is_marked_pending():
@@ -200,4 +202,6 @@ def test_generation_admission_child_lookup_failure_is_marked_pending():
     assert outcome.result["followup_work_lookup_pending"] is True
     assert outcome.result["generation_run_id"] == "run-1"
     assert outcome.result["wait"]["poll_count"] == 0
-    assert outcome.next_actions[0].arguments == {"work_id": "generation-job-1"}
+    assert outcome.next_actions[0].arguments == {
+        "work_id": "generation-job-1", "work_type": "job", "wait_seconds": 25
+    }

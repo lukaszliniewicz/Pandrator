@@ -92,6 +92,9 @@ exports are different artifacts; generation does not imply final assembly.
 
 For deterministic speech-block review, use `pandrator_list_generation_segments`
 to inspect provenance, alignment groups, and the active plan revision. Apply
+The list is short by default: 25 blocks, each with its chosen take
+(`effective_take`). Give `segment_ids` with `view="full"` or `fields=["takes"]`
+to see every take of a block, and `view="full"` for voices and provenance. Apply
 only typed immutable topology edits with
 `pandrator_revise_speech_block_plan` (split, merge, restore, or resegment), then follow
 its next action to re-list the new revision. To find what needs a look, list with

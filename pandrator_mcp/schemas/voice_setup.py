@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 def _trim_session_id(value: Any) -> Any:
@@ -34,11 +34,7 @@ class ConfigureVoiceSetupInput(GetVoiceSetupInput):
         pattern=r"^[0-9a-fA-F]{64}$",
     )
     mode: Literal["single_voice", "multi_voice"]
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-    )
+    idempotency_key: IdempotencyKey
 
 
 class SetupDesignedVoiceInput(ToolInput):

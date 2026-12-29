@@ -90,7 +90,8 @@ def test_native_transcription_options_forwarded(
         "timed_out": True,
     }
     assert value["work"] is None
-    assert value["warnings"] == value["next_actions"] == []
+    assert value["warnings"] == []
+    assert [action["tool"] for action in value["next_actions"]] == ["pandrator_transcription_get"]
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert [c["method"] for c in calls] == ["initialize_transcription", "get_transcription"]
     assert calls[0]["args"] == []

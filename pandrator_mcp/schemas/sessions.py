@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, PrivateAttr, StrictBool, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput, is_private_setting_name
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 _LANGUAGE = re.compile(r"^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$")
@@ -35,35 +35,6 @@ _SETTING_SECTIONS = Literal[
     "source_cleaning",
     "output",
 ]
-_FORBIDDEN_SETTING_KEYS = frozenset(
-    {
-        "api_base",
-        "api_key",
-        "authorization",
-        "base_url",
-        "ca_bundle",
-        "command",
-        "connection",
-        "credential",
-        "credential_reference",
-        "endpoint",
-        "external_path",
-        "host",
-        "origin",
-        "password",
-        "path",
-        "port",
-        "private_key",
-        "qwen_aligner_executable",
-        "qwen_aligner_cache_dir",
-        "proxy",
-        "proxy_origin",
-        "secret",
-        "token",
-        "url",
-        "workspace",
-    }
-)
 
 
 def _guard_settings(
@@ -80,26 +51,10 @@ def _guard_settings(
         raise ValueError("Session settings contain too many values.")
     if isinstance(value, dict):
         for key, item in value.items():
-            normalized = str(key).strip().lower().replace("-", "_")
-            if normalized in _FORBIDDEN_SETTING_KEYS or normalized.endswith(
-                (
-                    "_api_key",
-                    "_command",
-                    "_credential",
-                    "_endpoint",
-                    "_origin",
-                    "_password",
-                    "_path",
-                    "_private_key",
-                    "_proxy",
-                    "_secret",
-                    "_token",
-                    "_url",
-                )
-            ):
+            if is_private_setting_name(key):
                 raise ValueError(
-                    "Session settings cannot contain paths, commands, "
-                    "credentials, or connection endpoints."
+                    "Session settings cannot contain paths, commands, credentials, or connection endpoints "
+                    f"(refused: {str(key)[:80]})."
                 )
             _guard_settings(
                 item,
@@ -242,7 +197,7 @@ class ReplaceSubtitleTextInput(ToolInput):
         default=False,
         description="If true, returns matches and proposed diff without mutating the database.",
     )
-    idempotency_key: str = Field(min_length=1, max_length=120)
+    idempotency_key: IdempotencyKey
 
 
 class CuePatchInput(ToolInput):
@@ -282,7 +237,7 @@ class PatchSubtitleCuesInput(ToolInput):
             "least one of text, speaker, start_ms and end_ms."
         ),
     )
-    idempotency_key: str = Field(min_length=1, max_length=120)
+    idempotency_key: IdempotencyKey
 
     _ignored_cue_fields: list[dict[str, Any]] = PrivateAttr(default_factory=list)
 
@@ -314,7 +269,7 @@ class ImportSubtitlesInput(ToolInput):
             "Default: the project's current correction, or else transcription."
         ),
     )
-    idempotency_key: str = Field(min_length=1, max_length=120)
+    idempotency_key: IdempotencyKey
 
 
 class GetSessionSettingsInput(ToolInput):
@@ -383,11 +338,7 @@ class CreateSessionInput(ToolInput):
         default=(),
         max_length=12,
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
     multilingual_setup: MultilingualSetup | None = None
 
     @field_validator("included_stages")
@@ -434,11 +385,7 @@ class UpdateSessionInput(ToolInput):
         default=None,
         max_length=12,
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
     multilingual_setup: MultilingualSetup | None = None
 
     @model_validator(mode="after")
@@ -487,11 +434,7 @@ class AttachExistingSourceInput(ToolInput):
     source_asset_id: str = Field(min_length=1, max_length=80)
     role: Literal["primary", "reference", "transcript", "media"] = "primary"
     expected_session_revision: int = Field(ge=1)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class UpdateSessionSettingsInput(ToolInput):
@@ -504,11 +447,7 @@ class UpdateSessionSettingsInput(ToolInput):
     section: _SETTING_SECTIONS
     expected_revision: int = Field(ge=0)
     value: dict[str, Any] = Field(default_factory=dict)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @field_validator("value")
     @classmethod

@@ -9,6 +9,7 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..native_text import NativeNullableString
+from ..schemas.common import IdempotencyKey
 from ..schemas.subtitle_passages import (
     PatchSubtitlePassagesInput,
     PreviewSubtitlePassagesInput,
@@ -40,7 +41,7 @@ def register_subtitle_passage_tools(
         session_id: str, source_artifact_id: str, expected_source_hash: str,
         expected_revision: Annotated[int, Field(ge=1)], expected_composition_hash: str,
         passages: Annotated[list[SubtitlePassagePatch], Field(min_length=1, max_length=100)],
-        idempotency_key: str, dry_run: Annotated[bool, Field(strict=True)] = False,
+        idempotency_key: IdempotencyKey, dry_run: Annotated[bool, Field(strict=True)] = False,
     ) -> dict[str, Any]:
         """Apply sparse source passage edits, preserving all other passages and evidence. Set starts_new_turn for a speaker handoff; dry_run performs save validation without publication."""
         return call(patch_subtitle_passages, runtime, PatchSubtitlePassagesInput,

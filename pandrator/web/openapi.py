@@ -1375,6 +1375,30 @@ def build_openapi_document() -> dict:
             "/api/v1/sessions/{sessionId}/subtitles": {
                 "get": {
                     "operationId": "getSubtitleComparison",
+                    "parameters": [
+                        {
+                            "name": "stage",
+                            "in": "query",
+                            "required": False,
+                            "description": "Only this stage; available_stages names the others.",
+                            "schema": {
+                                "type": "string",
+                                "enum": [
+                                    "transcription",
+                                    "correction",
+                                    "translation",
+                                    "tts_optimization",
+                                ],
+                            },
+                        },
+                        {
+                            "name": "rows",
+                            "in": "query",
+                            "required": False,
+                            "description": "false leaves the comparison rows out.",
+                            "schema": {"type": "boolean", "default": True},
+                        },
+                    ],
                     "responses": {"200": {"description": "Aligned subtitle revisions"}},
                 }
             },

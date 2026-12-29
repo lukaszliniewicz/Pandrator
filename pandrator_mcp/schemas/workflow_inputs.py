@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class GetWorkflowInputsInput(ToolInput):
@@ -26,11 +26,7 @@ class SelectWorkflowInputInput(ToolInput):
     expected_selection_revision: int = Field(ge=0)
     expected_translation_settings_revision: int | None = Field(default=None, ge=0)
     expected_text_settings_revision: int | None = Field(default=None, ge=0)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_consumer_role(self) -> "SelectWorkflowInputInput":
@@ -60,10 +56,7 @@ class ConfigureSpeechOptimizationInput(ToolInput):
     expected_text_settings_revision: int = Field(ge=0)
     annotation_mode: Literal["off", "dialogue", "speakers"] = "off"
     annotation_only: bool = False
-    idempotency_key: str = Field(
-        min_length=8, max_length=200,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_annotations(self) -> "ConfigureSpeechOptimizationInput":

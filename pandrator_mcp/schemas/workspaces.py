@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class WorkspaceToolInput(ToolInput):
@@ -27,7 +27,7 @@ class GetWorkspaceInput(WorkspaceToolInput):
 
 class CreateWorkspaceInput(WorkspaceToolInput):
     name: str = Field(min_length=1, max_length=255)
-    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+    idempotency_key: IdempotencyKey
 
 
 class WorkspaceRevisionInput(GetWorkspaceInput):
@@ -47,7 +47,7 @@ class WorkspaceMemberRoleInput(WorkspaceMemberInput):
 
 
 class InviteWorkspaceUserInput(WorkspaceMemberRoleInput):
-    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+    idempotency_key: IdempotencyKey
 
 
 class RevokeWorkspaceInvitationInput(WorkspaceRevisionInput):

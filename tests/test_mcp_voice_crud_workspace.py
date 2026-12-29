@@ -264,9 +264,9 @@ def test_direct_client_methods_reject_invalid_workspace_roots_before_transport()
 @pytest.mark.parametrize(
     ("backend_workspace", "requested_workspace", "expected_next_arguments"),
     (
-        ("backend-workspace", "requested-workspace", {"workspace_id": "backend-workspace"}),
-        (None, "requested-workspace", {"workspace_id": "requested-workspace"}),
-        (None, None, {}),
+        ("backend-workspace", "requested-workspace", {"query": "voice-1", "kind": "managed", "workspace_id": "backend-workspace"}),
+        (None, "requested-workspace", {"query": "voice-1", "kind": "managed", "workspace_id": "requested-workspace"}),
+        (None, None, {"query": "voice-1", "kind": "managed"}),
     ),
 )
 def test_voice_mutation_follow_up_scope_is_authoritative_then_requested_then_omitted(
@@ -362,8 +362,8 @@ def test_legacy_voice_responses_do_not_invent_workspace_scope():
     for result in (created.result, metadata.result, samples):
         assert "workspace_id" not in result
         assert "can_edit" not in result
-    assert created.next_actions[0].arguments == {}
-    assert metadata.next_actions[0].arguments == {}
+    for outcome in (created, metadata):
+        assert outcome.next_actions[0].arguments == {"query": "voice-1", "kind": "managed"}
     assert samples["voice_revision"] == 4
     assert samples["items"][0]["id"] == "sample-1"
     assert "secret-sentinel" not in str(created.result)

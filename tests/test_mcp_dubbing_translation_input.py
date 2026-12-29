@@ -402,7 +402,7 @@ def test_a_dub_speaks_the_finished_translation_after_its_voice_is_set(dub_app):
                 failed, payload = _parse(
                     await client.call_tool(
                         "pandrator_list_generation_segments",
-                        {"session_id": session_id, "limit": 50},
+                        {"session_id": session_id, "limit": 50, "view": "full"},
                     ),
                     "pandrator_list_generation_segments",
                 )

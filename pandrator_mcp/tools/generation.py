@@ -6,6 +6,7 @@ from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_generation_operation, follow_work, speech_plan_review
 from ..results import ToolOutcome
 from ..schemas.common import WarningMessage
 from ..schemas.generation import (
@@ -79,10 +80,11 @@ def _retained_voice_projection(segment: dict[str, Any]) -> dict[str, Any] | None
 def _generation_timeout_actions(error, arguments, *, tool: str) -> None:
     if arguments.admission:
         work_id = error.details.get("work_id") or error.details.get("job_id")
-        actions = [NextAction(tool="pandrator_get_generation_operation", arguments={"operation_id": work_id},
-                              reason="Follow preparation and synthesis through the same durable operation.")]
-        if not isinstance(work_id, str) or not work_id:
-            actions = []
+        actions = (
+            [follow_generation_operation(work_id)]
+            if isinstance(work_id, str) and work_id
+            else []
+        )
     else:
         actions = [NextAction(tool="pandrator_list_generation_runs", arguments={"session_id": arguments.session_id, "limit": 5},
                               reason="Inspect recent runs to learn whether the timed-out request queued work.")]
@@ -92,8 +94,20 @@ def _generation_timeout_actions(error, arguments, *, tool: str) -> None:
 
 
 def _generation_operation_action(work_id: str) -> NextAction:
-    return NextAction(tool="pandrator_get_generation_operation", arguments={"operation_id": work_id},
-                      reason="Follow preparation and synthesis through the same durable operation, then inspect audio coverage.")
+    return follow_generation_operation(work_id)
+
+
+# What the server sends for a take and for a block. The full view passes on these.
+_TAKE_KEYS = (
+    "status", "kind", "is_active", "is_current", "duration_ms", "artifact_id",
+    "generation_run_id", "created_at", "rendered_voices", "assembly_silences",
+)
+_PRESENT_SEGMENT_KEYS = (
+    "history_take_id", "effective_take", "active_take_id", "take_count",
+    "has_usable_take", "audio_reuse_reason", "has_reusable_take", "marked",
+    "passage_structure", "speech_annotation", "speech_annotation_xml", "failure",
+    "merge_blocked_reason", "assembly_silence_after_ms",
+)
 
 
 def _segment_projection(segment: dict[str, Any]) -> dict[str, Any]:
@@ -101,17 +115,11 @@ def _segment_projection(segment: dict[str, Any]) -> dict[str, Any]:
     retained_voice = _retained_voice_projection(segment)
     safe_takes = [
         {
-            "id": str(t.get("id") or ""),
-            "take_number": t.get("take_number"),
-            "status": t.get("status"),
-            "duration_ms": t.get("duration_ms"),
-            "artifact_id": t.get("artifact_id"),
-            "created_at": t.get("created_at"),
-            **({"rendered_voices": t["rendered_voices"]} if "rendered_voices" in t else {}),
-            **({"assembly_silences": t["assembly_silences"]} if "assembly_silences" in t else {}),
+            "id": str(take.get("id") or ""),
+            **{key: take[key] for key in _TAKE_KEYS if key in take},
         }
-        for t in takes
-        if isinstance(t, dict)
+        for take in takes
+        if isinstance(take, dict)
     ]
     return {
         "id": str(segment.get("id") or ""),
@@ -120,13 +128,9 @@ def _segment_projection(segment: dict[str, Any]) -> dict[str, Any]:
         "ordinal": segment.get("ordinal"),
         "revision": segment.get("revision"),
         "status": segment.get("status"),
-        "start_ms": segment.get("start_ms"),
-        "end_ms": segment.get("end_ms"),
         "speaker": segment.get("speaker"),
         "node_kind": segment.get("node_kind"),
         "silence_after_ms": segment.get("silence_after_ms"),
-        **({"assembly_silence_after_ms": segment["assembly_silence_after_ms"]}
-           if "assembly_silence_after_ms" in segment else {}),
         "paragraph_break_after": segment.get("paragraph_break_after"),
         "source_segment_ids": segment.get("source_segment_ids") or [],
         "alignment_group": segment.get("alignment_group"),
@@ -141,9 +145,7 @@ def _segment_projection(segment: dict[str, Any]) -> dict[str, Any]:
         "voice_id": segment.get("voice_id"),
         "voice": segment.get("voice"),
         "language": segment.get("language"),
-        "selected_take_id": segment.get("selected_take_id"),
-        **({"history_take_id": segment["history_take_id"]} if "history_take_id" in segment else {}),
-        **({"effective_take": segment["effective_take"]} if "effective_take" in segment else {}),
+        **{key: segment[key] for key in _PRESENT_SEGMENT_KEYS if key in segment},
         "takes": safe_takes,
         **({"retained_voice": retained_voice} if retained_voice is not None else {}),
     }
@@ -155,6 +157,10 @@ def _generation_segment_update_projection(segment: dict[str, Any]) -> dict[str, 
     fields = (
         "id",
         "previous_segment_id",
+        "plan_revision_id",
+        "active_take_id",
+        "silence_after_ms",
+        "marked",
         "ordinal",
         "revision",
         "status",
@@ -497,11 +503,7 @@ def prepare_speech_plan(runtime: McpRuntime, arguments: PrepareSpeechPlanInput) 
         source_artifact_id=arguments.source_artifact_id,
         idempotency_key=arguments.idempotency_key,
     )
-    return ToolOutcome(result={"schema_version": "1", **result}, next_actions=[NextAction(
-        tool="pandrator_list_generation_segments",
-        arguments={"session_id": arguments.session_id, "plan_revision_id": result.get("selected_revision_id"), "view": "provenance"},
-        reason="Review every block and boundary in the newly prepared speech plan before marking it reviewed or generating audio.",
-    )])
+    return ToolOutcome(result={"schema_version": "1", **result}, next_actions=[speech_plan_review(arguments.session_id, result.get("selected_revision_id"))])
 
 
 def review_speech_plan(runtime: McpRuntime, arguments: ReviewSpeechPlanInput) -> ToolOutcome:
@@ -596,6 +598,8 @@ def generate_speech_plan(runtime: McpRuntime, arguments: GenerateSpeechPlanInput
             if isinstance(work_id, str) and work_id
             else []
         )
+    elif result.get("job_id"):
+        next_actions = [follow_work(str(result["job_id"]))]
     else:
         next_actions = [
             NextAction(
@@ -644,7 +648,9 @@ def update_generation_segment(
         expected_revision=arguments.expected_revision,
         idempotency_key=arguments.idempotency_key,
     )
-    safe_result = _segment_projection(result) if isinstance(result, dict) else result
+    safe_result = (
+        _generation_segment_update_projection(result) if isinstance(result, dict) else result
+    )
     warnings, fork_actions = _plan_fork_notice(
         arguments.session_id, [result] if isinstance(result, dict) else []
     )
@@ -729,7 +735,10 @@ def select_take(
         expected_revision=arguments.expected_revision,
         idempotency_key=arguments.idempotency_key,
     )
-    safe_result = _segment_projection(result) if isinstance(result, dict) else result
+    safe_result = (
+        {key: result[key] for key in ("id", "revision", "active_take_id") if key in result}
+        if isinstance(result, dict) else result
+    )
     return ToolOutcome(result=safe_result)
 
 
@@ -792,7 +801,9 @@ def regenerate_segments(
         },
         work=work,
         next_actions=[
-            NextAction(
+            follow_work(str(result["job_id"]))
+            if isinstance(result, dict) and result.get("job_id")
+            else NextAction(
                 tool="pandrator_list_generation_segments",
                 arguments={"session_id": arguments.session_id},
                 reason="Monitor segment synthesis progress and generated takes.",
@@ -830,14 +841,8 @@ def repair_generation_timing(
             work=work,
             next_actions=(
                 [
-                    NextAction(
-                        tool="pandrator_get_work",
-                        arguments={"work_id": job_id, "work_type": "job"},
-                        reason=(
-                            "Poll the preview job; its result lists the candidate "
-                            "blocks and the estimated synthesis calls."
-                        ),
-                    )
+                    follow_work(job_id, reason=("Poll the preview job; its result lists the candidate "
+                            "blocks and the estimated synthesis calls."))
                 ]
                 if job_id
                 else []
@@ -866,11 +871,7 @@ def repair_generation_timing(
         work=work,
         next_actions=(
             [
-                NextAction(
-                    tool="pandrator_get_work",
-                    arguments={"work_id": payload.get("job_id"), "work_type": "job"},
-                    reason="Poll the durable repair job, then read its run summary.",
-                )
+                follow_work(str(payload["job_id"]), reason="Poll the durable repair job, then read its run summary.")
             ]
             if payload.get("job_id")
             else []

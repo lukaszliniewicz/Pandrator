@@ -6,7 +6,7 @@ import json
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 
 from ..waits import WAIT_DESCRIPTION
 from .common import ToolInput
@@ -30,10 +30,11 @@ class MediaEditSourceReference(ToolInput):
         default=None,
         min_length=1,
         max_length=80,
-        description="Reusable source asset ID; mutually exclusive with root and relative_path.",
+        description="Reusable source asset ID; mutually exclusive with root_name and relative_path.",
     )
-    root: str | None = Field(
+    root_name: str | None = Field(
         default=None,
+        validation_alias=AliasChoices("root_name", "root"),
         min_length=1,
         max_length=80,
         description="Approved named local root returned by pandrator_browse_local_sources.",
@@ -45,7 +46,7 @@ class MediaEditSourceReference(ToolInput):
         description="POSIX-style file path below root; must be supplied together with root.",
     )
 
-    @field_validator("root")
+    @field_validator("root_name")
     @classmethod
     def strip_root(cls, value: str | None) -> str | None:
         if value is None:
@@ -73,13 +74,13 @@ class MediaEditSourceReference(ToolInput):
     @model_validator(mode="after")
     def require_exact_reference(self) -> "MediaEditSourceReference":
         has_asset = self.source_asset_id is not None
-        has_local = self.root is not None or self.relative_path is not None
+        has_local = self.root_name is not None or self.relative_path is not None
         if has_asset and has_local:
-            raise ValueError("Choose source_asset_id or root plus relative_path, not both.")
+            raise ValueError("Choose source_asset_id or root_name plus relative_path, not both.")
         if has_asset:
             return self
-        if self.root is None or self.relative_path is None:
-            raise ValueError("Provide source_asset_id or both root and relative_path.")
+        if self.root_name is None or self.relative_path is None:
+            raise ValueError("Provide source_asset_id or both root_name and relative_path.")
         return self
 
 

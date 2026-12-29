@@ -6,7 +6,7 @@ import inspect
 from typing import Annotated, Any
 
 from ..context import McpRuntime
-from ..errors import NextAction
+from ..next_steps import voice_in_catalog
 from ..results import ToolOutcome
 from ..schemas.voice_metadata import UpdateVoiceMetadataInput
 from .voice_lifecycle import safe_scope_projection, safe_voice_projection
@@ -33,17 +33,12 @@ def update_voice_metadata(
     next_workspace_id = scope.get("workspace_id")
     if next_workspace_id is None:
         next_workspace_id = arguments.workspace_id
-    next_action_arguments = (
-        {"workspace_id": next_workspace_id}
-        if next_workspace_id is not None
-        else {}
-    )
     return ToolOutcome(
         result=safe_voice_projection(payload) | scope,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_voice_catalog",
-                arguments=next_action_arguments,
+            voice_in_catalog(
+                arguments.voice_id,
+                next_workspace_id,
                 reason="Inspect the updated managed voice details in the current voice catalog.",
             )
         ],

@@ -8,7 +8,7 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from ..context import McpRuntime
-from ..errors import NextAction
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.session_purge import (
     DeleteSessionPermanentlyInput,
@@ -34,11 +34,7 @@ def preview_session_deletion(
     return ToolOutcome(
         result={**result, "idempotency_key": key},
         work=application_work_reference(result),
-        next_actions=[NextAction(
-            tool="pandrator_get_work",
-            arguments={"work_type": "job", "work_id": result["job_id"]},
-            reason="Wait for completion, then call pandrator_get_session_purge_inspection with this job ID.",
-        )],
+        next_actions=[follow_work(result["job_id"], reason="Wait for completion, then call pandrator_get_session_purge_inspection with this job ID.")],
     )
 
 
@@ -65,11 +61,7 @@ def delete_session_permanently(
     return ToolOutcome(
         result={**result, "idempotency_key": key},
         work=application_work_reference(result),
-        next_actions=[NextAction(
-            tool="pandrator_get_work",
-            arguments={"work_type": "job", "work_id": result["job_id"]},
-            reason="Monitor irreversible deletion through its durable work receipt.",
-        )],
+        next_actions=[follow_work(result["job_id"], reason="Monitor irreversible deletion through its durable work receipt.")],
     )
 
 
@@ -83,11 +75,7 @@ def get_session_purge_inspection(
     return ToolOutcome(
         result=result,
         work=application_work_reference(result),
-        next_actions=[NextAction(
-            tool="pandrator_get_work",
-            arguments={"work_type": "job", "work_id": arguments.job_id},
-            reason="Continue monitoring the durable inspection.",
-        )],
+        next_actions=[follow_work(arguments.job_id, reason="Continue monitoring the durable inspection.")],
     )
 
 

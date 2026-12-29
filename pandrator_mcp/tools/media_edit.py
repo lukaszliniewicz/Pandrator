@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.media_edit import (
     GetMediaEditArguments,
@@ -72,15 +73,10 @@ def _job_outcome(
     next_actions: list[NextAction] = []
     if not _is_terminal(result):
         next_actions.append(
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    "work_id": job_id,
-                    "wait_seconds": bounded_suggestion(runtime, effective_seconds),
-                },
-                reason=(
-                    f"Continue monitoring the durable {tool_name} job until it reaches a terminal state."
-                ),
+            follow_work(
+                job_id,
+                wait_seconds=bounded_suggestion(runtime, effective_seconds),
+                reason=f"Continue monitoring the durable {tool_name} job until it reaches a terminal state.",
             )
         )
     return ToolOutcome(
@@ -302,11 +298,7 @@ def _queue_job(
         if error.code != "application_response_timeout":
             raise
         error.next_actions = [
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={"work_id": _job_id(job), "wait_seconds": 0},
-                reason="Inspect the accepted media-edit job after its status request timed out.",
-            ),
+            follow_work(_job_id(job), reason="Inspect the accepted media-edit job after its status request timed out."),
         ]
         raise
 

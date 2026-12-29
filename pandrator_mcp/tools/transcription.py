@@ -11,7 +11,8 @@ from io import BytesIO
 from typing import Any, BinaryIO
 
 from ..context import McpRuntime
-from ..errors import PandratorMcpError
+from ..errors import NextAction, PandratorMcpError
+from ..next_steps import transcription
 from ..results import ToolOutcome
 from ..schemas.transcription import (
     Base64TranscriptionSource,
@@ -252,7 +253,18 @@ def _transcribe_handle(
             effective=wait_seconds,
         )
         if isinstance(result, dict)
-        else result
+        else result,
+        next_actions=_following(result, arguments.wait_seconds),
+    )
+
+
+def _following(result: object, wait_seconds: int | None) -> list[NextAction]:
+    if not isinstance(result, dict) or not result.get("id"):
+        return []
+    return transcription(
+        str(result["id"]),
+        str(result.get("status") or ""),
+        wait_seconds=wait_seconds or 0,
     )
 
 
@@ -275,8 +287,8 @@ def transcribe(runtime: McpRuntime, arguments: TranscribeInput) -> ToolOutcome:
     wait_seconds = effective_wait_seconds(runtime, arguments.wait_seconds)
     source = arguments.source
     if isinstance(source, LocalFileTranscriptionSource):
-        _, root = _named_source_root(runtime, source.root)
-        parts = _relative_parts(source.path, allow_empty=False)
+        _, root = _named_source_root(runtime, source.root_name)
+        parts = _relative_parts(source.relative_path, allow_empty=False)
         filename = _validated_filename(parts[-1])
         descriptor = _open_contained_file(root, parts)
         try:
@@ -334,7 +346,8 @@ def get_transcription(
             effective=wait_seconds,
         )
         if isinstance(result, dict)
-        else result
+        else result,
+        next_actions=_following(result, arguments.wait_seconds),
     )
 
 

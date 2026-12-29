@@ -80,12 +80,14 @@ def test_unknown_top_level_arguments_fail_before_handler(
     assert failure["request_id"]
     assert failure["retryable"] is False
     assert failure["next_actions"] == []
-    assert failure["details"] == {
-        "errors": [
-            {"type": "extra_forbidden", "loc": [field], "msg": "Extra inputs are not permitted"}
-            for field in ["a_unknown_option", "z_unknown_option"]
-        ]
-    }
+    assert failure["details"]["errors"] == [
+        {"type": "extra_forbidden", "loc": [field], "msg": "Extra inputs are not permitted"}
+        for field in ["a_unknown_option", "z_unknown_option"]
+    ]
+    # The refusal says what the tool does take.
+    assert set(arguments) - {"a_unknown_option", "z_unknown_option"} <= set(
+        failure["details"]["accepted_arguments"]
+    )
     assert SECRET not in text
     captured = capsys.readouterr()
     assert captured.out == ""

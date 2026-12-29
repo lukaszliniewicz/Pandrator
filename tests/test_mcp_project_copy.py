@@ -541,20 +541,21 @@ def _application_client(response: FakeResponse) -> tuple[ApplicationClient, Fake
 
 @pytest.mark.parametrize(
     ("status_code", "expected_code"),
-    ((403, "scope_denied"), (404, "not_found"), (409, "revision_conflict")),
+    ((403, "scope_denied"), (404, "not_found"), (409, "state_conflict")),
 )
-def test_downstream_errors_never_become_stale_success_or_expose_details(
+def test_downstream_errors_never_become_stale_success_or_pass_on_secrets(
     status_code: int,
     expected_code: str,
 ) -> None:
     private_value = "secret-backend-detail"
+    reason = "The copy cannot be read now."
     response = FakeResponse(
         status_code,
         {
             "error": {
                 "code": "unrecognized_copy_error",
-                "message": private_value,
-                "details": {"token": private_value, "private_path": private_value},
+                "message": reason,
+                "details": {"token": private_value},
             }
         },
     )
@@ -563,6 +564,6 @@ def test_downstream_errors_never_become_stale_success_or_expose_details(
         client.project_copy_request("get_project_copy", {"copy_id": "copy-one"})
 
     assert failure.value.code == expected_code
-    assert private_value not in str(failure.value)
+    assert str(failure.value) == reason
     assert private_value not in repr(failure.value.details)
     assert response.closed is True

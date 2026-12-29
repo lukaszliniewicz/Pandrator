@@ -176,8 +176,9 @@ block's manual pause; it is not a delivery-instruction editor.
 
 ## Compact voice discovery
 
-Use `get_voice_catalog(service_id=..., model=..., view="compact",
-response_mode="structured")` for routine voice selection. The default compact
+Use `get_voice_catalog(service_id=..., model=..., response_mode="structured")`
+for routine voice selection. The compact view is the default; `view="full"` adds
+profiles, facets and collections. The compact
 fields include the reusable reference and compatibility. Optional `fields` selects
 an explicit allowlist. These projections retain pagination and catalogue revision,
 while omitting global taxonomy/facets and full profiles. Retrieve full profiles

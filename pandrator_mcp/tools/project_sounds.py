@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..context import McpRuntime
-from ..errors import NextAction
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.project_sounds import ProjectSoundsInput
 from ..work_mapping import application_work_reference
@@ -168,11 +168,7 @@ def _project_job_outcome(value: Any, *, always_tool_outcome: bool) -> ToolOutcom
         result=result,
         work=application_work_reference(payload),
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={"work_id": job_id, "work_type": "job"},
-                reason="Inspect the project sound-plan job until it finishes.",
-            )
+            follow_work(str(job_id), reason="Inspect the project sound-plan job until it finishes.")
         ],
     )
 

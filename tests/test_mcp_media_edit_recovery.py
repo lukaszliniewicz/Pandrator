@@ -114,7 +114,9 @@ def test_native_timeout_recovery(
             else:
                 assert len(actions) == 1
                 assert actions[0]["tool"] == "pandrator_get_work"
-                assert actions[0]["arguments"] == {"work_id": "job-1", "wait_seconds": 0}
+                assert actions[0]["arguments"] == {
+                    "work_id": "job-1", "work_type": "job", "wait_seconds": 25
+                }
                 GetWorkInput.model_validate(actions[0]["arguments"])
                 action = actions[0]
             if followup:

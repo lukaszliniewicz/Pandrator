@@ -60,7 +60,7 @@ CASES = [
         (SESSION,),
         {
             "cursor": 0,
-            "limit": 50,
+            "limit": 25,
             "generation_run_id": None,
             "audio_version_side": "after",
             "view": "compact",
@@ -484,7 +484,9 @@ async def invoke_case(
             assert value["work"]["id"] == "admission-job-1"
             assert value["result"]["generation_operation_id"] == "admission-job-1"
             assert [action["tool"] for action in value["next_actions"]] == ["pandrator_get_generation_operation"]
-            assert value["next_actions"][0]["arguments"] == {"operation_id": "admission-job-1"}
+            assert value["next_actions"][0]["arguments"] == {
+                "operation_id": "admission-job-1", "wait_seconds": 25, "include_coverage": True
+            }
     assert value["request_id"] == calls[0]["headers"]["X-Request-ID"]
     return {"name": case.name, "calls": calls, "envelope": value, "timeout": timeout}
 
@@ -563,7 +565,7 @@ def test_repair_generation_timing_registers_preview_and_queue_paths(tmp_path: Pa
             for action in envelope(response)["next_actions"]
             if action["tool"] == "pandrator_get_work"
         )
-        assert poll["arguments"] == {"work_id": "job-3", "work_type": "job"}
+        assert poll["arguments"] == {"work_id": "job-3", "work_type": "job", "wait_seconds": 25}
         # A next action the tool would reject is a dead end.
         assert set(poll["arguments"]) <= set(get_work["properties"])
     queued_value = envelope(queued)["result"]

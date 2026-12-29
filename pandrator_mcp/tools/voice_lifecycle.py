@@ -10,6 +10,7 @@ from typing import Annotated, Any, Callable
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_work, voice_in_catalog
 from ..results import ToolOutcome
 from ..schemas import VoiceCatalogInput
 from ..schemas.voice_lifecycle import (
@@ -416,11 +417,7 @@ def _job_outcome(
     ):
         actions.insert(
             0,
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={"work_id": job_id, "work_type": "job"},
-                reason="Poll the durable voice operation until it reaches a terminal state.",
-            ),
+            follow_work(job_id, reason="Poll the durable voice operation until it reaches a terminal state."),
         )
     return ToolOutcome(
         result={"schema_version": "1", **_safe_job(payload)},
@@ -544,17 +541,12 @@ def create_voice(runtime: McpRuntime, arguments: VoiceCreateInput) -> ToolOutcom
     next_workspace_id = scope.get("workspace_id")
     if next_workspace_id is None:
         next_workspace_id = arguments.workspace_id
-    next_action_arguments = (
-        {"workspace_id": next_workspace_id}
-        if next_workspace_id is not None
-        else {}
-    )
     return ToolOutcome(
         result=safe_voice_projection(result) | scope,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_voice_catalog",
-                arguments=next_action_arguments,
+            voice_in_catalog(
+                result.get("id") or result.get("voice_id"),
+                next_workspace_id,
                 reason="Inspect the created managed voice in the normalized catalog.",
             )
         ],
@@ -745,11 +737,7 @@ def transcribe_voice_sample(
         runtime,
         result,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={"work_id": _job_id(result), "work_type": "job"},
-                reason="Read the bounded transcript and artifact IDs when transcription completes.",
-            ),
+            follow_work(_job_id(result), reason="Read the bounded transcript and artifact IDs when transcription completes."),
             NextAction(
                 tool="pandrator_get_voice_samples",
                 arguments=sample_arguments,
@@ -811,18 +799,13 @@ def publish_voice(runtime: McpRuntime, arguments: PublishVoiceInput) -> ToolOutc
     next_workspace_id = scope.get("workspace_id")
     if next_workspace_id is None:
         next_workspace_id = arguments.workspace_id
-    next_action_arguments = (
-        {"workspace_id": next_workspace_id}
-        if next_workspace_id is not None
-        else {}
-    )
     outcome = _job_outcome(
         runtime,
         result,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_voice_catalog",
-                arguments=next_action_arguments,
+            voice_in_catalog(
+                arguments.voice_id,
+                next_workspace_id,
                 reason="Inspect provider compatibility after publication completes.",
             )
         ],
@@ -846,18 +829,13 @@ def unpublish_voice(runtime: McpRuntime, arguments: UnpublishVoiceInput) -> Tool
     next_workspace_id = scope.get("workspace_id")
     if next_workspace_id is None:
         next_workspace_id = arguments.workspace_id
-    next_action_arguments = (
-        {"workspace_id": next_workspace_id}
-        if next_workspace_id is not None
-        else {}
-    )
     outcome = _job_outcome(
         runtime,
         result,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_voice_catalog",
-                arguments=next_action_arguments,
+            voice_in_catalog(
+                arguments.voice_id,
+                next_workspace_id,
                 reason="Inspect provider compatibility after removal completes.",
             )
         ],

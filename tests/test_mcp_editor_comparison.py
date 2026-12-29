@@ -376,11 +376,10 @@ def test_registered_speech_tools_preserve_body_and_offer_targeted_actions() -> N
     assert response_calls == ["structured"]
     preview_next = preview["envelope"]["next_actions"][0]
     assert preview_next["tool"] == "pandrator_apply_speech_selection_batch"
-    assert [item["segment_id"] for item in preview_next["arguments"]["changes"]] == [
-        "segment-1", "segment-2"
-    ]
+    # The caller has the changes already; the answer does not repeat them.
+    assert "changes" not in preview_next["arguments"]
 
-    apply_args = dict(preview_next["arguments"])
+    apply_args = {**preview_next["arguments"], "changes": changes}
     apply = apply_tool(**apply_args, response_mode="standard")
     assert len(application.calls) == 2
     _, applied_request = application.calls[1]
@@ -441,7 +440,7 @@ def test_registered_comparison_tool_expands_order_and_returns_work_once() -> Non
     assert envelope["next_actions"] == [
         {
             "tool": "pandrator_get_work",
-            "arguments": {"work_id": "job-1"},
+            "arguments": {"work_id": "job-1", "work_type": "job", "wait_seconds": 25},
             "reason": "Inspect this comparison-export job and its published audio and manifest artifacts.",
         }
     ]

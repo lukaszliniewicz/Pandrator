@@ -5,9 +5,9 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-from pydantic import Field, StrictStr, field_validator
+from pydantic import AliasChoices, Field, StrictStr, field_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 
@@ -22,8 +22,9 @@ def _trim_optional_nonblank(value: Any) -> Any:
 
 
 class BrowseLocalSourcesInput(ToolInput):
-    root: str | None = Field(
+    root_name: str | None = Field(
         default=None,
+        validation_alias=AliasChoices("root_name", "root"),
         max_length=80,
         description="Configured root name. Omit to list available root names.",
     )
@@ -51,7 +52,8 @@ class ImportLocalSourceInput(ToolInput):
         default=None, min_length=1, max_length=80,
         description="Source library workspace, matching the target project. Omit for a personal project.",
     )
-    root: str = Field(
+    root_name: str = Field(
+        validation_alias=AliasChoices("root_name", "root"),
         min_length=1,
         max_length=80,
         description="Human-configured root name returned by local source browsing.",
@@ -66,12 +68,7 @@ class ImportLocalSourceInput(ToolInput):
         ge=1,
         description="Current session revision used to prevent attaching to stale state.",
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-        description="Stable retry identity for this exact import and attachment.",
-    )
+    idempotency_key: IdempotencyKey = Field(description="Stable retry identity for this exact import and attachment.")
 
 
 class CreateTextSourceInput(ToolInput):
@@ -96,12 +93,7 @@ class CreateTextSourceInput(ToolInput):
         ge=1,
         description="Current session revision used to prevent attaching to stale state.",
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-        description="Stable retry identity for this exact source creation and attachment.",
-    )
+    idempotency_key: IdempotencyKey = Field(description="Stable retry identity for this exact source creation and attachment.")
 
 
 class TtsCatalogInput(ToolInput):
@@ -238,11 +230,7 @@ class ConfigureTtsInput(ToolInput):
         ge=0,
         description="Current revision of the session's tts settings section.",
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class ListGenerationRunsInput(ToolInput):

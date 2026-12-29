@@ -21,6 +21,7 @@ from ..schemas import (
     TrashSessionInput,
     UpdateSessionInput,
 )
+from ..schemas.common import IdempotencyKey
 from ..tools import (
     attach_existing_source,
     create_session,
@@ -137,7 +138,7 @@ def register_session_setup_tools(
     )
     def session_create_tool(
         name: Annotated[str, Field(min_length=1, max_length=200)],
-        idempotency_key: str,
+        idempotency_key: IdempotencyKey,
         workflow_kind: Literal[
             "audiobook",
             "subtitles",
@@ -206,7 +207,7 @@ def register_session_setup_tools(
     def session_update_tool(
         session_id: str,
         expected_revision: Annotated[int, Field(ge=1)],
-        idempotency_key: str,
+        idempotency_key: IdempotencyKey,
         name: Annotated[
             NativeNullableString,
             Field(min_length=1, max_length=200),
@@ -285,7 +286,7 @@ def register_session_setup_tools(
         session_id: str,
         source_asset_id: str,
         expected_session_revision: Annotated[int, Field(ge=1)],
-        idempotency_key: str,
+        idempotency_key: IdempotencyKey,
         role: Literal["primary", "reference", "transcript", "media"] = "primary",
     ) -> dict[str, Any]:
         """Attach one existing source when the session revision still matches."""
