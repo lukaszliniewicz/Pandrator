@@ -25,7 +25,7 @@ const LABELS: Record<string, string> = {
   speech_block_min_chars: 'Block length'
 };
 
-export function blockSettingLabel(key: string): string {
+function blockSettingLabel(key: string): string {
   return LABELS[key] ?? settingLabel(key);
 }
 
