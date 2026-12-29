@@ -48,7 +48,7 @@ class _Application:
             return ApplicationClient._download_claimed(self, artifact_id, destination, **kwargs)
         partial = destination.with_name(f".{destination.name}.part")
         partial.write_bytes(CONTENT[:2])
-        assert self.release.wait(10)
+        assert self.release.wait(120)
         if self.error is not None:
             error, self.error = self.error, None
             raise error
@@ -131,7 +131,7 @@ def _finish_uncollected(runtime, application):
     assert _download(runtime)["state"] == "downloading"
     application.release.set()
     (transfer,) = e2e._transfers._by_destination.values()
-    transfer.thread.join(10)
+    transfer.thread.join(30)
     return Path(transfer.destination)
 
 

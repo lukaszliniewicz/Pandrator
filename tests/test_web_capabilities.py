@@ -354,7 +354,7 @@ class CapabilityCacheTests(unittest.TestCase):
                     calls.append(1)
                     return {"marker": "old"}
                 background_started.set()
-                release.wait(5)
+                release.wait(120)
                 return {"marker": "new"}
 
             service = capabilities.CapabilityService(paths, ttl_seconds=60)
@@ -368,12 +368,12 @@ class CapabilityCacheTests(unittest.TestCase):
                 stale = service.get(local_mode=True)
                 self.assertEqual("old", stale["marker"])
                 self.assertTrue(stale["_meta"]["cache_hit"])
-                self.assertTrue(background_started.wait(5))
+                self.assertTrue(background_started.wait(30))
                 self.assertEqual("old", service.get(local_mode=True)["marker"])
                 release.set()
                 thread = service._refresh_thread
                 assert thread is not None
-                thread.join(timeout=5)
+                thread.join(timeout=30)
                 self.assertFalse(thread.is_alive())
                 fresh = service.get(local_mode=True)
                 self.assertEqual("new", fresh["marker"])

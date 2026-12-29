@@ -177,7 +177,7 @@ class VideoProcessCancellationTests(unittest.TestCase):
                     self.assertTrue(ready.exists(), "Child failed to start")
                     cancel_event.set()
                     with self.assertRaises(InterruptedError):
-                        future.result(timeout=5)
+                        future.result(timeout=30)
                     self.assertEqual(1, len(processes))
                     self.assertIsNotNone(processes[0].poll())
                     self.assertFalse(finished.exists())

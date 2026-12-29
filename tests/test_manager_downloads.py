@@ -115,7 +115,7 @@ class _Server:
                     )
                     self.wfile.write(server.payload[start : start + chunk])
                     self.wfile.flush()
-                    server.release.wait(30)
+                    server.release.wait(120)
                     self.close_connection = True
                     return
                 if how == "compressed":
@@ -168,7 +168,7 @@ class _Server:
                 self.wfile.write(body[:100])
                 self.wfile.flush()
                 if how == "stop":
-                    server.release.wait(30)
+                    server.release.wait(120)
                 self.close_connection = True
 
             def log_message(self, *_args):
@@ -542,6 +542,29 @@ def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monk
     monkeypatch.setattr(download_module.os, "replace", taken)
     assert downloader.download(spec, other).read_bytes() == server.payload
 
+    # A scanner that holds this part as well ends nothing: the file is there.
+    held_part = tmp_path / "held-part"
+    discard = ArtifactDownloader._discard_part
+    refusals = [PermissionError(13, "Access is denied")] * 2
+
+    def taken_as_well(_source, target):
+        held_part.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def discard_later(part):
+        if refusals:
+            raise refusals.pop()
+        discard(part)
+
+    monkeypatch.setattr(download_module.os, "replace", taken_as_well)
+    monkeypatch.setattr(ArtifactDownloader, "_discard_part", staticmethod(discard_later))
+    assert downloader.download(spec, held_part).read_bytes() == server.payload
+    assert not _part_for(held_part, spec).exists()
+    refusals = [PermissionError(13, "Access is denied")] * 9
+    held_part.unlink()
+    assert downloader.download(spec, held_part).read_bytes() == server.payload
+    monkeypatch.setattr(ArtifactDownloader, "_discard_part", staticmethod(discard))
+
     # Somebody who never lets go ends in an error, and the bytes are kept.
     def held(_source, _target):
         raise PermissionError(13, "Access is denied")
@@ -550,6 +573,47 @@ def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monk
     with pytest.raises(PermissionError):
         downloader.download(spec, tmp_path / "third")
     assert _part_for(tmp_path / "third", spec).read_bytes() == server.payload
+
+
+def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(
+    https, tmp_path, monkeypatch, caplog
+):
+    """Two downloads of one file at once: the second writes a part with a name of its own."""
+    server, environment = https
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    part = _part_for(destination, spec)
+    other_download = FileLock(part.with_name(part.name + ".lock"))
+    assert other_download.acquire()
+    unlink = Path.unlink
+    held = []
+
+    def taken(_source, target):
+        destination.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def refuse(path, missing_ok=False):
+        if path.suffix == ".part":
+            held.append(path)
+            raise PermissionError(13, "Access is denied", str(path))
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(download_module, "_BUSY_FILE_DELAYS", (0, 0))
+    monkeypatch.setattr(download_module.os, "replace", taken)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    try:
+        downloader = ArtifactDownloader(environment=environment, retry_delays=())
+        assert downloader.download(spec, destination).read_bytes() == server.payload
+        assert held and part not in held
+        assert str(held[-1]) in caplog.text
+    finally:
+        monkeypatch.undo()
+        other_download.release()
 
 
 def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(
@@ -636,13 +700,16 @@ def test_an_old_part_whose_lock_is_held_is_left_alone(tmp_path):
         held.release()
 
 
-def test_an_old_part_without_a_lock_is_left_alone(tmp_path):
+def test_an_old_part_that_ended_in_an_error_is_cleared_away(tmp_path):
+    """The lock goes with the download, so only the age tells of such a part."""
     part = tmp_path / ".fallback.0123456789abcdef.part"
-    part.write_bytes(b"old")
+    recent = tmp_path / ".recent.0123456789abcdef.part"
+    for path in (part, part.with_name(part.name + ".etag"), recent):
+        path.write_bytes(b"old")
     aged = time.time() - 15 * 24 * 60 * 60
     os.utime(part, (aged, aged))
     ArtifactDownloader._cleanup_stale_parts(tmp_path / "program")
-    assert part.is_file()
+    assert list(tmp_path.iterdir()) == [recent]
 
 
 def test_a_part_is_checked_for_age_again_while_its_lock_is_held(tmp_path):

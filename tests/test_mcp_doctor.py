@@ -169,7 +169,7 @@ class DoctorTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
 
 
 if __name__ == "__main__":

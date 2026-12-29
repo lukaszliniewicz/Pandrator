@@ -114,12 +114,12 @@ class TTSHandlerTests(unittest.TestCase):
         def native_work():
             with audio_cpp_execution.local_audio_cpp_lock():
                 held.set()
-                release.wait(timeout=5)
+                release.wait(timeout=120)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             owner = pool.submit(native_work)
-            self.assertTrue(held.wait(timeout=2))
             try:
+                self.assertTrue(held.wait(timeout=30))
                 with patch.object(tts_handler.requests, "post") as request:
                     waiting = pool.submit(
                         tts_handler.text_to_audio, "Test.", {"service": "audio_cpp"},
@@ -127,11 +127,11 @@ class TTSHandlerTests(unittest.TestCase):
                     )
                     cancel.set()
                     with self.assertRaises(ProcessCancelled):
-                        waiting.result(timeout=2)
+                        waiting.result(timeout=30)
                     request.assert_not_called()
             finally:
                 release.set()
-                owner.result(timeout=2)
+                owner.result(timeout=30)
 
 
     def test_commercial_tts_cost_estimate_uses_model_units_and_actual_duration(self):

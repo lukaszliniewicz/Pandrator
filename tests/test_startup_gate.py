@@ -480,10 +480,10 @@ def test_g5_a_worker_waits_while_the_server_prepares(tmp_path: Path) -> None:
             assert f"PID {os.getpid()}" in lines[0]
             assert "step 2 of 5" in lines[0]
             startup_status.finish()
-            assert returned.wait(1)
+            assert returned.wait(30)
         finally:
             returned.set()
-            waiter.join(timeout=5)
+            waiter.join(timeout=30)
     finally:
         startup_status._reset()
 

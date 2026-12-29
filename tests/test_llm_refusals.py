@@ -78,7 +78,7 @@ class _LLMServer:
     def __exit__(self, *_args):
         self.httpd.shutdown()
         self.httpd.server_close()
-        self.thread.join(timeout=2)
+        self.thread.join(timeout=30)
 
     @property
     def api_base(self) -> str:

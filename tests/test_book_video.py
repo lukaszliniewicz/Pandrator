@@ -1,6 +1,7 @@
 """Measured fitting, safe ASS data and owned, cancellable video command contracts."""
 
 import re
+import subprocess
 import threading
 from pathlib import Path
 from unittest import mock
@@ -147,13 +148,34 @@ def test_the_font_is_read_as_fontconfig_writes_it_on_windows_too(tmp_path):
     assert not [part for part in calls[0][1:] if part.startswith("-")]
 
 
-def test_a_matcher_without_an_answer_leaves_the_usual_fonts(tmp_path):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"return_value": mock.Mock(stdout="\n")},
+        # The first look at the fonts of a slow computer, and a broken installation.
+        {"side_effect": subprocess.TimeoutExpired("fc-match", 120)},
+        {"side_effect": subprocess.CalledProcessError(1, "fc-match")},
+        {"side_effect": PermissionError(13, "Access is denied")},
+    ],
+    ids=["nothing", "too slow", "failed", "refused"],
+)
+def test_a_matcher_without_an_answer_leaves_the_usual_fonts(answer):
     with (
         mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
-        mock.patch.object(book_video.subprocess, "run", return_value=mock.Mock(stdout="\n")),
+        mock.patch.object(book_video.subprocess, "run", **answer),
         mock.patch.object(book_video.Path, "is_file", lambda path: path.name == "arial.ttf"),
     ):
         assert book_video._font_choice({}, "ja") == (Path("C:/Windows/Fonts/arial.ttf"), 0, "")
+
+
+def test_a_cancelled_export_does_not_wait_for_the_fonts():
+    cancelled = threading.Event()
+    cancelled.set()
+    with (
+        mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
+        pytest.raises(ProcessCancelled),
+    ):
+        book_video.prepare_book_layout({}, "A short passage.", "en", cancel_event=cancelled)
 
 
 @pytest.mark.parametrize(

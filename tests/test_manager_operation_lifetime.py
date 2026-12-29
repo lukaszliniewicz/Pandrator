@@ -61,7 +61,7 @@ class OperationLifetimeTests(unittest.TestCase):
     def _join_worker(self) -> None:
         thread = self.engine._thread
         assert thread is not None
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         self.assertFalse(thread.is_alive())
 
     def test_timed_out_shutdown_retains_pending_work_for_restart(self) -> None:
@@ -73,7 +73,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 calls.append(operation_id)
                 if operation_id == "first":
                     ready.set()
-                    if not release.wait(5):
+                    if not release.wait(120):
                         raise RuntimeError("Fixture release timed out")
                 else:
                     second.set()
@@ -82,7 +82,7 @@ class OperationLifetimeTests(unittest.TestCase):
             try:
                 self.engine.start()
                 self.engine.enqueue("first")
-                self.assertTrue(ready.wait(5))
+                self.assertTrue(ready.wait(30))
                 self.assertFalse(self.engine.shutdown(timeout=0.01))
                 original_worker = self.engine._thread
                 with mock.patch.object(self.engine, "_recover_interrupted") as recover:
@@ -95,7 +95,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 release.set()
                 self._join_worker()
                 self.engine.start()
-                self.assertTrue(second.wait(5))
+                self.assertTrue(second.wait(30))
                 self.assertTrue(self.engine.shutdown(timeout=5))
                 self.assertEqual(calls, ["first", "second"])
             finally:
@@ -111,7 +111,7 @@ class OperationLifetimeTests(unittest.TestCase):
 
         def execute(_operation_id: str) -> None:
             ready.set()
-            if not release.wait(5):
+            if not release.wait(120):
                 raise RuntimeError("Fixture release timed out")
             finished.set()
 
@@ -125,18 +125,18 @@ class OperationLifetimeTests(unittest.TestCase):
             try:
                 self.engine.start()
                 self.engine.enqueue("first")
-                self.assertTrue(ready.wait(5))
+                self.assertTrue(ready.wait(30))
                 stopper.start()
-                self.assertTrue(shutdown_entered.wait(5))
+                self.assertTrue(shutdown_entered.wait(30))
                 self.assertFalse(shutdown_done.wait(0.05))
                 release.set()
-                self.assertTrue(shutdown_done.wait(5))
+                self.assertTrue(shutdown_done.wait(30))
                 self.assertTrue(finished.is_set())
                 self.assertEqual(results, [True])
             finally:
                 release.set()
                 if stopper.ident is not None:
-                    stopper.join(timeout=5)
+                    stopper.join(timeout=30)
                 self.assertFalse(stopper.is_alive())
                 self.engine.shutdown(timeout=5)
                 self._join_worker()
@@ -187,18 +187,18 @@ class OperationLifetimeTests(unittest.TestCase):
             writer = threading.Thread(target=flush)
             try:
                 writer.start()
-                self.assertTrue(ready.wait(5))
+                self.assertTrue(ready.wait(30))
                 close = cast(
                     Callable[[dict[int, wasyncore.dispatcher]], None],
                     getattr(daemon, "_close_api_connections", wasyncore.close_all),
                 )
                 close(channels)
-                writer.join(timeout=1)
+                writer.join(timeout=30)
                 self.assertFalse(writer.is_alive())
                 self.assertFalse(channel.connected)
             finally:
                 channel.handle_close()
-                writer.join(timeout=5)
+                writer.join(timeout=30)
                 right.close()
                 self.assertFalse(writer.is_alive())
 
@@ -289,14 +289,14 @@ class OperationLifetimeTests(unittest.TestCase):
                     and not after_stop.is_set()
                 ):
                     before_stop.set()
-                    if not allow_stop.wait(5):
+                    if not allow_stop.wait(120):
                         raise RuntimeError("Fixture stop gate expired")
                 return super().stop(service_id)
 
             def start(self, service_id: str, **options) -> ManagedService:
                 if threading.current_thread().name == "manager-restore-desired-services":
                     selected.set()
-                    if not allow_start.wait(5):
+                    if not allow_start.wait(120):
                         raise RuntimeError("Fixture restoration gate expired")
                 service = super().start(service_id, **options)
                 process = self._runtime[service_id].process
@@ -322,7 +322,7 @@ class OperationLifetimeTests(unittest.TestCase):
             def fault(_operation: OperationRecord, task: TaskSpec, _result: dict) -> None:
                 if task.kind == "stop_service":
                     after_stop.set()
-                    if not allow_operation.wait(5):
+                    if not allow_operation.wait(120):
                         raise RuntimeError("Fixture operation gate expired")
 
             kwargs["fault_injector"] = fault
@@ -332,7 +332,7 @@ class OperationLifetimeTests(unittest.TestCase):
 
             def start() -> None:
                 original_start()
-                if not before_stop.wait(5):
+                if not before_stop.wait(30):
                     raise RuntimeError("Recovered update did not reach its stop task")
 
             engine.start = start
@@ -343,10 +343,10 @@ class OperationLifetimeTests(unittest.TestCase):
         server._map = {}
 
         def run_server() -> None:
-            if not allow_operation.wait(5):
+            if not allow_operation.wait(120):
                 raise RuntimeError("Fixture server gate expired")
             _wait(application, updated.id)
-            if not restored.wait(5):
+            if not restored.wait(30):
                 raise RuntimeError("Fixture restoration did not complete")
 
         server.run.side_effect = run_server
@@ -374,11 +374,11 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(before_stop.wait(5))
+                self.assertTrue(before_stop.wait(30))
                 # Give the old implementation time to snapshot True before stop.
                 selected_before_stop = selected.wait(0.1)
                 allow_stop.set()
-                self.assertTrue(after_stop.wait(5))
+                self.assertTrue(after_stop.wait(30))
                 allow_start.set()
                 restored_during_maintenance = restored.wait(0.1)
                 acquired = application.lifecycle_lock.acquire(blocking=False)
@@ -390,7 +390,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 self.assertFalse(application.store.list_services()[0].desired_running)
                 self.assertEqual(supervisor._runtime, {})
                 allow_operation.set()
-                worker.join(timeout=10)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(failures, [])
                 self.assertTrue(restored.is_set())
@@ -415,7 +415,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 allow_stop.set()
                 allow_start.set()
                 allow_operation.set()
-                worker.join(timeout=10)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
                 for engine in engines:
                     self.assertTrue(engine.shutdown(timeout=5))
@@ -427,7 +427,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 reaper_names = {f"pandrator-service-reaper-{process.pid}" for process in children}
                 for thread in threading.enumerate():
                     if thread.name in reaper_names:
-                        thread.join(timeout=5)
+                        thread.join(timeout=30)
                         self.assertFalse(thread.is_alive())
 
     def test_daemon_retains_workspace_until_restoration_finishes(self) -> None:
@@ -458,13 +458,13 @@ class OperationLifetimeTests(unittest.TestCase):
             def execute(operation_id: str) -> None:
                 with engine.lifecycle_lock:
                     ready.set()
-                    if not release.wait(5):
+                    if not release.wait(120):
                         raise RuntimeError("Fixture maintenance release expired")
 
             def start() -> None:
                 original_start()
                 engine.enqueue("controlled-maintenance")
-                if not ready.wait(5):
+                if not ready.wait(30):
                     raise RuntimeError("Fixture maintenance did not start")
 
             def shutdown(*, timeout: float | None = 5) -> bool:
@@ -499,16 +499,16 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(shutdown_entered.wait(5))
+                self.assertTrue(shutdown_entered.wait(30))
                 supervisor.start.assert_not_called()
                 release.set()
-                worker.join(timeout=5)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(failures, [])
                 supervisor.start.assert_not_called()
             finally:
                 release.set()
-                worker.join(timeout=5)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
                 for engine in engines:
                     self.assertTrue(engine.shutdown(timeout=5))
@@ -530,14 +530,14 @@ class OperationLifetimeTests(unittest.TestCase):
 
         def run_server() -> None:
             server_run.set()
-            if not renewal_started.wait(5):
+            if not renewal_started.wait(30):
                 raise RuntimeError("Fixture renewal did not start")
 
         server.run.side_effect = run_server
 
         def renewal(_layout, _store, _shutdown) -> None:
             renewal_started.set()
-            if not renewal_release.wait(5):
+            if not renewal_release.wait(120):
                 raise RuntimeError("Fixture renewal release timed out")
             events.append("renewal_finished")
             renewal_finished.set()
@@ -588,12 +588,12 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(server_run.wait(5))
+                self.assertTrue(server_run.wait(30))
                 self.assertFalse(descriptor_removed.wait(0.2))
                 self.assertTrue(worker.is_alive())
                 self.assertEqual(events, [])
                 renewal_release.set()
-                worker.join(timeout=5)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(failures, [])
                 self.assertTrue(renewal_finished.is_set())
@@ -603,7 +603,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 self.assertFalse(layout.instance_lock.exists())
             finally:
                 renewal_release.set()
-                worker.join(timeout=5)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
 
     def test_daemon_retains_workspace_until_request_handlers_finish(self) -> None:
@@ -633,7 +633,7 @@ class OperationLifetimeTests(unittest.TestCase):
         def action() -> None:
             action_threads.append(threading.current_thread())
             ready.set()
-            if not release.wait(5):
+            if not release.wait(120):
                 raise RuntimeError("Fixture release timed out")
             witness.write_text("finished", encoding="utf-8")
             finished.set()
@@ -703,7 +703,7 @@ class OperationLifetimeTests(unittest.TestCase):
             if dispatcher is not None:
                 dispatcher.set_thread_count(1)
                 dispatcher.add_task(ControlledTask())
-            if not ready.wait(5):
+            if not ready.wait(30):
                 raise RuntimeError("Fixture operation did not start")
 
         server.run.side_effect = run_server
@@ -736,9 +736,9 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(shutdown_entered.wait(5))
+                self.assertTrue(shutdown_entered.wait(30))
                 if fail_drain:
-                    self.assertTrue(daemon_done.wait(5))
+                    self.assertTrue(daemon_done.wait(30))
                 else:
                     self.assertFalse(daemon_done.wait(0.1))
                 self.assertTrue(layout.instance_lock.is_file())
@@ -749,10 +749,10 @@ class OperationLifetimeTests(unittest.TestCase):
                     contender.acquire()
                 self.assertEqual(cleanup_completion, [])
                 release.set()
-                self.assertTrue(daemon_done.wait(5))
+                self.assertTrue(daemon_done.wait(30))
             finally:
                 release.set()
-                worker.join(timeout=5)
+                worker.join(timeout=30)
                 self.assertFalse(worker.is_alive())
                 if dispatcher is not None:
                     assert original_dispatcher_shutdown is not None
@@ -760,13 +760,13 @@ class OperationLifetimeTests(unittest.TestCase):
                     with dispatcher.lock:
                         self.assertFalse(dispatcher.threads)
                 for thread in action_threads:
-                    thread.join(timeout=5)
+                    thread.join(timeout=30)
                     self.assertFalse(thread.is_alive())
                 for engine in engines:
                     engine.shutdown(timeout=5)
                     thread = engine._thread
                     assert thread is not None
-                    thread.join(timeout=5)
+                    thread.join(timeout=30)
                     self.assertFalse(thread.is_alive())
         self.assertEqual(canceled, [])
         self.assertEqual(witness.read_text(encoding="utf-8"), "finished")

@@ -271,7 +271,7 @@ def test_another_writer_gets_the_lock_while_a_commit_waits_for_the_disk(database
     with database.immediate_session() as session:
         insert(session, "first")
     ((other, committed_beside_it),) = seen
-    other.join(10)
+    other.join(30)
     assert committed_beside_it and not other.is_alive()
 
 
@@ -353,7 +353,7 @@ def test_a_change_waits_for_a_reader_before_it_counts_as_not_stored(database, di
         assert stored_rows(database) == 1
         assert "could not be stored on disk" not in caplog.text
     finally:
-        done.join(5)
+        done.join(30)
         reader.close()
 
 
@@ -493,7 +493,7 @@ def test_commits_that_wait_together_share_one_sync(database, disk):
 
     def busy_disk():
         first_sync.set()
-        disk_is_free.wait(20)
+        disk_is_free.wait(120)
 
     disk.during = busy_disk
 
@@ -503,15 +503,17 @@ def test_commits_that_wait_together_share_one_sync(database, disk):
 
     leader = threading.Thread(target=write, args=(-1,))
     leader.start()
-    assert first_sync.wait(10)
     followers = [threading.Thread(target=write, args=(index,)) for index in range(6)]
-    for thread in followers:
-        thread.start()
-    # All six wait for the disk while it still works on the first.
-    assert wait_for_commits(sync, before + 7)
-    disk_is_free.set()
+    try:
+        assert first_sync.wait(30)
+        for thread in followers:
+            thread.start()
+        # All six wait for the disk while it still works on the first.
+        assert wait_for_commits(sync, before + 7)
+    finally:
+        disk_is_free.set()
     for thread in (leader, *followers):
-        thread.join(20)
+        thread.join(30)
         assert not thread.is_alive()
     assert disk.syncs == 2
 

@@ -598,7 +598,10 @@ def export_book(
             from pandrator.logic.book_video import prepare_book_layout
 
             layout = prepare_book_layout(
-                settings, "\n".join(passage.text for passage in passages), language
+                settings,
+                "\n".join(passage.text for passage in passages),
+                language,
+                cancel_event=cancel_event,
             )
         cues = compose_book_cues(
             passages,

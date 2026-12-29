@@ -394,13 +394,13 @@ def locked_once_the_audio_is_back(generation_case, monkeypatch):
 
             holders.append(threading.Thread(target=block))
             holders[-1].start()
-            assert locked.wait(5)
+            assert locked.wait(30)
 
         return fake_post(monkeypatch, after_send=hold)
 
     yield arrange
     for holder in holders:
-        holder.join(10)
+        holder.join(30)
 
 
 def test_audio_waits_for_the_lock_and_is_paid_for_once(

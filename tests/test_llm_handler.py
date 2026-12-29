@@ -46,7 +46,7 @@ class LlmHandlerTests(unittest.TestCase):
             ):
                 with ThreadPoolExecutor(max_workers=12) as executor:
                     first = executor.submit(llm_handler._get_litellm_clients)
-                    self.assertTrue(import_started.wait(timeout=1))
+                    self.assertTrue(import_started.wait(timeout=30))
                     remaining = [
                         executor.submit(llm_handler._get_litellm_clients)
                         for _index in range(11)

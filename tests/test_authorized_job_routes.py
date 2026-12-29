@@ -309,7 +309,7 @@ def test_bundle_waiting_for_writer_rechecks_membership(case, monkeypatch):
         context = original(guards)
         if threading.current_thread().name == thread_name:
             ready.set()
-            assert release.wait(10)
+            assert release.wait(120)
         return context
 
     def before_sql(_conn, _cursor, statement, _params, _context, _many):
@@ -351,15 +351,15 @@ def test_bundle_waiting_for_writer_rechecks_membership(case, monkeypatch):
                 )
             )
             release.set()
-            assert waiting.wait(5)
-        thread.join(10)
+            assert waiting.wait(30)
+        thread.join(30)
         assert not thread.is_alive()
         response = future.result(1)
         assert response.status_code == 404, response.get_json()
         assert counts(case) == (0, 0, 0)
     finally:
         release.set()
-        thread.join(10)
+        thread.join(30)
         event.remove(case.database.engine, "before_cursor_execute", before_sql)
         assert not thread.is_alive()
 

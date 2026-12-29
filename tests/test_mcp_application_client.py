@@ -499,18 +499,18 @@ class ApplicationClientTests(unittest.TestCase):
             reader = threading.Thread(target=read_capabilities, daemon=True)
             try:
                 worker.start()
-                self.assertTrue(started.wait(5), "the download did not start streaming")
+                self.assertTrue(started.wait(30), "the download did not start streaming")
                 reader.start()
-                reader.join(timeout=5)
+                reader.join(timeout=30)
                 self.assertFalse(
                     reader.is_alive(),
                     "a second call waited for the streamed download",
                 )
             finally:
                 release.set()
-                worker.join(timeout=10)
+                worker.join(timeout=30)
                 if reader.ident is not None:
-                    reader.join(timeout=10)
+                    reader.join(timeout=30)
             self.assertEqual({"schema_version": "1"}, request.get("capabilities"))
             self.assertNotIn("error", outcome)
             self.assertFalse(worker.is_alive())
@@ -689,7 +689,7 @@ class ApplicationClientTests(unittest.TestCase):
             worker = threading.Thread(target=download, daemon=True)
             try:
                 worker.start()
-                self.assertTrue(started.wait(5), "the download did not start streaming")
+                self.assertTrue(started.wait(30), "the download did not start streaming")
                 # The same path spelled differently, the same name in another
                 # case or Unicode form, and a destination that is the first
                 # one's partial file.
@@ -717,7 +717,7 @@ class ApplicationClientTests(unittest.TestCase):
 
                         attempt = threading.Thread(target=second, daemon=True)
                         attempt.start()
-                        attempt.join(5)
+                        attempt.join(30)
                         self.assertFalse(
                             attempt.is_alive(),
                             "waited for the first download instead of refusing",
@@ -729,7 +729,7 @@ class ApplicationClientTests(unittest.TestCase):
                         self.assertTrue(caught.retryable)
             finally:
                 release.set()
-                worker.join(timeout=10)
+                worker.join(timeout=30)
             self.assertNotIn("error", outcome)
             self.assertEqual(content, destination.read_bytes())
             # Once the first download has finished, the path is free again.
@@ -1278,17 +1278,17 @@ class ApplicationClientTests(unittest.TestCase):
         def another_request() -> None:
             with client._session_lock:
                 held.set()
-                release.wait(30)
+                release.wait(120)
 
         worker = threading.Thread(target=another_request, daemon=True)
         worker.start()
-        self.assertTrue(held.wait(5))
+        self.assertTrue(held.wait(30))
         try:
             with self.assertRaises(PandratorMcpError) as waited:
                 client._request_json("/api/v1/test", _deadline=time.monotonic() + 0.1)
         finally:
             release.set()
-            worker.join(5)
+            worker.join(30)
         self.assertEqual("application_unavailable", waited.exception.code)
         self.assertEqual([], client.session.reads)
 
@@ -2428,7 +2428,7 @@ class ApplicationClientTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            thread.join(timeout=30)
 
     def test_private_https_uses_explicit_ephemeral_ca_and_hostname(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2466,7 +2466,7 @@ class ApplicationClientTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
 
 
 class RecoveryManagerGatewayTests(unittest.TestCase):

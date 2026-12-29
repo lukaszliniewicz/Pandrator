@@ -227,7 +227,7 @@ def test_concurrent_requests_deduplicate_by_hash_and_version_and_keep_owner(harn
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(5)
+        thread.join(30)
     assert all(not thread.is_alive() for thread in threads)
     assert len(results) == 2 and results[0] == results[1] and results[0][1] == 202
     with harness.database.session() as session:

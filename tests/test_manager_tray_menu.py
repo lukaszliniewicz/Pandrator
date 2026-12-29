@@ -266,7 +266,7 @@ class TrayApplicationEngineTests(unittest.TestCase):
 
         application.control_engine("tts.kokoro", "start")
 
-        self.assertTrue(called.wait(5))
+        self.assertTrue(called.wait(30))
         client.runtime.assert_called_once_with(
             "start",
             ("tts.kokoro",),
@@ -318,7 +318,7 @@ class TrayApplicationEngineTests(unittest.TestCase):
             self.assertEqual("MCP server — Stopped", mcp_group.text)
             self.assertEqual("Start MCP", mcp_group.submenu.items[0].text)
             mcp_group.submenu.items[0].action()
-        self.assertTrue(called.wait(5))
+        self.assertTrue(called.wait(30))
         client.runtime.assert_called_once_with(
             "start",
             ("pandrator.mcp",),

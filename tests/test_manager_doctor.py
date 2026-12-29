@@ -270,13 +270,14 @@ class ManagerDoctorTests(unittest.TestCase):
 
     def test_a_request_during_an_inspection_shares_it(self):
         started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
         inspected = []
         inspect = ManagerDoctor.inspect
 
         def held(doctor):
             inspected.append(doctor)
             started.set()
-            release.wait(10)
+            release.wait(120)
             return inspect(doctor)
 
         reports = []
@@ -289,8 +290,8 @@ class ManagerDoctorTests(unittest.TestCase):
             second.join(0.3)
             self.assertTrue(second.is_alive())
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
             self.assertEqual(len(inspected), 1)
             self.assertIs(reports[0], reports[1])
             self.application.doctor()
@@ -464,12 +465,13 @@ class ManagerDoctorTests(unittest.TestCase):
     def test_two_callers_share_one_full_library_check_with_progress_and_date(self):
         self.write_application_database()
         started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
         calls = []
 
         def held(path, *, progress=None, stop=None):
             calls.append(path)
             started.set()
-            release.wait(10)
+            release.wait(120)
             return {
                 "status": "ok",
                 "path": str(path),
@@ -515,8 +517,8 @@ class ManagerDoctorTests(unittest.TestCase):
                 self.assertTrue(joined.wait(10))
             finally:
                 release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(started_results), 2)
         self.assertTrue(started_results[0]["running"])

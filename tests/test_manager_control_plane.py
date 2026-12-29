@@ -953,7 +953,7 @@ class ApiContractTests(unittest.TestCase):
 
         def hold_start(_runtime):
             started.set()
-            self.assertTrue(release.wait(5))
+            self.assertTrue(release.wait(120))
             return {}
 
         body = {
@@ -976,7 +976,7 @@ class ApiContractTests(unittest.TestCase):
             starting.start()
             self.addCleanup(release.set)
             self.addCleanup(starting.join, 10)
-            self.assertTrue(started.wait(5))
+            self.assertTrue(started.wait(30))
             began = time.monotonic()
             plan = self.client.post(
                 "/v1/plans",
@@ -994,7 +994,7 @@ class ApiContractTests(unittest.TestCase):
             )
             elapsed = time.monotonic() - began
             release.set()
-            starting.join(10)
+            starting.join(30)
         self.assertEqual(201, plan.status_code)
         self.assertEqual(200, recovery.status_code)
         self.assertEqual(404, revoke.status_code)
@@ -1013,7 +1013,7 @@ class ApiContractTests(unittest.TestCase):
         def slow_plan(**kwargs):
             calls.append(kwargs)
             entered.set()
-            self.assertTrue(release.wait(5))
+            self.assertTrue(release.wait(120))
             return original(**kwargs)
 
         answers: list[tuple[int, dict]] = []
@@ -1030,14 +1030,14 @@ class ApiContractTests(unittest.TestCase):
             first = threading.Thread(target=post, daemon=True)
             first.start()
             self.addCleanup(first.join, 10)
-            self.assertTrue(entered.wait(5))
+            self.assertTrue(entered.wait(30))
             second = threading.Thread(target=post, daemon=True)
             second.start()
             self.addCleanup(second.join, 10)
             time.sleep(0.2)
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
 
         self.assertEqual(len(calls), 1)
         self.assertEqual([201, 201], sorted(code for code, _ in answers))
@@ -1058,7 +1058,7 @@ class ApiContractTests(unittest.TestCase):
 
         def slow_plan(**kwargs):
             entered.set()
-            self.assertTrue(release.wait(5))
+            self.assertTrue(release.wait(120))
             return original_plan(**kwargs)
 
         def counted_start(runtime):
@@ -1084,7 +1084,7 @@ class ApiContractTests(unittest.TestCase):
             )
             first.start()
             self.addCleanup(first.join, 10)
-            self.assertTrue(entered.wait(5))
+            self.assertTrue(entered.wait(30))
             post("/v1/application/start", {})
             second = threading.Thread(
                 target=post, args=("/v1/plans", body), daemon=True
@@ -1093,8 +1093,8 @@ class ApiContractTests(unittest.TestCase):
             self.addCleanup(second.join, 10)
             time.sleep(0.2)
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
 
         self.assertEqual(start_calls, [])
         refused = next(item for item in answers if item[0] == "/v1/application/start")

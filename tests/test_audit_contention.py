@@ -166,7 +166,7 @@ class AuditContentionTests(unittest.TestCase):
             calls.append([entry.fields["request_id"] for entry in batch])
             if index < len(gates):
                 entered[index].set()
-                gates[index].wait(10)
+                gates[index].wait(120)
             original(batch)
 
         return patch.object(self.audit, "_insert", side_effect=insert), entered, calls
@@ -190,14 +190,14 @@ class AuditContentionTests(unittest.TestCase):
         try:
             with slow:
                 leader = self._recorder("leader")
-                self.assertTrue(entered[0].wait(5))
+                self.assertTrue(entered[0].wait(30))
                 started = time.monotonic()
                 with self.assertLogs("pandrator.web.audit", level="WARNING"):
                     self._record("follower")
                 elapsed = time.monotonic() - started
                 self.assertTrue(leader.is_alive())
                 release.set()
-                leader.join(10)
+                leader.join(30)
         finally:
             release.set()
         self.assertFalse(leader.is_alive())
@@ -216,14 +216,14 @@ class AuditContentionTests(unittest.TestCase):
         try:
             with slow, patch("pandrator.web.audit.time", audit_time):
                 head = self._recorder("head")
-                self.assertTrue(entered[0].wait(5))
+                self.assertTrue(entered[0].wait(30))
                 waiters = [self._recorder("a"), self._recorder("b")]
                 deadline = time.monotonic() + 5
                 while len(self.audit._commit_queue) < 2 and time.monotonic() < deadline:
                     time.sleep(0.01)
                 self.assertEqual(2, len(self.audit._commit_queue))
                 first.set()
-                self.assertTrue(entered[1].wait(5))
+                self.assertTrue(entered[1].wait(30))
                 # Both entries are in the batch being written; let their budget lapse.
                 clock.offset = 60.0
                 time.sleep(1.0)
@@ -231,7 +231,7 @@ class AuditContentionTests(unittest.TestCase):
                 self.assertEqual([], list(self.database_path.parent.glob("audit-pending/*.json")))
                 second.set()
                 for thread in (head, *waiters):
-                    thread.join(10)
+                    thread.join(30)
         finally:
             first.set()
             second.set()

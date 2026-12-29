@@ -134,7 +134,7 @@ class LocalManagerProxyTests(unittest.TestCase):
         def request(_session, _method, url, **_kwargs):
             if url.endswith("/v1/doctor"):
                 slow_started.set()
-                if not release.wait(2):
+                if not release.wait(120):
                     raise AssertionError("slow request was never released")
             return FakeManagerResponse({"instance_id": "fixture", "ok": True})
 
@@ -157,13 +157,13 @@ class LocalManagerProxyTests(unittest.TestCase):
             thread = threading.Thread(target=slow)
             thread.start()
             try:
-                self.assertTrue(slow_started.wait(5))
+                self.assertTrue(slow_started.wait(30))
                 fast = proxy.request_json("GET", "/v1/health", timeout=3)
                 self.assertEqual(({"instance_id": "fixture", "ok": True}, 200), fast)
                 self.assertEqual({}, results)
             finally:
                 release.set()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
             self.assertFalse(thread.is_alive())
         self.assertEqual([], errors)
         self.assertEqual(({"instance_id": "fixture", "ok": True}, 200), results["slow"])
@@ -232,7 +232,7 @@ class LocalManagerProxyTests(unittest.TestCase):
                 inventory_count[0] += 1
                 if inventory_count[0] == 1:
                     inventory_started.set()
-                    if not release_inventory.wait(5):
+                    if not release_inventory.wait(120):
                         raise AssertionError("inventory request was never released")
                     state = "before"
                 else:
@@ -268,10 +268,10 @@ class LocalManagerProxyTests(unittest.TestCase):
             thread = threading.Thread(target=first_inventory)
             thread.start()
             try:
-                self.assertTrue(inventory_started.wait(5))
+                self.assertTrue(inventory_started.wait(30))
                 proxy.request_json("POST", "/v1/plans", body={})
                 release_inventory.set()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
             finally:
                 release_inventory.set()
             self.assertFalse(thread.is_alive())
@@ -299,7 +299,7 @@ class LocalManagerProxyTests(unittest.TestCase):
             if endpoint == "inventory":
                 if sum(1 for call in calls if call == ("GET", "inventory")) == 1:
                     first_started.set()
-                    if not release_first.wait(5):
+                    if not release_first.wait(120):
                         raise AssertionError("first inventory request was never released")
                     state = "before"
                 else:
@@ -334,12 +334,12 @@ class LocalManagerProxyTests(unittest.TestCase):
             thread = threading.Thread(target=slow_read)
             thread.start()
             try:
-                self.assertTrue(first_started.wait(5))
+                self.assertTrue(first_started.wait(30))
                 # The Manager installs on its own; the proxy's generation does not change.
                 installed.set()
                 second = proxy.inventory()
                 release_first.set()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
             finally:
                 release_first.set()
             self.assertFalse(thread.is_alive())

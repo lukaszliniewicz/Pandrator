@@ -19,6 +19,8 @@ export default defineConfig({
   // Cold Windows pages can spend 20-30 seconds loading the static bundle
   // before hydration begins. Keep a bounded platform budget, not retries.
   expect: { timeout: process.platform === 'win32' ? 35_000 : 8_000 },
+  // GitHub ends the job after 30 minutes and then keeps neither log nor trace.
+  globalTimeout: process.env.CI ? 24 * 60_000 : undefined,
   reporter: [
     ['list'],
     ['html', { open: 'never', outputFolder: 'playwright-report' }]

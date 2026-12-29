@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import logging
 import os
 import re
 import socket
@@ -21,8 +23,10 @@ import requests
 from ..context import CancellationSignal, CancellationToken
 from ..errors import CancellationRequested
 from ..failures import RETRY_DELAYS, IncompleteDownload, is_transient, name_download
-from ..file_lock import FileLock, is_locked
+from ..file_lock import FileLock
 from ..tls import select_ca_bundle
+
+logger = logging.getLogger(__name__)
 
 # A line that writes nothing for half a minute ends this attempt, so the next
 # one can go on from the bytes already kept.
@@ -270,19 +274,13 @@ class ArtifactDownloader:
         except OSError:
             return
         for candidate in candidates:
-            lock_path = candidate.with_name(candidate.name + ".lock")
+            # A download that runs writes to its part and holds the lock on it.
+            lock = FileLock(candidate.with_name(candidate.name + ".lock"))
             try:
-                if not lock_path.is_file() or is_locked(lock_path):
+                if candidate.stat().st_mtime >= cutoff or not lock.acquire():
                     continue
-            except OSError:
-                continue
-            lock = FileLock(lock_path)
-            if not lock.acquire():
-                continue
-            try:
-                if candidate.is_file() and candidate.stat().st_mtime < cutoff:
-                    candidate.unlink()
-                    ArtifactDownloader._etag_path(candidate).unlink(missing_ok=True)
+                if candidate.stat().st_mtime < cutoff:
+                    ArtifactDownloader._discard_part(candidate)
             except OSError:
                 continue
             finally:
@@ -371,15 +369,18 @@ class ArtifactDownloader:
             )
             os.close(descriptor)
             part = Path(random_name)
+            lock = FileLock(part.with_name(part.name + ".lock"))
+            with contextlib.suppress(OSError):
+                lock.acquire()
         try:
             self._fetch_part(spec, destination, part, resume=locked)
         finally:
-            if not locked:
-                try:
-                    part.unlink()
-                except FileNotFoundError:
-                    pass
-            else:
+            try:
+                if not locked:
+                    self._when_free(lambda: part.unlink(missing_ok=True))
+            except PermissionError:
+                logger.warning("Another program holds %s; a later download clears it away.", part)
+            finally:
                 lock.release()
 
     def _fetch_part(
@@ -646,19 +647,29 @@ class ArtifactDownloader:
         On Windows a virus scanner or a second download of the same file can
         hold either of the two for a moment, and the move is refused.
         """
-        for delay in (*_BUSY_FILE_DELAYS, None):
+
+        def move() -> None:
             try:
                 os.replace(part, destination)
-                break
             except PermissionError:
-                if self.matches(destination, spec):
-                    # The other download was first.
-                    self._discard_part(part)
-                    return
-                if delay is None:
+                # The other download was first: only this part is left over.
+                if not self.matches(destination, spec):
                     raise
+
+        self._when_free(move)
+        # The file is there. What is left of the part does no harm if another
+        # program still holds it.
+        with contextlib.suppress(PermissionError):
+            self._when_free(lambda: self._discard_part(part))
+
+    def _when_free(self, action: Callable[[], None]) -> None:
+        """Try again for a while as long as another program holds the file."""
+        for delay in _BUSY_FILE_DELAYS:
+            try:
+                return action()
+            except PermissionError:
                 self._wait(delay)
-        self._etag_path(part).unlink(missing_ok=True)
+        action()
 
     def _close_on_cancel(self, response) -> None:
         """End a silent read within a second of a cancellation request."""

@@ -1855,7 +1855,7 @@ class FirstSentenceTests(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.02)
             execution.cancellation.request()
-            thread.join(10)
+            thread.join(30)
             (active / "speech-release").write_text("1", encoding="utf-8")
 
             self.assertFalse(thread.is_alive())

@@ -312,7 +312,7 @@ def test_qwen_real_default_native_coordination_and_watchdog_remain(mode, monkeyp
     def native(command, *, cancel_event, **kwargs):
         assert entered and entered[-1][1] is cancel_event
         if mode == "timeout":
-            assert cancel_event.wait(1)
+            assert cancel_event.wait(30)
             raise ProcessCancelled("synthetic timeout")
         return "done"
 

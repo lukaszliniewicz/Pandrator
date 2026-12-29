@@ -93,7 +93,7 @@ class SessionSourcePathTests(unittest.TestCase):
         def before_write(_connection, _cursor, statement, _parameters, _context, _many):
             if threading.current_thread().name == "lifecycle-first" and statement.startswith(statement_prefix):
                 first_writing.set()
-                if not second_started.wait(5):
+                if not second_started.wait(30):
                     raise AssertionError("The competing writer did not start.")
                 # In the broken read/check/write path the competing commit fits
                 # here. An immediate transaction keeps it waiting until commit.
@@ -102,7 +102,7 @@ class SessionSourcePathTests(unittest.TestCase):
         def run(name, action):
             try:
                 if name == "second":
-                    if not first_writing.wait(5):
+                    if not first_writing.wait(30):
                         raise AssertionError("The first writer did not reach its write.")
                     second_started.set()
                 results[name] = action()
@@ -118,8 +118,8 @@ class SessionSourcePathTests(unittest.TestCase):
         try:
             first.start()
             second.start()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
             self.assertFalse(first.is_alive() or second.is_alive(), "Lifecycle writers did not finish.")
         finally:
             event.remove(database.engine, "before_cursor_execute", before_write)

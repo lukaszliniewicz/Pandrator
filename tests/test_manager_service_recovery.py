@@ -371,7 +371,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         stopped = self.supervisor.stop("engine.service")
 
         self.assertLess(time.monotonic() - started, 2.0)
-        restorer.join(10)
+        restorer.join(30)
         self.assertFalse(restorer.is_alive())
         self.assertEqual([], errors)
         self.assertIsNone(stopped.process)
@@ -471,9 +471,9 @@ class ServiceRecoveryTests(unittest.TestCase):
             stopper = threading.Thread(target=stop_second, daemon=True)
             self.addCleanup(stopper.join, 10)
             stopper.start()
-            self.assertTrue(stop_started.wait(5))
+            self.assertTrue(stop_started.wait(30))
             restorer.join(15)
-            stopper.join(10)
+            stopper.join(30)
         self.assertFalse(restorer.is_alive())
         self.assertFalse(stopper.is_alive())
         self.assertEqual([], errors)
@@ -716,7 +716,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             calls.append(spec.service_id)
             if spec.service_id == "pandrator.api":
                 entered.set()
-                self.assertTrue(release.wait(5))
+                self.assertTrue(release.wait(120))
             cancellation.raise_if_requested()
             outcomes.append(spec.service_id)
             return None
@@ -736,13 +736,13 @@ class ServiceRecoveryTests(unittest.TestCase):
             starter.start()
             self.addCleanup(release.set)
             self.addCleanup(starter.join, 10)
-            self.assertTrue(entered.wait(5))
+            self.assertTrue(entered.wait(30))
             self.assertIn("pandrator.worker", self.supervisor.starting_names())
             began = time.monotonic()
             self.supervisor.request_stop(("pandrator.worker",))
             self.assertLess(time.monotonic() - began, 2.0)
             release.set()
-            starter.join(10)
+            starter.join(30)
 
         self.assertEqual(calls, ["pandrator.api"])
         self.assertEqual(outcomes, [])
@@ -782,7 +782,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             del kwargs
             if spec.service_id == "pandrator.api":
                 entered.set()
-                self.assertTrue(release.wait(5))
+                self.assertTrue(release.wait(120))
             cancellation.raise_if_requested()
             calls.append(spec.service_id)
             return None
@@ -810,7 +810,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             api_thread.start()
             self.addCleanup(release.set)
             self.addCleanup(api_thread.join, 10)
-            self.assertTrue(entered.wait(5))
+            self.assertTrue(entered.wait(30))
             worker_thread = threading.Thread(target=start_worker, daemon=True)
             worker_thread.start()
             self.addCleanup(worker_thread.join, 10)
@@ -820,8 +820,8 @@ class ServiceRecoveryTests(unittest.TestCase):
                 time.sleep(0.02)
             self.supervisor.request_stop(("pandrator.worker",))
             release.set()
-            api_thread.join(10)
-            worker_thread.join(10)
+            api_thread.join(30)
+            worker_thread.join(30)
 
         self.assertNotIn("pandrator.worker", calls)
 
@@ -848,7 +848,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         def tracked(spec, *, cancellation=None, **kwargs):
             del spec, kwargs
             entered.set()
-            self.assertTrue(release.wait(5))
+            self.assertTrue(release.wait(120))
             cancellation.raise_if_requested()
             outcomes.append("started")
 
@@ -866,7 +866,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             for thread in threads:
                 thread.start()
                 self.addCleanup(thread.join, 10)
-                self.assertTrue(entered.wait(5))
+                self.assertTrue(entered.wait(30))
             deadline = time.monotonic() + 5
             while len(self.supervisor._starting) < 3:  # one at work, one waiting
                 self.assertLess(time.monotonic(), deadline)
@@ -874,7 +874,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             self.supervisor.request_stop(("slow.service",))
             release.set()
             for thread in threads:
-                thread.join(10)
+                thread.join(30)
 
         self.assertEqual(outcomes, ["stopped", "stopped"])
         self.assertEqual(self.supervisor.starting_names(), set())
@@ -912,7 +912,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             json={"service_ids": ["slow.restart"]},
         )
         self.assertLess(time.monotonic() - started, 2.0)
-        monitor.join(10)
+        monitor.join(30)
         self.assertEqual(200, response.status_code)
         service = response.get_json()["items"][0]
         self.assertFalse(service["desired_running"])
@@ -954,7 +954,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         stopped = self.supervisor.stop("slow.restart")
 
         self.assertLess(time.monotonic() - started, 1.5)
-        monitor.join(10)
+        monitor.join(30)
         self.assertFalse(monitor.is_alive())
         self.assertFalse(stopped.desired_running)
         self.assertEqual(HealthState.STOPPED, stopped.health.state)

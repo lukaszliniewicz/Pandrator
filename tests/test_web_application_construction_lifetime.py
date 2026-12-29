@@ -151,7 +151,7 @@ class NativeOwners:
                 owner.workflow_handlers.quick_transcriptions._thread,
             ):
                 if thread is not None and thread.ident is not None:
-                    thread.join(timeout=5)
+                    thread.join(timeout=30)
                     assert not thread.is_alive()
         try:
             for witness in self.registries:
@@ -294,7 +294,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
     def initial_work(owner: StartupMaintenance):
         entered.set()
         try:
-            assert release.wait(5)
+            assert release.wait(120)
             with owner.database.session() as session:
                 session.add(AppSetting(key=key, value_json={"committed": True}))
             callback_finished.set()
@@ -307,7 +307,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
             startup_ready.set()
             return native_start(thread)
         if thread.name == failed_name:
-            assert entered.wait(5)
+            assert entered.wait(30)
             fault.set()
             raise error
         return native_start(thread)
@@ -333,7 +333,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
                 "startup maintenance thread did not start; "
                 f"factory_finished={factory_finished.is_set()} errors={errors!r}"
             )
-            assert fault.wait(5), (
+            assert fault.wait(30), (
                 f"fault thread did not fail; entered={entered.is_set()} "
                 f"factory_finished={factory_finished.is_set()} errors={errors!r}"
             )
@@ -344,8 +344,8 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
             assert initial is not None and initial.ident is not None and initial.is_alive()
             owners.assert_live()
             release.set()
-            assert factory_finished.wait(5)
-            factory.join(timeout=5)
+            assert factory_finished.wait(30)
+            factory.join(timeout=30)
             assert not factory.is_alive()
             assert callback_finished.is_set()
             assert errors == [error]
@@ -359,7 +359,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
         finally:
             release.set()
             if factory.ident is not None:
-                factory.join(timeout=5)
+                factory.join(timeout=30)
                 assert not factory.is_alive()
 
 

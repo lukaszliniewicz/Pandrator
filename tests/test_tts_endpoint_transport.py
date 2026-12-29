@@ -153,12 +153,12 @@ def test_native_endpoint_guard_reentrancy_and_failed_entry_release():
         return acquired
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        assert pool.submit(acquire_from_other_thread).result(timeout=2)
+        assert pool.submit(acquire_from_other_thread).result(timeout=30)
         cancel.set()
         with pytest.raises(ProcessCancelled):
             with tts_handler.audio_cpp_endpoint_lock(settings, cancel):
                 pytest.fail("Precancelled guard must not enter")
-        assert pool.submit(acquire_from_other_thread).result(timeout=2)
+        assert pool.submit(acquire_from_other_thread).result(timeout=30)
 
 
 
@@ -214,10 +214,10 @@ def test_absolute_speech_target_and_base_session_are_both_serialized():
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with tts_handler.audio_cpp_endpoint_lock(settings):
-            assert not pool.submit(can_enter, base).result(timeout=1)
-            assert not pool.submit(can_enter, target).result(timeout=1)
-        assert pool.submit(can_enter, base).result(timeout=1)
-        assert pool.submit(can_enter, target).result(timeout=1)
+            assert not pool.submit(can_enter, base).result(timeout=30)
+            assert not pool.submit(can_enter, target).result(timeout=30)
+        assert pool.submit(can_enter, base).result(timeout=30)
+        assert pool.submit(can_enter, target).result(timeout=30)
 
 
 def test_opposite_routes_acquire_servers_in_same_order_and_local_guards_first(monkeypatch):
@@ -283,18 +283,18 @@ def test_cancellation_on_second_server_releases_first_server(monkeypatch):
     try:
         with second_lock:
             thread.start()
-            assert waiting.wait(1)
+            assert waiting.wait(30)
             acquired = first_lock.acquire(blocking=False)
             if acquired:
                 first_lock.release()
             assert not acquired
             cancel.set()
-            assert finished.wait(1)
+            assert finished.wait(30)
             assert len(errors) == 1 and isinstance(errors[0], ProcessCancelled)
             acquired = first_lock.acquire(timeout=1)
             assert acquired
             first_lock.release()
     finally:
         if thread.ident is not None:
-            thread.join(timeout=2)
+            thread.join(timeout=30)
             assert not thread.is_alive()

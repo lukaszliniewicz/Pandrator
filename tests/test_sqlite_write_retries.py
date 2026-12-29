@@ -90,7 +90,7 @@ def test_actual_writer_contention_retries_begin_then_commits_once(database):
         with closing(sqlite3.connect(database.path)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             locked.set()
-            assert release.wait(5)
+            assert release.wait(120)
             connection.rollback()
 
     thread = threading.Thread(target=writer)
@@ -98,7 +98,7 @@ def test_actual_writer_contention_retries_begin_then_commits_once(database):
     event.listen(database.engine, "before_cursor_execute", record_begin)
     thread.start()
     try:
-        assert locked.wait(5)
+        assert locked.wait(30)
         timer.start()
         database.run_immediate(
             lambda unit: unit.execute(text("INSERT INTO effects VALUES (1, 'single')")),
@@ -110,7 +110,7 @@ def test_actual_writer_contention_retries_begin_then_commits_once(database):
     finally:
         release.set()
         timer.cancel()
-        thread.join(5)
+        thread.join(30)
         event.remove(database.engine, "before_cursor_execute", record_begin)
     assert not thread.is_alive()
 

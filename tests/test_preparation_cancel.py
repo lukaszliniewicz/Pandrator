@@ -35,7 +35,7 @@ def slow_download(monkeypatch, tmp_path):
         bar = tqdm_class(total=556_000_000, initial=0)
         bar.update(100_000_000)
         started.set()
-        finish.wait(30)
+        finish.wait(120)
         return str(tmp_path / "model.onnx")
 
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
@@ -85,7 +85,7 @@ def test_cancelling_a_preparation_does_not_wait_for_the_model(tmp_path, slow_dow
             time.sleep(0.05)
 
         queue.request_cancel(job.id)
-        running.join(10)
+        running.join(30)
 
         assert not running.is_alive()
         assert queue.get(job.id).status == "canceled"

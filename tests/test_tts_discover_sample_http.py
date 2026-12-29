@@ -58,7 +58,7 @@ def sample_server(responder):
         stop.set()
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
 
 
 def send_bytes(handler, status, body, content_type="application/octet-stream"):

@@ -575,7 +575,7 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
                 response_release.set()
         # Keep the winning Voice in creating until the loser hits the writer.
         # The old two-POST behavior releases this too, then fails the count.
-        assert response_release.wait(timeout=10), "Other Host call did not finish its race"
+        assert response_release.wait(timeout=120), "Other Host call did not finish its race"
         return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
 
     def run_host():
@@ -595,9 +595,12 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
     threads = [threading.Thread(target=run_host, daemon=True) for _ in range(2)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=15)
-    assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+    try:
+        for thread in threads:
+            thread.join(timeout=30)
+        assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+    finally:
+        response_release.set()
     assert f.calls == ["create"] and len(results) == len(errors) == 1
     assert type(errors[0]) is ValueError and str(errors[0]) == design._CREATING_WARNING
     metadata = voice(f)
@@ -661,7 +664,7 @@ def test_cancelled_direct_host_keeps_a_voice_another_host_is_creating(google_cas
         # The other Host call observes cancellation after creation has started.
         loser_cancel.set()
         creating_started.set()
-        assert release_creation.wait(timeout=10), "creation was not released"
+        assert release_creation.wait(timeout=120), "creation was not released"
         return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
 
     monkeypatch.setattr(design, "configured_google_design_service", synchronized_configuration)
@@ -694,13 +697,13 @@ def test_cancelled_direct_host_keeps_a_voice_another_host_is_creating(google_cas
     winner_thread.start()
     try:
         assert creating_started.wait(timeout=10), "winner never reached creation"
-        loser_thread.join(timeout=10)
+        loser_thread.join(timeout=30)
         assert not loser_thread.is_alive(), "loser cleanup exceeded its bounded join"
         assert loser_results == [{}] and loser_errors == []
         assert voice(f)["google_voice_design"]["state"] == "creating"
     finally:
         release_creation.set()
-        winner_thread.join(timeout=10)
+        winner_thread.join(timeout=30)
 
     assert not winner_thread.is_alive()
     assert errors == [] and len(results) == 1

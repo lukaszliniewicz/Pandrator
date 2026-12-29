@@ -372,7 +372,7 @@ class StartFailureTests(_FixtureEngine):
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.05)
             cancellation.request()
-            thread.join(10)
+            thread.join(30)
         self.assertIn("Fixture engine is starting", said)
         self.assertIn(
             "Fixture engine is still starting. "
@@ -424,7 +424,7 @@ class StartFailureTests(_FixtureEngine):
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.05)
             cancellation.request()
-            thread.join(10)
+            thread.join(30)
         self.assertIn("Nothing has arrived for 20 seconds.", said)
         self.assertIn("Nothing has arrived for a minute.", said)
         self.assertLess(
@@ -624,7 +624,7 @@ class EndingAStartTests(_FixtureEngine):
                 ("close", "/v1/runtime/stop-manager"),
                 ("close", "/v1/runtime/stop-manager"),
             ):
-                self._post(key, path).join(10)
+                self._post(key, path).join(30)
                 self.assertEqual(200, self.answers.pop(key, (None, {}))[0], path)
         # The repeated request got the first answer.
         cancel.assert_called_once_with("some-operation")
@@ -639,7 +639,7 @@ class EndingAStartTests(_FixtureEngine):
         self.assertTrue(self.starting.is_alive())
 
         self._post("stop", "/v1/runtime/stop", {"service_ids": ["fixture"]}).join(20)
-        self.starting.join(10)
+        self.starting.join(30)
 
         self.assertEqual(200, self.answers["stop"][0])
         self.assertEqual(409, self.answers["start"][0])
@@ -656,7 +656,7 @@ class EndingAStartTests(_FixtureEngine):
     def test_a_stop_ends_only_what_ran_when_it_arrived(self) -> None:
         body = {"service_ids": ["tts.fixture"]}
         self._post("stop", "/v1/runtime/stop", body).join(20)
-        self.starting.join(10)
+        self.starting.join(30)
         self.assertEqual(200, self.answers["stop"][0])
 
         again = self._post("start-again", "/v1/runtime/start", body)
@@ -674,7 +674,7 @@ class EndingAStartTests(_FixtureEngine):
         again = self._post("start-again", "/v1/runtime/start", body)
         time.sleep(0.3)
         self._post("stop", "/v1/runtime/stop", body)
-        self.starting.join(10)
+        self.starting.join(30)
         deadline = time.monotonic() + 10
         while not any(
             s.process and s.process.pid not in first

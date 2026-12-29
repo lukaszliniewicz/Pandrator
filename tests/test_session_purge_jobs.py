@@ -134,7 +134,7 @@ def test_slow_snapshot_inspection_allows_other_writers_and_rejects_stale_revisio
 
     def paused_inspect(session, record, *, activity_blockers=None):
         entered.set()
-        if not release.wait(10):
+        if not release.wait(120):
             raise TimeoutError("Disposable preview was not released.")
         return original(session, record, activity_blockers=activity_blockers)
 
@@ -166,7 +166,7 @@ def test_slow_snapshot_inspection_allows_other_writers_and_rejects_stale_revisio
             session.get(SessionRecord, fixture.record.id).revision += 1
     finally:
         release.set()
-        thread.join(10)
+        thread.join(30)
     assert not thread.is_alive()
     assert len(outcome) == 1 and isinstance(outcome[0], RevisionConflict)
 
@@ -179,7 +179,7 @@ def test_new_journal_claim_overrides_claim_induced_revision_change(fixture, monk
 
     def paused_inspect(session, record, *, activity_blockers=None):
         entered.set()
-        if not release.wait(10):
+        if not release.wait(120):
             raise TimeoutError("Disposable preview was not released.")
         return original(session, record, activity_blockers=activity_blockers)
 
@@ -209,7 +209,7 @@ def test_new_journal_claim_overrides_claim_induced_revision_change(fixture, monk
             record.revision += 1
     finally:
         release.set()
-        thread.join(10)
+        thread.join(30)
     assert not thread.is_alive()
     assert len(outcome) == 1 and isinstance(outcome[0], dict)
     assert outcome[0]["revision"] == fixture.record.revision

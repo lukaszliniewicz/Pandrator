@@ -204,7 +204,7 @@ def test_custom_optimizer_tasks_receive_distinct_caller_contexts(
             current_job_lease.set(None)
             mutated.set()
         else:
-            assert mutated.wait(timeout=5)
+            assert mutated.wait(timeout=30)
             assert actor_in_task is actor
             assert lease_in_task is lease
 

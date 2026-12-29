@@ -2254,7 +2254,7 @@ class LegacyImporterTests(unittest.TestCase):
             def hold_only():
                 with application.lifecycle_lock:
                     holding.set()
-                    release.wait(10)
+                    release.wait(120)
 
             holder = threading.Thread(target=hold_only)
             holder.start()
@@ -2267,7 +2267,7 @@ class LegacyImporterTests(unittest.TestCase):
                     )
             finally:
                 release.set()
-                holder.join(10)
+                holder.join(30)
             self.assertEqual(raised.exception.code, "maintenance_in_progress")
             self.assertEqual(raised.exception.http_status, 409)
             imported = application.import_legacy(

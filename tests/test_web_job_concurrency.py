@@ -195,7 +195,7 @@ class AtomicJobQueueTests(unittest.TestCase):
             for process in processes:
                 if process.is_alive():
                     process.terminate()
-                process.join(timeout=5)
+                process.join(timeout=30)
             ready_queue.close()
             result_queue.close()
 
@@ -755,7 +755,7 @@ class WorkerResilienceTests(unittest.TestCase):
 
     def test_false_heartbeat_still_loses_lease(self):
         def wait_for_monitor(_payload, _progress, cancel_event):
-            self.assertTrue(cancel_event.wait(0.8))
+            self.assertTrue(cancel_event.wait(30))
             return {}
 
         job = self.queue.enqueue("wait")

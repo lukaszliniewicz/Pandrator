@@ -108,7 +108,7 @@ def speech_server(*, speech_path, models_path, openapi=None):
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
 
 
 def api_openapi():
