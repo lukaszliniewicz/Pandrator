@@ -1123,6 +1123,7 @@ class PDFIngestionTests(unittest.TestCase):
             len(blocks("3.14 was the first value, followed by", "3.15 as the next value.")), 1
         )
         self.assertEqual(len(blocks("3. The first of the two items", "5. The second item")), 2)
+        self.assertEqual(len(blocks("1)2024 went better", "3)2025 went worse")), 2)
 
     def test_rotated_edge_text_is_kept_separate_and_removed_as_a_marginal(self):
         with tempfile.TemporaryDirectory() as directory:

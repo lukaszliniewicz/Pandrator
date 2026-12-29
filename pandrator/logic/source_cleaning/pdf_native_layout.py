@@ -555,7 +555,7 @@ def _both_numbered_items(
     unless a full stop or bracket follows the number. ``3.14`` is a quantity.
     """
     return all(
-        re.match(r"^\s*(?:\d{1,4}[.)](?!\d)|\d{1,3}\s)", str(line.get("text") or ""))
+        re.match(r"^\s*(?:\d{1,4}(?:\.(?!\d)|\))|\d{1,3}\s)", str(line.get("text") or ""))
         for line in (previous, current)
     )
 

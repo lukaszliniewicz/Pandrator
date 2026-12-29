@@ -223,6 +223,26 @@ def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
         assert (read.encoding, read.damaged) == (encoding, 0)
 
 
+@pytest.mark.parametrize(
+    ("encoding", "text"),
+    [("cp932", "警察署の前で待っていました。"), ("big5", "他在警察局前面等了很久。"),
+     ("gb18030", "他在警察局前面等了很久。"), ("cp949", "그는 경찰서 앞에서 기다렸다.")],
+)
+def test_one_long_line_is_judged_in_the_encoding_of_the_whole_file(
+    tmp_path, monkeypatch, encoding, text
+):
+    book = tmp_path / "upload.part"
+    book.write_bytes((text * 200).encode(encoding))
+    whole = text_reading.read_text_file(book)
+    assert whole.text == text * 200
+    for limit in range(1_000, 1_006):
+        monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
+
+        read = text_reading.validate_text_source(book, "large.txt")
+
+        assert text.startswith(read.text[:5]) and read.damaged == 0
+
+
 def test_a_file_of_all_byte_values_is_refused():
     with pytest.raises(ValueError, match="Save the file as UTF-8"):
         decode_text_bytes(bytes(range(256)), "binary.txt")

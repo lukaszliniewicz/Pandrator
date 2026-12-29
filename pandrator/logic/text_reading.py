@@ -261,13 +261,15 @@ def _whole_characters(raw: bytes) -> bytes:
     end = raw.rfind(b"\n") + 1
     if end:
         return raw[: end + -end % width]
-    # One long line. In UTF-8 it may end inside a letter, which is left out.
-    decoder = getincrementaldecoder("utf-8")()
-    try:
-        decoder.decode(raw)
-    except UnicodeDecodeError:
-        return raw
-    return raw[: len(raw) - len(decoder.getstate()[0])]
+    # One long line may end inside a letter of several bytes, which is left out.
+    for encoding in ("utf-8", *sorted(MULTI_BYTE_ENCODINGS)):
+        decoder = getincrementaldecoder(encoding)()
+        try:
+            decoder.decode(raw)
+        except UnicodeDecodeError:
+            continue
+        return raw[: len(raw) - len(decoder.getstate()[0])]
+    return raw
 
 
 def decode_text_bytes(raw: bytes, filename: str = "the file") -> TextRead:
