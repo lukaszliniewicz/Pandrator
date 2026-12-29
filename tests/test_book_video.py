@@ -168,6 +168,16 @@ def test_a_matcher_without_an_answer_leaves_the_usual_fonts(answer):
         assert book_video._font_choice({}, "ja") == (Path("C:/Windows/Fonts/arial.ttf"), 0, "")
 
 
+def test_a_cancelled_export_does_not_wait_for_the_fonts():
+    cancelled = threading.Event()
+    cancelled.set()
+    with (
+        mock.patch.object(book_video.shutil, "which", return_value="fc-match"),
+        pytest.raises(ProcessCancelled),
+    ):
+        book_video.prepare_book_layout({}, "A short passage.", "en", cancel_event=cancelled)
+
+
 @pytest.mark.parametrize(
     ("language", "text", "fontconfig_language"),
     [

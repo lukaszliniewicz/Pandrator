@@ -105,7 +105,9 @@ def _parse_font_match(output: str) -> tuple[Path, int, str] | None:
     return path, int(index) if index.isdecimal() else 0, family
 
 
-def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
+def _font_choice(
+    settings: dict, language: str, cancel_event: threading.Event | None = None
+) -> tuple[Path, int, str]:
     supplied = str(settings.get("book_font_path") or "").strip()
     if supplied:
         path = Path(supplied).expanduser()
@@ -119,8 +121,9 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
         # The Windows build of fc-match reads no options: "-f" would be a font's name.
         # Its first call on a computer reads every font there and can take a minute.
         try:
-            result = subprocess.run(
+            result = run_cancellable(
                 [matcher, pattern, "family", "file", "index"],
+                cancel_event=cancel_event,
                 check=True,
                 capture_output=True,
                 text=True,
@@ -148,11 +151,17 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
     )
 
 
-def prepare_book_layout(settings: dict, text: str, language: str) -> BookLayout:
+def prepare_book_layout(
+    settings: dict,
+    text: str,
+    language: str,
+    *,
+    cancel_event: threading.Event | None = None,
+) -> BookLayout:
     validate_book_settings(settings)
     options = {**BOOK_DEFAULTS, **settings}
     width, height = (1280, 720) if options["book_resolution"] == "720p" else (1920, 1080)
-    path, face_index, matched_family = _font_choice(options, language)
+    path, face_index, matched_family = _font_choice(options, language, cancel_event)
     font_index = face_index & 0xFFFF
     size = round(options["book_font_size"] * height / 1080)
     try:

@@ -575,7 +575,9 @@ def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monk
     assert _part_for(tmp_path / "third", spec).read_bytes() == server.payload
 
 
-def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(https, tmp_path, monkeypatch):
+def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(
+    https, tmp_path, monkeypatch, caplog
+):
     """Two downloads of one file at once: the second writes a part with a name of its own."""
     server, environment = https
     spec = ArtifactSpec(
@@ -608,6 +610,7 @@ def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(https, tmp_path
         downloader = ArtifactDownloader(environment=environment, retry_delays=())
         assert downloader.download(spec, destination).read_bytes() == server.payload
         assert held and part not in held
+        assert str(held[-1]) in caplog.text
     finally:
         monkeypatch.undo()
         other_download.release()
@@ -697,13 +700,16 @@ def test_an_old_part_whose_lock_is_held_is_left_alone(tmp_path):
         held.release()
 
 
-def test_an_old_part_without_a_lock_is_left_alone(tmp_path):
+def test_an_old_part_that_ended_in_an_error_is_cleared_away(tmp_path):
+    """The lock goes with the download, so only the age tells of such a part."""
     part = tmp_path / ".fallback.0123456789abcdef.part"
-    part.write_bytes(b"old")
+    recent = tmp_path / ".recent.0123456789abcdef.part"
+    for path in (part, part.with_name(part.name + ".etag"), recent):
+        path.write_bytes(b"old")
     aged = time.time() - 15 * 24 * 60 * 60
     os.utime(part, (aged, aged))
     ArtifactDownloader._cleanup_stale_parts(tmp_path / "program")
-    assert part.is_file()
+    assert list(tmp_path.iterdir()) == [recent]
 
 
 def test_a_part_is_checked_for_age_again_while_its_lock_is_held(tmp_path):
