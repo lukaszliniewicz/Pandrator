@@ -1,8 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('a tab keeps its latest export through a restart and forgets a deleted one', async ({
-  page
-}) => {
+/** A project with one language, whose operations each test answers itself. */
+async function openLanguages(page: Page) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -35,34 +34,13 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
     created_at: '2026-12-14T09:00:00+00:00',
     holds: []
   };
-  const operation = {
-    id: 'operation-1',
-    project_id: 'project-1',
-    action: 'export',
-    export_kind: 'subtitles',
-    status: 'completed',
-    preview_digest: 'b'.repeat(64),
-    expired: false,
-    expires_at: '2026-12-14T09:30:00+00:00',
-    child_job_count: 1,
-    eligible_count: 0,
-    children: [
-      {
-        branch_id: branch.id,
-        session_id: branch.session_id,
-        target_language: 'de',
-        state: 'completed',
-        eligible: false
-      }
-    ]
-  };
   await page.route(
     `**/api/v1/sessions/${session.id}/translation-project*`,
     (route) =>
       route.fulfill({
         json: {
           project: {
-            id: operation.project_id,
+            id: 'project-1',
             name: 'Languages',
             source_session_id: session.id,
             source_session_name: session.name,
@@ -84,6 +62,34 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
         }
       })
   );
+  return { session, branch };
+}
+
+test('a tab keeps its latest export through a restart and forgets a deleted one', async ({
+  page
+}) => {
+  const { session, branch } = await openLanguages(page);
+  const operation = {
+    id: 'operation-1',
+    project_id: 'project-1',
+    action: 'export',
+    export_kind: 'subtitles',
+    status: 'completed',
+    preview_digest: 'b'.repeat(64),
+    expired: false,
+    expires_at: '2026-12-14T09:30:00+00:00',
+    child_job_count: 1,
+    eligible_count: 0,
+    children: [
+      {
+        branch_id: branch.id,
+        session_id: branch.session_id,
+        target_language: 'de',
+        state: 'completed',
+        eligible: false
+      }
+    ]
+  };
   await page.route(
     `**/api/v1/translation-projects/${operation.project_id}/operations/preview`,
     async (route) => {
@@ -190,4 +196,72 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
   answer = 'deleted';
   await page.reload();
   await expect.poll(remembered).toEqual([]);
+});
+
+test('speech for a language is generated where it is missing, or again as asked', async ({
+  page
+}) => {
+  const { session, branch } = await openLanguages(page);
+  const asked: Array<Record<string, unknown>> = [];
+  await page.route(
+    '**/api/v1/translation-projects/project-1/operations/preview',
+    (route) => {
+      const body = route.request().postDataJSON();
+      asked.push(body);
+      const all = body.mode === 'all';
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: `operation-${asked.length}`,
+          project_id: 'project-1',
+          action: 'generate',
+          export_kind: 'subtitles',
+          status: 'preview',
+          preview_digest: 'c'.repeat(64),
+          expired: false,
+          expires_at: new Date(Date.now() + 600_000).toISOString(),
+          child_job_count: 1,
+          eligible_count: 1,
+          children: [
+            {
+              branch_id: branch.id,
+              session_id: branch.session_id,
+              target_language: 'de',
+              state: 'pending',
+              eligible: true,
+              preview: {
+                mode: body.mode,
+                blocks_total: 5000,
+                blocks_to_generate: all ? 5000 : 12
+              }
+            }
+          ]
+        }
+      });
+    }
+  );
+  await page.goto(`/sessions/${session.id}/languages`);
+  await page.getByLabel('Select German').check();
+  const generate = page.getByRole('button', { name: 'Generate selected' });
+  await generate.click();
+  await expect(
+    page.getByRole('heading', { name: 'Speech: not started yet' })
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /12 of 5.000 speech blocks are spoken; the others have a recording\./
+    )
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Generate speech in one language' })
+  ).toBeEnabled();
+
+  await page
+    .getByRole('combobox', { name: 'Speech' })
+    .selectOption({ label: 'Everything again' });
+  await generate.click();
+  await expect(
+    page.getByText(/5.000 speech blocks are spoken\./)
+  ).toBeVisible();
+  expect(asked.map((body) => body.mode)).toEqual(['missing', 'all']);
 });

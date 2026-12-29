@@ -38,6 +38,7 @@ from .dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
+from .dispatch_termination import require_active_editing_run
 from .generation_cast_runtime import remap_markup
 from .generation_controls import (
     RevisionConflict,
@@ -1110,6 +1111,7 @@ class SpeechOptimizationDispatchRunService:
                 run.error_message or "The dispatch run failed.",
                 409,
             )
+        require_active_editing_run(run, "speech-optimisation")
         for candidate in batches:
             if candidate.status == "leased" and _expired_lease(
                 candidate.lease_expires_at, now
@@ -1190,6 +1192,10 @@ class SpeechOptimizationDispatchRunService:
         batch = session.get(SpeechOptimizationDispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        require_active_editing_run(
+            session.get(SpeechOptimizationDispatchRun, batch.dispatch_run_id),
+            "speech-optimisation",
+        )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(
@@ -1221,6 +1227,10 @@ class SpeechOptimizationDispatchRunService:
         batch = session.get(SpeechOptimizationDispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        require_active_editing_run(
+            session.get(SpeechOptimizationDispatchRun, batch.dispatch_run_id),
+            "speech-optimisation",
+        )
         now = utcnow()
         if batch.lease_token != lease_token:
             raise DispatchError(
@@ -1529,6 +1539,7 @@ class SpeechOptimizationDispatchRunService:
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
+        require_active_editing_run(run, "speech-optimisation")
         try:
             normalized_delta = normalize_context_delta(context_delta)
         except (TypeError, ValueError) as error:

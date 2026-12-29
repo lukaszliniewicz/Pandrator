@@ -1025,3 +1025,71 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertEqual(
             "source_session_mismatch", response.get_json()["error"]["code"]
         )
+
+    def test_terminate_cancels_an_open_run_and_refuses_late_submission(self):
+        from pandrator.web.session_purge import SessionPurgeService
+
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_id)
+        run_id = created["run_id"]
+        document = self._document("book.epub")
+        with (
+            patch(
+                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                return_value=EpubExtractionResult.success(document.plain_text()),
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "build_cleaned_epub_source_document",
+                return_value=document,
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "propose_embedded_chapter_operations",
+                return_value=[],
+            ),
+        ):
+            prepared = self.extension["source_cleaning_dispatch"].prepare_run(
+                run_id, lambda _fraction, _message: None, Event()
+            )
+        self.assertEqual("ready", prepared["status"])
+        claimed = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-runs/{run_id}/claim",
+            json={"lease_seconds": 900},
+            headers=self._headers("source-terminate-claim"),
+        )
+        self.assertEqual(200, claimed.status_code, claimed.get_json())
+        terminated = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-runs/{run_id}/terminate",
+            json={},
+            headers=self._headers("source-terminate-cancel"),
+        )
+        self.assertEqual(200, terminated.status_code, terminated.get_json())
+        self.assertEqual("cancelled", terminated.get_json()["status"])
+        self.assertEqual("cancelled", terminated.get_json()["termination"]["action"])
+
+        late = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-batches/{claimed.get_json()['batch_id']}/submit",
+            json={
+                "lease_token": claimed.get_json()["lease_token"],
+                "result": {
+                    "kind": "source_cleaning",
+                    "phase": "metadata",
+                    "decisions": [],
+                },
+            },
+            headers=self._headers("source-terminate-late-submit"),
+        )
+        self.assertEqual(409, late.status_code, late.get_json())
+        self.assertEqual("run_terminated", late.get_json()["error"]["code"])
+
+        with self.extension["database"].session() as session:
+            purge = SessionPurgeService(self.extension["database"], self.extension["paths"])
+            self.assertEqual(
+                [],
+                [
+                    blocker
+                    for blocker in purge._busy(session, session_id)
+                    if "dispatch_runs" in blocker
+                ],
+            )

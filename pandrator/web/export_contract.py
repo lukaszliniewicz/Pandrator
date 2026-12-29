@@ -129,7 +129,7 @@ def build_export_contract(
 def export_target_audio_format(
     *, workflow_kind: str, settings: dict[str, Any]
 ) -> str | None:
-    """Return the chosen audio format for an export of assembled narration."""
+    """Return the audio format chosen for an export of assembled narration, if one is."""
 
     try:
         export_mode = normalize_export_mode(
@@ -139,7 +139,7 @@ def export_target_audio_format(
         return None
     if workflow_kind != "audiobook" or export_mode not in {"media", "audio"}:
         return None
-    return str(settings.get("format") or "wav").strip().lower() or "wav"
+    return str(settings.get("format") or "").strip().lower() or None
 
 
 def assembled_format_refusal(

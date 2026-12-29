@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from .accounts.api_schemas import (
     AccountCreateRequest,
     AccountListResponse,
+    AccountResetCheckRequest,
+    AccountResetCheckResponse,
     AccountResetIssueRequest,
     AccountResetIssueResponse,
     AccountResetRedeemRequest,
@@ -50,6 +52,8 @@ ACCOUNT_SCHEMAS = {
         AccountUpdateRequest,
         AccountResetIssueRequest,
         AccountResetRedeemRequest,
+        AccountResetCheckRequest,
+        AccountResetCheckResponse,
         AccountSummaryResponse,
         AccountListResponse,
         AccountResetIssueResponse,
@@ -138,8 +142,20 @@ def account_paths() -> dict[str, Any]:
                 "issueUserPasswordReset",
                 request_schema="AccountResetIssueRequest",
                 response_schema="AccountResetIssueResponse",
-                description="Issue a one-use 30-minute password setup link. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption.",
+                description="Issue a one-use password setup link, valid for a day for a first password and for 30 minutes afterwards. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption.",
             ),
+        },
+        "/api/v1/auth/password-reset/check": {
+            "post": {
+                **operation(
+                    "checkPasswordReset",
+                    request_schema="AccountResetCheckRequest",
+                    response_schema="AccountResetCheckResponse",
+                    public=True,
+                    description="Say whose link this is and until when it works. Uses nothing up. Requires no browser session or CSRF cookie.",
+                ),
+                "x-one-use-grant": True,
+            },
         },
         "/api/v1/auth/password-reset": {
             "post": {

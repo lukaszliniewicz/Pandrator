@@ -76,6 +76,13 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             "Media edit transcription",
             workflow_kind="media_edit",
         )
+        # The recordings here are a few bytes, with no frames to align cuts to.
+        frames = patch(
+            "pandrator.web.media_process.probe_media_timeline",
+            side_effect=MediaProcessError("no picture"),
+        )
+        frames.start()
+        self.addCleanup(frames.stop)
 
     def tearDown(self):
         self.database.dispose()

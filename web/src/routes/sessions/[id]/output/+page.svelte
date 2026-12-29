@@ -603,6 +603,13 @@
       { issues_total?: number } | undefined;
     return job.status === 'succeeded' ? Number(issues?.issues_total ?? 0) : 0;
   }
+  /** What the finished file is like and was not asked for. */
+  function exportNotes(job: JobRecord): string[] {
+    const notes = job.result_json?.warnings;
+    return job.status === 'succeeded' && Array.isArray(notes)
+      ? notes.map(String)
+      : [];
+  }
   function jobLabel(job: JobRecord) {
     if (isVideoTailWarning(job)) {
       return job.result_json?.video_tail_decision === 'extend'
@@ -1043,6 +1050,9 @@
                 >
                   <FailureText text={job.error_message} />
                 </div>{/if}
+              {#each exportNotes(job) as note (note)}<p class="mt-1 text-xs">
+                  {note}
+                </p>{/each}
               {#if captionIssues(job)}
                 <p class="mt-1 text-xs">
                   {captionIssues(job) === 1

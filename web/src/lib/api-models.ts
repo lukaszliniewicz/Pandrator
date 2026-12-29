@@ -259,6 +259,9 @@ export type ProjectOperation = {
     preview?: Record<string, unknown> & {
       required_confirmations?: string[];
       downloads?: unknown[];
+      mode?: 'missing' | 'all';
+      blocks_total?: number;
+      blocks_to_generate?: number;
     };
   }[];
 };

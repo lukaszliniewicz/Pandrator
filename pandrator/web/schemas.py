@@ -1258,6 +1258,19 @@ class DispatchRunTerminationRequest(StrictModel):
     reason: str = Field(min_length=1, max_length=4000)
 
 
+class EditingDispatchRunTerminationRequest(StrictModel):
+    """Cancel or supersede one open editing dispatch run.
+
+    Every field has a default so a bare Cancel request works; a newer
+    assistant sends optional fields only when their value differs from it.
+    """
+
+    expected_status: str | None = Field(default=None, min_length=1, max_length=40)
+    action: Literal["cancelled", "superseded"] = "cancelled"
+    reason: str = Field(default="Cancelled.", min_length=1, max_length=4000)
+    replacement_run_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+
 class DispatchRunCreateRequest(DispatchExecutionMixin):
     kind: Literal["correction", "translation"]
     source_artifact_id: str | None = Field(default=None, min_length=1, max_length=80)
@@ -2137,6 +2150,7 @@ SCHEMA_MODELS = {
         AgentRunCreateRequest,
         DispatchRunCreateRequest,
         DispatchRunTerminationRequest,
+        EditingDispatchRunTerminationRequest,
         ReviewSplitInspection,
         WorkflowInputSelection,
         SpeechOptimizationConfiguration,

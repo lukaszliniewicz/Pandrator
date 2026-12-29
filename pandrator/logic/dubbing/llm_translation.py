@@ -1958,10 +1958,23 @@ def translate_srt_content(
                 )
                 return combined
 
-            raise ValueError(
-                f"Failed to translate {label} after {structured_attempts} structured "
+            failure = ValueError(
+                f"Failed to translate {label}: {last_error}."
+                if cut_off
+                else f"Failed to translate {label} after {structured_attempts} structured "
                 f"response attempts: {last_error}"
-            ) from last_error
+            )
+            llm_handler.carry_completion_usage(
+                failure,
+                llm_handler.completion_result_summary(
+                    model=resolved.model_name,
+                    cost=metrics.cost,
+                    response_count=metrics.provider_response_count,
+                    cost_sources=metrics.cost_sources,
+                    usage=metrics.usage,
+                ),
+            )
+            raise failure from last_error
 
         next_block = blocks[index + 1] if index < len(blocks) - 1 else None
         return translate_unit(

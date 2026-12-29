@@ -320,6 +320,21 @@ test('running Segment narration again says which edits and audio stay behind', a
   expect(counts).toHaveLength(3);
 });
 
+test('a transcript in another language than the recording is noticed on its card', async ({
+  page
+}) => {
+  await login(page);
+  const id = await createSession(page, 'Language doubt');
+  const message =
+    'Most of this recording seems to be in French, but it was transcribed as English. Choose French as the source language and transcribe again.';
+  const done = completedTranscribe();
+  (done.artifact as { metadata_json: Record<string, unknown> }).metadata_json =
+    { stt_routing: { language_check: { used: 'en', heard: 'fr', message } } };
+  await mockWorkflow(page, id, () => [done]);
+  await page.goto(`/sessions/${id}`);
+  await expect(card(page, 'Transcribe media').getByText(message)).toBeVisible();
+});
+
 test('completed preprocessing stage starts folded and expands with keyboard', async ({
   page
 }) => {

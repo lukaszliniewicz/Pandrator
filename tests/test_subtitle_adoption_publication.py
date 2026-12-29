@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from sqlalchemy import select
@@ -27,6 +28,7 @@ from pandrator.web.models import (
     SourceRecord,
 )
 from pandrator.web.openapi import build_openapi_document
+from pandrator.web.source_management import _validate_source
 from tests.web_test_support import prepare_web_test_data_root
 
 SOURCE = b"1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n"
@@ -369,3 +371,41 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
             )
         generated = json.loads((Path(__file__).resolve().parents[1] / "openapi.json").read_text())
         self.assertEqual(generated["paths"][path]["post"], operation)
+
+    @unittest.skipIf(os.name == "nt", "Hard links are only used on POSIX drives")
+    def test_link_permission_error_falls_back_to_replace(self):
+        def refuse_link(source, destination, *args, **kwargs):
+            raise PermissionError("hard links are not supported on this drive")
+
+        with patch.object(os, "link", refuse_link):
+            adopted = self.adopt()
+        self.assertFalse(adopted["reused"])
+        self.assertIn(b"Hello, world.", self.destination.read_bytes())
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def test_cp1250_subtitle_source_gets_a_clear_utf8_message(self):
+        polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
+        self.source.write_bytes(polish)
+        with self.assertRaisesRegex(ValueError, "legacy-source.srt.*UTF-8"):
+            self.adopt()
+        self.assertEqual(self.source.read_bytes(), polish)
+
+    def test_cp1250_replacement_subtitle_gets_a_clear_utf8_message(self):
+        polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
+        self.source.write_bytes(polish)
+        artifact = self.services["artifacts"].register(self.source, kind="srt", role="upload")
+        with self.database.session() as session:
+            asset = SourceAsset(
+                workspace_id=artifact.workspace_id,
+                artifact_id=artifact.id,
+                display_name="napisy.srt",
+                kind="srt",
+            )
+            session.add(asset)
+            session.flush()
+            asset_id = asset.id
+        services = SimpleNamespace(paths=self.services["paths"])
+        with self.database.session() as session:
+            with self.assertRaisesRegex(ValueError, "legacy-source.srt.*UTF-8"):
+                _validate_source(services, session, asset_id, "primary")
+

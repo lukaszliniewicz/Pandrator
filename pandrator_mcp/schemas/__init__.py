@@ -281,7 +281,13 @@ from .workflow import (
     PlanWorkflowInput,
     RunWorkflowInput,
 )
-from .workflow_controls import GetDispatchPreviewInput, TerminateDispatchRunInput
+from .workflow_controls import (
+    GetDispatchPreviewInput,
+    TerminateDispatchRunInput,
+    TerminateMediaEditDispatchRunInput,
+    TerminateSourceCleaningDispatchRunInput,
+    TerminateSpeechOptimizationDispatchRunInput,
+)
 from .workflow_inputs import (
     ConfigureSpeechOptimizationInput,
     GetWorkflowInputsInput,
@@ -483,6 +489,9 @@ __all__ = [
     "SESSION_BRANCH_INPUT_MODELS",
     "GetSubtitleEvidenceRoutesInput",
     "TerminateDispatchRunInput",
+    "TerminateMediaEditDispatchRunInput",
+    "TerminateSourceCleaningDispatchRunInput",
+    "TerminateSpeechOptimizationDispatchRunInput",
     "GetDispatchPreviewInput",
     "GetWorkflowInputsInput",
     "SelectWorkflowInputInput",

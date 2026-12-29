@@ -449,6 +449,21 @@ def _unique_block(sequence, block) -> bool:
     )
 
 
+def _same_from_the_end(opcodes, a, b) -> bool:
+    """Whether matching from the end pairs the same words as from the start.
+
+    Where a repeated word could be paired in several ways, matching takes the
+    first of them, and from the end the last. Only where both agree is there
+    one alignment.
+    """
+
+    backwards = SequenceMatcher(None, a[::-1], b[::-1], autojunk=False).get_opcodes()
+    return opcodes == [
+        (tag, len(a) - j, len(a) - i, len(b) - target_end, len(b) - k)
+        for tag, i, j, k, target_end in reversed(backwards)
+    ]
+
+
 def map_original_text(aligned: AlignedBookText, display_text: str) -> AlignedBookText | None:
     """Map spelling only; replacement islands receive one real union interval."""
     if not isinstance(display_text, str) or not qwen_alignment.alignment_key(display_text):
@@ -474,11 +489,17 @@ def map_original_text(aligned: AlignedBookText, display_text: str) -> AlignedBoo
         return None
     if not any(tag == "equal" for tag, *_ in opcodes) and not len(a) == len(b) == 1:
         return None
-    for tag, i, j, k, target_end in opcodes:
-        if tag == "equal" and (
-            not _unique_block(a, a[i:j]) or not _unique_block(b, b[k:target_end])
-        ):
-            return None
+    repeated = [
+        position
+        for position, (tag, i, j, k, target_end) in enumerate(opcodes)
+        if tag == "equal"
+        and not (_unique_block(a, a[i:j]) and _unique_block(b, b[k:target_end]))
+    ]
+    # A repeated word says where it belongs only between two changed ones.
+    if any(position in {0, len(opcodes) - 1} for position in repeated) or (
+        repeated and not _same_from_the_end(opcodes, a, b)
+    ):
+        return None
     words = []
     word_index = 0
     replacements = 0

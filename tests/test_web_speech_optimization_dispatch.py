@@ -933,6 +933,47 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         self.assertEqual(422, response.status_code, response.get_json())
         self.assertEqual("source_not_found", response.get_json()["error"]["code"])
 
+    def test_terminate_cancels_an_open_run_and_refuses_late_submission(self):
+        from pandrator.web.session_purge import SessionPurgeService
+        from pandrator.web.source_management import assert_session_idle
+
+        rows = [{"processed_sentence": "Hello world.", "language": "en"}]
+        record, _source, _path = self._create_source(
+            workflow_kind="audiobook",
+            role="prepared_text",
+            filename="prepared.json",
+            content=json.dumps(rows),
+        )
+        run = self._create_run(record.id, max_units_per_batch=1)
+        claimed = self._claim(run["id"], 1)
+        terminated = self.client.post(
+            f"/api/v1/speech-optimization-dispatch-runs/{run['id']}/terminate",
+            json={},
+            headers=self._headers("speech-terminate-1"),
+        )
+        self.assertEqual(200, terminated.status_code, terminated.get_json())
+        self.assertEqual("cancelled", terminated.get_json()["status"])
+        self.assertEqual("cancelled", terminated.get_json()["termination"]["action"])
+
+        late = self.client.post(
+            f"/api/v1/speech-optimization-dispatch-batches/{claimed['batch_id']}/submit",
+            json={
+                "lease_token": claimed["lease_token"],
+                "result": {
+                    "kind": "speech_optimization",
+                    "items": [{"unit_id": claimed["batch"]["units"][0]["unit_id"], "text": "Hello world."}],
+                },
+            },
+            headers=self._headers("speech-late-submit"),
+        )
+        self.assertEqual(409, late.status_code, late.get_json())
+        self.assertEqual("run_terminated", late.get_json()["error"]["code"])
+
+        with self.extension["database"].session() as session:
+            assert_session_idle(session, record.id)
+            purge = SessionPurgeService(self.extension["database"], self.extension["paths"])
+            self.assertEqual([], purge._busy(session, record.id))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from .accounts.actor_authorization import ActorAuthorizationDenied
 from .accounts.execution_actor import current_execution_actor
 from .database import Database
 from .models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     AgentRun,
     AppSetting,
     Artifact,
@@ -228,6 +229,8 @@ class SessionPurgeService:
         blockers: list[str] = []
         for model in _WORK:
             terminal_statuses = _TERMINAL | ({"stale"} if model is OutputAssembly else set())
+            if model in (DispatchRun, SourceCleaningDispatchRun, SpeechOptimizationDispatchRun, MediaEditDispatchRun):
+                terminal_statuses = terminal_statuses | FINAL_DISPATCH_RUN_STATUSES
             row = session.scalar(select(model).where(model.session_id == session_id,
                 model.status.not_in(terminal_statuses)).limit(1))
             if row is not None:

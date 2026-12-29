@@ -6,13 +6,20 @@ import hashlib
 import os
 import re
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt, split_speaker_label
+from pandrator.logic.dubbing.srt_utils import (
+    clean_caption_markup,
+    compose_srt,
+    parse_srt,
+    read_caption_text,
+    split_speaker_label,
+)
 
 from .accounts.execution_actor import current_execution_actor
 from .artifacts import ArtifactService, sha256_file
@@ -67,6 +74,11 @@ def _publish_subtitle_derivative(destination: Path, content: str) -> None:
         except FileExistsError:
             if destination.read_text(encoding="utf-8") != content:
                 raise ValueError("The existing imported subtitle derivative has changed.") from None
+        except OSError:
+            # Drives without hard links (exFAT, some network shares) refuse
+            # os.link. The destination is addressed by digest, so replacing
+            # it with the same bytes is safe.
+            os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -82,6 +94,7 @@ def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) 
     WebVTT positioning/style metadata is not part of the authoritative cue text.
     """
     content = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    block_speakers: dict[int, str] = {}
     if kind == "vtt":
         blocks = []
         for block in re.split(r"\n\s*\n+", content.strip()):
@@ -102,11 +115,18 @@ def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) 
                 hours, minutes, seconds, milliseconds = match.groups()
                 timestamps.append(f"{hours or '00'}:{minutes}:{seconds},{milliseconds}")
             body = "\n".join(lines[timing_index + 1:]).strip()
-            # Preserve a WebVTT voice annotation as an explicit speaker label.
-            body = re.sub(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>)?$", r"[\1] \2", body, flags=re.DOTALL)
+            speaker, body = clean_caption_markup(body)
+            # Keep a WebVTT voice annotation as structured speaker metadata.
+            if speaker:
+                block_speakers[len(blocks) + 1] = speaker
             blocks.append(f"{len(blocks) + 1}\n{' --> '.join(timestamps)}\n{body}")
         content = "\n\n".join(blocks)
     cues = parse_srt(content, infer_speakers=read_labels)
+    if block_speakers:
+        cues = [
+            replace(cue, speaker=block_speakers.get(cue.index, cue.speaker))
+            for cue in cues
+        ]
     timed_count = sum("-->" in line for line in content.splitlines())
     # Reject a second label with no caption before compose_srt can drop the
     # cue and shift the numbers relative to the stored revision.
@@ -174,7 +194,7 @@ def adopt_subtitle_source_in_session(
                 "imported_cues": metadata.get("imported_cues", 0),
                 "reused": True,
             }
-    text = path.read_text(encoding="utf-8-sig")
+    text = read_caption_text(path)
     cues = parse_subtitle_source(text, kind)
     content = compose_srt(cues)
     # An immutable content-addressed derivative avoids duplicate uploads, makes

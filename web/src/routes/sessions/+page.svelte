@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import {
     ArchiveRestore,
     ArrowDown,
@@ -15,7 +15,9 @@
     MoreHorizontal,
     RefreshCw,
     Search,
-    Trash2
+    Trash2,
+    Undo2,
+    X
   } from '@lucide/svelte';
   import type { ArtifactRecord, SessionRecord } from '$lib/api-models';
   import { artifactApi, sessionApi } from '$lib/domain-api';
@@ -62,6 +64,8 @@
   let preview = $state<ArtifactRecord | null>(null);
   let wizard = $state(false);
   let deleteTarget = $state<SessionRecord | null>(null);
+  let justTrashed = $state<SessionRecord | null>(null);
+  let undoButton = $state<HTMLButtonElement>();
   let retentionEnabled = $state(false);
   let folderDialog = $state(false);
   let editFolder = $state<ProjectFolderRecord | null>(null);
@@ -158,8 +162,11 @@
   }
   async function trash(item: SessionRecord) {
     try {
-      await sessionApi.trash(item.id, item.revision);
+      justTrashed = await sessionApi.trash(item.id, item.revision);
       await Promise.all([load(), appState.refreshSessions()]);
+      // The button that was pressed has gone with its project.
+      await tick();
+      undoButton?.focus({ preventScroll: true });
     } catch (caught) {
       error = errorMessage(caught);
     }
@@ -167,6 +174,7 @@
   async function restore(item: SessionRecord) {
     try {
       await sessionApi.restore(item.id, item.revision);
+      if (justTrashed?.id === item.id) justTrashed = null;
       await Promise.all([load(), appState.refreshSessions()]);
     } catch (caught) {
       error = errorMessage(caught);
@@ -351,6 +359,23 @@
             : `${groups.length} project${groups.length === 1 ? '' : 's'}`}
         </p>
       </div>
+      {#if justTrashed}<div class="trashed" role="status">
+          <Trash2 class="muted shrink-0" size={16} />
+          <span class="min-w-0 flex-1 [overflow-wrap:anywhere]"
+            >“{justTrashed.name}” is in the trash.</span
+          >
+          <button
+            bind:this={undoButton}
+            class="btn btn-secondary"
+            onclick={() => restore(justTrashed!)}
+            ><Undo2 size={15} />Undo</button
+          >
+          <button
+            class="tool"
+            aria-label="Close this message"
+            onclick={() => (justTrashed = null)}><X size={15} /></button
+          >
+        </div>{/if}
       <div class="mt-5 space-y-3">
         {#each groups as group, index (group.id)}
           {@const nested = Boolean(group.membership)}
@@ -527,13 +552,41 @@
                 group.versions[0]
               )}{/if}
           </article>
-        {:else}<div class="surface muted rounded-2xl p-8 text-center">
-            {loading
-              ? 'Loading projects…'
-              : selectedFolder && !filtersActive
-                ? 'This folder has no visible projects. Use a project’s folder button to add it here.'
-                : 'No matching projects.'}
-          </div>{/each}
+        {:else}{#if loading || !error}<div
+              class="surface muted rounded-2xl p-8 text-center"
+            >
+              {#if loading}Loading projects…{:else if filtersActive && selectedFolder}
+                <p>No project in this folder matches.</p>
+                <button
+                  class="btn btn-secondary mt-4"
+                  onclick={() => void selectFolder('')}
+                  >Look in all projects</button
+                >
+              {:else if filtersActive}
+                <p>No project matches.</p>
+                <button
+                  class="btn btn-secondary mt-4"
+                  onclick={() => {
+                    search = workflowKind = projectStatus = '';
+                  }}>Show all projects</button
+                >
+              {:else if selectedFolder === 'unfiled'}
+                Every project is in a folder.
+              {:else if selectedFolder}
+                This folder is empty. Use a project’s folder button to add it
+                here.
+              {:else}
+                <p>
+                  There are no projects yet. Begin with a text, a recording or a
+                  video.
+                </p>
+                <button
+                  class="btn btn-primary mt-4"
+                  onclick={() => (wizard = true)}
+                  ><CirclePlus size={17} />Add your first project</button
+                >
+              {/if}
+            </div>{/if}{/each}
       </div>
     </div>
   </div>
@@ -637,6 +690,21 @@
     padding: 0.55rem 0.6rem;
     font-size: 0.75rem;
     font-weight: 600;
+  }
+  .trashed {
+    position: sticky;
+    top: 0.75rem;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.9rem;
+    background: var(--paper-strong);
+    box-shadow: var(--shadow);
+    padding: 0.6rem 0.75rem 0.6rem 1rem;
+    font-size: 0.875rem;
   }
   .language-match {
     background: var(--accent-soft);

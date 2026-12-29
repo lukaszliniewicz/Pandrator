@@ -272,7 +272,8 @@
             ></button
           >{/each}
         {#if !loading && !items.length}<p class="muted p-3 text-sm">
-            No saved sounds yet.
+            Nothing is saved in the library yet. Something you made or imported
+            is offered here once you have saved it.
           </p>{/if}
       </div>{/if}
     {#if selected}<SoundPreview candidate={selected} />{/if}

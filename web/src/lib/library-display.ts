@@ -1,4 +1,5 @@
 import type { SourceAsset, SessionRecord } from './api-models';
+import { isAudioName, isVideoName } from './source-types';
 
 export type SourceCategory =
   'audio' | 'video' | 'text' | 'pdf' | 'epub' | 'subtitles' | 'other';
@@ -27,24 +28,11 @@ export function sourceCategory(
     return 'subtitles';
   if (
     source.mime_type?.startsWith('audio/') ||
-    [
-      'wav',
-      'mp3',
-      'flac',
-      'm4a',
-      'ogg',
-      'opus',
-      'aac',
-      'aiff',
-      'aif',
-      'wma'
-    ].includes(kind)
+    kind === 'm4b' ||
+    isAudioName(kind)
   )
     return 'audio';
-  if (
-    source.mime_type?.startsWith('video/') ||
-    ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', 'mpeg', 'mpg'].includes(kind)
-  )
+  if (source.mime_type?.startsWith('video/') || isVideoName(kind))
     return 'video';
   if (
     source.mime_type?.startsWith('text/') ||

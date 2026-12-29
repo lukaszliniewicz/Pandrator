@@ -109,6 +109,12 @@ test('password link works without a session, leaves the URL, and can only be red
     await expect(
       resetPage.getByLabel('New password', { exact: true })
     ).toBeVisible();
+    await expect(
+      resetPage.getByRole('heading', {
+        name: 'Choose a password for Pandrator'
+      })
+    ).toBeVisible();
+    await expect(resetPage.getByLabel('Your login name')).toHaveValue(login);
     await expect.poll(() => new URL(resetPage.url()).hash).toBe('');
     expect(
       await resetPage.evaluate(() => JSON.stringify(history.state))
@@ -118,34 +124,30 @@ test('password link works without a session, leaves the URL, and can only be red
       .getByLabel('New password', { exact: true })
       .fill('An unrelated synthetic password phrase');
     await resetPage
-      .getByLabel('Confirm new password', { exact: true })
+      .getByLabel('The same password again', { exact: true })
       .fill('A different synthetic password phrase');
     await resetPage.getByRole('button', { name: 'Save password' }).click();
     await expect(resetPage.getByRole('alert')).toContainText(
       'The passwords do not match.'
     );
     await resetPage
-      .getByLabel('Confirm new password', { exact: true })
+      .getByLabel('The same password again', { exact: true })
       .fill('An unrelated synthetic password phrase');
     await resetPage.getByRole('button', { name: 'Save password' }).click();
     await expect(resetPage.getByRole('status')).toContainText(
-      'Your password is saved.'
+      `Your password is saved. Sign in as ${login} with it.`
     );
     const auth = await (
       await recipient.request.get('/api/v1/auth/status')
     ).json();
     expect(auth.authenticated).toBe(false);
     await resetPage.goto(resetUrl);
-    await resetPage
-      .getByLabel('New password', { exact: true })
-      .fill('Another unrelated synthetic password phrase');
-    await resetPage
-      .getByLabel('Confirm new password', { exact: true })
-      .fill('Another unrelated synthetic password phrase');
-    await resetPage.getByRole('button', { name: 'Save password' }).click();
     await expect(resetPage.getByRole('alert')).toContainText(
-      /invalid|expired/i
+      'This link has been used already'
     );
+    await expect(
+      resetPage.getByLabel('New password', { exact: true })
+    ).toHaveCount(0);
   } finally {
     await recipient.close();
   }

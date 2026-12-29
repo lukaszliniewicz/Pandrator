@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from flask import jsonify, request
@@ -17,6 +18,7 @@ from .host_field_trust import require_trusted_host_fields
 from .http_idempotency import MutationIdempotency
 from .idempotency import IdempotencyConflict, IdempotencyInProgress, IdempotencyReservation
 from .media_edit import MediaEditInputsChanged, MediaEditRevisionConflict
+from .media_process import MediaProcessError
 from .models import Job
 from .route_context import RouteContext
 from .schemas import (
@@ -28,6 +30,8 @@ from .schemas import (
 )
 from .settings_identity import settings_workspace_id
 from .settings_policy import adapt_runtime_settings, stable_hash
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_job_payload(job) -> dict[str, Any]:
@@ -253,6 +257,16 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             return error_response(
                 "media_edit_word_timing_incomplete", str(error), 422, error.details
             )
+        if isinstance(error, MediaProcessError):
+            message = str(error)
+            if "No usable audio stream metadata" in message:
+                message = (
+                    "This recording has no sound track. Attach a recording with "
+                    "sound before preparing an edit."
+                )
+            return error_response("media_process_failed", message, 422)
+        if isinstance(error, (OSError, RuntimeError, TypeError)):
+            logger.exception("Unexpected media-edit failure")
         if isinstance(error, ValueError):
             message = str(error)
             status = 409 if "media_edit workflow" in message else 422

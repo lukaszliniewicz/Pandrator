@@ -1206,16 +1206,20 @@ def correct_srt_content(
         block_provider_response_count = 0
         block_cost_sources: list[str] = []
         block_usage: dict[str, Any] = {}
+
+        def spent_so_far() -> llm_handler.ChatCompletionResult | None:
+            return llm_handler.completion_result_summary(
+                model=resolved.model_name,
+                cost=block_cost,
+                response_count=block_provider_response_count,
+                cost_sources=block_cost_sources,
+                usage=block_usage,
+            )
+
         for attempt in range(1, MAX_CORRECTION_ATTEMPTS + 1):
             if cancel_event is not None and cancel_event.is_set():
                 raise llm_handler.interrupted_error(
-                    llm_handler.completion_result_summary(
-                        model=resolved.model_name,
-                        cost=block_cost,
-                        response_count=block_provider_response_count,
-                        cost_sources=block_cost_sources,
-                        usage=block_usage,
-                    ),
+                    spent_so_far(),
                     "LLM correction was canceled.",
                 )
             with progress_lock:
@@ -1259,16 +1263,7 @@ def correct_srt_content(
             try:
                 result = completion(**completion_kwargs)
             except (llm_handler.LLMRequestError, InterruptedError) as error:
-                llm_handler.carry_completion_usage(
-                    error,
-                    llm_handler.completion_result_summary(
-                        model=resolved.model_name,
-                        cost=block_cost,
-                        response_count=block_provider_response_count,
-                        cost_sources=block_cost_sources,
-                        usage=block_usage,
-                    ),
-                )
+                llm_handler.carry_completion_usage(error, spent_so_far())
                 raise
             content, cost, cost_source = _coerce_completion_content_and_cost(result)
             cut_off = _completion_finish_reason(result) == "length"
@@ -1279,10 +1274,12 @@ def correct_srt_content(
             block_response_count += 1
             block_provider_response_count += llm_handler._result_response_count(result)
             if cut_off:
-                raise ValueError(
+                failure = ValueError(
                     f"Failed to correct subtitle block {block_number}: "
                     "the response was cut off by the token limit."
                 )
+                llm_handler.carry_completion_usage(failure, spent_so_far())
+                raise failure
             try:
                 if not content:
                     raise ValueError("LLM correction returned an empty response.")
@@ -1374,10 +1371,12 @@ def correct_srt_content(
             except ValueError as error:
                 last_protocol_error = error
                 if attempt == MAX_CORRECTION_ATTEMPTS:
-                    raise ValueError(
+                    failure = ValueError(
                         f"Failed to correct subtitle block {block_number} after "
                         f"{MAX_CORRECTION_ATTEMPTS} attempts: {error}"
-                    ) from error
+                    )
+                    llm_handler.carry_completion_usage(failure, spent_so_far())
+                    raise failure from error
                 logger.warning(
                     "Correction attempt %d/%d failed for subtitle block %d: %s",
                     attempt,

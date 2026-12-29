@@ -3561,7 +3561,9 @@ A single reviewed cue.
             def __exit__(self, *_args):
                 return False
 
-            def extract_info(self, _url, download):
+            def extract_info(self, _url, download, process=True):
+                if not process:
+                    return {"title": "Example video", "id": "fixture"}
                 self.download = download
                 captured["logger"].debug("[youtube] fixture: Downloading webpage")
                 captured["logger"].warning("Some formats may be missing")
@@ -3604,7 +3606,9 @@ A single reviewed cue.
         self.assertEqual(output, captured["destination"].resolve())
         self.assertEqual(artifact.metadata_json["downloader"], "yt-dlp")
         self.assertTrue(captured["noplaylist"])
-        self.assertTrue(captured["restrictfilenames"])
+        # Its number names the file; the title is kept as what it is called.
+        self.assertTrue(captured["outtmpl"].endswith("%(id)s.%(ext)s"))
+        self.assertEqual(artifact.metadata_json["original_filename"], "Example video.mp4")
         self.assertTrue(
             any(detail == "Downloading source — 50%" for _value, detail in progress_updates)
         )
