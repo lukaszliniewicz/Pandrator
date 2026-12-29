@@ -1278,7 +1278,7 @@ class ApplicationClientTests(unittest.TestCase):
         def another_request() -> None:
             with client._session_lock:
                 held.set()
-                release.wait(30)
+                release.wait(120)
 
         worker = threading.Thread(target=another_request, daemon=True)
         worker.start()

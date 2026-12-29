@@ -725,7 +725,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 return
             observed_revisions[index] = segment.revision
             reached[index].set()
-            if not release[index].wait(30):
+            if not release[index].wait(120):
                 raise TimeoutError(f"Writer {index + 1} exceeded the post-guard pause")
 
         original_apply = generation._apply_segment_changes

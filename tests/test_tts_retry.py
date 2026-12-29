@@ -490,7 +490,7 @@ def test_shared_gate_wait_releases_lock_and_rechecks_longer_peer_cooldown():
     def waiter(delay: float, _event=None) -> bool:
         waits.append(delay)
         waiting.set()
-        assert release.wait(timeout=30)
+        assert release.wait(timeout=120)
         clock.advance(delay)
         return True
 

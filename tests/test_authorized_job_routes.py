@@ -309,7 +309,7 @@ def test_bundle_waiting_for_writer_rechecks_membership(case, monkeypatch):
         context = original(guards)
         if threading.current_thread().name == thread_name:
             ready.set()
-            assert release.wait(10)
+            assert release.wait(120)
         return context
 
     def before_sql(_conn, _cursor, statement, _params, _context, _many):

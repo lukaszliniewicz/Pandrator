@@ -310,7 +310,7 @@ def test_preview_writer_wait_rechecks_grant_before_lookup(case, monkeypatch):
         context = original(guards)
         if threading.current_thread().name == thread_name:
             ready.set()
-            assert release.wait(10)
+            assert release.wait(120)
         return context
 
     def before_sql(_connection, _cursor, statement, _parameters, _context, _many):

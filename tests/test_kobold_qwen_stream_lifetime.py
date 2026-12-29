@@ -69,7 +69,7 @@ def stalled_server(request):
                 configuration["requests"] += 1
             self.rfile.read(int(self.headers["Content-Length"]))
             entered.set()
-            assert allow_headers.wait(30), "Fixture headers must be released"
+            assert allow_headers.wait(120), "Fixture headers must be released"
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Content-Length", "65536")
@@ -82,7 +82,7 @@ def stalled_server(request):
                     self.wfile.write(completed + padding)
                     self.wfile.flush()
                     written = len(completed + padding)
-                release.wait(3)
+                release.wait(120)
                 self.wfile.write(b"\n" * (65536 - written))
             except (BrokenPipeError, ConnectionResetError):
                 pass

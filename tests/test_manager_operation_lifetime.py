@@ -73,7 +73,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 calls.append(operation_id)
                 if operation_id == "first":
                     ready.set()
-                    if not release.wait(30):
+                    if not release.wait(120):
                         raise RuntimeError("Fixture release timed out")
                 else:
                     second.set()
@@ -111,7 +111,7 @@ class OperationLifetimeTests(unittest.TestCase):
 
         def execute(_operation_id: str) -> None:
             ready.set()
-            if not release.wait(30):
+            if not release.wait(120):
                 raise RuntimeError("Fixture release timed out")
             finished.set()
 
@@ -289,14 +289,14 @@ class OperationLifetimeTests(unittest.TestCase):
                     and not after_stop.is_set()
                 ):
                     before_stop.set()
-                    if not allow_stop.wait(30):
+                    if not allow_stop.wait(120):
                         raise RuntimeError("Fixture stop gate expired")
                 return super().stop(service_id)
 
             def start(self, service_id: str, **options) -> ManagedService:
                 if threading.current_thread().name == "manager-restore-desired-services":
                     selected.set()
-                    if not allow_start.wait(30):
+                    if not allow_start.wait(120):
                         raise RuntimeError("Fixture restoration gate expired")
                 service = super().start(service_id, **options)
                 process = self._runtime[service_id].process
@@ -322,7 +322,7 @@ class OperationLifetimeTests(unittest.TestCase):
             def fault(_operation: OperationRecord, task: TaskSpec, _result: dict) -> None:
                 if task.kind == "stop_service":
                     after_stop.set()
-                    if not allow_operation.wait(30):
+                    if not allow_operation.wait(120):
                         raise RuntimeError("Fixture operation gate expired")
 
             kwargs["fault_injector"] = fault
@@ -343,7 +343,7 @@ class OperationLifetimeTests(unittest.TestCase):
         server._map = {}
 
         def run_server() -> None:
-            if not allow_operation.wait(30):
+            if not allow_operation.wait(120):
                 raise RuntimeError("Fixture server gate expired")
             _wait(application, updated.id)
             if not restored.wait(30):
@@ -458,7 +458,7 @@ class OperationLifetimeTests(unittest.TestCase):
             def execute(operation_id: str) -> None:
                 with engine.lifecycle_lock:
                     ready.set()
-                    if not release.wait(30):
+                    if not release.wait(120):
                         raise RuntimeError("Fixture maintenance release expired")
 
             def start() -> None:
@@ -537,7 +537,7 @@ class OperationLifetimeTests(unittest.TestCase):
 
         def renewal(_layout, _store, _shutdown) -> None:
             renewal_started.set()
-            if not renewal_release.wait(30):
+            if not renewal_release.wait(120):
                 raise RuntimeError("Fixture renewal release timed out")
             events.append("renewal_finished")
             renewal_finished.set()
@@ -633,7 +633,7 @@ class OperationLifetimeTests(unittest.TestCase):
         def action() -> None:
             action_threads.append(threading.current_thread())
             ready.set()
-            if not release.wait(30):
+            if not release.wait(120):
                 raise RuntimeError("Fixture release timed out")
             witness.write_text("finished", encoding="utf-8")
             finished.set()

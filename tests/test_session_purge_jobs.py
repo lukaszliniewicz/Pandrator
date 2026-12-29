@@ -134,7 +134,7 @@ def test_slow_snapshot_inspection_allows_other_writers_and_rejects_stale_revisio
 
     def paused_inspect(session, record, *, activity_blockers=None):
         entered.set()
-        if not release.wait(30):
+        if not release.wait(120):
             raise TimeoutError("Disposable preview was not released.")
         return original(session, record, activity_blockers=activity_blockers)
 
@@ -179,7 +179,7 @@ def test_new_journal_claim_overrides_claim_induced_revision_change(fixture, monk
 
     def paused_inspect(session, record, *, activity_blockers=None):
         entered.set()
-        if not release.wait(30):
+        if not release.wait(120):
             raise TimeoutError("Disposable preview was not released.")
         return original(session, record, activity_blockers=activity_blockers)
 

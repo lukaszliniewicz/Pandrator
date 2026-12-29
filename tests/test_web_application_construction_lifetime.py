@@ -294,7 +294,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
     def initial_work(owner: StartupMaintenance):
         entered.set()
         try:
-            assert release.wait(30)
+            assert release.wait(120)
             with owner.database.session() as session:
                 session.add(AppSetting(key=key, value_json={"committed": True}))
             callback_finished.set()

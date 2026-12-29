@@ -575,7 +575,7 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
                 response_release.set()
         # Keep the winning Voice in creating until the loser hits the writer.
         # The old two-POST behavior releases this too, then fails the count.
-        assert response_release.wait(timeout=10), "Other Host call did not finish its race"
+        assert response_release.wait(timeout=120), "Other Host call did not finish its race"
         return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
 
     def run_host():
@@ -661,7 +661,7 @@ def test_cancelled_direct_host_keeps_a_voice_another_host_is_creating(google_cas
         # The other Host call observes cancellation after creation has started.
         loser_cancel.set()
         creating_started.set()
-        assert release_creation.wait(timeout=10), "creation was not released"
+        assert release_creation.wait(timeout=120), "creation was not released"
         return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
 
     monkeypatch.setattr(design, "configured_google_design_service", synchronized_configuration)

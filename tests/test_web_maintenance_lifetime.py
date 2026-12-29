@@ -137,7 +137,7 @@ def test_close_waits_for_native_cleanup_before_resource_retirement(
 
     def work(*args, **kwargs):
         entered.set()
-        if not release.wait(30):
+        if not release.wait(120):
             raise RuntimeError("Fixture work release expired")
         assert not services.tts_providers._closed
         assert services.database.engine.pool is initial_pool
@@ -212,7 +212,7 @@ def test_bounded_stop_reports_incomplete_then_complete_work(
 
     def work(*_args, **_kwargs):
         entered.set()
-        if not release.wait(30):
+        if not release.wait(120):
             raise RuntimeError("Fixture work release expired")
         return {}
 

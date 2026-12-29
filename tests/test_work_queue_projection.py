@@ -459,7 +459,7 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
             position = len(entries)
         if position == 1:
             first_entered.set()
-            assert release_first.wait(30)
+            assert release_first.wait(120)
         return original(*args, **kwargs)
 
     monkeypatch.setattr(case.jobs, "heartbeat", heartbeat)

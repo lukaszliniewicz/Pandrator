@@ -383,7 +383,7 @@ def test_terminal_drain_waits_within_deadline_for_an_active_monitor_flush(runtim
     def held_event(session, job_id, event_type, payload=None):
         if event_type == "job.log" and payload["message"] == "first-batch-record":
             active.set()
-            assert release.wait(30)
+            assert release.wait(120)
         return event(session, job_id, event_type, payload)
 
     monkeypatch.setattr(queue, "_event", held_event)

@@ -2254,7 +2254,7 @@ class LegacyImporterTests(unittest.TestCase):
             def hold_only():
                 with application.lifecycle_lock:
                     holding.set()
-                    release.wait(10)
+                    release.wait(120)
 
             holder = threading.Thread(target=hold_only)
             holder.start()

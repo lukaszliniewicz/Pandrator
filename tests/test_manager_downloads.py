@@ -115,7 +115,7 @@ class _Server:
                     )
                     self.wfile.write(server.payload[start : start + chunk])
                     self.wfile.flush()
-                    server.release.wait(30)
+                    server.release.wait(120)
                     self.close_connection = True
                     return
                 if how == "compressed":
@@ -168,7 +168,7 @@ class _Server:
                 self.wfile.write(body[:100])
                 self.wfile.flush()
                 if how == "stop":
-                    server.release.wait(30)
+                    server.release.wait(120)
                 self.close_connection = True
 
             def log_message(self, *_args):

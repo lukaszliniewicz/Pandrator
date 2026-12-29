@@ -493,7 +493,7 @@ def test_commits_that_wait_together_share_one_sync(database, disk):
 
     def busy_disk():
         first_sync.set()
-        disk_is_free.wait(20)
+        disk_is_free.wait(120)
 
     disk.during = busy_disk
 

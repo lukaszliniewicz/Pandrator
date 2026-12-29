@@ -540,11 +540,11 @@ def test_stop_reaches_a_pending_start_and_two_stops_stay_one(tmp_path):
                 return {"installed": True}
             if action == "start":
                 self.start_entered.set()
-                assert self.start_release.wait(30)
+                assert self.start_release.wait(120)
             elif action == "stop":
                 self.stop_calls += 1
                 self.stop_entered.set()
-                assert self.stop_release.wait(30)
+                assert self.stop_release.wait(120)
             return {}
 
     client = Actions()

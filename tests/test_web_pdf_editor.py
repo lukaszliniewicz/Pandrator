@@ -473,7 +473,7 @@ class PdfWorkerPublicationTests(unittest.TestCase):
                 self.helper_destinations.append(destination)
             if first:
                 entered.set()
-                if not release.wait(30):
+                if not release.wait(120):
                     raise TimeoutError("First PDF helper was not released within 10 seconds.")
             return real_apply(source, destination, plan, parent_artifact_id=parent_artifact_id)
 

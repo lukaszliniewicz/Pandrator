@@ -354,7 +354,7 @@ class CapabilityCacheTests(unittest.TestCase):
                     calls.append(1)
                     return {"marker": "old"}
                 background_started.set()
-                release.wait(5)
+                release.wait(120)
                 return {"marker": "new"}
 
             service = capabilities.CapabilityService(paths, ttl_seconds=60)

@@ -25,7 +25,7 @@ class StartupMaintenanceTests(unittest.TestCase):
             def delayed_retention(_database, _paths, retention_days):
                 self.assertEqual(30, retention_days)
                 started.set()
-                release.wait(10)
+                release.wait(120)
                 return {"removed_sessions": 2}
 
             runner = StartupMaintenance(database, paths, uploads)

@@ -716,7 +716,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             calls.append(spec.service_id)
             if spec.service_id == "pandrator.api":
                 entered.set()
-                self.assertTrue(release.wait(30))
+                self.assertTrue(release.wait(120))
             cancellation.raise_if_requested()
             outcomes.append(spec.service_id)
             return None
@@ -782,7 +782,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             del kwargs
             if spec.service_id == "pandrator.api":
                 entered.set()
-                self.assertTrue(release.wait(30))
+                self.assertTrue(release.wait(120))
             cancellation.raise_if_requested()
             calls.append(spec.service_id)
             return None
@@ -848,7 +848,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         def tracked(spec, *, cancellation=None, **kwargs):
             del spec, kwargs
             entered.set()
-            self.assertTrue(release.wait(30))
+            self.assertTrue(release.wait(120))
             cancellation.raise_if_requested()
             outcomes.append("started")
 

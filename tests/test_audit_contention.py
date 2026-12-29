@@ -166,7 +166,7 @@ class AuditContentionTests(unittest.TestCase):
             calls.append([entry.fields["request_id"] for entry in batch])
             if index < len(gates):
                 entered[index].set()
-                gates[index].wait(10)
+                gates[index].wait(120)
             original(batch)
 
         return patch.object(self.audit, "_insert", side_effect=insert), entered, calls

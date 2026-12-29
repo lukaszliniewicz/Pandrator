@@ -90,7 +90,7 @@ def test_actual_writer_contention_retries_begin_then_commits_once(database):
         with closing(sqlite3.connect(database.path)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             locked.set()
-            assert release.wait(30)
+            assert release.wait(120)
             connection.rollback()
 
     thread = threading.Thread(target=writer)

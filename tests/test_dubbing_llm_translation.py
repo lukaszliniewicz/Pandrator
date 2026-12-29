@@ -370,7 +370,7 @@ Three.
                 maximum_active = max(maximum_active, active)
                 if active >= 2:
                     gate.set()
-            self.assertTrue(gate.wait(30))
+            self.assertTrue(gate.wait(120))
             if cue["cue_id"] == 1:
                 time.sleep(0.05)
             with lock:

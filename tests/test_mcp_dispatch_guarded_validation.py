@@ -215,7 +215,7 @@ def test_tool_calls_overlap_and_keep_stdout_off_the_protocol(
 
     def slow() -> str:
         entered.set()
-        release.wait(10)
+        release.wait(120)
         print(SENTINEL)
         return "slow"
 

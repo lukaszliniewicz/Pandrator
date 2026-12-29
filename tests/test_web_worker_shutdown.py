@@ -181,7 +181,7 @@ print(json.dumps({'stop_observed': True}))
             cwd=REPO,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)

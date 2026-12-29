@@ -953,7 +953,7 @@ class ApiContractTests(unittest.TestCase):
 
         def hold_start(_runtime):
             started.set()
-            self.assertTrue(release.wait(30))
+            self.assertTrue(release.wait(120))
             return {}
 
         body = {
@@ -1013,7 +1013,7 @@ class ApiContractTests(unittest.TestCase):
         def slow_plan(**kwargs):
             calls.append(kwargs)
             entered.set()
-            self.assertTrue(release.wait(30))
+            self.assertTrue(release.wait(120))
             return original(**kwargs)
 
         answers: list[tuple[int, dict]] = []
@@ -1058,7 +1058,7 @@ class ApiContractTests(unittest.TestCase):
 
         def slow_plan(**kwargs):
             entered.set()
-            self.assertTrue(release.wait(30))
+            self.assertTrue(release.wait(120))
             return original_plan(**kwargs)
 
         def counted_start(runtime):

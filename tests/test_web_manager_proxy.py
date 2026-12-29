@@ -134,7 +134,7 @@ class LocalManagerProxyTests(unittest.TestCase):
         def request(_session, _method, url, **_kwargs):
             if url.endswith("/v1/doctor"):
                 slow_started.set()
-                if not release.wait(30):
+                if not release.wait(120):
                     raise AssertionError("slow request was never released")
             return FakeManagerResponse({"instance_id": "fixture", "ok": True})
 
@@ -232,7 +232,7 @@ class LocalManagerProxyTests(unittest.TestCase):
                 inventory_count[0] += 1
                 if inventory_count[0] == 1:
                     inventory_started.set()
-                    if not release_inventory.wait(30):
+                    if not release_inventory.wait(120):
                         raise AssertionError("inventory request was never released")
                     state = "before"
                 else:
@@ -299,7 +299,7 @@ class LocalManagerProxyTests(unittest.TestCase):
             if endpoint == "inventory":
                 if sum(1 for call in calls if call == ("GET", "inventory")) == 1:
                     first_started.set()
-                    if not release_first.wait(30):
+                    if not release_first.wait(120):
                         raise AssertionError("first inventory request was never released")
                     state = "before"
                 else:

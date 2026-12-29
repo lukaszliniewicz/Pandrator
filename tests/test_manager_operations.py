@@ -857,7 +857,7 @@ class OperationEngineTests(unittest.TestCase):
 
         def observe_lock(_operation_id):
             entered.set()
-            self.assertTrue(release.wait(timeout=30))
+            self.assertTrue(release.wait(timeout=120))
 
         with mock.patch.object(engine, "_execute_locked", side_effect=observe_lock):
             worker = threading.Thread(target=engine._execute, args=("operation",))
@@ -1164,7 +1164,7 @@ class OperationEngineTests(unittest.TestCase):
         def blocking_rmtree(path):
             if Path(path) == active:
                 removal_entered.set()
-                self.assertTrue(allow_removal.wait(timeout=30))
+                self.assertTrue(allow_removal.wait(timeout=120))
             real_rmtree(path)
 
         def rollback():

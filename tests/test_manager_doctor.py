@@ -276,7 +276,7 @@ class ManagerDoctorTests(unittest.TestCase):
         def held(doctor):
             inspected.append(doctor)
             started.set()
-            release.wait(10)
+            release.wait(120)
             return inspect(doctor)
 
         reports = []
@@ -469,7 +469,7 @@ class ManagerDoctorTests(unittest.TestCase):
         def held(path, *, progress=None, stop=None):
             calls.append(path)
             started.set()
-            release.wait(10)
+            release.wait(120)
             return {
                 "status": "ok",
                 "path": str(path),

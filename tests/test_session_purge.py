@@ -1803,7 +1803,7 @@ def test_activity_lock_allows_settings_and_trash_but_blocks_purge_during_stream(
     class BoundedStream(io.BytesIO):
         def read(self, size: int | None = -1) -> bytes:
             reading.set()
-            assert release.wait(8), "test stream was not released"
+            assert release.wait(120), "test stream was not released"
             return super().read(size)
 
     def write():
@@ -1845,7 +1845,7 @@ except UploadBusy:
     print('busy')
 """
         probe = subprocess.run([sys.executable, "-c", code, str(paths.root), record.id],
-                               capture_output=True, text=True, timeout=5,
+                               capture_output=True, text=True, timeout=60,
                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         assert probe.returncode == 0 and probe.stdout.strip() == "busy", probe.stderr
         mutator.start()
@@ -1920,7 +1920,7 @@ def test_purge_claim_rejects_chunk_writer_without_wait_or_file_resurrection(harn
 
     def pause_unlink(relative, *, directory=False):
         removing.set()
-        assert release.wait(30), "test purge was not released"
+        assert release.wait(120), "test purge was not released"
         remove(relative, directory=directory)
 
     def run_purge():

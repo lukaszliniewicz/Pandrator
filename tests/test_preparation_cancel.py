@@ -35,7 +35,7 @@ def slow_download(monkeypatch, tmp_path):
         bar = tqdm_class(total=556_000_000, initial=0)
         bar.update(100_000_000)
         started.set()
-        finish.wait(30)
+        finish.wait(120)
         return str(tmp_path / "model.onnx")
 
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)

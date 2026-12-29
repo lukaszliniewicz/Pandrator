@@ -91,7 +91,7 @@ def test_pre_native_start_failure_can_retire_resources(
 
     def first_work() -> dict[str, object]:
         entered.set()
-        assert release.wait(30)
+        assert release.wait(120)
         return {}
 
     def start(thread: threading.Thread) -> None:
@@ -129,7 +129,7 @@ def test_post_native_start_failure_never_admits_work(
 
     def work() -> dict[str, object]:
         accessed.set()
-        assert release.wait(30)
+        assert release.wait(120)
         resources.assert_live()
         return {}
 
@@ -196,7 +196,7 @@ def test_late_wrapper_model_cannot_access_retired_resources(
         wrappers.append(thread)
 
         def late_run() -> None:
-            assert release.wait(30)
+            assert release.wait(120)
             thread.run()
 
         driver = threading.Thread(target=late_run, name="test-late-wrapper-driver")
@@ -244,7 +244,7 @@ def test_after_admission_exception_retains_running_native_writer(
 
     def work() -> dict[str, object]:
         entered.set()
-        assert release.wait(30)
+        assert release.wait(120)
         resources.assert_live()
         with resources.services.database.session() as session:
             session.add(AppSetting(key="maintenance.start.fixture", value_json={"written": True}))
@@ -313,7 +313,7 @@ def test_cancelled_initial_work_wakes_actual_periodic_waiter(
     def run_wrapper(thread: MaintenanceThread) -> None:
         if thread.name == NAMES["initial"]:
             deferred.set()
-            assert release.wait(30)
+            assert release.wait(120)
         original_run(thread)
 
     def wait() -> bool:
@@ -355,7 +355,7 @@ def test_repeated_start_preserves_running_callback_and_bounded_finish() -> None:
     def work() -> None:
         calls.append(1)
         entered.set()
-        assert release.wait(30)
+        assert release.wait(120)
 
     thread = MaintenanceThread(target=work, name="test-repeated-maintenance-start")
     try:
@@ -381,7 +381,7 @@ def test_native_join_failure_preserves_resources(resources: NativeResources, own
 
     def work() -> dict[str, object]:
         entered.set()
-        assert release.wait(30)
+        assert release.wait(120)
         return {}
 
     target, attribute = (

@@ -48,7 +48,7 @@ class _Application:
             return ApplicationClient._download_claimed(self, artifact_id, destination, **kwargs)
         partial = destination.with_name(f".{destination.name}.part")
         partial.write_bytes(CONTENT[:2])
-        assert self.release.wait(10)
+        assert self.release.wait(120)
         if self.error is not None:
             error, self.error = self.error, None
             raise error

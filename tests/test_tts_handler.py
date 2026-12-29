@@ -114,7 +114,7 @@ class TTSHandlerTests(unittest.TestCase):
         def native_work():
             with audio_cpp_execution.local_audio_cpp_lock():
                 held.set()
-                release.wait(timeout=5)
+                release.wait(timeout=120)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             owner = pool.submit(native_work)

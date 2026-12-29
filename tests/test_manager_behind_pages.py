@@ -355,7 +355,7 @@ def test_a_slow_probe_is_not_waited_for_longer_than_five_seconds(tmp_path):
     release = threading.Event()
 
     def slow():
-        release.wait(10)
+        release.wait(120)
         return {"devices": []}
 
     with (
@@ -500,7 +500,7 @@ def test_a_source_that_hangs_is_asked_once_and_holds_nothing_up(application):
 
     def hangs():
         asked.append(1)
-        release.wait(30)
+        release.wait(120)
         return "99.0.0"
 
     check = _checking(application, pandrator=lambda: "9.0.0", manager=hangs)

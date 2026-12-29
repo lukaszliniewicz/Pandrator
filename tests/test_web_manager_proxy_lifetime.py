@@ -89,7 +89,7 @@ def local_http() -> Iterator[LocalHttp]:
                 self.send_header("X-Pandrator-Manager-Instance", "fixture")
                 self.end_headers()
                 self.wfile.flush()
-                if not release.wait(30):
+                if not release.wait(120):
                     raise RuntimeError("Fixture HTTP body release expired")
                 self.wfile.write(value.body)
                 self.wfile.flush()

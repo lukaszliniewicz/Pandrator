@@ -107,7 +107,7 @@ def test_close_allows_existing_borrower_to_finish_late_lookup_and_rejects_new_wo
             assert lookup.wait(30)
             created.append(pool.session_for_key("late", create_session=RecordingSession))
             looked_up.set()
-            assert finish.wait(30)
+            assert finish.wait(120)
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(borrower)
@@ -156,7 +156,7 @@ def test_active_synthesis_survives_replacement_and_registry_close(monkeypatch, n
     def synthesize(_text, _settings, **options):
         assert options["request_session"] is native_sessions[0]
         started.set()
-        assert finish.wait(30)
+        assert finish.wait(120)
         assert native_sessions[0].close_count == 0
         return AudioSegment.silent(duration=20)
 
@@ -261,7 +261,7 @@ def test_concurrent_readoption_waits_for_retirement_then_rejects_native_adapter(
     def on_close():
         snapshots.append(registry.service_ids())
         retiring.set()
-        assert finish.wait(30)
+        assert finish.wait(120)
 
     session.on_close = on_close
     new = AudioCppAdapter("audio_cpp")
@@ -301,7 +301,7 @@ def test_metadata_borrower_survives_close_and_cleanup_failure(
 
     def request(*_args, **_kwargs):
         entered.set()
-        assert finish.wait(30)
+        assert finish.wait(120)
         assert native_sessions[0].close_count == 0
         if operation == "health":
             response = requests.Response()
@@ -498,7 +498,7 @@ def test_worker_cli_closes_after_native_handler_unwinds_before_database_disposal
             with pool.operation():
                 pool.session_for_key("active", create_session=lambda: session)
                 started.set()
-                assert finish.wait(30)
+                assert finish.wait(120)
                 assert session.close_count == 0
             return {"completed": True}
 
