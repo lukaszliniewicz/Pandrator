@@ -271,7 +271,11 @@ test('a saved choice moves the stages it was made from and clears those made fro
   const stage = (key, selected_artifact_id) => ({
     key,
     selected_artifact_id,
-    selection_revision: 1
+    selection_revision: 1,
+    artifact: selected_artifact_id ? { id: selected_artifact_id } : null,
+    artifacts: ['text-1', 'text-2', 'translation-1', 'translation-2'].map(
+      (id) => ({ id })
+    )
   });
   const stages = [
     stage('transcribe', 'text-2'),
@@ -289,10 +293,15 @@ test('a saved choice moves the stages it was made from and clears those made fro
   assert.deepEqual(
     chosen.map((item) => [item.selected_artifact_id, item.selection_revision]),
     [
-      ['text-1', 1],
+      ['text-1', 2],
       ['translation-1', 2],
-      [null, 1],
+      [null, 2],
       [null, 1]
     ]
+  );
+  // The preview opens what is chosen, or nothing until the list is read again.
+  assert.deepEqual(
+    chosen.map((item) => item.artifact?.id ?? null),
+    ['text-1', 'translation-1', null, null]
   );
 });

@@ -64,18 +64,29 @@ export function withSelection(
   receipt: StageSelectionReceipt
 ): WorkflowStage[] {
   const cleared = Array.isArray(receipt.cleared) ? receipt.cleared : [];
+  // What is not in the list that was read cannot be shown until it is read again.
+  const choose = (
+    stage: WorkflowStage,
+    id: string | null,
+    revision: number
+  ) => ({
+    ...stage,
+    artifact:
+      [stage.artifact, ...(stage.artifacts ?? [])].find(
+        (item) => item && item.id === id
+      ) ?? null,
+    selected_artifact_id: id,
+    selection_revision: revision
+  });
   return stages.map((stage) => {
     if (stage.key === receipt.stage_key)
-      return {
-        ...stage,
-        selected_artifact_id: receipt.artifact_id,
-        selection_revision: receipt.revision
-      };
+      return choose(stage, receipt.artifact_id, receipt.revision);
     const restored = receipt.restored?.[stage.key];
-    if (restored) return { ...stage, selected_artifact_id: restored };
-    return cleared.includes(stage.key)
-      ? { ...stage, selected_artifact_id: null }
-      : stage;
+    const next = restored ?? (cleared.includes(stage.key) ? null : undefined);
+    if (next === undefined || next === (stage.selected_artifact_id ?? null))
+      return stage;
+    // The server counts a choice that changed along with this one, too.
+    return choose(stage, next, (stage.selection_revision ?? 0) + 1);
   });
 }
 

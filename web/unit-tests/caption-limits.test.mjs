@@ -69,6 +69,32 @@ test('lines of Japanese are joined without a space, as the export joins them', (
   assert.equal(findCaptionProblems(captions, limits).size, 0);
 });
 
+test('lines are joined at the same places as in the export', () => {
+  const limits = {
+    max_chars_per_second: 0.1,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: true
+  };
+  // The numbers are those of text_units.join_wrapped_lines and its count.
+  for (const [text, characters] of [
+    ['Ａ\nＢ', 2.5],
+    ['ﾡ\nﾢ', 1.5],
+    ['한국\n사람', 4.5],
+    ['船\nabc', 2.5],
+    ['ab \n cd', 2.5],
+    ['𠮷\n𠮷', 2]
+  ]) {
+    const captions = [{ start_ms: 0, end_ms: 1000, text }];
+    assert.equal(
+      findCaptionProblems(captions, limits).get(0)?.speed,
+      characters,
+      text
+    );
+  }
+});
+
 test('an ideographic space at a line break counts, as in the export', () => {
   const limits = {
     max_chars_per_second: 2.5,

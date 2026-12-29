@@ -16,9 +16,9 @@ const CJK =
 // Half-width kana take half the room; full-width signs a whole one.
 const WIDE =
   /(?![\uff61-\uffdc\p{Regional_Indicator}])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Emoji_Presentation}\u3000-\u30ff\uff01-\uff60\uffe0-\uffe6]/u;
-// Lines of Chinese or Japanese are joined without a space.
-const BREAK_IN_CJK =
-  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef])[^\S\n\u3000]*\n[^\S\u3000]*(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef])/gu;
+const HANGUL = /\p{Script=Hangul}/u;
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。，．！？：；（）［］｛｝「」『』【】〈〉《》〔〕]/u;
 const INVISIBLE = /^[\p{M}\p{Cf}]+$/u;
 
 let graphemes: Intl.Segmenter | undefined;
@@ -35,6 +35,20 @@ export function characterCount(text: string, wide = CJK.test(text)) {
   return count;
 }
 
+/** Joins lines as the export does: Chinese and Japanese take no space, Korean does. */
+function joinLines(text: string) {
+  return text.replace(
+    /[^\S\n\u3000]*\n[^\S\u3000]*/g,
+    (gap: string, at: number, whole: string) => {
+      const seam =
+        ([...whole.slice(Math.max(0, at - 2), at)].at(-1) ?? '') +
+        ([...whole.slice(at + gap.length, at + gap.length + 2)][0] ?? '');
+      if (seam.includes('\u3000')) return '';
+      return UNSPACED.test(seam) && !HANGUL.test(seam) ? '' : ' ';
+    }
+  );
+}
+
 /**
  * Which captions are over the limits, by their place in the list. Line breaks
  * do not count: an export lays the lines out itself.
@@ -46,8 +60,7 @@ export function findCaptionProblems(
   const problems = new Map<number, CaptionProblem>();
   if (!limits) return problems;
   for (const [index, caption] of captions.entries()) {
-    const text = caption.text
-      .replace(BREAK_IN_CJK, '')
+    const text = joinLines(caption.text)
       // An ideographic space belongs to the text and is counted by the export too.
       .replace(/[^\S\u3000]+/g, ' ')
       .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');

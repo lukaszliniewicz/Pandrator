@@ -210,7 +210,10 @@ class AgenticRunStoreTests(unittest.TestCase):
     def test_a_run_brings_no_term_back_that_was_changed_while_it_worked(self):
         store = KnowledgeLedgerStore(self.database)
         languages = {"source_language": "de", "target_language": "en"}
-        first = {"Bund": "Union", "Land": "Land", "Amt": "Office", "Rat": "Council"}
+        first = {
+            "Bund": "Union", "Land": "Land", "Amt": "Office", "Rat": "Council",
+            "Gift": "poison", "Kasse": "cashier",
+        }
         store.merge_glossary(
             self.session_id, **languages, origin="translation",
             entries=[{"source": source, "target": target} for source, target in first.items()],
@@ -223,13 +226,16 @@ class AgenticRunStoreTests(unittest.TestCase):
             {
                 **item,
                 "status": "disabled" if item["source"] == "Bund" else "active",
-                "target": "State" if item["source"] == "Land" else item["target"],
+                "target": {"Land": "State", "Kasse": "Cashier"}.get(item["source"], item["target"]),
             }
             for item in ledger["payload"]["entries"]
             if item["source"] != "Amt"
         ]}
         store.replace(ledger["id"], ledger["revision"], payload)
-        found = {"Bund": "Federation", "Land": "Country", "Amt": "Office", "Rat": "Board", "Tag": "Day"}
+        found = {
+            "Bund": "Federation", "Land": "Country", "Amt": "Office", "Rat": "Board", "Tag": "Day",
+            "Gift": "Poison", "Kasse": "till",
+        }
         merged = store.merge_glossary(
             self.session_id, **languages, origin="translation", given=given,
             entries=[{"source": source, "target": target} for source, target in found.items()],
@@ -241,6 +247,9 @@ class AgenticRunStoreTests(unittest.TestCase):
                 ("Land", "State", "active"),
                 ("Rat", "Board", "active"),
                 ("Tag", "Day", "active"),
+                # Capitals alone are a change as well, of a run or of a person.
+                ("Gift", "Poison", "active"),
+                ("Kasse", "Cashier", "active"),
             },
         )
 

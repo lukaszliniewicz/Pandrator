@@ -12,8 +12,12 @@ from .database import Database
 from .models import KnowledgeLedger, utcnow
 
 
+def _words(value: object) -> str:
+    return " ".join(str(value or "").split())
+
+
 def _normalized(value: object) -> str:
-    return " ".join(str(value or "").split()).casefold()
+    return _words(value).casefold()
 
 
 def _empty_payload(kind: str) -> dict[str, Any]:
@@ -238,7 +242,8 @@ class KnowledgeLedgerStore:
         says nothing new, and one that was changed, switched off or removed while it
         worked stays as the person left it.
         """
-        known = {_normalized(item.get("source")): _normalized(item.get("target")) for item in given}
+        # Of a translation the capitals count: "Gift" may well be the correction of "gift".
+        known = {_normalized(item.get("source")): _words(item.get("target")) for item in given}
         current = self.get(
             session_id,
             "glossary",
@@ -256,8 +261,7 @@ class KnowledgeLedgerStore:
             _normalized(item.get("source")): index for index, item in enumerate(records)
         }
         for raw in entries:
-            source = " ".join(str(raw.get("source") or "").split())
-            target = " ".join(str(raw.get("target") or "").split())
+            source, target = _words(raw.get("source")), _words(raw.get("target"))
             if not source or not target:
                 continue
             key = _normalized(source)
@@ -272,9 +276,7 @@ class KnowledgeLedgerStore:
             position = positions.get(key)
             if key in known:
                 now = records[position] if position is not None else {}
-                if known[key] == _normalized(target) or known[key] != _normalized(
-                    now.get("target")
-                ):
+                if known[key] == target or known[key] != _words(now.get("target")):
                     continue
             if position is None:
                 positions[key] = len(records)

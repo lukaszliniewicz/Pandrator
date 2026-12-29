@@ -58,24 +58,25 @@
     const current = payload;
     if (!current) return;
     transformations[key] = enabled;
-    if (key === 'translate') {
-      if (enabled && transformations.generate_audio)
-        current.value.inputs.generation = 'translation';
-      if (!enabled && current.value.inputs.generation === 'translation')
-        current.value.inputs.generation = transformations.correct
-          ? 'correction'
-          : 'source';
-    }
+    if (key === 'translate' && enabled && transformations.generate_audio)
+      current.value.inputs.generation = 'translation';
     if (key === 'generate_audio' && enabled && transformations.translate)
       current.value.inputs.generation = 'translation';
-    if (key === 'correct' && !enabled) {
-      if (current.value.inputs.translation === 'correction')
-        current.value.inputs.translation = 'source';
-      if (current.value.inputs.generation === 'correction')
-        current.value.inputs.generation = transformations.translate
-          ? 'translation'
-          : 'source';
-    }
+    if ((key === 'translate' || key === 'correct') && !enabled)
+      takeInputsThatExist();
+  }
+
+  /** A step that is off gives nothing the next ones could work from. */
+  function takeInputsThatExist() {
+    const inputs = payload?.value.inputs;
+    if (!inputs) return;
+    const { correct, translate } = transformations;
+    if (inputs.translation === 'correction' && !correct)
+      inputs.translation = 'source';
+    if (inputs.generation === 'correction' && !correct)
+      inputs.generation = translate ? 'translation' : 'source';
+    if (inputs.generation === 'translation' && !translate)
+      inputs.generation = correct ? 'correction' : 'source';
   }
 
   function setWorkflowKind(kind: 'subtitles' | 'voiceover') {
@@ -128,6 +129,7 @@
     const current = payload;
     if (!current) return;
     saving = true;
+    let stored = false;
     try {
       narrationSettings?.validate();
       if (session)
@@ -180,6 +182,7 @@
         }
       );
       current.revision = saved.revision;
+      stored = true;
       await narrationSettings?.persist();
       onsaved();
       onclose();
@@ -187,6 +190,9 @@
       error = errorMessage(caught);
       if (caught instanceof ApiError && caught.status === 409)
         await putOnNewValues();
+      // The project moved on with what was stored; the next press starts from there.
+      else if (stored)
+        session = await sessionApi.get(sessionId).catch(() => session);
     } finally {
       saving = false;
     }
@@ -223,6 +229,7 @@
       merged.llm_tts_document_optimization = document;
       merged.llm_tts_optimization = !document;
     }
+    takeInputsThatExist();
     if (mySource !== beforeSource) sourceLanguage = mySource;
     if (myTarget !== beforeTarget) targetLanguage = myTarget;
     error =

@@ -6,6 +6,7 @@
     Play,
     Sparkles
   } from '@lucide/svelte';
+  import { ApiError } from './api';
   import { remember, remembered } from './browser-storage';
   import StageInputPicker from './StageInputPicker.svelte';
   import SessionSourceCard from './SessionSourceCard.svelte';
@@ -598,6 +599,9 @@
       );
       await load({ initial: false });
     } catch (caught) {
+      // Somebody else chose meanwhile: the next try starts from what is there now.
+      if (caught instanceof ApiError && caught.status === 409)
+        await load({ initial: false });
       error = errorMessage(caught);
     }
   }
