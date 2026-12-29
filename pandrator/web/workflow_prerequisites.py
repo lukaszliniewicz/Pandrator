@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -642,7 +642,11 @@ class WorkflowPrerequisiteService:
         ]
 
     def prerequisite_freshness(
-        self, session_id: str, target_stage: str = "generate_audio"
+        self,
+        session_id: str,
+        target_stage: str = "generate_audio",
+        *,
+        stage_settings: Mapping[str, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Report the reuse decision and its evidence for every evaluated stage.
 
@@ -722,7 +726,10 @@ class WorkflowPrerequisiteService:
         resolved, _ = settings_service.resolve(session_id, sections)
         evaluated: list[dict[str, Any]] = []
         for definition in runnable:
-            stage_settings = _stage_settings(definition.key, resolved)
+            stage_settings_for_stage = (
+                (stage_settings or {}).get(definition.key)
+                or _stage_settings(definition.key, resolved)
+            )
             input_roles = self._continuation_input_roles(
                 definition.key,
                 definition.prerequisite_roles,
@@ -737,7 +744,7 @@ class WorkflowPrerequisiteService:
             freshness = self._continuation_freshness(
                 session_id,
                 definition.key,
-                stage_settings,
+                stage_settings_for_stage,
                 existing,
                 source,
             )

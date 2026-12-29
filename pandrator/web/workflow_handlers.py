@@ -934,6 +934,30 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     "Review and render the media edit before running downstream stages."
                 )
         stage_keys = self._continuation_stage_keys(included, required)
+        uses_generated_audio = True
+        if target_key == "export":
+            from .export_contract import export_uses_generated_audio
+
+            export_settings = dict(direct_settings)
+            resolved_settings_snapshot = payload.get("resolved_settings_snapshot")
+            if isinstance(resolved_settings_snapshot, dict):
+                export_settings.update(
+                    {
+                        key: value
+                        for key, value in resolved_settings_snapshot.items()
+                        if not isinstance(value, dict)
+                    }
+                )
+                if isinstance(resolved_settings_snapshot.get("output"), dict):
+                    export_settings.update(resolved_settings_snapshot["output"])
+            try:
+                uses_generated_audio = export_uses_generated_audio(
+                    workflow_kind=str(record.workflow_kind or "voiceover"),
+                    settings=export_settings,
+                )
+            except ValueError:
+                # An unset audio mode never skips speech generation by itself.
+                uses_generated_audio = True
         runnable = [
             item
             for index, item in enumerate(definitions)
@@ -941,6 +965,10 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             and item.executable
             and item.job_kind
             and item.key in stage_keys
+            and (
+                uses_generated_audio
+                or item.key not in {"generate_audio", "optimize_tts"}
+            )
         ]
         produced: list[dict[str, Any]] = []
         handlers = self.handler_registry
@@ -1099,6 +1127,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 # The audio stage has no handler of its own: it runs as
                 # reviewable generation inside this continuation.
                 handler_payload["speech_plan_revision_id"] = expected_speech_revision or None
+                if payload.get("missing_only"):
+                    handler_payload["missing_only"] = True
+                if payload.get("completes_generation_run_id"):
+                    handler_payload["completes_generation_run_id"] = str(
+                        payload["completes_generation_run_id"]
+                    )
                 result = self._run_reviewable_generation(
                     handler_payload,
                     stage_progress,

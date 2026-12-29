@@ -155,6 +155,7 @@ from .tts_retry import (
     TtsNoAudioError,
     TtsRetryBudgetExceeded,
     TtsRetryGate,
+    TtsRetryPaused,
     classify_audio_cpp_error,
     current_retry_budget,
     make_retry_scope_key,
@@ -3678,6 +3679,24 @@ def _kobold_qwen_is_ready(base_url: str, api_key: str = "") -> bool:
     )
 
 
+def _wait_between_attempts(delay: float, cancel_event, pause_event) -> bool:
+    """Interrupt a retry wait promptly when either cancel or pause is set."""
+    waited = (
+        wait_for_retry(delay, cancel_event)
+        if pause_event is None
+        else wait_for_retry(delay, cancel_event, pause_event=pause_event)
+    )
+    if not waited:
+        if (
+            pause_event is not None
+            and pause_event.is_set()
+            and not (cancel_event is not None and cancel_event.is_set())
+        ):
+            raise TtsRetryPaused("Generation paused while waiting to retry.")
+        return False
+    return True
+
+
 def _wait_for_kobold_qwen_recovery(
     base_url: str,
     *,
@@ -3685,6 +3704,7 @@ def _wait_for_kobold_qwen_recovery(
     timeout_seconds: float = 90.0,
     retry_after: float = 0.0,
     cancel_event=None,
+    pause_event=None,
 ) -> bool:
     """Wait for Qwen readiness; service downtime does not consume TTS attempts."""
     try:
@@ -3696,7 +3716,7 @@ def _wait_for_kobold_qwen_recovery(
     timeout_seconds = min(300.0, timeout_seconds)
     deadline = time.monotonic() + timeout_seconds
     initial_delay = min(timeout_seconds, max(0.0, float(retry_after or 0.0)))
-    if initial_delay and not wait_for_retry(initial_delay, cancel_event):
+    if initial_delay and not _wait_between_attempts(initial_delay, cancel_event, pause_event):
         return False
     while time.monotonic() < deadline:
         if cancel_event is not None and cancel_event.is_set():
@@ -3706,7 +3726,7 @@ def _wait_for_kobold_qwen_recovery(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        if not wait_for_retry(min(0.5, remaining), cancel_event):
+        if not _wait_between_attempts(min(0.5, remaining), cancel_event, pause_event):
             return False
     return False
 
@@ -4034,6 +4054,7 @@ def text_to_audio(
     magpie_base_url: str = MAGPIE_API_BASE_URL,
     max_attempts: int = DEFAULT_TTS_MAX_ATTEMPTS,
     cancel_event=None,
+    pause_event=None,
     retry_callback=None,
     recovery_callback=None,
     request_session: requests.Session | None = None,
@@ -4071,6 +4092,7 @@ def text_to_audio(
                     audio_cpp_base_url=audio_cpp_base_url,
                     max_attempts=max_attempts,
                     cancel_event=cancel_event,
+                    pause_event=pause_event,
                     retry_callback=retry_callback,
                     recovery_callback=recovery_callback,
                     request_session=request_session,
@@ -4166,8 +4188,15 @@ def text_to_audio(
                 retry_scope_key,
                 cancel_event=cancel_event,
                 budget=budget,
+                pause_event=pause_event,
             )
             if admission is None:
+                if (
+                    pause_event is not None
+                    and pause_event.is_set()
+                    and not (cancel_event is not None and cancel_event.is_set())
+                ):
+                    raise TtsRetryPaused("Generation paused while waiting for provider admission.")
                 logging.info("TTS generation canceled before provider admission.")
                 return None
             if cancel_event is not None and cancel_event.is_set():
@@ -4573,7 +4602,7 @@ def text_to_audio(
             provider_attempts + 1,
             announced_total,
         )
-        if not wait_for_retry(delay, cancel_event):
+        if not _wait_between_attempts(delay, cancel_event, pause_event):
             logging.info("TTS generation canceled while waiting to retry.")
             return None
         if budget.remaining_seconds() <= 0:

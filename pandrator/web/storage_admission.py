@@ -15,6 +15,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from .database import Database, is_sqlite_busy
+from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_owned_filter
 from .models import Job, StorageReservation
 
 _MIN_HEADROOM_BYTES = 16 * 1024 * 1024
@@ -122,13 +123,12 @@ def _measure(groups: Sequence[_DeviceRequirement]) -> list[tuple[_DeviceRequirem
     return [(group, shutil.disk_usage(group.ancestor).free) for group in groups]
 
 
-def _require_lease(unit: Session, lease: StorageJobLease, now: datetime) -> None:
+def _require_lease(unit: Session, lease: StorageJobLease) -> None:
+    """Check the exact claim, never the clock: sleep must not revoke a live reservation."""
+
     if unit.scalar(select(Job.id).where(
         Job.id == lease.job_id,
-        Job.status == "running",
-        Job.lease_owner == lease.owner_id,
-        Job.lease_generation == lease.generation,
-        Job.lease_expires_at > now,
+        job_lease_owned_filter(lease.owner_id, lease.generation),
     )) is None:
         raise StorageLeaseLost()
 
@@ -172,7 +172,7 @@ class StorageAdmission:
                     raise
             with self._database.session() as reader:
                 # Reading needs no lock: a cancelled job does not wait to the end.
-                _require_lease(reader, lease, datetime.now(UTC))
+                _require_lease(reader, lease)
 
     @staticmethod
     def _acquire(
@@ -182,7 +182,7 @@ class StorageAdmission:
         preserve_existing: bool,
     ) -> list[dict[str, int | str]]:
         now = datetime.now(UTC)  # BEGIN IMMEDIATE has already succeeded.
-        _require_lease(unit, lease, now)
+        _require_lease(unit, lease)
         facts = []
         for group, free in measured:
             reserved = int(unit.scalar(
@@ -191,10 +191,10 @@ class StorageAdmission:
                 .where(
                     StorageReservation.filesystem_key == group.filesystem_key,
                     StorageReservation.job_id != lease.job_id,
-                    Job.status.in_(("running", "cancel_requested")),
+                    Job.status.in_(OWNED_JOB_STATUSES),
                     Job.lease_owner == StorageReservation.lease_owner,
                     Job.lease_generation == StorageReservation.lease_generation,
-                    Job.lease_expires_at > now,
+                    Job.lease_expires_at.is_not(None),
                 )
             ) or 0)
             facts.append(_fact(group, free, reserved))

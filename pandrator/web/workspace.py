@@ -78,6 +78,7 @@ from .settings_policy import (
 )
 from .sound_project_revisions import unplace_edited_words
 from .speech_boundaries import record_pause_metadata
+from .speech_plan_audio_reuse import take_words_match
 from .speech_plan_state import plan_has_edits, plan_is_reviewed
 from .speech_plan_workspace import (
     HISTORICAL_PLAN_MESSAGE,
@@ -1008,6 +1009,7 @@ class GenerationService(GenerationHistoryReader):
                         else segment.silence_after_ms
                     )
                 pause_metadata["silence_override_ms"] = max(0, int(changes["silence_after_ms"]))
+        old_optimized_text = segment.optimized_text
         old_effective_speech = segment.optimized_text or segment.text
         old_speech_xml = (segment.speech_plan_json or {}).get("speech_xml")
         explicit_optimized = "optimized_text" in changes
@@ -1138,9 +1140,27 @@ class GenerationService(GenerationHistoryReader):
                     characters=characters,
                 ).xml
                 segment.speech_plan_json = speech_plan
-        audio_stale = new_effective_speech != old_effective_speech or any(
-            key in changes for key in ("voice_id", "voice", "language")
-        )
+        text_changed_from_effective = new_effective_speech != old_effective_speech
+        spoken_still_current = not text_changed_from_effective
+        if text_changed_from_effective:
+            active_take = next(
+                (take for take in (completed_takes or []) if take.is_active), None
+            )
+            artifact = (
+                session.get(Artifact, active_take.artifact_id)
+                if active_take is not None and active_take.artifact_id
+                else None
+            )
+            metadata = (artifact.metadata_json or {}) if artifact is not None else {}
+            # Without a record of its words, an edited passage counts as changed. So does
+            # one whose spoken form was edited, unless the recording speaks just that.
+            spoken_still_current = metadata.get("synthesized_text") == new_effective_speech or (
+                segment.optimized_text == old_optimized_text
+                and take_words_match(metadata, segment) is True
+            )
+        audio_stale = (
+            text_changed_from_effective and not spoken_still_current
+        ) or any(key in changes for key in ("voice_id", "voice", "language"))
         if audio_stale:
             segment.status = "stale"
             takes = completed_takes
@@ -1155,6 +1175,8 @@ class GenerationService(GenerationHistoryReader):
                 )
             for take in takes:
                 take.status = "stale"
+        elif text_changed_from_effective and spoken_still_current:
+            segment.status = "completed"
         assembly_changed = not _ASSEMBLY_CHANGE_KEYS.isdisjoint(changes)
         if mark_assemblies and assembly_changed:
             plan_revision = session.get(GenerationPlanRevision, segment.plan_revision_id)
@@ -1596,14 +1618,21 @@ class GenerationService(GenerationHistoryReader):
             item.is_active = item.id == take_id
             item.revision += 1
         segment.revision += 1
-        segment.status = "completed" if take is not None else "ready"
-        segment.updated_at = utcnow()
         plan_revision = session.get(GenerationPlanRevision, segment.plan_revision_id)
         plan = (
             session.get(GenerationPlan, plan_revision.plan_id)
             if plan_revision
             else None
         )
+        if take is None:
+            segment.status = "ready"
+        else:
+            artifact = session.get(Artifact, take.artifact_id) if take.artifact_id else None
+            metadata = (artifact.metadata_json or {}) if artifact is not None else {}
+            segment.status = (
+                "stale" if take_words_match(metadata, segment) is False else "completed"
+            )
+        segment.updated_at = utcnow()
         if plan is not None:
             mark_output_assemblies_stale(session, plan.session_id)
         return {
@@ -3150,7 +3179,7 @@ class GenerationService(GenerationHistoryReader):
                     root.cancel_requested = False
                     root.status = "paused"
                     root.updated_at = utcnow()
-                revoke_regeneration_batons(session, root.id)
+                revoke_regeneration_batons(session, root.id, root.session_id)
                 self.jobs.request_cancel_in_session(session, job.id)
                 return {"id": run.id, "job_id": job.id, "status": "paused"}
             if run.status not in {"queued", "running", "pausing", "paused"}:
@@ -3162,7 +3191,7 @@ class GenerationService(GenerationHistoryReader):
             # An explicit pause wins over a temporary pause requested by a
             # targeted regeneration. Remove the child's durable resume marker
             # so it cannot revive the source run behind the user's back.
-            revoke_regeneration_batons(session, run.id)
+            revoke_regeneration_batons(session, run.id, run.session_id)
             return {"id": run.id, "job_id": run.job_id, "status": run.status}
 
     def resume(self, run_id: str) -> dict[str, Any]:

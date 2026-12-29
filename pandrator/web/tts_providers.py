@@ -20,6 +20,7 @@ from pandrator.logic import tts_handler
 from pandrator.logic.google_tts_audio import is_structured_tts_model
 from pandrator.logic.google_tts_catalogue_http import get_google_voice_catalog
 from pandrator.logic.tts_endpoint_transport import EndpointSessionPool
+from pandrator.logic.tts_retry import TtsRetryPaused
 from pandrator.logic.tts_service_identity import (
     service_display_name as _service_display_name,
 )
@@ -1065,6 +1066,8 @@ class TtsProviderRegistry:
                 max_attempts=policy.max_attempts,
                 **options,
             )
+        except TtsRetryPaused:
+            raise
         except TtsProviderError:
             raise
         except ValueError as error:

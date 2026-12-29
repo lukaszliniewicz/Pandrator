@@ -4258,6 +4258,39 @@
       },
       "GenerationActivitySummary": {
         "properties": {
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Message"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "failed_ordinals": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Failed Ordinals",
+            "type": "array"
+          },
+          "failed_segment_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Segment Ids",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -4273,6 +4306,27 @@
             ],
             "default": null,
             "title": "Job Id"
+          },
+          "kept_previous_count": {
+            "default": 0,
+            "title": "Kept Previous Count",
+            "type": "integer"
+          },
+          "kept_previous_ordinals": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Kept Previous Ordinals",
+            "type": "array"
+          },
+          "kept_previous_segment_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Kept Previous Segment Ids",
+            "type": "array"
           },
           "progress": {
             "title": "Progress",
@@ -5355,6 +5409,11 @@
                 "type": "null"
               }
             ]
+          },
+          "changed_after_recording": {
+            "default": 0,
+            "title": "Changed After Recording",
+            "type": "integer"
           },
           "included_total": {
             "description": "Nonexcluded blocks in the active plan.",

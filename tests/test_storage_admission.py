@@ -167,7 +167,7 @@ def test_preserve_existing_failed_growth_keeps_old_reservation(database, monkeyp
     assert _rows(database) == [(lease.job_id, lease.owner_id, 1, 60 * MIB)]
 
 
-@pytest.mark.parametrize("revocation", ["expired", "owner", "generation", "cancel_requested"])
+@pytest.mark.parametrize("revocation", ["owner", "generation", "finished"])
 def test_preserve_existing_cannot_bypass_lease_fences(
     database, monkeypatch, tmp_path, revocation,
 ):
@@ -178,16 +178,29 @@ def test_preserve_existing_cannot_bypass_lease_fences(
     with database.session() as unit:
         job = unit.get(Job, lease.job_id)
         assert job is not None
-        if revocation == "expired":
-            job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        elif revocation == "owner":
+        if revocation == "owner":
             job.lease_owner = "successor"
         elif revocation == "generation":
             job.lease_generation += 1
         else:
-            job.status = revocation
+            job.status = "completed"
     with pytest.raises(StorageLeaseLost):
         admission.reserve(lease, [StorageRequirement(tmp_path, 20 * MIB)], preserve_existing=True)
+    assert _rows(database) == [(lease.job_id, lease.owner_id, 1, 60 * MIB)]
+
+
+def test_a_passed_expiry_does_not_revoke_a_owned_reservation(database, monkeypatch, tmp_path):
+    _fake_device(monkeypatch)
+    lease = _job(database, "sleeping")
+    admission = StorageAdmission(database)
+    admission.reserve(lease, [StorageRequirement(tmp_path, 60 * MIB)])
+    with database.session() as unit:
+        job = unit.get(Job, lease.job_id)
+        assert job is not None
+        job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=60)
+    assert admission.reserve(
+        lease, [StorageRequirement(tmp_path, 20 * MIB)], preserve_existing=True
+    )
     assert _rows(database) == [(lease.job_id, lease.owner_id, 1, 60 * MIB)]
 
 
@@ -199,7 +212,7 @@ def test_invalid_preserve_existing_rejected_before_io(database, monkeypatch, inv
         StorageAdmission(database).reserve(None, [], preserve_existing=invalid)
 
 
-@pytest.mark.parametrize("stale_reason", ["expired", "generation", "owner", "finished"])
+@pytest.mark.parametrize("stale_reason", ["generation", "owner", "finished"])
 def test_stale_reservations_do_not_compete(database, monkeypatch, tmp_path, stale_reason):
     _fake_device(monkeypatch)
     stale, current = _job(database, "stale"), _job(database, "current")
@@ -208,9 +221,7 @@ def test_stale_reservations_do_not_compete(database, monkeypatch, tmp_path, stal
     with database.session() as unit:
         job = unit.get(Job, stale.job_id)
         assert job is not None
-        if stale_reason == "expired":
-            job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        elif stale_reason == "generation":
+        if stale_reason == "generation":
             job.lease_generation += 1
         elif stale_reason == "owner":
             job.lease_owner = "successor"
@@ -219,6 +230,19 @@ def test_stale_reservations_do_not_compete(database, monkeypatch, tmp_path, stal
     facts = admission.reserve(current, [StorageRequirement(tmp_path, 80 * MIB)])
     assert facts[0]["reserved_bytes"] == 0
     assert len(_rows(database)) == 2
+
+
+def test_a_passed_expiry_reservation_still_competes(database, monkeypatch, tmp_path):
+    _fake_device(monkeypatch)
+    sleeping, current = _job(database, "sleeping"), _job(database, "current")
+    admission = StorageAdmission(database)
+    admission.reserve(sleeping, [StorageRequirement(tmp_path, 80 * MIB)])
+    with database.session() as unit:
+        job = unit.get(Job, sleeping.job_id)
+        assert job is not None
+        job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=60)
+    with pytest.raises(StoragePressure):
+        admission.reserve(current, [StorageRequirement(tmp_path, 80 * MIB)])
 
 
 def test_stale_release_cannot_remove_successors_reservation(database, monkeypatch, tmp_path):
@@ -249,15 +273,15 @@ def test_stopping_job_keeps_reserved_space_until_its_effect_cleanup(database, mo
         job.status = "cancel_requested"
     with pytest.raises(StoragePressure):
         admission.reserve(next_job, [StorageRequirement(tmp_path, 20 * MIB)])
-    with pytest.raises(StorageLeaseLost):
-        admission.reserve(stopping, [StorageRequirement(tmp_path, MIB)])
+    # A stopping job keeps its lease and its reservation until cleanup.
+    assert admission.reserve(stopping, [StorageRequirement(tmp_path, MIB)])
     admission.release(stopping)
     assert admission.reserve(next_job, [StorageRequirement(tmp_path, 80 * MIB)])
 
 
-def test_lease_expiring_while_waiting_for_writer_is_rejected(database, monkeypatch, tmp_path):
+def test_takeover_while_waiting_for_writer_is_rejected(database, monkeypatch, tmp_path):
     _fake_device(monkeypatch)
-    lease = _job(database, "expiring", seconds=0.15)
+    lease = _job(database, "taken-over", seconds=0.15)
     attempted = threading.Event()
 
     def before_sql(_connection, _cursor, statement, _parameters, _context, _many):
@@ -273,9 +297,14 @@ def test_lease_expiring_while_waiting_for_writer_is_rejected(database, monkeypat
                 StorageAdmission(database).reserve, lease, [StorageRequirement(tmp_path, MIB)],
             )
             assert attempted.wait(30)
-            # Holding the independent writer past expiry forces the post-BEGIN proof.
             assert not threading.Event().wait(0.25)
-            blocker.rollback()
+            # Another worker takes over while the writer is held.
+            blocker.execute(
+                "UPDATE jobs SET lease_owner = 'successor', "
+                "lease_generation = lease_generation + 1 WHERE id = ?",
+                (lease.job_id,),
+            )
+            blocker.commit()
             with pytest.raises(StorageLeaseLost):
                 task.result(timeout=30)
         assert _rows(database) == []

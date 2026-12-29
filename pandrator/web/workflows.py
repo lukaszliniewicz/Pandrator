@@ -59,7 +59,7 @@ class StageAlreadyRunning(ValueError):
 
 
 def _require_idle_stage(
-    session: Session, session_id: str, stage_key: str, resolved: ResolvedWorkflowStage
+    session: Session, session_id: str, stage_key: str, workflow_kind: str
 ) -> None:
     """Refuse a run of a stage that has a queued or running job in the session.
 
@@ -75,8 +75,10 @@ def _require_idle_stage(
         "audiobook": AUDIOBOOK_STAGES,
         "subtitles": SUBTITLE_STAGES,
         "media_edit": MEDIA_EDIT_STAGES,
-    }.get(resolved.workflow_kind, DUBBING_STAGES)
-    definition = next(item for item in stages if item.key == stage_key)
+    }.get(workflow_kind, DUBBING_STAGES)
+    definition = next((item for item in stages if item.key == stage_key), None)
+    if definition is None:
+        return
     kinds = {"workflow.continue", definition.job_kind}
     if stage_key == "generate_audio":
         kinds.update(_GENERATION_JOB_KINDS)
@@ -210,7 +212,7 @@ class WorkflowService:
             settings,
         )
         with self.database.immediate_session() as session:
-            _require_idle_stage(session, session_id, stage_key, resolved)
+            _require_idle_stage(session, session_id, stage_key, resolved.workflow_kind)
             return self.jobs.enqueue_in_session(
                 session, resolved.job_kind, resolved.payload, session_id=session_id,
                 resource_keys=list(resolved.resource_keys),
@@ -253,7 +255,7 @@ class WorkflowService:
                         str(resolved.payload.get("source_artifact_id") or ""),
                         payload=resolved.payload,
                     )
-                _require_idle_stage(session, session_id, stage_key, resolved)
+                _require_idle_stage(session, session_id, stage_key, resolved.workflow_kind)
                 return self.jobs.enqueue_in_session(
                     session, resolved.job_kind, resolved.payload, session_id=session_id,
                     resource_keys=list(resolved.resource_keys),

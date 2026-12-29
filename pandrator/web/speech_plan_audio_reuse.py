@@ -106,6 +106,24 @@ def take_speaks_block_text(
     return synthesized == expected
 
 
+def take_words_match(
+    metadata: Mapping[str, Any] | None, target: m.GenerationSegment
+) -> bool | None:
+    """Whether a take was made from the words this passage has now.
+
+    ``None`` where an old recording kept no record of its words. The pronunciations
+    play no part: a name corrected afterwards is offered on its own
+    (``pronunciation_marks``) and does not make a recording speak other words.
+    ``generation_summary`` asks the same question in SQL.
+    """
+
+    metadata = metadata or {}
+    if not isinstance(metadata.get("synthesized_text"), str):
+        return None
+    words = target.optimized_text or target.text
+    return words in (metadata["synthesized_text"], metadata.get("source_text"))
+
+
 def _chunks(values: list[str]) -> Iterable[list[str]]:
     for offset in range(0, len(values), _BATCH_SIZE):
         yield values[offset : offset + _BATCH_SIZE]

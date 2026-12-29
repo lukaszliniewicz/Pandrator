@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any, TypeGuard
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union
 
 from . import plan_blocks
 from .database import Database
@@ -40,8 +40,13 @@ def finalize_generation_run(
     operation: str,
     repair_requested: bool,
     declined: int = 0,
+    nothing_spoken: bool = False,
+    keep_parent_completed: bool = False,
 ) -> tuple[str, int]:
     """Count remaining segments and settle the run in one write transaction.
+
+    With ``nothing_spoken`` the run was refused every passage it asked for, and it
+    has ``failed`` unless the book has recordings from before.
 
     ``declined`` segments make the run partial even when each kept an earlier
     take and so no longer counts as remaining.
@@ -52,6 +57,7 @@ def finalize_generation_run(
         if run is None:
             raise KeyError(run_id)
         version_summary = audio_version_summary(run)
+        nothing_recorded = False
         if version_summary is not None:
             incomplete = int(version_summary["remaining_count"])
             repair_requested = False
@@ -90,36 +96,53 @@ def finalize_generation_run(
                 if status != "completed" or segment_id not in selected_take_ids
             )
         else:
-            completed_segments = (
+            completed_terms = [
                 select(AudioTake.generation_segment_id)
                 .where(
                     AudioTake.generation_run_id == output_run_id,
                     AudioTake.status == "completed",
                     AudioTake.artifact_id.is_not(None),
                 )
-                .distinct()
-                .union(
-                    # A listed take was completed when the run listed it, as
-                    # the copy was: a missing-only run that rendered five blocks
-                    # of five thousand must not finish partial.
-                    select(generation_run_takes_table.c.block_id).where(
-                        generation_run_takes_table.c.run_id == output_run_id
+                .distinct(),
+                # A listed take was completed when the run listed it, as
+                # the copy was: a missing-only run that rendered five blocks
+                # of five thousand must not finish partial.
+                select(generation_run_takes_table.c.block_id).where(
+                    generation_run_takes_table.c.run_id == output_run_id
+                ),
+            ]
+            if bool((run.settings_snapshot_json or {}).get("missing_only")):
+                # A missing-only continuation completes an interrupted whole
+                # voiceover: takes recorded by other runs count as done too.
+                completed_terms.append(
+                    select(AudioTake.generation_segment_id).where(
+                        AudioTake.generation_segment_id.in_(
+                            select(GenerationSegment.id).where(
+                                GenerationSegment.plan_revision_id == plan_revision_id,
+                                GenerationSegment.removed.is_(False),
+                            )
+                        ),
+                        AudioTake.is_active.is_(True),
+                        AudioTake.status == "completed",
+                        AudioTake.artifact_id.is_not(None),
                     )
                 )
-            )
-            incomplete = int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(GenerationSegment)
-                    .where(
-                        GenerationSegment.plan_revision_id == plan_revision_id,
-                        GenerationSegment.removed.is_(False),
-                        ~GenerationSegment.id.in_(completed_segments),
-                    )
+            completed_segments = union(*completed_terms)
+            incomplete, recorded = session.execute(
+                select(
+                    func.count().filter(~GenerationSegment.id.in_(completed_segments)),
+                    func.count().filter(GenerationSegment.id.in_(completed_segments)),
                 )
-                or 0
-            )
-        final_status = "partial" if incomplete or declined else "completed"
+                .select_from(GenerationSegment)
+                .where(
+                    GenerationSegment.plan_revision_id == plan_revision_id,
+                    GenerationSegment.removed.is_(False),
+                )
+            ).one()
+            nothing_recorded = nothing_spoken and not recorded
+        final_status = (
+            "failed" if nothing_recorded else "partial" if incomplete or declined else "completed"
+        )
         if run.cancel_requested or run.status in {"cancel_requested", "canceled"}:
             final_status = run.status
             if version_summary is not None and final_status not in {"cancel_requested", "canceled"}:
@@ -144,12 +167,16 @@ def finalize_generation_run(
                 _record_first_pass_status(session, run, final_status)
         if output_run_id != run_id and final_status in {"completed", "partial"}:
             output_run = session.get(GenerationRun, output_run_id)
-            if output_run is not None and output_run.status in {
-                "completed",
-                "partial",
-                "failed",
-                "canceled",
-            }:
+            if (
+                output_run is not None
+                and output_run.status in {"completed", "partial", "failed", "canceled"}
+                and not (
+                    keep_parent_completed
+                    and final_status == "partial"
+                    and output_run.status == "completed"
+                    and output_run.operation in {"generate", "resume"}
+                )
+            ):
                 output_run.status = final_status
                 output_run.updated_at = utcnow()
     return final_status, incomplete
@@ -210,7 +237,8 @@ def finalize_run_audio_verification(
     """Check the latest available take per segment within this output run."""
     warning_segment_ids: set[str] = set()
     newly_marked_segment_ids: set[str] = set()
-    with database.session() as session:
+    with database.immediate_session() as session:
+        require_job_lease(session)
         # The takes name the run's blocks; a bare block ID would resolve to the
         # active revision's listing, which may be another revision's row.
         run_revision_id = session.scalar(

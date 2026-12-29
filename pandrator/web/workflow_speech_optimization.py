@@ -17,6 +17,7 @@ from pandrator.logic.speaker_labels import strip_matching_speaker_label
 
 from . import plan_blocks
 from .block_content import BLOCK_END_PLAN_KEYS
+from .job_lease_fence import require_job_lease
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -1110,6 +1111,7 @@ def optimize_generation_texts(
 
     # Read and written in one write transaction, so a pause set meanwhile is kept.
     with context.database.immediate_session() as session:
+        require_job_lease(session)
         # The wording this pass writes is run output, like a take: it belongs to
         # the block, and every revision that lists the block sees it. Edits by
         # people and tools go through block_successors.own_block instead.
@@ -1162,6 +1164,7 @@ def optimize_generation_texts(
                 )
             plan["proposals"] = proposals
             with context.database.immediate_session() as session:
+                require_job_lease(session)
                 segment = load_block(session, segment_ids[position])
                 if segment is None:
                     continue
@@ -1197,6 +1200,7 @@ def optimize_generation_texts(
 
     def settle_unfinished() -> None:
         with context.database.immediate_session() as session:
+            require_job_lease(session)
             for position in pending_positions:
                 segment = load_block(session, segment_ids[position])
                 if segment is None or segment.optimization_status != "running":

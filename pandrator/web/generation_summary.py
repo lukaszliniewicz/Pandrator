@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
@@ -14,6 +14,7 @@ from .access.current_session_policy import require_current_session_access
 from .database import Database
 from .models import (
     Artifact,
+    AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -21,6 +22,8 @@ from .models import (
     OutputAssembly,
     SessionRecord,
     UsageEvent,
+    generation_blocks_table,
+    generation_revision_blocks_table,
 )
 
 
@@ -31,6 +34,13 @@ class GenerationActivitySummary(BaseModel):
     progress_detail: str | None
     job_id: str | None = None
     usage: dict[str, Any] | None = None
+    failed_count: int = 0
+    failed_segment_ids: list[str] = []
+    failed_ordinals: list[int] = []
+    kept_previous_count: int = 0
+    kept_previous_segment_ids: list[str] = []
+    kept_previous_ordinals: list[int] = []
+    error_message: str | None = None
 
 
 class GenerationSummary(BaseModel):
@@ -39,6 +49,7 @@ class GenerationSummary(BaseModel):
     plan_source_role: str | None = None
     total: int = Field(description="All blocks in the active plan, including excluded blocks.")
     included_total: int = Field(description="Nonexcluded blocks in the active plan.")
+    changed_after_recording: int = 0
     active_run: GenerationActivitySummary | None
     assembly: GenerationActivitySummary | None
 
@@ -181,6 +192,57 @@ def _generation_run_usage(db: Session, session_id: str, generation_run_id: str) 
     }
 
 
+def _changed_after_recording(db: Session, plan_revision_id: str | None) -> int:
+    """Count passages changed since their active take was made, in one SQL query.
+
+    An edit marks the passage as stale. The words are compared too, for a take that was
+    chosen again after its passage had changed (``take_words_match``).
+    """
+
+    if not plan_revision_id:
+        return 0
+    spoken = func.coalesce(
+        func.nullif(generation_blocks_table.c.optimized_text, ""),
+        generation_blocks_table.c.text,
+    )
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(generation_revision_blocks_table)
+            .join(
+                generation_blocks_table,
+                generation_blocks_table.c.id == generation_revision_blocks_table.c.block_id,
+            )
+            .join(
+                AudioTake,
+                and_(
+                    AudioTake.generation_segment_id == generation_blocks_table.c.id,
+                    AudioTake.is_active.is_(True),
+                    AudioTake.status.in_(("completed", "stale")),
+                    AudioTake.artifact_id.is_not(None),
+                ),
+            )
+            .join(Artifact, Artifact.id == AudioTake.artifact_id)
+            .where(
+                generation_revision_blocks_table.c.revision_id == plan_revision_id,
+                generation_revision_blocks_table.c.removed.is_(False),
+                or_(
+                    generation_blocks_table.c.status == "stale",
+                    and_(
+                        func.json_type(Artifact.metadata_json, "$.synthesized_text") == "text",
+                        func.json_extract(Artifact.metadata_json, "$.synthesized_text") != spoken,
+                        func.coalesce(
+                            func.json_extract(Artifact.metadata_json, "$.source_text") != spoken,
+                            true(),
+                        ),
+                    ),
+                ),
+            )
+        )
+        or 0
+    )
+
+
 def get_generation_summary(database: Database, session_id: str) -> dict[str, Any]:
     """Read one snapshot without hydrating plans, histories, takes or artifacts."""
     with database.snapshot_session() as db:
@@ -227,6 +289,8 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
                 Job.progress,
                 Job.progress_detail,
                 Job.id,
+                Job.result_json,
+                Job.error_message,
             )
             .outerjoin(
                 Job,
@@ -259,17 +323,28 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
         ).one_or_none()
         active_run = None
         if run is not None:
+            from .generation_failure_reads import run_failure_fields
+
             active_run = _activity(
                 *run[:4],
                 job_id=run[4],
                 usage=_generation_run_usage(db, session_id, run[0]),
-            )
+            ).model_copy(update=run_failure_fields(
+                db,
+                (run[5] or {}).get("failed_segments")
+                if isinstance(run[5], dict)
+                else None,
+                plan_revision_id=plan_revision_id,
+                run_status=run[1],
+                job_error_message=run[6],
+            ))
         return GenerationSummary(
             session_id=session_id,
             plan_revision_id=plan_revision_id,
             plan_source_role=plan_source_role,
             total=total,
             included_total=included_total,
+            changed_after_recording=_changed_after_recording(db, plan_revision_id),
             active_run=active_run,
             assembly=_activity(*assembly, completed=frozenset({"completed", "stale"}))
             if assembly is not None

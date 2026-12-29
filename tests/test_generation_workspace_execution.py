@@ -8,7 +8,6 @@ import sqlite3
 import threading
 import time
 from copy import deepcopy
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -503,24 +502,27 @@ def test_lost_lease_during_identity_check_is_not_reported_as_voice_change(
     queue = g.f.services.jobs
     job_id = g.marker["job_id"]
 
-    def expire_lease(_session):
+    def take_over_lease(_session):
         with queue.database.immediate_session() as session:
-            session.get_one(m.Job, job_id).lease_expires_at = m.utcnow() - timedelta(seconds=1)
+            job = session.get_one(m.Job, job_id)
+            job.lease_owner = "successor"
+            job.lease_generation += 1
 
-    # An expired lease denies voice access. The check swallows that denial, so
-    # the identities come back different even though no voice changed.
-    during_identity_check(monkeypatch, expire_lease, identities={})
+    # A lost lease denies voice access. The check swallows that denial, so the
+    # identities come back different even though no voice changed, and the
+    # replaced worker must not overwrite the run's status.
+    during_identity_check(monkeypatch, take_over_lease, identities={})
     assert g.worker.run_once()
 
     job = queue.get(job_id)
-    assert (job.status, job.error_code) == ("failed", "worker_lease_expired")
+    assert job.lease_owner == "successor"
     assert not [
         event
         for event in job_events(g, job_id)
         if "voice reference changed" in str(event.payload_json)
     ]
     with g.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.GenerationRun, g.marker["generation_run_id"]).status == "failed"
+        assert session.get_one(m.GenerationRun, g.marker["generation_run_id"]).status == "running"
     assert not calls
 
 
