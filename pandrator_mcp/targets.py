@@ -79,7 +79,8 @@ def merge_identity_pin(
             "Another Pandrator answers at this address than the one this target "
             "was made for. If that is right, run 'pandrator-mcp target logout "
             "<name> --yes', repeat the whole 'pandrator-mcp target add' command "
-            "that you made the target with and add --replace, then sign in again.",
+            "that you made the target with and add --replace, set up recovery "
+            "again if you had it, then sign in.",
         )
     if (
         stored.canonical_application_origin

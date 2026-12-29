@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import ssl
 import sys
 import threading
@@ -751,6 +752,7 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
     server, environment = https
     server.support_range = True
     server.etag = "W/weak"
+    server.stall_bytes = 8_000
     answers = iter(["stall", "serve"])
     server.behave = lambda _path: next(answers)
     spec = ArtifactSpec(
@@ -765,6 +767,8 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
             retry_delays=(0, 0),
         ).download(spec, tmp_path / "program")
     assert path.read_bytes() == server.payload
+    assert len(server.request_headers) == 2
+    assert server.request_headers[1].get("Range") == "bytes=8000-"
     assert all(
         "If-Range" not in headers for headers in server.request_headers
     )
@@ -831,8 +835,10 @@ def test_resume_counts_what_was_already_there_and_says_so_once(https, tmp_path):
     from pandrator_manager.operations.staging_tasks import _going_on_progress
 
     _going_on_progress(capture, 340 * 1_000_000, 525 * 1_000_000)
+    _going_on_progress(capture, 950, 1000, before=0, total=11000)
     assert capture.messages == [
-        (340 / 525, "Going on at 324 MB of 501 MB")
+        (340 / 525, "Going on at 324 MB of 501 MB"),
+        (950 / 11000, "Going on at 950 B of 1000 B"),
     ]
 
 
@@ -1222,7 +1228,10 @@ def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
 
     details = [detail for _fraction, detail in said]
     assert "Downloading Pandrator's Python packages, which happens once" in details
-    assert (
-        "Downloading Pandrator's Python packages, which happens once "
-        "(345 MB written so far)"
-    ) in details
+    written = re.fullmatch(
+        r"Downloading Pandrator's Python packages, which happens once "
+        r"\(([\d,]+) MB written so far\)",
+        details[-1],
+    )
+    # Each process counts as 345 MB, and on Windows Python can be several.
+    assert written and int(written[1].replace(",", "")) % 345 == 0

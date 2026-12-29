@@ -482,6 +482,20 @@ class ReleaseTasks:
         result: dict,
     ) -> None:
         del task
+        slots = ReleaseSlotManager(execution.context.layout, execution.store)
+        activation = execution.prior_results.get("release:activate", {})
+        journal = (
+            activation.get("journal")
+            if isinstance(activation, dict) and isinstance(activation.get("journal"), dict)
+            else None
+        )
+        if slots.activation_keeps_upgrade(
+            operation_id=execution.operation.id,
+            product="pandrator",
+            result=journal,
+        ):
+            # The upgraded library was kept, so its reconciled data stays too.
+            return
         rollback_legacy_data(execution.context.layout, result)
 
     def _rollback_stop_application_release(

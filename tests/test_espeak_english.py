@@ -65,6 +65,8 @@ def test_what_espeak_misreads_becomes_words(written, spoken):
         # Refusals: a lowercase word follows the number, continuing a sentence.
         ("The answer is no. 5 people came.", "The answer is no. 5 people came."),
         ("The answer is no. 5 men stayed.", "The answer is no. 5 men stayed."),
+        ("He said no. 3.5 seconds later he left.", "He said no. 3.5 seconds later he left."),
+        ("The answer was no. 1,000 people left.", "The answer was no. 1,000 people left."),
         ("The answer was no. 5 men stayed.", "The answer was no. 5 men stayed."),
         ("He said no. 3 times.", "He said no. 3 times."),
         ("She says no. 12 of them agreed.", "She says no. 12 of them agreed."),

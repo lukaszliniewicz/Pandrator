@@ -469,6 +469,22 @@ def test_an_own_server_keeps_its_own_key_when_its_address_changes(
     assert _key_sent_to(web, other_endpoint, own["id"]) == ["sk-own-server-key"]
 
 
+def test_an_own_server_keeps_the_variable_that_was_named_for_it(
+    web, endpoint, other_endpoint, monkeypatch
+):
+    monkeypatch.setenv("OWN_SERVER_KEY", "sk-from-the-environment")
+    own = web.provider(
+        label="Own",
+        base_url=endpoint.url,
+        options={"is_custom": True},
+        credential_backend="environment",
+        credential_reference="OWN_SERVER_KEY",
+    )
+    moved = web.patch(f"/providers/{own['id']}", own["revision"], base_url=other_endpoint.url)
+    assert moved["credential_configured"]
+    assert _key_sent_to(web, other_endpoint, own["id"]) == ["sk-from-the-environment"]
+
+
 def test_a_service_keeps_its_key_when_its_address_changes(web, endpoint, other_endpoint):
     service = web.provider(
         label="Service",

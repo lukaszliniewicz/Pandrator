@@ -19,6 +19,7 @@ import {
   setNotice,
   setText,
   showButtons,
+  showProblem,
   text,
   updateButton,
 } from "./dom.js";
@@ -1943,7 +1944,7 @@ async function saveNetwork() {
       application: snapshot.network?.application || {},
     });
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
     return;
   }
   networkBusy = true;
@@ -1964,7 +1965,7 @@ async function saveNetwork() {
         : "Pandrator is restricted to this device.",
     );
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
   } finally {
     networkBusy = false;
     renderNetwork();
@@ -2260,7 +2261,7 @@ async function saveAutostart(enabled) {
       body: JSON.stringify({ enabled }),
     });
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
     // A refusal can come after a part of the change was made.
     snapshot.autostart = await requestJson("/v1/autostart", {
       signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -3338,7 +3339,7 @@ async function reviewRelease() {
     });
     showPlan(operationPlan, "Activate signed update");
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
   }
 }
 
@@ -3390,7 +3391,7 @@ async function reviewUninstall() {
     });
     showPlan(operationPlan, "Uninstall Pandrator");
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
   }
 }
 

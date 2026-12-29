@@ -521,3 +521,22 @@ def test_sample_redacts_a_key_split_across_the_detail_cut(case):
 def test_sample_sniffs_supported_audio_formats(data, media_type):
     assert tts_discovery_sample._sniff_audio_media_type(data) == media_type
     assert tts_discovery_sample._sniff_audio_media_type(b"not audio") == ""
+
+
+@pytest.mark.parametrize(
+    ("entered", "speech_path", "same"),
+    [
+        ("https://voice.example", "https://voice.example:443/tts", True),
+        ("http://voice.example:80", "http://voice.example/tts", True),
+        ("https://voice.example", "https://voice.example:8443/tts", False),
+        ("https://voice.example", "http://voice.example/tts", False),
+    ],
+)
+def test_a_port_that_goes_without_saying_is_the_same_server(entered, speech_path, same):
+    from pandrator.logic.tts_discovery_sample import SpeechSampleError, _validate_sample_url
+
+    if same:
+        assert _validate_sample_url(entered, speech_path) == speech_path
+    else:
+        with pytest.raises(SpeechSampleError, match="another server"):
+            _validate_sample_url(entered, speech_path)

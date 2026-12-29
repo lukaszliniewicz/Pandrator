@@ -348,26 +348,30 @@ def _ffmpeg_version(layout) -> dict[str, Any]:
 
     from .runtime_specs import runtime_python
 
-    candidates: list[tuple[Path, str]] = []
-    python = runtime_python(layout)
-    if python.is_file():
-        candidates.append(
-            (
-                python.parent
-                / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"),
-                "pandrator",
+    configured = str(os.environ.get("PANDRATOR_FFMPEG_EXE") or "").strip()
+    if configured:
+        executable, source = configured, "environment"
+    else:
+        candidates: list[tuple[Path, str]] = []
+        python = runtime_python(layout)
+        if python.is_file():
+            candidates.append(
+                (
+                    python.parent
+                    / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"),
+                    "pandrator",
+                )
             )
-        )
-    executable = None
-    source = None
-    for candidate, label in candidates:
-        if candidate.is_file():
-            executable, source = str(candidate), label
-            break
-    if executable is None:
-        on_path = shutil.which("ffmpeg")
-        if on_path is not None:
-            executable, source = on_path, "path"
+        executable = None
+        source = None
+        for candidate, label in candidates:
+            if candidate.is_file():
+                executable, source = str(candidate), label
+                break
+        if executable is None:
+            on_path = shutil.which("ffmpeg")
+            if on_path is not None:
+                executable, source = on_path, "path"
     if executable is None:
         return {"available": False, "reason": "missing"}
     try:

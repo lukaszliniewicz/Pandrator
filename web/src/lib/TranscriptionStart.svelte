@@ -87,6 +87,7 @@
       .catch(() => {
         if (controller.signal.aborted) return;
         answer = null;
+        answered = '';
         checking = false;
         unknown = true;
       });

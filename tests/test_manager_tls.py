@@ -69,10 +69,11 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
         )
 
     def test_system_bundle_precedes_packaged_certifi(self):
-        selected = select_ca_bundle(
-            {},
-            system_candidates=(Path(certifi.where()),),
-        )
+        with mock.patch("pandrator_manager.tls._WINDOWS", False):
+            selected = select_ca_bundle(
+                {},
+                system_candidates=(Path(certifi.where()),),
+            )
 
         self.assertEqual(selected.source, "system")
         self.assertEqual(selected.path, Path(certifi.where()).resolve())
@@ -183,10 +184,10 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
                 self.assertTrue(any("certifi" in line for line in logs.output))
                 self.assertEqual(select_ca_bundle({}).source, "certifi")
 
-    def test_refresh_never_raises_on_a_full_disk_or_bad_certificate(self):
+    def test_refresh_never_raises_on_a_full_disk(self):
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw) / "state"
-            entries = {"ROOT": [(b"not a certificate", "x509", True)]}
+            entries = {"ROOT": [(_certificate_der("company root"), "x509", True)]}
             with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
                 "ssl.enum_certificates",
                 lambda store: entries.get(store, []),
@@ -194,9 +195,78 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
             ), mock.patch(
                 "pandrator_manager.tls._atomic_write_bundle",
                 side_effect=OSError(28, "No space left on device"),
+            ) as write, self.assertLogs(
+                "pandrator_manager.tls", level="WARNING"
+            ) as logs:
+                self.assertIsNone(refresh_ca_bundle(state, environment={}, force=True))
+                write.assert_called_once()
+                self.assertTrue(any("certifi" in line for line in logs.output))
+                self.assertEqual(select_ca_bundle({}).source, "certifi")
+
+    def test_malformed_certificate_falls_back_to_certifi(self):
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw) / "state"
+            entries = {"ROOT": [(b"not a certificate", "x509", True)]}
+            with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
+                "ssl.enum_certificates",
+                lambda store: entries.get(store, []),
+                create=True,
             ), self.assertLogs("pandrator_manager.tls", level="WARNING"):
                 self.assertIsNone(refresh_ca_bundle(state, environment={}, force=True))
                 self.assertEqual(select_ca_bundle({}).source, "certifi")
+
+    def test_unreadable_bundle_path_falls_back_to_certifi_with_a_log_line(self):
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw) / "state"
+            state.mkdir()
+            entries = {"ROOT": [(_certificate_der("company root"), "x509", True)]}
+            bundle = state / "ca-bundle.pem"
+            original_stat = Path.stat
+
+            def unreadable(path, *args, **kwargs):
+                if Path(path) == bundle:
+                    raise PermissionError("access denied")
+                return original_stat(path, *args, **kwargs)
+
+            with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
+                "ssl.enum_certificates",
+                lambda store: entries.get(store, []),
+                create=True,
+            ), mock.patch.object(
+                Path, "stat", autospec=True, side_effect=unreadable
+            ), self.assertLogs(
+                "pandrator_manager.tls", level="WARNING"
+            ) as logs:
+                self.assertIsNone(refresh_ca_bundle(state, environment={}))
+                self.assertTrue(any("certifi" in line for line in logs.output))
+                self.assertEqual(select_ca_bundle({}).source, "certifi")
+
+    def test_failed_renewal_keeps_an_existing_valid_bundle_regardless_of_age(self):
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw) / "state"
+            entries = {"ROOT": [(_certificate_der("company root"), "x509", True)]}
+            with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
+                "ssl.enum_certificates",
+                lambda store: entries.get(store, []),
+                create=True,
+            ):
+                first = refresh_ca_bundle(state, environment={}, force=True)
+                self.assertIsNotNone(first)
+                assert first is not None
+                target = first.path
+                payload = target.read_bytes()
+                os.utime(target, (0, 0))
+                with mock.patch(
+                    "pandrator_manager.tls._windows_store_pem",
+                    side_effect=OSError("store unavailable"),
+                ), self.assertLogs("pandrator_manager.tls", level="WARNING") as logs:
+                    second = refresh_ca_bundle(state, environment={})
+                self.assertTrue(any("certifi" in line for line in logs.output))
+                self.assertIsNotNone(second)
+                assert second is not None
+                self.assertEqual(second.path, target)
+                self.assertEqual(second.source, "windows-store")
+                self.assertEqual(target.read_bytes(), payload)
 
     def test_ca_bundle_environment_changes_nothing_on_linux(self):
         with mock.patch("pandrator_manager.tls._WINDOWS", False):

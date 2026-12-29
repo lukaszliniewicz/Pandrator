@@ -747,7 +747,12 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
                 return prefix_result
             # A documented route wins over an assumed prefix speech path.
             route_result = try_route()
-            if route_result.get("success") and not route_result.get("route_assumed"):
+            # Another speech route of the same server is not the one entered.
+            if (
+                route_result.get("success")
+                and not route_result.get("route_assumed")
+                and str(route_result.get("speech_path") or "").rstrip("/") == ambiguous_path
+            ):
                 return route_result
             prefix_result["evidence"].append(
                 f"Path {ambiguous_path} was taken as a path prefix."

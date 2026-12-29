@@ -10,7 +10,7 @@ import time
 from functools import partial, wraps
 from io import BytesIO
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from flask import (
@@ -43,7 +43,7 @@ from ..autostart import (
 )
 from ..control_files import is_loopback
 from ..diagnostics import build_diagnostic_bundle
-from ..errors import ManagerError, NotFoundError
+from ..errors import ConflictError, ManagerError, NotFoundError
 from ..measurements import header as measurements_header
 from ..models import API_VERSION
 from ..network import (
@@ -184,6 +184,9 @@ def create_api(
     # Keys of requests to stop something that have no answer yet.
     arrived: set[str] = set()
     arrival_lock = threading.Lock()
+    # Idempotency keys being worked on across all lock groups, with the
+    # request of each and the lock of the group working on it.
+    active_keys: dict[str, tuple[dict[str, Any], threading.Lock]] = {}
     automation = ManagerAutomationService(
         application.store,
         manager_instance_id=str(application.instance_id or ""),
@@ -429,8 +432,8 @@ def create_api(
                 "/v1/application/launch",
             }
 
-            def answer():
-                with lock:
+            def answer(wait_lock: threading.Lock | None = None):
+                with wait_lock or lock:
                     if record_answer:
                         replay = application.store.api_idempotency_result(
                             key,
@@ -451,23 +454,48 @@ def create_api(
                             )
                     return result
 
-            if before is None:
-                return answer()
             with arrival_lock:
-                first = (
-                    application.store.api_idempotency_result(key, request_payload) is None
-                    and key not in arrived
-                )
-                if first:
-                    arrived.add(key)
-            if not first:
-                return answer()
+                active = active_keys.get(key)
+                if active is not None and active[0] != request_payload:
+                    raise ConflictError(
+                        "Idempotency key was already used for a different request."
+                    )
+                owner = active is None
+                active_lock = active[1] if active is not None else None
+                if owner:
+                    active_keys[key] = (request_payload, lock)
             try:
-                before()
-                return answer()
-            finally:
+                if active is not None:
+                    if record_answer:
+                        replay = application.store.api_idempotency_result(
+                            key,
+                            request_payload,
+                        )
+                        if replay is not None:
+                            payload, status_code = replay
+                            return jsonify(payload), status_code
+                    return answer(active_lock)
+                if before is None:
+                    return answer()
                 with arrival_lock:
-                    arrived.discard(key)
+                    first = (
+                        application.store.api_idempotency_result(key, request_payload) is None
+                        and key not in arrived
+                    )
+                    if first:
+                        arrived.add(key)
+                if not first:
+                    return answer()
+                try:
+                    before()
+                    return answer()
+                finally:
+                    with arrival_lock:
+                        arrived.discard(key)
+            finally:
+                if owner:
+                    with arrival_lock:
+                        active_keys.pop(key, None)
 
         return wrapped
 

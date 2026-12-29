@@ -82,15 +82,18 @@ def _sniff_audio_media_type(data: bytes) -> str:
     return ""
 
 
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    parsed = urlparse(url)
+    return (
+        parsed.scheme,
+        parsed.hostname,
+        parsed.port or {"http": 80, "https": 443}.get(parsed.scheme),
+    )
+
+
 def _validate_sample_url(base_url: str, speech_path: str) -> str:
-    entered = urlparse(str(base_url or "").strip())
     sample_url = tts_handler._configured_endpoint_url(base_url, speech_path)
-    parsed = urlparse(sample_url)
-    if (parsed.scheme, parsed.hostname, parsed.port) != (
-        entered.scheme,
-        entered.hostname,
-        entered.port,
-    ):
+    if _origin(sample_url) != _origin(str(base_url or "").strip()):
         raise SpeechSampleError(
             f"The speech address {sample_url} leads to another server than "
             f"{base_url}, so nothing was sent to it."

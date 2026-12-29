@@ -179,8 +179,9 @@
       if (!editing) return;
       const before = withoutCredential(editingBefore ?? editing);
       const after = withoutCredential($state.snapshot(editing) as SttService);
+      const saved = savedRecord(editing.id);
       const record = withChanges(
-        savedRecord(editing.id) ?? before,
+        saved ? withoutCredential(saved) : before,
         changedFields(before, after)
       );
       const keyChanged =

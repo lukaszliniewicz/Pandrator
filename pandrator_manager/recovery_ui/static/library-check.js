@@ -7,12 +7,15 @@ import { byId, setText, updateButton } from "./dom.js";
  *   finished_at: string | null,
  *   estimated_percent: number | null,
  *   result: { status?: string, quick_check?: string[], message?: string } | null,
+ *   last_check?: LibraryCheck | null,
  * }} LibraryCheck
  */
 
 const LOOK_AGAIN_MS = 2_000;
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let timer;
+/** A check that was started makes an answer that was asked for before it old. */
+let started = 0;
 
 /** @param {LibraryCheck} check */
 function outcome(check) {
@@ -36,8 +39,13 @@ function outcome(check) {
     : `It could not be read on ${when}. ${result?.message || ""}`.trim();
 }
 
-/** @param {LibraryCheck} check */
-function render(check) {
+/** @param {LibraryCheck} answer */
+function render(answer) {
+  // The Manager was started again since; what it found then still holds.
+  const check =
+    !answer.running && !answer.result && answer.last_check
+      ? answer.last_check
+      : answer;
   const percent = check.estimated_percent;
   const progress = byId("library-check-progress");
   progress.classList.toggle("hidden", !check.running);
@@ -61,9 +69,12 @@ function render(check) {
 }
 
 export async function readLibraryCheck() {
+  const asked = started;
   try {
-    render(await requestJson("/v1/doctor/library"));
+    const check = await requestJson("/v1/doctor/library");
+    if (asked === started) render(check);
   } catch {
+    if (asked !== started) return;
     // The Manager is away for a moment; the button asks again.
     clearTimeout(timer);
     updateButton(byId("check-library"), { disabled: false });
@@ -71,6 +82,7 @@ export async function readLibraryCheck() {
 }
 
 export async function checkLibrary() {
+  started += 1;
   try {
     render(await requestJson("/v1/doctor/library", { method: "POST" }));
   } catch (error) {

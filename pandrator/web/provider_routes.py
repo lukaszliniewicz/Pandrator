@@ -136,9 +136,10 @@ def _saved_key_belongs_to_connection(
     if backend == "database":
         return reference_key(reference) == provider_credential_key(provider_id)
     if backend == "environment":
-        return credential_reference_input(reference) == str(
-            (options or {}).get("api_key_env") or ""
-        ).strip()
+        # Nobody but the person who set up an own server names a variable for it.
+        return bool((options or {}).get("is_custom")) or credential_reference_input(
+            reference
+        ) == str((options or {}).get("api_key_env") or "").strip()
     return True
 
 

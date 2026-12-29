@@ -12,7 +12,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -191,9 +191,10 @@ class ProcessSupervisor:
         self._pending: dict[str, _PendingRestart] = {}
         self._lock = threading.RLock()
         self._starting_lock = threading.Lock()
-        # One signal for each service while it is starting, so stop() can end
-        # the wait before it asks for the supervisor lock.
-        self._starting: dict[str, tuple[CancellationToken, str]] = {}
+        # One signal for each start that is under way or waits for its turn, with
+        # the names of its service and component, so that stop() can end the wait
+        # before it asks for the supervisor lock.
+        self._starting: list[tuple[CancellationToken, str, str]] = []
         self._check_retry_until: dict[str, float] = {}
         self._stop_event = threading.Event()
         self._monitor_thread: threading.Thread | None = None
@@ -685,7 +686,7 @@ class ProcessSupervisor:
 
         selected = {str(value) for value in service_ids}
         with self._starting_lock:
-            for service_id, (token, component_id) in self._starting.items():
+            for token, service_id, component_id in self._starting:
                 if not selected or service_id in selected or component_id in selected:
                     token.request()
 
@@ -694,10 +695,29 @@ class ProcessSupervisor:
 
         with self._starting_lock:
             names: set[str] = set()
-            for service_id, (_token, component_id) in self._starting.items():
+            for _token, service_id, component_id in self._starting:
                 names.add(service_id)
                 names.add(component_id)
             return names
+
+    @contextmanager
+    def _within_reach_of_stop(
+        self, service_id: str, component_id: str, stoppable: bool
+    ) -> Iterator[CancellationToken]:
+        """Give one start a signal that stop() finds until the start has ended."""
+
+        token = CancellationToken()
+        if stoppable:
+            with self._starting_lock:
+                self._starting.append((token, service_id, component_id))
+        try:
+            yield token
+        finally:
+            if stoppable:
+                with self._starting_lock:
+                    self._starting[:] = [
+                        entry for entry in self._starting if entry[0] is not token
+                    ]
 
     def _start_one(
         self,
@@ -708,23 +728,15 @@ class ProcessSupervisor:
         report: Callable[[str, int], None] | None = None,
         stoppable: bool = True,
     ) -> ManagedService:
-        local = CancellationToken()
-        if stoppable:
-            with self._starting_lock:
-                self._starting[spec.service_id] = (local, spec.component_id)
-        try:
+        with self._within_reach_of_stop(
+            spec.service_id, spec.component_id, stoppable
+        ) as local:
             return self._start_one_tracked(
                 spec,
                 restart_count=restart_count,
                 cancellation=_StartCancellation(cancellation, local, self._stop_event),
                 report=report,
             )
-        finally:
-            if stoppable:
-                with self._starting_lock:
-                    current = self._starting.get(spec.service_id)
-                    if current is not None and current[0] is local:
-                        self._starting.pop(spec.service_id, None)
 
     def _start_one_tracked(
         self,
@@ -997,7 +1009,17 @@ class ProcessSupervisor:
         far it is.
         """
 
-        with self._lock:
+        known = self._specs.get(service_id)
+        # The signal is there before the start lock is asked for: a start that
+        # waits for another service can be stopped too.
+        with (
+            self._within_reach_of_stop(
+                service_id,
+                known.component_id if known is not None else service_id,
+                stoppable,
+            ) as local,
+            self._lock,
+        ):
             self.validate_complete()
             if service_id in self._runtime:
                 runtime = self._runtime[service_id]
@@ -1007,17 +1029,21 @@ class ProcessSupervisor:
                 spec = self._specs[service_id]
             except KeyError:
                 raise KeyError(f"Unknown managed service: {service_id}") from None
+            nested: CancellationSignal | None = cancellation
+            if stoppable:
+                nested = _StartCancellation(cancellation, local, self._stop_event)
+                nested.raise_if_requested()
             for dependency in spec.dependencies:
                 self.start(
                     dependency,
-                    cancellation=cancellation,
+                    cancellation=nested,
                     report=report,
                     stoppable=stoppable,
                 )
             self._pending.pop(service_id, None)
             return self._start_one(
                 spec,
-                cancellation=cancellation,
+                cancellation=nested,
                 report=report,
                 stoppable=stoppable,
             )

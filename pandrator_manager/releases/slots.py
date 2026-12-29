@@ -54,17 +54,37 @@ def _unlink_sqlite_sidecars(path: Path) -> None:
             pass
 
 
+def _readable_sqlite_connection(
+    source: Path, *, timeout: float = 30
+) -> sqlite3.Connection:
+    """Open a database for reading, letting SQLite recover a hot journal."""
+
+    uri = source.resolve().as_uri()
+    modes = (
+        ("rw", "ro")
+        if source.with_name(f"{source.name}-journal").is_file()
+        else ("ro",)
+    )
+    for mode in modes:
+        try:
+            return sqlite3.connect(f"{uri}?mode={mode}", uri=True, timeout=timeout)
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            if mode == "rw" and isinstance(code, int) and (
+                code & 0xFF
+            ) in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN}:
+                continue
+            raise
+    raise AssertionError("unreachable")
+
+
 def _database_schema_revision(database: Path) -> str | None:
     """The library's schema revision; empty without one, None if unknown."""
     if not database.is_file():
         return ""
     try:
         with closing(
-            sqlite3.connect(
-                f"{database.resolve().as_uri()}?mode=ro",
-                uri=True,
-                timeout=1,
-            )
+            _readable_sqlite_connection(database, timeout=1)
         ) as connection:
             table = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
@@ -88,6 +108,8 @@ def _database_upgrade_applied(journal: Mapping[str, object]) -> bool:
     before = journal.get("database_revision")
     if not isinstance(before, str):
         return True
+    if not Path(database_value).is_file():
+        return False
     after = _database_schema_revision(Path(database_value))
     return after is None or after != before
 
@@ -101,11 +123,7 @@ def _snapshot_sqlite(source: Path, destination: Path) -> bool:
         partial.unlink(missing_ok=True)
         with (
             closing(
-                sqlite3.connect(
-                    f"{source.resolve().as_uri()}?mode=ro",
-                    uri=True,
-                    timeout=5,
-                )
+                _readable_sqlite_connection(source, timeout=5)
             ) as incoming,
             closing(sqlite3.connect(partial)) as backup,
         ):

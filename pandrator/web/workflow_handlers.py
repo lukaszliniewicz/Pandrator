@@ -1745,7 +1745,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         generation_run_id: str | None = None,
         agent_run_id: str | None = None,
         request_key: str | None = None,
+        running_total: bool = False,
     ) -> None:
+        """Enter what a stage has used.
+
+        What an agent run enters again under the same ``request_key`` is another
+        paid attempt and adds up, unless it is the ``running_total`` so far.
+        """
         sources = tuple(getattr(result, "cost_sources", ()) or ())
         single_source = str(getattr(result, "cost_source", "") or "")
         if single_source and single_source not in sources:
@@ -1821,7 +1827,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     previous, submitted = getattr(event, field), getattr(candidate, field)
                     if previous is not None and submitted is not None and previous != submitted:
                         raise ValueError("The usage replay references another execution root.")
-                event.raw_usage_json = dict(event.raw_usage_json or {})
+                if running_total:
+                    event.input_tokens = event.cached_input_tokens = event.output_tokens = 0
+                    event.cost_usd = event.cost_source = None
+                    event.raw_usage_json = {}
+                else:
+                    event.raw_usage_json = dict(event.raw_usage_json or {})
             event.job_id = job_id or event.job_id
             event.artifact_id = artifact_id or event.artifact_id
             bind_usage_ownership(session, event)
@@ -2188,6 +2199,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             phase: str = "transform",
             usage_stage: str = kind,
             usage_settings: dict[str, Any] = usage_settings,
+            running_total: bool = False,
         ) -> None:
             with checkpoint_lock:
                 is_new = unit_key not in known_keys
@@ -2231,6 +2243,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 job_id=str(payload.get("_job_id") or "") or None,
                 agent_run_id=started.id,
                 request_key=unit_key,
+                running_total=running_total,
             )
 
         return store, started, persist_checkpoint

@@ -101,22 +101,16 @@ def _run_batch_pool(
             submit_next()
         while pending:
             done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
-            first_error: BaseException | None = None
+            # Several can fail at once, and each may have been paid for.
+            errors: list[BaseException] = []
             for future in done:
                 pending.pop(future, None)
                 try:
-                    result = future.result()
+                    on_result(future.result())
                 except BaseException as error:
-                    if first_error is None:
-                        first_error = error
-                    continue
-                try:
-                    on_result(result)
-                except BaseException as error:
-                    if first_error is None:
-                        first_error = error
-            if first_error is not None:
-                failed_workers: list[BaseException] = []
+                    errors.append(error)
+            if errors:
+                first_error, *failed_workers = errors
                 for future in [item for item in pending if item.done()]:
                     pending.pop(future, None)
                     if future.cancelled():

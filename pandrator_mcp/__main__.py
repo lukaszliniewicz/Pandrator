@@ -254,8 +254,12 @@ def _delete_local_enrollment(
 def _shell_argument(value: object) -> str:
     """Quote a value the way the person's own command line reads it."""
     if os.name == "nt":
+        text = str(value)
+        if "$" in text or "`" in text:
+            # PowerShell, the usual shell, would read these as its own.
+            return "'" + text.replace("'", "''") + "'"
         # In both shells of Windows; a path cannot contain this quotation mark.
-        return f'"{value}"'
+        return f'"{text}"'
     return shlex.quote(str(value))
 
 

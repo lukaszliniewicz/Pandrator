@@ -364,10 +364,13 @@ test('the library is read through on request, with its progress and result', asy
     estimated_percent: null,
     result: null
   };
-  await page.route('**/v1/doctor/library', (route) => {
+  let slow: Promise<void> | null = null;
+  await page.route('**/v1/doctor/library', async (route) => {
     if (route.request().method() === 'POST')
       check = { ...check, running: true, estimated_percent: 40 };
-    return fulfillJson(route, check);
+    const answer = { ...check };
+    if (route.request().method() === 'GET' && slow) await slow;
+    return fulfillJson(route, answer);
   });
   await page.goto('/recovery');
   await page.getByRole('tab', { name: 'Maintenance' }).click();
@@ -395,6 +398,29 @@ test('the library is read through on request, with its progress and result', asy
   await expect(
     page.getByRole('button', { name: 'Check the library' })
   ).toBeEnabled();
+
+  // The Manager was started again, and its first answer takes its time.
+  check = {
+    running: false,
+    finished_at: null,
+    estimated_percent: null,
+    result: null,
+    last_check: check
+  };
+  await page.reload();
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await expect(status).toContainText(/Damage found on .*Tree 7 page 12/);
+  let answer = () => {};
+  slow = new Promise((resolve) => (answer = resolve));
+  await page.reload();
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await page.getByRole('button', { name: 'Check the library' }).click();
+  await expect(status).toHaveText('Reading the whole library…');
+  slow = null;
+  answer();
+  await page.waitForTimeout(300);
+  await expect(status).toHaveText('Reading the whole library…');
+  await expect(progress).toBeVisible();
 });
 
 test('an import says which files were here already and where the older ones are', async ({

@@ -71,11 +71,16 @@ def unused(root: Path = ROOT, allowed: dict[str, str] | None = None) -> list[str
     allowed = ALLOWED if allowed is None else allowed
     finder = Vulture(ignore_names=NAMES, ignore_decorators=DECORATORS)
     packages = [root / name for name in PACKAGES if (root / name).is_dir()]
-    finder.scavenge(packages, exclude=["*/build/*", "*/dist/*"])
+    sources = [
+        path
+        for package in packages
+        for path in sorted(package.rglob("*.py"))
+        if not {"build", "dist"} & set(path.relative_to(package).parts)
+    ]
+    finder.scavenge(sources)
     in_strings: set[str] = set()
-    for package in packages:
-        for path in package.rglob("*.py"):
-            in_strings |= _names_in_strings(path.read_text(encoding="utf-8"))
+    for path in sources:
+        in_strings |= _names_in_strings(path.read_text(encoding="utf-8"))
 
     def called_by_name(name: str) -> bool:
         # The Manager finds a task's methods by the kind of the task.

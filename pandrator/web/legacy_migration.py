@@ -155,6 +155,30 @@ def _is_damage(error: sqlite3.DatabaseError) -> bool:
     return (code & 0xFF) in _CORRUPTION_CODES
 
 
+def _readable_sqlite_connection(
+    source: Path, *, timeout: float = 30
+) -> sqlite3.Connection:
+    """Open a database for reading, letting SQLite recover a hot journal."""
+
+    uri = source.resolve().as_uri()
+    modes = (
+        ("rw", "ro")
+        if source.with_name(f"{source.name}-journal").is_file()
+        else ("ro",)
+    )
+    for mode in modes:
+        try:
+            return sqlite3.connect(f"{uri}?mode={mode}", uri=True, timeout=timeout)
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            if mode == "rw" and isinstance(code, int) and (
+                code & 0xFF
+            ) in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN}:
+                continue
+            raise
+    raise AssertionError("unreachable")
+
+
 def _copy_sqlite_database(source: Path, target: Path) -> None:
     """Copy one SQLite database with SQLite's own online backup.
 
@@ -167,11 +191,7 @@ def _copy_sqlite_database(source: Path, target: Path) -> None:
     """
     try:
         with closing(
-            sqlite3.connect(
-                f"{source.resolve().as_uri()}?mode=ro",
-                uri=True,
-                timeout=30,
-            )
+            _readable_sqlite_connection(source)
         ) as source_connection:
             original = _sqlite_identity(source_connection)
             with closing(sqlite3.connect(target)) as target_connection:

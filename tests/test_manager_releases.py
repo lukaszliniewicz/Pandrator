@@ -6,11 +6,13 @@ import hashlib
 import json
 import logging
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from contextlib import closing
@@ -25,6 +27,7 @@ import psutil
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+import pandrator_manager.client as client_module
 import pandrator_manager.control_files as control_files_module
 import pandrator_manager.daemon as daemon
 import pandrator_manager.releases.handoff as handoff_module
@@ -33,6 +36,7 @@ import pandrator_manager.releases.trust as trust_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.auth import ensure_client_secret
+from pandrator_manager.client import ManagerClient
 from pandrator_manager.desktop import HOST_TEMP_MARKER
 from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.errors import ConflictError, ManagerError
@@ -746,6 +750,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         fail_new_health: bool,
         idempotency_key: str,
         task_handler: FilesystemTaskHandler | None = None,
+        fault_injector=None,
         start_after_activation: bool = True,
         initially_running: set[str] | None = None,
         fail_start_service: str | None = None,
@@ -781,6 +786,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             self.application.registry,
             supervisor=supervisor,
             task_handler=task_handler,
+            fault_injector=fault_injector,
             release_authority=self.application.release_authority,
         )
         real_wait = release_tasks_module.wait_for_application_ready
@@ -1455,6 +1461,46 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
         self.assertEqual(self._database_value(self.database), "migrated")
         self.assertTrue((self.layout.app_versions / "1.0.0").is_dir())
+
+    def test_missing_database_after_a_recorded_revision_restores_the_snapshot(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+            connection.execute(
+                "INSERT INTO alembic_version VALUES ('0099_old_revision')"
+            )
+            connection.commit()
+        manifest_document = self._prepare_manifest()
+        verified = self.application.release_authority.verify(manifest_document)
+        staged = self.layout.staging / "missing-database" / "release" / "bundle"
+        staged.mkdir(parents=True)
+        (staged / "old.txt").write_text("release", encoding="utf-8")
+        slots = ReleaseSlotManager(self.layout, self.application.store)
+        journal = slots.prepare_activation(
+            verified.manifest,
+            staged,
+            operation_id="missing-database",
+            database=self.database,
+        )
+        self.assertEqual(journal["database_revision"], "0099_old_revision")
+        self.database.unlink()
+
+        self.assertFalse(
+            slots.activation_keeps_upgrade(
+                operation_id="missing-database",
+                product="pandrator",
+                result=journal,
+            )
+        )
+        self.assertTrue(
+            slots.rollback_activation(
+                operation_id="missing-database",
+                product="pandrator",
+                result=journal,
+            )
+        )
+        self.assertEqual(self._database_value(self.database), "old")
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "0.9.0")
+        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
 
     def test_activation_not_started_does_not_replace_service_specs_during_rollback(self):
         old_pointer = self.pointer.read_bytes()
@@ -2730,6 +2776,54 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 ("live",),
             )
 
+    @unittest.skipIf(os.name == "nt", "killing a child process in a transaction is POSIX")
+    def test_snapshot_sqlite_recovers_a_hot_journal(self):
+        source = self.layout.data / "hot.sqlite3"
+        snapshot = self.layout.backups / "hot.sqlite3"
+        with closing(sqlite3.connect(source)) as connection:
+            connection.execute("CREATE TABLE kept (value TEXT)")
+            connection.executemany(
+                "INSERT INTO kept VALUES (?)",
+                [(f"row {index}",) for index in range(100)],
+            )
+            connection.commit()
+        marker = self.layout.cache / "pages-written"
+        script = (
+            "import pathlib, sqlite3, sys, time\n"
+            "connection = sqlite3.connect(sys.argv[1])\n"
+            "connection.execute('PRAGMA cache_size=1')\n"
+            "connection.execute('BEGIN IMMEDIATE')\n"
+            "connection.executemany(\n"
+            "    'INSERT INTO kept VALUES (?)',\n"
+            "    [(f'uncommitted {index}',) for index in range(3000)],\n"
+            ")\n"
+            "pathlib.Path(sys.argv[2]).write_text('ready')\n"
+            "time.sleep(60)\n"
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", script, str(source), str(marker)]
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while not marker.exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            journal = source.with_name(f"{source.name}-journal")
+            self.assertTrue(journal.is_file() and journal.stat().st_size > 0)
+            os.kill(child.pid, signal.SIGKILL)
+            child.wait(timeout=10)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+
+        self.assertTrue(slots_module._snapshot_sqlite(source, snapshot))
+        with closing(sqlite3.connect(snapshot)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM kept").fetchone(),
+                (100,),
+            )
+
     def test_snapshot_sqlite_keeps_its_previous_file_on_failure(self):
         source = self.layout.data / "not-a-database.sqlite3"
         source.write_bytes(b"not a database")
@@ -2866,6 +2960,191 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         failed = restored.get_operation(operation.id)
         self.assertEqual(failed.state, OperationState.FAILED)
         self.assertIn("failure", failed.recovery)
+        self.assertFalse((self.layout.root / "manager" / "current.json").exists())
+
+    def test_restored_manager_database_also_restores_the_previous_pointer(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        previous = {
+            "product": "pandrator-manager",
+            "version": "0.9.41",
+            "path": "/previous/manager",
+        }
+        envelope, descriptor = read_handoff(self.layout, operation.id)
+        control_files_module.write_authenticated_json(
+            descriptor,
+            envelope.payload.model_copy(
+                update={"previous_pointer": previous}
+            ).model_dump(mode="json"),
+            handoff_module.read_client_secret(self.layout.credential),
+        )
+        backup = (
+            self.layout.backups
+            / operation.id
+            / "manager-handoff"
+            / "manager.sqlite3"
+        )
+        self.assertTrue(
+            handoff_module._snapshot_sqlite(self.layout.database, backup)
+        )
+        with closing(sqlite3.connect(self.layout.database)) as connection:
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                (999, 0.0),
+            )
+            connection.commit()
+        pointer = self.layout.root / "manager" / "current.json"
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(
+            json.dumps({"version": "1.0.0"}),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+
+        self.assertEqual(json.loads(pointer.read_text(encoding="utf-8")), previous)
+        self.assertEqual(ManagerStore(self.layout.database).schema_version(), 6)
+
+    def test_dead_helper_lock_with_a_waiting_operation_runs_the_handoff(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        lock = handoff_module.handoff_descriptor_path(
+            self.layout, operation.id
+        ).with_suffix(".lock")
+        lock.write_text(
+            json.dumps({"pid": 999_999, "create_time": 1.0}),
+            encoding="ascii",
+        )
+        self.assertFalse(
+            handoff_module._handoff_helper_alive(self.layout, operation.id)
+        )
+        self.assertTrue(
+            handoff_module.manager_handoff_is_waiting(self.layout, operation.id)
+        )
+        with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
+            result = daemon._resolve_manager_handoff(self.layout, operation.id)
+        self.assertEqual(result, 0)
+        helper.assert_called_once_with(self.layout.workspace, operation.id)
+
+    def test_waiting_operation_with_a_recorded_manager_alive_does_not_start_a_helper(
+        self,
+    ):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        descriptor = ConnectionDescriptor(
+            manager_version=handoff_module.__version__,
+            workspace=str(self.layout.workspace),
+            base_url="http://127.0.0.1:8097",
+            instance_id="alive-manager",
+            pid=os.getpid(),
+            process_create_time=psutil.Process().create_time(),
+            executable=sys.executable,
+        )
+        self.layout.descriptor.write_text(
+            descriptor.model_dump_json(), encoding="utf-8"
+        )
+        with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
+            result = daemon._resolve_manager_handoff(self.layout, operation.id)
+        self.assertEqual(result, 0)
+        helper.assert_not_called()
+
+    def test_waiting_operation_is_read_without_migrating_the_database(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        real_connect = sqlite3.connect
+        with (
+            mock.patch.object(handoff_module, "ManagerStore", side_effect=AssertionError("must not open the store")),
+            mock.patch.object(
+                handoff_module.sqlite3,
+                "connect",
+                wraps=real_connect,
+            ) as connect,
+        ):
+            self.assertTrue(
+                handoff_module.handoff_operation_waiting(self.layout, operation.id)
+            )
+            self.assertIn("mode=ro", connect.call_args.args[0])
+            with (
+                mock.patch.object(client_module.subprocess, "Popen") as popen,
+                mock.patch.object(client_module.threading, "Thread"),
+            ):
+                ManagerClient.start_daemon(self.layout.workspace)
+        self.assertIn(
+            "pandrator_manager.releases.handoff", popen.call_args.args[0]
+        )
+
+    def test_unreadable_database_is_not_a_waiting_operation(self):
+        with mock.patch.object(
+            handoff_module.sqlite3,
+            "connect",
+            side_effect=sqlite3.OperationalError("unable to open database file"),
+        ):
+            self.assertFalse(
+                handoff_module.handoff_operation_waiting(self.layout, "operation-one")
+            )
+
+    def test_desktop_start_uses_the_ordinary_daemon_for_a_failed_descriptor(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        record = self.application.store.get_operation(operation.id)
+        record.state = OperationState.FAILED
+        record.error_code = "manager_handoff_failed"
+        record.error_message = "interrupted"
+        record.finished_at = datetime.now(UTC)
+        record.updated_at = record.finished_at
+        self.application.store.update_operation(record)
+
+        with (
+            mock.patch.object(client_module.subprocess, "Popen") as popen,
+            mock.patch.object(client_module.threading, "Thread"),
+        ):
+            ManagerClient.start_daemon(self.layout.workspace)
+
+        command = popen.call_args.args[0]
+        self.assertIn("pandrator_manager.daemon", command)
+        self.assertNotIn("pandrator_manager.releases.handoff", command)
+
+    def test_desktop_start_uses_the_ordinary_daemon_for_two_descriptors(self):
+        _plan, first = self._prepare_pending_manager_handoff()
+        record = self.application.store.get_operation(first.id)
+        record.state = OperationState.FAILED
+        record.error_code = "manager_handoff_failed"
+        record.error_message = "first attempt failed"
+        record.finished_at = datetime.now(UTC)
+        record.updated_at = record.finished_at
+        self.application.store.update_operation(record)
+        second_plan = self._prepare_native_manager_plan()
+        second = self._submit_manager_plan(second_plan)
+        envelope, _descriptor = read_handoff(self.layout, first.id)
+        payload = envelope.payload.model_copy(
+            update={
+                "operation_id": second.id,
+                "created_at": envelope.payload.created_at + timedelta(seconds=1),
+            }
+        )
+        control_files_module.write_authenticated_json(
+            handoff_module.handoff_descriptor_path(self.layout, second.id),
+            payload.model_dump(mode="json"),
+            handoff_module.read_client_secret(self.layout.credential),
+        )
+        self.assertEqual(len(pending_handoffs(self.layout)), 2)
+
+        with (
+            mock.patch.object(client_module.subprocess, "Popen") as popen,
+            mock.patch.object(client_module.threading, "Thread"),
+        ):
+            ManagerClient.start_daemon(self.layout.workspace)
+
+        command = popen.call_args.args[0]
+        self.assertIn("pandrator_manager.daemon", command)
+        self.assertNotIn("pandrator_manager.releases.handoff", command)
+
+    def test_desktop_start_still_runs_the_handoff_when_the_operation_waits(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        with (
+            mock.patch.object(client_module.subprocess, "Popen") as popen,
+            mock.patch.object(client_module.threading, "Thread"),
+        ):
+            ManagerClient.start_daemon(self.layout.workspace)
+
+        command = popen.call_args.args[0]
+        self.assertIn("pandrator_manager.releases.handoff", command)
+        self.assertIn(operation.id, command)
 
     def test_newer_manager_database_without_snapshot_still_refuses_start(self):
         _plan, _operation = self._prepare_pending_manager_handoff()
@@ -3218,6 +3497,48 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         finally:
             os.close(descriptor)
             lock.unlink(missing_ok=True)
+
+    def test_rollback_after_a_migrated_upgrade_keeps_reconciled_legacy_data(self):
+        legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
+        legacy.mkdir(parents=True)
+        (legacy / "chapter.wav").write_bytes(b"legacy audio")
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+            connection.execute(
+                "INSERT INTO alembic_version VALUES ('0099_old_revision')"
+            )
+            connection.commit()
+        copied = self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav"
+
+        def migrate_on_activation(_operation, task, _result):
+            if task.kind == "activate_application_release":
+                with closing(sqlite3.connect(self.database)) as connection:
+                    connection.execute(
+                        "UPDATE alembic_version SET version_num = '0100_new_revision'"
+                    )
+                    connection.commit()
+
+        with mock.patch.object(
+            OperationEngine,
+            "_commit_success",
+            side_effect=RuntimeError("failure after activation"),
+        ):
+            _plan, operation, _supervisor = self._execute_manifest(
+                self._prepare_manifest(),
+                fail_new_health=False,
+                idempotency_key="keep-reconciled-data",
+                fault_injector=migrate_on_activation,
+            )
+
+        self.assertEqual(operation.state, OperationState.FAILED)
+        self.assertEqual(copied.read_bytes(), b"legacy audio")
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
+        self.assertEqual(self._database_value(self.database), "old")
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT version_num FROM alembic_version").fetchone(),
+                ("0100_new_revision",),
+            )
 
     def test_an_update_does_not_count_legacy_data_that_was_already_copied(self):
         legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"

@@ -419,16 +419,16 @@ class ManagerDoctorTests(unittest.TestCase):
         real_sqlite = doctor_module.sqlite3
 
         class GuardedConnection:
-            def __init__(self, connection):
+            def __init__(self, connection, target):
                 self._connection = connection
+                self._target = str(target)
 
             def execute(self, statement, *args, **kwargs):
-                if "quick_check" in str(statement).casefold():
-                    pages = self._connection.execute(
-                        "PRAGMA page_count"
-                    ).fetchone()[0]
-                    if pages > 100_000:
-                        test.fail("quick_check ran on the large library")
+                if (
+                    "quick_check" in str(statement).casefold()
+                    and str(database.resolve()) in self._target
+                ):
+                    test.fail("quick_check ran on the large library")
                 return self._connection.execute(statement, *args, **kwargs)
 
             def set_progress_handler(self, *args, **kwargs):
@@ -448,7 +448,8 @@ class ManagerDoctorTests(unittest.TestCase):
 
             @staticmethod
             def connect(*args, **kwargs):
-                return GuardedConnection(real_sqlite.connect(*args, **kwargs))
+                target = args[0] if args else kwargs.get("database")
+                return GuardedConnection(real_sqlite.connect(*args, **kwargs), target)
 
         started = time.monotonic()
         with patch.object(doctor_module, "sqlite3", GuardedSQLite):
@@ -479,7 +480,24 @@ class ManagerDoctorTests(unittest.TestCase):
             }
 
         started_results = []
-        with patch.object(doctor_module, "_full_library_check", held):
+        joined = threading.Event()
+        real_lock = self.application._library_check_lock
+        entries = [0]
+
+        class ObservingLock:
+            def __enter__(self):
+                entries[0] += 1
+                if entries[0] == 2:
+                    joined.set()
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc):
+                return real_lock.__exit__(*exc)
+
+        with (
+            patch.object(doctor_module, "_full_library_check", held),
+            patch.object(self.application, "_library_check_lock", ObservingLock()),
+        ):
             first = threading.Thread(
                 target=lambda: started_results.append(
                     self.application.start_library_check()
@@ -491,9 +509,12 @@ class ManagerDoctorTests(unittest.TestCase):
                 )
             )
             first.start()
-            self.assertTrue(started.wait(10))
-            second.start()
-            release.set()
+            try:
+                self.assertTrue(started.wait(10))
+                second.start()
+                self.assertTrue(joined.wait(10))
+            finally:
+                release.set()
             first.join(10)
             second.join(10)
         self.assertEqual(len(calls), 1)

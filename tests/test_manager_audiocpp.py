@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1721,6 +1722,7 @@ class FirstSentenceTests(unittest.TestCase):
             self.assertEqual(200, response.status_code)
             self.assertEqual("audio/wav", response.mimetype)
             self.assertTrue(response.data.startswith(b"RIFF"))
+            response.close()
 
     def test_a_server_that_refuses_to_speak_keeps_the_installation(self):
         model_id = "qwen3_tts_1_7b_customvoice_q8_0"
@@ -1761,7 +1763,7 @@ class FirstSentenceTests(unittest.TestCase):
             active = _prepare_speech_slot(application, model_id)
             database = application.context.layout.data / "pandrator.sqlite3"
             database.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute(
                     "CREATE TABLE jobs(id TEXT, kind TEXT, status TEXT, created_at REAL)"
                 )

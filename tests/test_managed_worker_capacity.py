@@ -13,7 +13,7 @@ import pytest
 
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
-from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.context import CancellationToken, WorkspaceLayout
 from pandrator_manager.models import HealthResult, HealthState, ManagedService, ProcessIdentity
 from pandrator_manager.operations.release_tasks import ReleaseTasks
 from pandrator_manager.runtime_specs import PANDRATOR_WORKER_SERVICES, pandrator_runtime_specs
@@ -26,6 +26,8 @@ class MemorySupervisor(ProcessSupervisor):
     def __init__(self, specs):
         self.specs = {spec.service_id: spec for spec in specs}
         self.running = set()
+        self._starting = []
+        self._starting_lock = threading.Lock()
         self.calls = []
         self.fail = None
 
@@ -150,9 +152,12 @@ def test_a_stop_ends_a_start_but_not_a_change_of_access(managed_client):
     ended: list[bool] = []
     stops: list[threading.Thread] = []
 
-    def start(service_id, *, cancellation=None, **_options):
-        if cancellation is None:  # what the service depends on
+    def start(service_id, **options):
+        if not options:  # what the service depends on
             return MemorySupervisor.start(supervisor, service_id)
+        signal = CancellationToken()
+        if options["stoppable"]:
+            supervisor._starting.append((signal, service_id, "pandrator"))
 
         def stop():
             client.application.test_client().post(
@@ -164,9 +169,10 @@ def test_a_stop_ends_a_start_but_not_a_change_of_access(managed_client):
         stops.append(threading.Thread(target=stop))
         stops[-1].start()
         deadline = time.monotonic() + 1
-        while not cancellation.requested and time.monotonic() < deadline:
+        while not signal.requested and time.monotonic() < deadline:
             time.sleep(0.01)
-        ended.append(cancellation.requested)
+        ended.append(signal.requested)
+        supervisor._starting.clear()
         return MemorySupervisor.start(supervisor, service_id)
 
     with mock.patch.object(supervisor, "start", side_effect=start):

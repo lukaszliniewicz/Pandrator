@@ -17,10 +17,12 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -1234,6 +1236,66 @@ def _remove_slot_tolerant(layout: WorkspaceLayout, slot_path: str) -> bool:
     return True
 
 
+def restore_manager_pointer(
+    layout: WorkspaceLayout,
+    payload: ManagerHandoffPayload,
+) -> None:
+    """Restore the pointer from before the handoff, or remove it."""
+
+    pointer = layout.root / "manager" / "current.json"
+    if isinstance(payload.previous_pointer, dict):
+        atomic_json(pointer, payload.previous_pointer)
+    else:
+        _unlink_with_retries(pointer, label="manager pointer")
+
+
+def _handoff_helper_alive(layout: WorkspaceLayout, operation_id: str) -> bool:
+    """Whether the external handoff helper for an operation is still alive."""
+
+    lock_path = handoff_descriptor_path(layout, operation_id).with_suffix(".lock")
+    try:
+        owner = json.loads(lock_path.read_text(encoding="ascii").strip())
+        pid = int(owner["pid"])
+        created = float(owner["create_time"])
+        process = psutil.Process(pid)
+        return abs(process.create_time() - created) <= 0.01
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+
+
+def handoff_operation_waiting(layout: WorkspaceLayout, operation_id: str) -> bool:
+    """Whether the recorded operation waits for a handoff, without migrating."""
+
+    try:
+        uri = layout.database.resolve(strict=False).as_uri() + "?mode=ro"
+        with closing(
+            sqlite3.connect(uri, uri=True, timeout=1)
+        ) as connection:
+            row = connection.execute(
+                "SELECT state FROM operations WHERE operation_id=?",
+                (operation_id,),
+            ).fetchone()
+    except (OSError, sqlite3.Error, ValueError):
+        return False
+    return row is not None and str(row[0]) == OperationState.HANDOFF_PENDING.value
+
+
+def manager_handoff_is_waiting(layout: WorkspaceLayout, operation_id: str) -> bool:
+    """Whether a pending handoff has a live helper or a waiting operation."""
+
+    if _handoff_helper_alive(layout, operation_id):
+        return True
+    try:
+        read_handoff(layout, operation_id)
+    except Exception:
+        return False
+    return handoff_operation_waiting(layout, operation_id)
+
+
 def _rollback_handoff(
     *,
     layout: WorkspaceLayout,
@@ -1245,11 +1307,7 @@ def _rollback_handoff(
 ) -> None:
     _terminate_launched(launched)
     _unlink_with_retries(layout.descriptor, label="connection descriptor")
-    pointer = layout.root / "manager" / "current.json"
-    if isinstance(payload.previous_pointer, dict):
-        atomic_json(pointer, payload.previous_pointer)
-    else:
-        _unlink_with_retries(pointer, label="manager pointer")
+    restore_manager_pointer(layout, payload)
     if database_backup.is_file():
         _restore_sqlite(database_backup, layout.database)
     restored = ManagerStore(layout.database)

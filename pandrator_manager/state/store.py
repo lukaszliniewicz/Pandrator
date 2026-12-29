@@ -703,6 +703,7 @@ class ManagerStore:
         error: Mapping[str, Any] | None = None,
         started_at: datetime | None = None,
         finished_at: datetime | None = None,
+        consume_cancellation: bool = False,
     ) -> None:
         with self.transaction(write=True) as connection:
             changed = connection.execute(
@@ -727,6 +728,11 @@ class ManagerStore:
                 raise NotFoundError(
                     "Operation task was not found.",
                     {"operation_id": operation_id, "task_id": task_id},
+                )
+            if consume_cancellation:
+                connection.execute(
+                    "UPDATE operations SET cancel_requested=0 WHERE operation_id=?",
+                    (operation_id,),
                 )
 
     def list_operations(

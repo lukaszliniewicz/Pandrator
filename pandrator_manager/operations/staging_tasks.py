@@ -78,11 +78,19 @@ def _going_on_progress(
     execution: OperationTaskContext,
     saved: int,
     whole: int | None,
+    *,
+    before: int = 0,
+    total: int | None = None,
 ) -> None:
     """Say once that a download is continuing from what is already on disk."""
 
+    fraction = (
+        (before + whole * min(saved / whole, 1.0)) / total
+        if whole and total
+        else (min(saved / whole, 1.0) if whole else None)
+    )
     execution.report_progress(
-        min(saved / whole, 1.0) if whole else None,
+        fraction,
         f"Going on at {_approximate_size(saved)} of {_approximate_size(whole or 0)}",
     )
 
@@ -676,7 +684,23 @@ class ComponentStagingTasks(ComponentSourceTasks):
 
         target = self._staging_source(execution, definition.id)
         markers = self._source_markers(execution, definition)
-        if target.is_dir() and self._markers_present(target, markers):
+        receipt = None
+        receipt_path = target / "install.json"
+        if target.is_dir() and receipt_path.is_file():
+            try:
+                loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                loaded = None
+            if isinstance(loaded, dict) and isinstance(
+                loaded.get("effective_backend"), str
+            ):
+                receipt = loaded
+        if receipt is not None and self._markers_present(target, markers):
+            effective = str(receipt.get("effective_backend") or effective)
+            revision = (
+                f"audio-cpp-{task.inputs.get('version') or AUDIO_CPP_VERSION}-"
+                f"{effective}-{execution.operation.id}"
+            )
             if all(
                 package.marker_path(target / "models").is_file()
                 and all(
@@ -787,13 +811,23 @@ class ComponentStagingTasks(ComponentSourceTasks):
             going_on_shown = False
 
             def resumed(
-                saved: int, declared: int | None, *, size: int = size
+                saved: int,
+                declared: int | None,
+                *,
+                size: int = size,
+                before: int = done_bytes,
             ) -> None:
                 nonlocal going_on_shown
                 if going_on_shown:
                     return
                 going_on_shown = True
-                _going_on_progress(execution, saved, declared or size)
+                _going_on_progress(
+                    execution,
+                    saved,
+                    declared or size,
+                    before=before,
+                    total=total_bytes,
+                )
 
             try:
                 selected = ArtifactDownloader(

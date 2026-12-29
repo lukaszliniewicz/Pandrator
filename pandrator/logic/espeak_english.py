@@ -210,7 +210,10 @@ def _no(match: re.Match[str]) -> str:
         before = match.string[: match.start()]
         if _REFUSAL_BEFORE.search(before) or (before and before[-1] in _OPENING_QUOTES):
             # "5 people came" is a new sentence; "no. 8 in the table" is not.
-            if re.match(r"\s*(?!(?:in|on|at)\b)[a-z]", match.string[match.end() :]):
+            # The number itself can go on: "3.5 seconds", "1,000 people".
+            if re.match(
+                r"(?:[.,]\d+)*\s*(?!(?:in|on|at)\b)[a-z]", match.string[match.end() :]
+            ):
                 return match[0]
     return f"number {match[2]}"
 

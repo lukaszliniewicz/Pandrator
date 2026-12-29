@@ -47,7 +47,11 @@ from .processes.identity import (
     validate_identity,
 )
 from .releases.bundles import active_manager_bundle
-from .releases.handoff import pending_handoffs
+from .releases.handoff import (
+    handoff_operation_waiting,
+    manager_handoff_is_waiting,
+    pending_handoffs,
+)
 from .uninstall import (
     clear_uninstall_status,
     pending_uninstalls,
@@ -378,7 +382,10 @@ class ManagerClient:
         layout = WorkspaceLayout.from_value(workspace)
         manager_pending = pending_handoffs(layout)
         uninstall_pending = pending_uninstalls(layout)
-        if len(manager_pending) + len(uninstall_pending) > 1:
+        if uninstall_pending and any(
+            manager_handoff_is_waiting(layout, operation_id)
+            for operation_id in manager_pending
+        ):
             raise ManagerUnavailable(
                 "Multiple pending external handoffs require recovery."
             )
@@ -418,7 +425,11 @@ class ManagerClient:
                 layout,
                 uninstall_pending[0],
             )
-        elif pending:
+        elif (
+            len(pending) == 1
+            and not uninstall_pending
+            and handoff_operation_waiting(layout, pending[0])
+        ):
             command = runtime_command(
                 stable or fallback,
                 action="handoff",

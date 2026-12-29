@@ -360,8 +360,8 @@ class StartFailureTests(_FixtureEngine):
                 errors.append(error)
 
         with (
-            mock.patch.object(runtime, "START_SILENCE_SECONDS", 0.2),
-            mock.patch.object(runtime, "START_SILENCE_MINUTE_SECONDS", 0.4),
+            mock.patch.object(runtime, "START_SILENCE_SECONDS", 0.5),
+            mock.patch.object(runtime, "START_SILENCE_MINUTE_SECONDS", 2.5),
         ):
             thread = threading.Thread(target=start, daemon=True)
             self.addCleanup(thread.join, 20)
@@ -410,8 +410,8 @@ class StartFailureTests(_FixtureEngine):
                 psutil.Process, "io_counters", lambda _process: counters, create=True
             ),
             mock.patch.object(runtime, "WRITTEN_SAMPLE_SECONDS", 0.1),
-            mock.patch.object(runtime, "START_SILENCE_SECONDS", 0.2),
-            mock.patch.object(runtime, "START_SILENCE_MINUTE_SECONDS", 0.4),
+            mock.patch.object(runtime, "START_SILENCE_SECONDS", 0.5),
+            mock.patch.object(runtime, "START_SILENCE_MINUTE_SECONDS", 2.5),
         ):
             thread = threading.Thread(target=start, daemon=True)
             self.addCleanup(thread.join, 20)

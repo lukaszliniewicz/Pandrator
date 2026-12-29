@@ -628,8 +628,18 @@ def test_nonlegacy_service_requires_saved_enabled_record_and_never_host_env(
         )
 
 
+def _without_samples(f) -> None:
+    """Cleaning up keeps a voice with a recording, whoever is making it."""
+    with f.case.database.immediate_session() as session:
+        for sample in session.scalars(
+            select(m.VoiceSample).where(m.VoiceSample.voice_id == f.voice["id"])
+        ):
+            session.delete(sample)
+
+
 def test_cancelled_direct_host_keeps_a_voice_another_host_is_creating(google_case, monkeypatch):
     f = google_case
+    _without_samples(f)
     queued = queue(f)
     configured = design.configured_google_design_service
     loser_paused = threading.Event()
@@ -723,12 +733,7 @@ def test_refusal_keeps_a_voice_that_gained_a_sample_while_queued(google_case):
 
 def test_cancellation_through_the_job_queue_cleans_up_queued_design(google_case, monkeypatch):
     f = google_case
-    # Remove the fixture's sample so cancellation cleanup has no recording to preserve.
-    with f.case.database.immediate_session() as session:
-        for sample in session.scalars(
-            select(m.VoiceSample).where(m.VoiceSample.voice_id == f.voice["id"])
-        ):
-            session.delete(sample)
+    _without_samples(f)
     queued = queue(f)
 
     def create(_endpoint, *, before_io, **_options):

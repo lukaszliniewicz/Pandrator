@@ -28,6 +28,9 @@ def things():
 def test_only_what_nobody_calls_is_reported(tmp_path: Path):
     (tmp_path / "pandrator").mkdir()
     (tmp_path / "pandrator" / "service.py").write_text(SOURCE, encoding="utf-8")
+    # What an earlier build left behind neither calls anything nor has to be valid.
+    (tmp_path / "pandrator" / "build").mkdir()
+    (tmp_path / "pandrator" / "build" / "old.py").write_text("x = 'forgotten' (", encoding="utf-8")
     names = [line.split("'")[1] for line in unused(tmp_path, {})]
     assert names == ["_execute_task_nobody_plans", "forgotten"]
 

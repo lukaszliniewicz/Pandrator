@@ -184,6 +184,25 @@ class NativeModelStagingTests(unittest.TestCase):
         self.assertEqual(1, len(json.loads(log.read_text())))
         network.assert_not_called()
 
+    def test_reused_audio_cpp_takes_its_backend_and_revision_from_install_json(self) -> None:
+        execution, task, _package, _network = self._fixture()
+        handler = FilesystemTaskHandler()
+        first = handler.execute(execution, task)
+        target = Path(first["staged_path"])
+        receipt = target / "install.json"
+        written = json.loads(receipt.read_text(encoding="utf-8"))
+        written["effective_backend"] = "vulkan"
+        receipt.write_text(json.dumps(written), encoding="utf-8")
+
+        repeated = handler.execute(execution, task)
+        self.assertTrue(repeated["reused"])
+        self.assertIn("-vulkan-", repeated["revision"])
+
+        receipt.unlink()
+        restaged = handler.execute(execution, task)
+        self.assertFalse(restaged["reused"])
+        self.assertIn("-cpu-", restaged["revision"])
+
     def test_native_installer_corrupt_output_is_rejected_before_completion(self) -> None:
         execution, task, _package, network = self._fixture(corrupt_output=True)
         with self.assertRaisesRegex(RuntimeError, "failed SHA-256 verification"):
@@ -620,12 +639,16 @@ class ReleasedSourceTests(unittest.TestCase):
             / "huggingface"
             / "hub"
         )
-        for repository, filename in (
-            ("models--segment-any-text--sat-12l-sm", "model_optimized.onnx"),
-            ("models--segment-any-text--sat-12l-sm", "config.json"),
-            ("models--facebookAI--xlm-roberta-base", "tokenizer.json"),
-        ):
-            path = cache / repository / "snapshots" / ("a" * 40) / filename
+        from pandrator_manager.components.builtin import SENTENCE_MODEL_FILES
+
+        for repository, filename, revision, _size in SENTENCE_MODEL_FILES:
+            path = (
+                cache
+                / ("models--" + repository.replace("/", "--"))
+                / "snapshots"
+                / revision
+                / filename
+            )
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"x")
         plan = self.application.plan(

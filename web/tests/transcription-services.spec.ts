@@ -94,6 +94,15 @@ test('a transcription service keeps its key and what somebody else saved', async
     const reset = await saved();
     expect(reset.secret_ref).toBe('env:PANDRATOR_E2E_STT_KEY');
     expect(reset.api_base).toBe(profile.api_base);
+
+    // Taking the key away takes it away.
+    await page
+      .getByRole('button', { name: `Edit ${String(profile.name)}` })
+      .click();
+    await dialog.getByText('Remove this connection').click();
+    await dialog.getByRole('button', { name: /^Save/ }).click();
+    await expect(dialog).toBeHidden();
+    expect((await saved()).secret_ref ?? '').toBe('');
   } finally {
     await save(page, []);
   }

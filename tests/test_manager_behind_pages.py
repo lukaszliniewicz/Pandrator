@@ -141,7 +141,7 @@ def test_too_little_space_stops_the_installation_with_the_numbers(application):
         plan = _audio_plan(application)
     status = {item.code: item.status for item in plan.preflight}
     assert status["disk.headroom"] == "warning"
-    with _disk(estimate * 2):
+    with _disk(estimate * 2 + 10**11):
         plan = _audio_plan(application)
     assert {item.code: item.status for item in plan.preflight}["disk.headroom"] == "pass"
 

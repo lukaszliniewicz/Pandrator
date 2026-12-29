@@ -52,6 +52,7 @@ class TransformCheckpointProtocol(Protocol):
         phase: str = "transform",
         usage_stage: str = ...,
         usage_settings: dict[str, Any] = ...,
+        running_total: bool = ...,
     ) -> None: ...
 
 
