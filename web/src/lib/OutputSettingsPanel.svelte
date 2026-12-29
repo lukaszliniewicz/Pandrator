@@ -108,6 +108,10 @@
     Object.prototype.hasOwnProperty.call(audioDraft, key)
       ? audioDraft[key]
       : (audioSettings?.effective?.[key] ?? fallback);
+  /** A value the book itself gives, until somebody writes another one. */
+  const fromBook = (key: string) =>
+    !Object.prototype.hasOwnProperty.call(draft, key) &&
+    settings?.origins?.[key] === 'from the EPUB';
   const set = (key: string, next: unknown) =>
     (draft = { ...draft, [key]: next });
   const setAudio = (key: string, next: unknown) =>
@@ -268,13 +272,18 @@
 
   // By their role, so that hundreds of recordings cannot push them off the page.
   async function loadCovers() {
-    const covers = await artifactApi.list({
-      sessionId,
-      role: 'cover',
-      limit: 500
-    });
-    return covers.items.filter((item) => item.state === 'current');
+    const lists = await Promise.all(
+      ['cover', 'epub_cover'].map((role) =>
+        artifactApi.list({ sessionId, role, limit: 500 })
+      )
+    );
+    return lists
+      .flatMap((covers) => covers.items)
+      .filter((item) => item.state === 'current');
   }
+
+  const coverName = (item: ArtifactRecord) =>
+    item.role === 'epub_cover' ? 'Cover from the EPUB' : artifactFilename(item);
 
   let opened = '';
   const contents = () => JSON.stringify([draft, audioDraft]);
@@ -662,6 +671,12 @@
   open();
 </script>
 
+{#snippet bookOrigin(key: string)}
+  {#if fromBook(key)}<span class="muted mt-1 block text-xs font-normal"
+      >From the EPUB</span
+    >{/if}
+{/snippet}
+
 {#if confirmRevert}<ChoiceDialog
     title="Go back to the default output settings?"
     description="Everything set on this page for this project goes back to the defaults. You cannot undo this."
@@ -838,7 +853,7 @@
       <div
         class={`mt-6 grid gap-5 ${['media', 'audio'].includes(exportMode) ? 'xl:grid-cols-[1fr_18rem]' : ''}`}
       >
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div class="grid content-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {#if ['media', 'audio'].includes(exportMode)}
             <label
               >Format<select
@@ -866,21 +881,21 @@
               oninput={(event) => set('language', event.currentTarget.value)}
               placeholder="en"
               class="input mt-1.5 w-full"
-            /></label
+            />{@render bookOrigin('language')}</label
           >
           {#if exportMode !== 'subtitles'}<label
               >Title<input
                 value={String(value('title', ''))}
                 oninput={(event) => set('title', event.currentTarget.value)}
                 class="input mt-1.5 w-full"
-              /></label
+              />{@render bookOrigin('title')}</label
             >{/if}
           {#if ['media', 'audio'].includes(exportMode)}<label
               >Author / artist<input
                 value={String(value('artist', ''))}
                 oninput={(event) => set('artist', event.currentTarget.value)}
                 class="input mt-1.5 w-full"
-              /></label
+              />{@render bookOrigin('artist')}</label
             >
             <label
               >Album / series<input
@@ -925,7 +940,7 @@
                 /></button
               >
               <div class="muted mt-2 truncate text-xs">
-                {artifactFilename(selectedCover)}
+                {coverName(selectedCover)}
               </div>{:else}<div
                 class="muted mt-3 grid aspect-square place-items-center rounded-xl border border-dashed border-[var(--line)] text-center text-xs"
               >
@@ -936,7 +951,7 @@
                 set('cover_artifact_id', event.currentTarget.value)}
               class="input w-full mt-3"
               ><option value="">No cover</option>{#each images as image}<option
-                  value={image.id}>{artifactFilename(image)}</option
+                  value={image.id}>{coverName(image)}</option
                 >{/each}</select
             >
             <div class="mt-3 flex gap-2">

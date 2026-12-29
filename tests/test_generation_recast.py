@@ -64,7 +64,7 @@ def record(case, *, segment_ids=None):
     with services["database"].session() as session:
         project = session_project(session, case["session_id"])
         snapshot, _ = services["workspace_settings"].resolve_in_session(session, case["session_id"])
-        freeze_speech_snapshot(session, case["revision_id"], snapshot, explicit=True)
+        freeze_speech_snapshot(session, case["revision_id"], snapshot, preserve_words=True)
         snapshot["generation_audio_identities"] = plan_audio_identities(
             session, case["revision_id"], snapshot
         )
@@ -799,9 +799,9 @@ def test_default_freeze_validates_all_cast_while_empty_collection_keeps_metadata
     with services["database"].session() as session:
         snapshot, _ = services["workspace_settings"].resolve_in_session(session, case["session_id"])
         with pytest.raises(ValueError, match="assigned to xtts"):
-            freeze_speech_snapshot(session, case["revision_id"], deepcopy(snapshot), explicit=True)
+            freeze_speech_snapshot(session, case["revision_id"], deepcopy(snapshot), preserve_words=True)
         freeze_speech_snapshot(
-            session, case["revision_id"], snapshot, explicit=True, cast_segment_ids=[]
+            session, case["revision_id"], snapshot, preserve_words=True, cast_segment_ids=[]
         )
         assert set(snapshot["generation_control_snapshot"]["segments"]) == set(case["segment_ids"])
         assert snapshot["generation_control_snapshot"]["resolved_bindings"] == {}

@@ -53,14 +53,12 @@ from .models import (
     Job,
     OutputAssembly,
     SessionRecord,
-    SpeechPlanReview,
     Voice,
     generation_run_takes_table,
     utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .performance_plans import adopted_plan_fits, follow_block_edits
-from .plan_revision_operations import written_by_an_edit
 from .project_segment_settings import PreparedSegmentSpeechWrite
 from .project_segment_speech import retained_voice_projection
 from .project_settings_policy import validate_project_speech_preferences
@@ -74,11 +72,13 @@ from .settings_policy import (
     RevisionConflict,
     _merge,
     _secret_free,
+    adapt_runtime_settings,
     stable_hash,
     without_zero_chapter_pauses,
 )
 from .sound_project_revisions import unplace_edited_words
 from .speech_boundaries import record_pause_metadata
+from .speech_plan_state import plan_has_edits, plan_is_reviewed
 from .speech_plan_workspace import (
     HISTORICAL_PLAN_MESSAGE,
     SEGMENT_CHANGED_MESSAGE,
@@ -1747,9 +1747,10 @@ class GenerationService(GenerationHistoryReader):
                 )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
-            reviewed = bool(current and (session.get(SpeechPlanReview, current.id) or written_by_an_edit(current.operation_json) or (current.settings_json or {}).get("_prepared_for_review") or session.scalar(
-                select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == current_id, GenerationSegment.revision > 1).limit(1)
-            )))
+            reviewed = bool(
+                current
+                and (plan_is_reviewed(session, current) or plan_has_edits(session, current))
+            )
             if speech_plan_revision_id and speech_plan_revision_id != current_id:
                 historical_revision = session.get(
                     GenerationPlanRevision, speech_plan_revision_id
@@ -1987,7 +1988,14 @@ class GenerationService(GenerationHistoryReader):
                     session,
                     revision_id,
                     snapshot,
-                    explicit=bool(speech_plan_revision_id),
+                    preserve_words=(
+                        operation == "regenerate"
+                        or bool(
+                            speech_plan_revision_id
+                            and plan is not None
+                            and speech_plan_revision_id != plan.active_revision_id
+                        )
+                    ),
                     allow_without_speaker_plan=(
                         allow_without_speaker_plan or operation == "rvc"
                     ),
@@ -2239,6 +2247,20 @@ class GenerationService(GenerationHistoryReader):
         public["provider_preflight"] = generation_provider_preflight(
             self.database, resolved, session_id=session_id
         )
+        active = session.get(GenerationPlanRevision, bound_revision_id)
+        text_settings = adapt_runtime_settings("text", dict(resolved.get("text") or {}))
+        if (
+            active is not None
+            and plan_is_reviewed(session, active)
+            and bool(text_settings.get("llm_tts_optimization"))
+        ):
+            public["optimization_skipped"] = {
+                "code": "reviewed_speech_plan",
+                "message": (
+                    "Speech optimisation is skipped because this speech plan was reviewed. "
+                    "Its reviewed wording and pronunciation entries are used instead."
+                ),
+            }
         return public
 
     def _start_source(

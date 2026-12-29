@@ -5,6 +5,8 @@
   import { jobApi, sessionApi } from '$lib/domain-api';
   import type { AgentRun, AgentStep, SessionSource } from '$lib/api-models';
   import { follow } from '$lib/job-following';
+  import { cleanedText, leftOutSummary } from '$lib/left-out';
+  import LeftOutList from '$lib/LeftOutList.svelte';
   import SettingsPanel from '$lib/SettingsPanel.svelte';
   import { onDestroy, onMount } from 'svelte';
 
@@ -19,6 +21,7 @@
 
   let loadError = $state('');
   let acting = $state(false);
+  let cleaned = $state<ReturnType<typeof cleanedText>>(undefined);
   let watching: AbortController | undefined;
   let left = false;
   onDestroy(() => {
@@ -53,6 +56,7 @@
         );
         selectedSource ||= sources[0]?.artifact_id ?? '';
         runs = (await sessionApi.agentRuns(sessionId, 'source_cleaning')).items;
+        await loadCleaned();
       }
       sourceProfile = profile;
     } catch (caught) {
@@ -60,6 +64,10 @@
       return;
     }
     if (runs[0]) await selectRun(runs[0]);
+  }
+
+  async function loadCleaned() {
+    cleaned = cleanedText((await sessionApi.workflow(sessionId)).stages);
   }
 
   /** Show a run, and keep up with it until it ends or another one is shown. */
@@ -130,9 +138,12 @@
       return undefined;
     });
   const accept = () =>
-    act(async () =>
-      selectedRun ? sessionApi.acceptAgentRun(selectedRun.id) : undefined
-    );
+    act(async () => {
+      if (!selectedRun) return undefined;
+      const accepted = await sessionApi.acceptAgentRun(selectedRun.id);
+      await loadCleaned();
+      return accepted;
+    });
   function warningsFor(step: AgentStep) {
     const warnings = step.output_json?.warnings;
     return Array.isArray(warnings) ? warnings.map(String) : [];
@@ -165,14 +176,17 @@
 {:else}<div class="space-y-5">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h2 class="text-2xl font-semibold">Source cleaning</h2>
-        <p class="muted mt-2">
-          Inspect deterministic extraction and the agentic phase loop without
-          exposing private model reasoning.
+        <h2 class="text-2xl font-semibold">Text cleaning</h2>
+        <p class="muted mt-2 max-w-2xl">
+          A narration leaves out what nobody reads aloud, such as the table of
+          contents, publishing details and page numbers.
         </p>
       </div>
       <div class="flex gap-2">
-        <select bind:value={selectedSource} class="input"
+        <select
+          bind:value={selectedSource}
+          class="input"
+          aria-label="Text to clean"
           >{#each sources as source}<option value={source.artifact_id}
               >{source.display_name}</option
             >{/each}</select
@@ -191,14 +205,31 @@
     </div>
     {#if error}<p role="alert" class="text-sm text-[var(--danger)]">
         {error}
-      </p>{/if}<SettingsPanel
+      </p>{/if}
+    {#if cleaned}
+      {@const summary = leftOutSummary(cleaned.metadata_json)}
+      <section class="surface rounded-2xl p-5" aria-labelledby="left-out-title">
+        <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="left-out-title" class="text-lg font-semibold">
+            Left out of the narration
+          </h3>
+          {#if summary}<p class="muted text-sm">{summary}</p>{/if}
+        </div>
+        <LeftOutList
+          {sessionId}
+          artifactId={cleaned.id}
+          onchanged={() => void loadCleaned()}
+        />
+      </section>
+    {/if}
+    <SettingsPanel
       {sessionId}
       section="source_cleaning"
-      title="Extraction and agentic loop"
+      title="How the text is cleaned"
     />
     <div class="grid gap-5 lg:grid-cols-[18rem_1fr]">
       <aside class="surface rounded-2xl p-4">
-        <div class="section-label mb-3">Runs</div>
+        <h3 class="mb-3 font-semibold">Cleaning with a language model</h3>
         {#each runs as item}<button
             onclick={() => selectRun(item)}
             class:active={selectedRun?.id === item.id}
@@ -206,16 +237,12 @@
             ><strong>{STATUS_LABELS[item.status] ?? item.status}</strong><span
               >{new Date(item.created_at ?? '').toLocaleString()}</span
             ></button
-          >{:else}<p class="muted text-sm">No agentic runs yet.</p>{/each}
+          >{:else}<p class="muted text-sm">No runs yet.</p>{/each}
       </aside>
       <section class="surface rounded-2xl p-5">
         <div class="flex justify-between">
           <div>
-            <div class="section-label">Agent audit</div>
-            <p class="muted mt-2 text-sm">
-              Phase summaries, operations, validation warnings, tool results,
-              and costs. Chain-of-thought is never stored.
-            </p>
+            <h3 class="font-semibold">What it did</h3>
           </div>
           {#if selectedRun?.status === 'completed'}<button
               onclick={accept}
@@ -249,7 +276,7 @@
             </article>{:else}<p class="muted text-sm">
               {isRunning(selectedRun)
                 ? 'The steps appear here as they are done.'
-                : 'Select a completed run to inspect its structured audit.'}
+                : 'Choose a run to see its steps.'}
             </p>{/each}
         </div>
       </section>

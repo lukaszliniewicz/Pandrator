@@ -55,6 +55,8 @@ export type GenerationPreview = {
   /** Casting is on, this revision has no adopted speaker plan, and an earlier
    * revision adopted one. A start is refused unless it is acknowledged. */
   missing_speaker_plan?: MissingSpeakerPlan | null;
+  /** Set when speech optimisation is on but will not run, and why. */
+  optimization_skipped?: { code: string; message: string } | null;
 };
 
 type MissingSpeakerPlan = {
@@ -84,6 +86,8 @@ export type NarrationPreparation = {
   speech_plan_revision_id: string;
   job_id?: string;
   message: string;
+  /** The settings that differ from those the blocks were cut with. */
+  changed_settings?: string[];
 };
 
 /** Finish narration prerequisites before taking the read-only recording preview. */

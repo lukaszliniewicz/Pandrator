@@ -163,7 +163,6 @@
   });
 </script>
 
-<svelte:head><title>Workspaces & invitations — Pandrator</title></svelte:head>
 <div class="mx-auto max-w-4xl space-y-6">
   <header>
     <a class="muted text-sm underline" href="/settings">Application settings</a>

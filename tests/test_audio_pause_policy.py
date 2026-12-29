@@ -1101,7 +1101,7 @@ def test_a_freeze_with_a_voice_gap_builds_the_context_windows_once(
     settings.patch(case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": 300})
     snapshot = live_snapshot(case)
     with case["services"]["database"].session() as session:
-        freeze_speech_snapshot(session, case["revision_id"], snapshot, explicit=True)
+        freeze_speech_snapshot(session, case["revision_id"], snapshot, preserve_words=True)
     assert snapshot["semantic_context_snapshot"]["units"]
     assert len(case["segment_ids"]) >= 3
 
@@ -1164,7 +1164,7 @@ def test_a_freeze_builds_the_context_windows_once_whatever_blocks_it_names(
     with case["services"]["database"].session() as session:
         one = live_snapshot(case)
         freeze_speech_snapshot(
-            session, case["revision_id"], one, explicit=True,
+            session, case["revision_id"], one, preserve_words=True,
             segment_ids=[case["segment_ids"][0]],
         )
     assert one["semantic_context_snapshot"]["units"]
@@ -1174,7 +1174,7 @@ def test_a_freeze_builds_the_context_windows_once_whatever_blocks_it_names(
     calls.clear()
     with case["services"]["database"].session() as session:
         every = live_snapshot(case)
-        freeze_speech_snapshot(session, case["revision_id"], every, explicit=True)
+        freeze_speech_snapshot(session, case["revision_id"], every, preserve_words=True)
     assert every["semantic_context_snapshot"]["units"]
     # The same number of builds for one block and for the whole book.
     assert len(calls) == one_block_builds

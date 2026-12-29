@@ -558,16 +558,17 @@ def _run_generation(
     text_settings = adapt_runtime_settings(
         "text", dict(settings_snapshot.get("text") or {})
     )
+    frozen = bool(settings_snapshot.get("speech_plan_frozen"))
     optimization_model = ""
     optimized_by_id: dict[str, str] = {
         key: value["optimized_text"] or value["text"] for key, value in segment_seeds.items()
-    } if settings_snapshot.get("speech_plan_frozen") else {}
+    } if frozen else {}
     optimization_share = (
         0.2
         if operation != "rvc" and bool(text_settings.get("llm_tts_optimization"))
         else 0.0
     )
-    if operation != "rvc" and not settings_snapshot.get("speech_plan_frozen"):
+    if operation != "rvc":
         try:
             alternate_pronunciation_settings = None
             alternate_pronunciation_language = None
@@ -603,7 +604,32 @@ def _run_generation(
                 for segment_id in segment_ids
                 if operation != "resume" or segment_id not in completed_take_ids
             ]
-            if optimization_segment_ids:
+            if frozen:
+                # A reviewed plan keeps every spoken form it already has. Only
+                # blocks without one get reviewed pronunciations, with no model
+                # call and no second rewriting of a prepared spoken form.
+                plain_ids = [
+                    segment_id
+                    for segment_id in optimization_segment_ids
+                    if not segment_seeds[segment_id]["optimized_text"]
+                ]
+                if plain_ids:
+                    optimized, _ = context._optimize_generation_texts(
+                        session_id,
+                        plain_ids,
+                        [segment_seeds[segment_id]["text"] for segment_id in plain_ids],
+                        {**text_settings, **tts_settings, "llm_tts_optimization": False},
+                        cancel_event,
+                        lambda value, detail=None: None,
+                        job_id=job_id,
+                        generation_run_id=output_run_id,
+                        source_artifact_id=str(settings_snapshot.get("source_artifact_id") or "") or None,
+                        pronunciation_settings=alternate_pronunciation_settings,
+                        pronunciation_language=alternate_pronunciation_language,
+                        pronunciation_voice_language=alternate_pronunciation_voice_language,
+                    )
+                    optimized_by_id.update(zip(plain_ids, optimized, strict=True))
+            elif optimization_segment_ids:
                 optimized, optimization_model = context._optimize_generation_texts(
                     session_id,
                     optimization_segment_ids,

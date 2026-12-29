@@ -513,7 +513,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_prepared_narration_with_old_text_settings_stays_current(self):
         from pandrator.web.jobs import JobQueue
-        from pandrator.web.workflow_source import PREPARATION_SETTINGS_KEY
+        from pandrator.web.speech_plan_state import PREPARATION_SETTINGS_KEY
         from pandrator.web.workflows import WorkflowService
 
         source_path = self.session_dir / "legacy-text-settings.txt"
@@ -2269,13 +2269,12 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 self.assertEqual(plan.active_revision_id, revision.id)
                 frozen = run.settings_snapshot_json
                 self.assertEqual(revision.id, frozen["speech_plan_revision_id"])
-                self.assertEqual(bool(run_ids), bool(frozen.get("speech_plan_frozen")))
+                # Naming a revision guards against concurrent edits; it does not
+                # freeze an unedited, unreviewed plan.
+                self.assertNotIn("speech_plan_frozen", frozen)
                 self.assertEqual(len(run_ids) + 1, run.sequence_number)
                 revision_ids.append(revision.id)
-                if run_ids:
-                    self.assertEqual(plan_signature(db, revision.id), frozen["speech_plan_signature"])
-                else:
-                    self.assertNotIn("speech_plan_signature", frozen)
+                self.assertEqual(plan_signature(db, revision.id), frozen["speech_plan_signature"])
                 self.assertEqual(source.id, frozen["source_artifact_id"])
                 self.assertEqual("fr", frozen["tts"]["language"])
                 self.assertEqual(7, frozen["audio"]["fade_in_ms"])

@@ -8,6 +8,7 @@
   } from './api-models';
   import { artifactRoleLabel } from './artifact-display';
   import { modalFocus } from './modal-focus';
+  import { changedBlockSettings } from './narration-block-settings';
 
   type PendingRun = {
     stage: WorkflowStage;
@@ -275,7 +276,11 @@
                 setup.
               </p>
             {/if}
-            {#if mismatch.changed_fields?.length}
+            {#if mismatch.stage === 'prepare_text' && mismatch.changed_fields?.length}
+              <p class="mt-2 text-xs">
+                Changed since: {changedBlockSettings(mismatch.changed_fields)}
+              </p>
+            {:else if mismatch.changed_fields?.length}
               <ul class="mt-2 list-inside list-disc space-y-1 text-xs">
                 {#each mismatch.changed_fields as field}
                   <li>{changedSetting(mismatch, field)}</li>

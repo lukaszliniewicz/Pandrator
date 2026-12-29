@@ -1391,7 +1391,8 @@ test('running generation controls stay on one drawer header row', async ({
   await page.getByRole('link', { name: 'Generation', exact: true }).click();
   await expect(
     page.getByRole('button', {
-      name: 'Stop safely after the current segment'
+      name: 'Pause',
+      exact: true
     })
   ).toBeVisible();
   await expect(page.getByText('Stop safely', { exact: true })).toHaveCount(0);

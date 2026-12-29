@@ -23,6 +23,7 @@
   import type { Snippet } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import SpeechBoundaryMarker from './SpeechBoundaryMarker.svelte';
+  import FailureText from './FailureText.svelte';
   import PassageText from './PassageText.svelte';
   import SpeechEditingText from './SpeechEditingText.svelte';
   import {
@@ -733,6 +734,7 @@
         </tr>
       {/if}
       {@const selectedTake = onactivetake(item)}
+      {@const olderText = selectedTake?.is_current === false}
       {@const hasPassages = Boolean(
         item.passage_structure?.layers[textMode].boundaries.length
       )}
@@ -795,7 +797,10 @@
               title={item.optimized_text
                 ? 'This block has separate speech wording.'
                 : 'This plan uses a speech-optimized input version.'}
-              data-optimized-speech>Optimized speech</span
+              data-optimized-speech
+              >{item.optimized_text && item.optimization_status === 'reviewed'
+                ? 'Edited'
+                : 'Optimized speech'}</span
             >{/if}
           {#if item.speech_block_provenance?.source_cues?.length}<span
               class="muted mb-1 block text-xs"
@@ -1286,6 +1291,47 @@
                 </SegmentOptionsMenu>
               </div>
             </div>{/if}
+          {#if item.failure && !item.removed && !pendingGeneration[item.id]}
+            <div class="passage-note">
+              <p
+                class="min-w-0 flex-1 basis-60 {item.failure.kept_previous
+                  ? 'text-[var(--warning)]'
+                  : 'text-[var(--danger)]'}"
+              >
+                {#if item.failure.kept_previous}<span class="block"
+                    >The new recording failed; this is still the one before.</span
+                  >{/if}<FailureText text={item.failure.message} />
+              </p>
+              {#if !previewOnly}<button
+                  type="button"
+                  class="action"
+                  disabled={loading}
+                  aria-label={`Try segment ${item.ordinal + 1} again`}
+                  onclick={() => onregenerate(item)}>Try again</button
+                >
+                {#if !item.failure.kept_previous}<button
+                    type="button"
+                    class="action"
+                    disabled={loading}
+                    aria-label={`Leave segment ${item.ordinal + 1} out`}
+                    onclick={() => onpatch(item, { removed: true })}
+                    >Leave out</button
+                  >{/if}{/if}
+            </div>
+          {:else if olderText && showAudioColumns && !item.removed && !pendingGeneration[item.id]}
+            <div class="passage-note">
+              <p class="min-w-0 flex-1 basis-60 text-[var(--warning)]">
+                The recording says an older text.
+              </p>
+              {#if !previewOnly}<button
+                  type="button"
+                  class="action"
+                  disabled={loading}
+                  aria-label={`Make a new take of segment ${item.ordinal + 1}`}
+                  onclick={() => onregenerate(item)}>New take</button
+                >{/if}
+            </div>
+          {/if}
         </td>
         {#if showAudioColumns}<td>
             {#if selectedTake}
@@ -1311,7 +1357,9 @@
                 >
                   {#each item.takes as take}
                     <option value={take.id}
-                      >{ontakelabel(take)} · {take.status}</option
+                      >{ontakelabel(take)} · {take.is_current === false
+                        ? 'older text'
+                        : take.status}</option
                     >
                   {/each}
                 </select>{/if}
@@ -1338,7 +1386,13 @@
           </td>
           <td>
             <span class="status"
-              >{pendingGeneration[item.id] ? 'Queued' : item.status}</span
+              >{pendingGeneration[item.id]
+                ? 'Queued'
+                : item.failure && !item.failure.kept_previous
+                  ? 'Not spoken'
+                  : olderText
+                    ? 'Text changed'
+                    : item.status}</span
             >
             {#if pendingGeneration[item.id]}<span
                 class="mt-1 block text-xs"
@@ -1434,6 +1488,14 @@
   }
   .block-number:focus-visible {
     outline: 2px solid var(--accent);
+  }
+  .passage-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    font-size: 0.8125rem;
   }
   .optimized-label {
     display: inline-block;

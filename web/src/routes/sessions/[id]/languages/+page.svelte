@@ -260,6 +260,36 @@
     }
   }
 
+  /** The voice becomes this language's own choice, so nobody is asked again. */
+  async function keepVoice(branch: TranslationProject['branches'][number]) {
+    const route = branch.readiness?.tts_route;
+    if (!route) return;
+    const id = sessionId;
+    busy = true;
+    error = '';
+    try {
+      const current = await sessionApi.settings(branch.session_id, 'tts');
+      const kept = Object.fromEntries(
+        Object.entries({
+          service: route.service,
+          model: route.model,
+          voice: route.voice
+        }).filter(([, value]) => value)
+      );
+      await sessionApi.patchSettings(
+        branch.session_id,
+        'tts',
+        current.revision,
+        kept
+      );
+      if (id === sessionId) await load(id);
+    } catch (caught) {
+      if (id === sessionId) error = errorMessage(caught);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function releaseHold(
     event: SubmitEvent,
     branchId: string,
@@ -530,13 +560,48 @@
               )}. Restore this branch's target language before submitting
               project actions.
             </p>{/if}
+          {#if branch.readiness?.tts_route?.to_confirm && !branch.trashed_at}
+            {@const voice = branch.readiness.tts_route.voice ?? ''}
+            <div
+              class="mt-3 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-sm"
+              role="group"
+              aria-label={`Voice for ${languageName(branch.target_language)}`}
+            >
+              <p>
+                {voice && !/^[0-9a-f-]{32,36}$/i.test(voice)
+                  ? `The voice ${voice} was taken over from your defaults.`
+                  : 'The voice was taken over from your defaults.'} Pandrator does
+                not know whether it speaks {languageName(
+                  branch.target_language
+                )}.
+              </p>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <a
+                  class="btn btn-sm btn-primary"
+                  href={projectHref(
+                    branch.session_id,
+                    folderContextId,
+                    '/voice'
+                  )}>Choose a voice</a
+                >
+                <button
+                  type="button"
+                  class="btn btn-sm btn-secondary"
+                  disabled={busy}
+                  onclick={() => keepVoice(branch)}>Keep this one</button
+                >
+              </div>
+            </div>
+          {/if}
           {#if branch.readiness}<dl class="mt-3 grid grid-cols-2 gap-2 text-xs">
               {#each [{ label: 'Translation', state: branch.readiness.translation }, { label: 'Review', state: branch.readiness.review }, { label: 'Speech plan', state: branch.readiness.speech_plan }, { label: 'Voice', state: branch.readiness.voice }, { label: 'Generation', state: branch.readiness.generation }, { label: 'Configured output', state: branch.readiness.exports.configured }, { label: 'SRT subtitles', state: branch.readiness.exports.subtitles }] as item}
                 <div class="rounded-lg border border-[var(--line)] p-2">
                   <dt class="muted">{item.label}</dt>
                   <dd class="mt-1 font-semibold">{statusName(item.state)}</dd>
-                  {#if item.state.coverage_unverified}<p class="muted mt-1">
-                      Language coverage unverified
+                  {#if item.state.coverage_unverified && !branch.readiness.tts_route?.to_confirm}<p
+                      class="muted mt-1"
+                    >
+                      Not known whether it speaks this language
                     </p>{/if}{#each item.state.reasons ?? [] as reason}<p
                       class="mt-1 break-words text-[var(--danger)]"
                     >

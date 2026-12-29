@@ -856,7 +856,7 @@ test('a lost speaker plan is named and needs its own acknowledgment', async ({
   await dialog.getByTestId('generation-start-speaker-plan-ack').check();
   await expect(submit).toBeEnabled();
   await submit.click();
-  expect(started).toHaveLength(1);
+  await expect.poll(() => started.length).toBe(1);
   expect(started[0]).toMatchObject({
     missing_only: true,
     allow_without_speaker_plan: true

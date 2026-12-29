@@ -56,6 +56,7 @@
   import { useProjectInterface } from '$lib/project-interface.svelte';
   import OutputSettingsSnapshot from '$lib/OutputSettingsSnapshot.svelte';
   import BookExportNotice from '$lib/BookExportNotice.svelte';
+  import ChangedRecordingsNotice from '$lib/ChangedRecordingsNotice.svelte';
   import {
     exportAudioNote,
     exportAudioVersionLabel
@@ -858,6 +859,9 @@
         }}>Try again</button
       >
     </div>{/if}
+  {#if session && session.workflow_kind !== 'subtitles'}
+    <ChangedRecordingsNotice {sessionId} />
+  {/if}
   {#if subtitleChoiceIssue}<p
       role="alert"
       class="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4 text-sm"

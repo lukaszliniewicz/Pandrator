@@ -438,11 +438,13 @@ def test_branch_reports_the_voice_route_and_its_origin(project_case):
         "was inherited from the global settings and is not verified for" in warning
         for warning in inherited["warnings"]
     ), inherited["warnings"]
+    assert inherited["tts_route"]["to_confirm"] is True
     # The warning advises; it never blocks the branch.
     assert inherited["voice"]["status"] == "ready"
 
     assert chosen_state["tts_route"]["origin"]["service"] == "session_override"
     assert chosen_state["tts_route"]["origin"]["voice"] == "session_override"
+    assert chosen_state["tts_route"]["to_confirm"] is False
     # Its own choice is not questioned. Google has given this model a last day.
     assert [
         warning

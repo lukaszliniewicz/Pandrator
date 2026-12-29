@@ -65,6 +65,7 @@ from .models import (
 )
 from .outcome_plans import resolve_workflow_inputs
 from .provider_identity import provider_namespace
+from .speech_plan_state import PreparationSettingsChanged
 from .work import WorkService
 from .workflow_generation_preflight import GenerationPreflightError
 from .workflow_inputs import workflow_transformations
@@ -2090,11 +2091,24 @@ class WorkflowExecutionPlanService:
                     + ".",
                     422,
                 )
+        resolve_supplied = {
+            **supplied,
+            **(
+                {"reuse_stages": sorted(planned_reuse_stages)}
+                if planned_reuse_stages
+                else {}
+            ),
+            **(
+                {"rerun_stages": sorted(planned_rerun_stages)}
+                if planned_rerun_stages
+                else {}
+            ),
+        }
         try:
             resolved = self.workflows.resolve_stage(
                 session_id,
                 target_stage,
-                supplied,
+                resolve_supplied,
                 continuation=continuation,
                 access_context=context,
             )
@@ -2103,6 +2117,10 @@ class WorkflowExecutionPlanService:
                 "generation_preflight_required",
                 str(error),
                 409,
+            ) from error
+        except PreparationSettingsChanged as error:
+            raise WorkflowPlanError(
+                error.code, str(error), 409, details=error.details
             ) from error
         if _contains_url_credentials(resolved.payload):
             raise WorkflowPlanError(
