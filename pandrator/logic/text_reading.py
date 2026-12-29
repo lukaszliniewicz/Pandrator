@@ -262,8 +262,8 @@ def _whole_characters(raw: bytes) -> bytes:
     if end:
         return raw[: end + -end % width]
     # One long line may end inside a letter of several bytes, which is left out.
-    for encoding in ("utf-8", *sorted(MULTI_BYTE_ENCODINGS)):
-        decoder = getincrementaldecoder(encoding)()
+    for name in (encoding,) if encoding else ("utf-8", *sorted(MULTI_BYTE_ENCODINGS)):
+        decoder = getincrementaldecoder(name)()
         try:
             decoder.decode(raw)
         except UnicodeDecodeError:

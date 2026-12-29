@@ -371,7 +371,11 @@ def test_tts_projects_select_only_configured_service_model_and_strip_private_fie
         "has_multiple_models",
         "models",
         "model_catalog",
+        "voice_catalogues",
     }
+    # Those built into the model, never a voice of the workspace's library.
+    assert list(row["voice_catalogues"]) == ["model-a"]
+    assert row["voice_catalogues"]["model-a"]
     encoded = json.dumps(first)
     for forbidden in [
         "private-model",
@@ -451,11 +455,16 @@ def test_missing_model_service_and_effective_default_preserve_availability(
     assert result["warnings"] == [
         {"code": "configured_model_unavailable", "service_id": "kokoro", "model_id": "model-a"}
     ]
-    assert result["services"][0]["models"] == [] and result["services"][0]["model_catalog"] == []
+    # A guest sees what the owner chose, also where it is not to be had now.
+    assert result["services"][0]["models"] == ["model-a"]
+    assert result["services"][0]["model_catalog"] == []
     assert result["services"][0]["available"] is None and result["services"][0]["online"] is False
     services.tts_catalogue.records = [private_record(identifier="xtts")]
     result = project_link_catalogue(services, manager, case.source_id, "tts")
-    assert result["services"] == [] and result["warnings"] == [
+    row = result["services"][0]
+    assert (row["id"], row["name"], row["available"]) == ("kokoro", "Kokoro", None)
+    assert row["models"] == ["model-a"]
+    assert result["warnings"] == [
         {"code": "configured_service_unavailable", "service_id": "kokoro", "model_id": ""}
     ]
     with case.database.immediate_session() as session:

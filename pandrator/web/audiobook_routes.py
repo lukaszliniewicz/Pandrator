@@ -17,6 +17,7 @@ from .audiobook_setup import (
     get_audiobook_setup,
     preview_audiobook_segmentation,
 )
+from .guest_run_choices import require_guest_run_choices
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .installed_speech_model import SpeechVoiceNotChosen
 from .request_errors import error_message, not_found_response
@@ -59,6 +60,9 @@ def register_audiobook_routes(app, context) -> None:
             ).model_dump(mode="json")
             if rejected := guards.inline_credential_error(payload):
                 return rejected
+            require_guest_run_choices(
+                services.database, session_id, {"tts": payload.get("tts") or {}}
+            )
             return jsonify(preview_audiobook_segmentation(services, session_id, **payload))
         except (KeyError, ValueError, RevisionConflict) as error:
             return failure(error)

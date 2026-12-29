@@ -18,6 +18,7 @@ from pydub.generators import Sine
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import SAWarning
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
@@ -6105,7 +6106,7 @@ A single reviewed cue.
                 with self.database.session() as session:
                     exported = session.get(Artifact, result["artifact_ids"][-1])
                     output = self.paths.root / exported.relative_path
-                probe = json.loads(
+                probe = read_ffprobe_json(
                     subprocess.run(
                         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output)],
                         check=True,

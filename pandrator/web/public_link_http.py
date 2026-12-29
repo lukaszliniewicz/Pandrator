@@ -529,7 +529,7 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
         and method == "GET"
         and own_link
         and arguments.get("kind") in {"tts", "stt"}
-    )
+    ) or (suffix == "/subtitle-evidence/routes" and method == "GET")
     upload = suffix in {"/uploads", "/uploads/init"} and method == "POST"
     if not common and not review:
         if mode != "manage_project" or not (

@@ -1288,14 +1288,13 @@ def _run_generation(
                     target_frames=int(audio.frame_count()), target_rate=audio.frame_rate,
                     preserve_assembly_boundaries=preserve_assembly_boundaries,
                 )
-                pronunciation_context = {}
-                if any(part.get("silence_policy") == "assembly-v1" for part in render_manifest):
-                    source_metadata = source_artifact.metadata_json or {}
-                    synthesized_text = str(source_metadata.get("synthesized_text") or synthesized_text)
-                    # Carried with the words, which say by them how they were made.
-                    take_model = str(source_metadata.get("llm_model") or "")
-                    pronunciations_by_id[segment_id] = source_metadata.get(PRONUNCIATION_MARK_KEY)
-                    pronunciation_context = source_metadata.get(PRONUNCIATION_CONTEXT_KEY) or {}
+                # The words are those of the recording that is converted, with what
+                # says how they were made.
+                source_metadata = source_artifact.metadata_json or {}
+                synthesized_text = str(source_metadata.get("synthesized_text") or synthesized_text)
+                take_model = str(source_metadata.get("llm_model") or "")
+                pronunciations_by_id[segment_id] = source_metadata.get(PRONUNCIATION_MARK_KEY)
+                pronunciation_context = source_metadata.get(PRONUNCIATION_CONTEXT_KEY) or {}
                 take_kind = "rvc"
                 parent_take_id = source_take_id
                 take_settings = rvc_settings

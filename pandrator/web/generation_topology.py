@@ -17,6 +17,7 @@ from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
 from .block_content import BLOCK_END_PLAN_KEYS
 from .database import Database
+from .guest_choices import require_guest_voices
 from .jobs import JobQueue
 from .model_base import new_id
 from .models import (
@@ -175,6 +176,7 @@ class GenerationTopologyService:
             require_generation_content_write(session, "session", session_id)
             if session.get(SessionRecord, session_id) is None:
                 raise KeyError(session_id)
+            require_guest_voices(self.database, session, session_id, clean_segments)
             if source_revision_id:
                 source_revision = session.get(DocumentRevision, source_revision_id)
                 source_document = (

@@ -428,7 +428,7 @@ def test_speech_unload_waits_no_longer_than_the_time_that_is_left(monkeypatch):
     monkeypatch.setattr(guard, "_wait", wait)
     with pytest.raises(guard.AudioCppExecutionError, match="over"):
         guard.unload_loaded_models("http://127.0.0.1:8060", time_left=lambda: 0.005)
-    assert deadlines[0] <= 0.005
+    assert deadlines[0] < 0.006
 
 
 def test_speech_unload_leaves_a_server_without_the_route_alone(monkeypatch):

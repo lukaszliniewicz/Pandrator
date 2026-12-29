@@ -18,7 +18,8 @@ from pandrator.logic.tts_provider_switch import (
     prepare_tts_provider_switch,
 )
 
-from .access.contracts import ProjectAction
+from .access.assembly_input_policy import require_assembly_cover
+from .access.contracts import AccessDenied, ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.workspace_policy import actor_manages_workspace
 from .accounts.execution_actor import current_execution_actor
@@ -34,6 +35,7 @@ from .connection_fields import (
     same_value,
 )
 from .database import Database
+from .generation_controls import get_generation_controls
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
 from .installed_speech_model import kept_speech_model, names_no_model
 from .models import (
@@ -48,6 +50,12 @@ from .models import (
     WorkspaceSetting,
     WorkspaceSettingHistory,
     utcnow,
+)
+from .project_choices import (
+    guest_is_asking,
+    require_kept_choices,
+    require_project_voices,
+    require_same_choices,
 )
 from .project_settings_policy import validate_project_speech_preferences
 from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
@@ -1411,10 +1419,66 @@ class WorkspaceSettingsService:
                 **normalize_tts_voice_aliases(candidate),
             }
         candidate = self._prepare_tts_value(current["effective"], candidate)
+        before = self._guest_section(session, session_id, "tts")
         resolved, _digest = self.resolve_in_session(
             session, session_id, ["tts"], _session_tts_override=candidate
         )
+        if before is not None:
+            self._require_guest_section(session, session_id, "tts", before, resolved["tts"])
+            # A model under its other name is hidden by the project's until that is taken away.
+            stored_values = current["override"] or {}
+            require_same_choices(
+                "tts",
+                before,
+                {
+                    key: item
+                    for key, item in value.items()
+                    if item and item != stored_values.get(key)
+                },
+            )
         return candidate, resolved["tts"]
+
+    @staticmethod
+    def _require_cover(session: Session, value: dict[str, Any], stored: dict[str, Any]) -> None:
+        """Refuse a cover that an export could not use, before it is saved."""
+        cover = str(value.get("cover_artifact_id") or "").strip()
+        if not cover or cover == str(stored.get("cover_artifact_id") or "").strip():
+            return
+        try:
+            require_assembly_cover(session, cover)
+        except AccessDenied:
+            raise ValueError(
+                "The picture for the cover was not found in this project. Add it again."
+            ) from None
+
+    def _guest_section(
+        self, session: Session, session_id: str, section: str
+    ) -> dict[str, Any] | None:
+        """What a section resolves to, where a guest is about to change it."""
+        if not guest_is_asking():
+            return None
+        resolved, _digest = self.resolve_in_session(
+            session, session_id, [section], _check_host_fields=False
+        )
+        return resolved[section]
+
+    @staticmethod
+    def _require_guest_section(
+        session: Session,
+        session_id: str,
+        section: str,
+        before: dict[str, Any],
+        after: dict[str, Any],
+    ) -> None:
+        """Refuse a guest's section that now reaches another service, model or voice."""
+        if voices := require_kept_choices(section, before, after):
+            require_project_voices(
+                session,
+                session_id,
+                before,
+                voices,
+                cast=get_generation_controls(session, session_id)["cast"],
+            )
 
     @staticmethod
     def _prepare_tts_value(previous: dict[str, Any], value: dict[str, Any]) -> dict[str, Any]:
@@ -1533,6 +1597,8 @@ class WorkspaceSettingsService:
         section = self._validate_section(section)
         require_current_session_access(session, session_id, ProjectAction.EDIT)
         stored = self._require_section_reach(session, session_id, section, value)
+        if section == "output":
+            self._require_cover(session, value, stored)
         if section == "tts":
             validate_project_speech_preferences(session, session_id, value, stored=stored)
         try:
@@ -1543,6 +1609,7 @@ class WorkspaceSettingsService:
         session_record = session.get(SessionRecord, session_id)
         if session_record is None:
             raise KeyError(session_id)
+        before = self._guest_section(session, session_id, section)
         value = dict(value)
         if session_record.status == "purging":
             raise RevisionConflict("Session deletion has started; its settings can no longer change.")
@@ -1680,6 +1747,9 @@ class WorkspaceSettingsService:
             record.revision += 1
             record.updated_at = utcnow()
         session.flush()
+        if before is not None:
+            after = self._guest_section(session, session_id, section) or {}
+            self._require_guest_section(session, session_id, section, before, after)
         try:
             resolved_workspace_id = _session_workspace_id(session, session_id)
             if resolved_workspace_id != workspace_id:

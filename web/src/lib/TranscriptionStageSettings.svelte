@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OwnerChoice from './OwnerChoice.svelte';
   import VocalIsolationControl from './VocalIsolationControl.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
   import LanguageSelect from './LanguageSelect.svelte';
@@ -134,21 +135,24 @@
         once. Audio and text stay local.
       </p>
       <div class="mt-3 grid gap-3 sm:grid-cols-2">
-        <label class="text-xs font-semibold"
-          ><ParameterLabel
-            section="stt"
-            name="caption_alignment_ctc_model"
-            label="Forced aligner"
-            compact
-          /><select
-            bind:value={draft.captionAlignmentCtcModel}
-            class="input mt-1 w-full"
-            ><option value="auto">Automatic · source language</option><option
-              value="canary-ctc-aligner">Canary CTC · European languages</option
-            ><option value="qwen3-forced-aligner"
-              >Qwen3 · Japanese + 10 languages</option
-            ></select
-          ></label
+        <OwnerChoice
+          ><label class="text-xs font-semibold"
+            ><ParameterLabel
+              section="stt"
+              name="caption_alignment_ctc_model"
+              label="Forced aligner"
+              compact
+            /><select
+              bind:value={draft.captionAlignmentCtcModel}
+              class="input mt-1 w-full"
+              ><option value="auto">Automatic · source language</option><option
+                value="canary-ctc-aligner"
+                >Canary CTC · European languages</option
+              ><option value="qwen3-forced-aligner"
+                >Qwen3 · Japanese + 10 languages</option
+              ></select
+            ></label
+          ></OwnerChoice
         ><label class="text-xs font-semibold"
           ><ParameterLabel
             section="stt"
@@ -277,7 +281,9 @@
             label="Validate against VAD"
             compact
           /></label
-        >{#if draft.vadEnabled}<VadModelSelect bind:value={draft.vadModel} />
+        >{#if draft.vadEnabled}<OwnerChoice
+            ><VadModelSelect bind:value={draft.vadModel} /></OwnerChoice
+          >
           <label class="text-xs font-semibold sm:col-span-2"
             ><ParameterLabel
               section="stt"
@@ -310,85 +316,87 @@
       {unsavedLocalFile}
     />
   {/if}
-  <label class="text-sm font-semibold"
-    ><ParameterLabel
-      section="stt"
-      name="stt_engine"
-      label={hasAttachedCaptions &&
-      draft.captionAlignmentMethod === 'ctc_asr_fallback'
-        ? 'Fallback recognition model'
-        : 'Recognition model'}
-    /><select
-      bind:value={draft.sttEngine}
-      aria-label={hasAttachedCaptions
-        ? 'Fallback recognition model'
-        : 'Recognition model'}
-      onchange={() =>
-        (draft.sttQuantization = String(
-          capabilities?.stt?.models?.[draft.sttEngine]?.precision ?? 'f16'
-        ))}
-      class="input mt-2 w-full"
-      ><option value="auto"
-        >Automatic · Parakeet, then eligible Qwen, then Whisper</option
-      ><option
-        value="whisper"
-        disabled={Boolean(
-          sttLanguageProblem(capabilities, 'whisper', draft.originalLanguage)
-        )}
-        >{sttOptionLabel(
-          'whisper',
-          'Whisper large-v3',
-          'DTW timestamps'
-        )}</option
-      ><option
-        value="parakeet"
-        disabled={Boolean(
-          sttLanguageProblem(capabilities, 'parakeet', draft.originalLanguage)
-        )}
-        >{sttOptionLabel(
-          'parakeet',
-          'Parakeet TDT 0.6B v3',
-          'native timestamps'
-        )}</option
-      ><option
-        value="moss"
-        disabled={Boolean(
-          sttLanguageProblem(capabilities, 'moss', draft.originalLanguage)
-        )}
-        >{sttOptionLabel(
-          'moss',
-          'MOSS Transcribe-Diarize 0.9B',
-          'native speakers + CTC words'
-        )}</option
-      ><option
-        value="qwen3"
-        disabled={Boolean(
-          sttLanguageProblem(capabilities, 'qwen3', draft.originalLanguage)
-        )}
-        >{sttOptionLabel(
-          'qwen3',
-          'Qwen3 ASR',
-          'separate word alignment'
-        )}</option
-      >{#each sttCatalogue.services as service}<option value={service.id}
-          >{service.name} · cloud word timestamps</option
-        >{/each}
-      {#if isCloudStt(draft.sttEngine) && !hasSttConnection(draft.sttEngine)}
-        <option value={draft.sttEngine}
-          >{sttCatalogue.profiles.find(
-            (profile) => profile.id === draft.sttEngine
-          )?.name ?? draft.sttEngine} · connection unavailable</option
-        >
-      {/if}
-    </select><span class="muted mt-1 block text-xs"
-      >{isCloudStt(draft.sttEngine)
-        ? 'The selected connection runs remotely; audio is sent to its configured provider.'
-        : draft.sttEngine === 'qwen3'
-          ? 'Qwen3 runs through CrispASR; recognition, alignment and voice detection models download when needed.'
-          : draft.sttEngine === 'auto'
-            ? 'Prefers Parakeet for supported languages, then Qwen with a supported aligner, then Whisper. Automatic source language uses a short local Tiny sample; the chosen route is recorded with the transcript.'
-            : 'CrispASR downloads the explicitly selected model on first use.'}</span
-    ></label
+  <OwnerChoice
+    ><label class="text-sm font-semibold"
+      ><ParameterLabel
+        section="stt"
+        name="stt_engine"
+        label={hasAttachedCaptions &&
+        draft.captionAlignmentMethod === 'ctc_asr_fallback'
+          ? 'Fallback recognition model'
+          : 'Recognition model'}
+      /><select
+        bind:value={draft.sttEngine}
+        aria-label={hasAttachedCaptions
+          ? 'Fallback recognition model'
+          : 'Recognition model'}
+        onchange={() =>
+          (draft.sttQuantization = String(
+            capabilities?.stt?.models?.[draft.sttEngine]?.precision ?? 'f16'
+          ))}
+        class="input mt-2 w-full"
+        ><option value="auto"
+          >Automatic · Parakeet, then eligible Qwen, then Whisper</option
+        ><option
+          value="whisper"
+          disabled={Boolean(
+            sttLanguageProblem(capabilities, 'whisper', draft.originalLanguage)
+          )}
+          >{sttOptionLabel(
+            'whisper',
+            'Whisper large-v3',
+            'DTW timestamps'
+          )}</option
+        ><option
+          value="parakeet"
+          disabled={Boolean(
+            sttLanguageProblem(capabilities, 'parakeet', draft.originalLanguage)
+          )}
+          >{sttOptionLabel(
+            'parakeet',
+            'Parakeet TDT 0.6B v3',
+            'native timestamps'
+          )}</option
+        ><option
+          value="moss"
+          disabled={Boolean(
+            sttLanguageProblem(capabilities, 'moss', draft.originalLanguage)
+          )}
+          >{sttOptionLabel(
+            'moss',
+            'MOSS Transcribe-Diarize 0.9B',
+            'native speakers + CTC words'
+          )}</option
+        ><option
+          value="qwen3"
+          disabled={Boolean(
+            sttLanguageProblem(capabilities, 'qwen3', draft.originalLanguage)
+          )}
+          >{sttOptionLabel(
+            'qwen3',
+            'Qwen3 ASR',
+            'separate word alignment'
+          )}</option
+        >{#each sttCatalogue.services as service}<option value={service.id}
+            >{service.name} · cloud word timestamps</option
+          >{/each}
+        {#if isCloudStt(draft.sttEngine) && !hasSttConnection(draft.sttEngine)}
+          <option value={draft.sttEngine}
+            >{sttCatalogue.profiles.find(
+              (profile) => profile.id === draft.sttEngine
+            )?.name ?? draft.sttEngine} · connection unavailable</option
+          >
+        {/if}
+      </select><span class="muted mt-1 block text-xs"
+        >{isCloudStt(draft.sttEngine)
+          ? 'The selected connection runs remotely; audio is sent to its configured provider.'
+          : draft.sttEngine === 'qwen3'
+            ? 'Qwen3 runs through CrispASR; recognition, alignment and voice detection models download when needed.'
+            : draft.sttEngine === 'auto'
+              ? 'Prefers Parakeet for supported languages, then Qwen with a supported aligner, then Whisper. Automatic source language uses a short local Tiny sample; the chosen route is recorded with the transcript.'
+              : 'CrispASR downloads the explicitly selected model on first use.'}</span
+      ></label
+    ></OwnerChoice
   >
   {#if sttLanguageIssue}<p class="text-sm text-[var(--danger)]" role="alert">
       {sttLanguageIssue}
@@ -500,25 +508,28 @@
       for the selected source language.
     </p>
   {:else}
-    <label class="text-sm font-semibold"
-      ><ParameterLabel
-        section="stt"
-        name="stt_model_quantization"
-        label="Model precision"
-      /><select bind:value={draft.sttQuantization} class="input mt-2 w-full"
-        ><option value="f16">Full F16</option
-        >{#if draft.sttEngine === 'whisper'}<option value="q5_0"
-            >Q5_0 · 1.08 GB</option
-          >{:else if draft.sttEngine === 'parakeet'}<option value="q8_0"
-            >Q8_0 · 745 MB</option
-          ><option value="q5_0">Q5_0 · 541 MB</option><option value="q4_k"
-            >Q4_K · 489 MB</option
-          >{:else}<option value="q8_0">Q8_0 · recommended</option><option
-            value="q4_k">Q4_K</option
-          >{/if}</select
-      ><span class="muted mt-1 block text-xs"
-        >F16 maximizes fidelity; quantized files reduce download and memory use.</span
-      ></label
+    <OwnerChoice
+      ><label class="text-sm font-semibold"
+        ><ParameterLabel
+          section="stt"
+          name="stt_model_quantization"
+          label="Model precision"
+        /><select bind:value={draft.sttQuantization} class="input mt-2 w-full"
+          ><option value="f16">Full F16</option
+          >{#if draft.sttEngine === 'whisper'}<option value="q5_0"
+              >Q5_0 · 1.08 GB</option
+            >{:else if draft.sttEngine === 'parakeet'}<option value="q8_0"
+              >Q8_0 · 745 MB</option
+            ><option value="q5_0">Q5_0 · 541 MB</option><option value="q4_k"
+              >Q4_K · 489 MB</option
+            >{:else}<option value="q8_0">Q8_0 · recommended</option><option
+              value="q4_k">Q4_K</option
+            >{/if}</select
+        ><span class="muted mt-1 block text-xs"
+          >F16 maximizes fidelity; quantized files reduce download and memory
+          use.</span
+        ></label
+      ></OwnerChoice
     >
     <div class="grid gap-3 sm:grid-cols-[1fr_7rem]">
       <label class="text-sm font-semibold"
@@ -580,22 +591,24 @@
               label="Forced alignment"
               compact
             /></label
+          ><OwnerChoice
+            ><label class="text-xs font-semibold"
+              >Forced aligner
+              <select
+                bind:value={draft.mossCtcAlignerModel}
+                disabled={!draft.mossCtcAlignmentEnabled}
+                class="input mt-1 w-full"
+              >
+                <option value="auto">Automatic · source language</option>
+                <option value="canary-ctc-aligner"
+                  >Canary CTC · European languages</option
+                >
+                <option value="qwen3-forced-aligner"
+                  >Qwen3 · Japanese + 10 languages</option
+                >
+              </select>
+            </label></OwnerChoice
           ><label class="text-xs font-semibold"
-            >Forced aligner
-            <select
-              bind:value={draft.mossCtcAlignerModel}
-              disabled={!draft.mossCtcAlignmentEnabled}
-              class="input mt-1 w-full"
-            >
-              <option value="auto">Automatic · source language</option>
-              <option value="canary-ctc-aligner"
-                >Canary CTC · European languages</option
-              >
-              <option value="qwen3-forced-aligner"
-                >Qwen3 · Japanese + 10 languages</option
-              >
-            </select>
-          </label><label class="text-xs font-semibold"
             ><ParameterLabel
               section="stt"
               name="moss_ctc_padding_seconds"
@@ -628,18 +641,22 @@
             Routing detection: multilingual Whisper Tiny, up to 15 seconds on
             CPU. Silence or uncertain detection falls back to native Whisper
             detection.
-          </p>{:else}<label class="text-sm font-semibold"
-            ><ParameterLabel
-              section="stt"
-              name="stt_lid_backend"
-              label="Language detector"
-            /><select bind:value={draft.sttLidBackend} class="input mt-2 w-full"
-              ><option value="whisper">Whisper tiny</option><option
-                value="ecapa">ECAPA (recommended)</option
-              ><option value="silero">Silero</option><option value="off"
-                >Off</option
-              ></select
-            ></label
+          </p>{:else}<OwnerChoice
+            ><label class="text-sm font-semibold"
+              ><ParameterLabel
+                section="stt"
+                name="stt_lid_backend"
+                label="Language detector"
+              /><select
+                bind:value={draft.sttLidBackend}
+                class="input mt-2 w-full"
+                ><option value="whisper">Whisper tiny</option><option
+                  value="ecapa">ECAPA (recommended)</option
+                ><option value="silero">Silero</option><option value="off"
+                  >Off</option
+                ></select
+              ></label
+            ></OwnerChoice
           >{/if}
       </div>
     {/if}
@@ -675,7 +692,8 @@
     {#if draft.sttEngine === 'moss' ? draft.mossVadEnabled : draft.vadEnabled}<div
         class="grid grid-cols-2 gap-3"
       >
-        <VadModelSelect bind:value={draft.vadModel} />
+        <OwnerChoice><VadModelSelect bind:value={draft.vadModel} /></OwnerChoice
+        >
         <label class="text-xs font-semibold"
           ><ParameterLabel
             section="stt"

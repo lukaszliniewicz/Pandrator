@@ -78,6 +78,7 @@ from .models import (
     utcnow,
 )
 from .outcome_plans import resolve_workflow_inputs
+from .project_choices import VOICES_STAY, acts_for_guest
 from .source_urls import parse_source_url
 from .subtitle_sources import labels_left_in_text
 from .workflow_audio_preview import AudioPreviewContext
@@ -2841,8 +2842,17 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                         )
                     )
                 )
+        # Whether a library has the name is its owner's affair: a guest gets one answer.
+        guest_refusal = (
+            f"{VOICES_STAY} The speech server does not have this one. Ask the owner of the"
+            " project to prepare it again."
+            if acts_for_guest()
+            else ""
+        )
         if foreign_match:
-            raise ValueError("The Qwen voice reference is unavailable in this workspace.")
+            raise ValueError(
+                guest_refusal or "The Qwen voice reference is unavailable in this workspace."
+            )
         verified_key = json.dumps([workspace_id, voice_key], separators=(",", ":"))
         if verified_key in verified:
             return
@@ -2865,7 +2875,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             return
 
         raise ValueError(
-            f"The speech server no longer has the Qwen voice '{requested_voice}'. "
+            guest_refusal
+            or f"The speech server no longer has the Qwen voice '{requested_voice}'. "
             + (
                 "Prepare it again in the Voice Library, then try again."
                 if managed

@@ -209,12 +209,14 @@ def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
-@pytest.mark.parametrize("ending", ["\n", " "], ids=["lines", "one-line"])
+@pytest.mark.parametrize(
+    "text", ["Zażółć gęślą 謝謝.\n", "Zażółć gęślą 謝謝. ", "話"], ids=["lines", "one-line", "signs"]
+)
 def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
-    tmp_path, monkeypatch, encoding, ending
+    tmp_path, monkeypatch, encoding, text
 ):
     book = tmp_path / "upload.part"
-    book.write_bytes((("Zażółć gęślą 謝謝." + ending) * 200).encode(encoding))
+    book.write_bytes((text * 2_000).encode(encoding))
     for limit in range(1_000, 1_009):
         monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
 

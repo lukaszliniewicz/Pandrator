@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import subprocess
 import tempfile
 import threading
@@ -16,6 +15,7 @@ from PIL import Image
 from pydub.generators import Sine
 from sqlalchemy import select
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web.api import create_app
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.auth import BootstrapTokenStore
@@ -390,7 +390,7 @@ class TestEpubBookMetadata:
             capture_output=True,
             text=True,
         )
-        probed_tags = json.loads(probe.stdout)["format"].get("tags", {})
+        probed_tags = read_ffprobe_json(probe.stdout)["format"].get("tags", {})
         assert probed_tags.get("title") == "The Late Train"
         assert probed_tags.get("artist") == "A. Writer"
 
@@ -416,7 +416,7 @@ class TestEpubBookMetadata:
         )
         assert any(
             stream.get("codec_type") == "video" and stream.get("disposition", {}).get("attached_pic") == 1
-            for stream in json.loads(probe.stdout)["streams"]
+            for stream in read_ffprobe_json(probe.stdout)["streams"]
         )
 
     def test_a_16_bit_grey_cover_keeps_its_greys_in_the_m4b(self, tmp_path):

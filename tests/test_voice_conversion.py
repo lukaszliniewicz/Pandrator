@@ -14,7 +14,7 @@ from sqlalchemy import select
 from pandrator.logic import rvc_handler
 from pandrator.web.generation_summary import get_generation_summary
 from pandrator.web.jobs import Worker
-from pandrator.web.models import AudioTake, GenerationRun, Job
+from pandrator.web.models import Artifact, AudioTake, GenerationRun, Job
 from pandrator.web.tts_providers import TtsCapabilities
 from tests import test_generation_edit_audio as edit_audio
 from tests.test_generation_edit_audio import page
@@ -167,6 +167,31 @@ def test_the_chosen_recording_is_converted_and_never_a_converted_one(case, servi
     services.converted.clear()
     run(case, operation="rvc", run_override=CONVERT)
     assert services.converted == [100, 500, 600]
+
+
+def test_a_converted_recording_says_what_its_words_were_made_for(case, services):
+    run(case)
+    made_for = {
+        "llm_model": "a-model",
+        "pronunciation_context": {"backend": "xtts", "language": "pl"},
+    }
+
+    def artifact(session, kind):
+        return session.scalar(
+            select(Artifact)
+            .join(AudioTake, AudioTake.artifact_id == Artifact.id)
+            .where(
+                AudioTake.kind == kind, AudioTake.generation_segment_id == case.segment_ids[0]
+            )
+        )
+
+    with case.database.session() as session:
+        spoken = artifact(session, "tts")
+        spoken.metadata_json = {**spoken.metadata_json, **made_for}
+    run(case, operation="rvc", run_override=CONVERT)
+    with case.database.session() as session:
+        converted = artifact(session, "rvc").metadata_json
+        assert {key: converted.get(key) for key in made_for} == made_for
 
 
 def test_a_named_run_answers_with_the_recordings_it_kept(case, services):

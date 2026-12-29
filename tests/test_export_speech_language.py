@@ -6,7 +6,6 @@ export settings, so a dubbed export used to tag its audio stream ``und``.
 
 from __future__ import annotations
 
-import json
 import math
 import shutil
 import struct
@@ -18,6 +17,7 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web.export_subtitles import speech_track_language
 from pandrator.web.models import SessionRecord
 
@@ -190,7 +190,7 @@ class DubbedTrackTaggingTests(unittest.TestCase):
             ],
             check=True, capture_output=True, text=True, timeout=60,
         )
-        return json.loads(probe.stdout)["streams"][0].get("tags", {})
+        return read_ffprobe_json(probe.stdout)["streams"][0].get("tags", {})
 
     def test_translation_branch_tags_the_dubbed_track(self):
         session_id = self._session()

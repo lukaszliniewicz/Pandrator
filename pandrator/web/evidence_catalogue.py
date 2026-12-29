@@ -11,7 +11,9 @@ from .access.workspace_policy import require_workspace_access
 from .accounts.installation_mode import installation_mode_in_session
 from .database import Database
 from .evidence_access import require_evidence_session
+from .guest_choices import guest_recognisers
 from .models import Provider, ProviderModel
+from .project_choices import guest_is_asking
 from .subtitle_evidence import evidence_route_catalog
 
 
@@ -80,6 +82,12 @@ def evidence_choices(
             else {}
         ),
     )
+    if session_id is not None and guest_is_asking():
+        with database.snapshot_session() as session:
+            allowed = guest_recognisers(
+                database, session, session_id, [str(route["route"]) for route in routes]
+            )
+        routes = [route for route in routes if route["route"] in allowed]
     if not include_languages:
         routes = [
             {key: value for key, value in route.items() if key != "supported_languages"}

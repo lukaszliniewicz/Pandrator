@@ -1,6 +1,5 @@
 """Measured fitting, safe ASS data and owned, cancellable video command contracts."""
 
-import json
 import re
 import subprocess
 import threading
@@ -12,6 +11,7 @@ import pytest
 from pandrator.logic import book_video
 from pandrator.logic.book_cues import BookCue
 from pandrator.logic.cancellable_process import ProcessCancelled
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 
 
 @pytest.fixture
@@ -145,7 +145,7 @@ def test_render_in_a_folder_with_an_apostrophe_uses_real_ffmpeg(tmp_path, layout
         text=True,
         timeout=30,
     )
-    streams = json.loads(probe.stdout)["streams"]
+    streams = read_ffprobe_json(probe.stdout)["streams"]
     assert any(stream.get("codec_type") == "video" for stream in streams)
 
 

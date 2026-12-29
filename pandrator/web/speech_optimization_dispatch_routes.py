@@ -10,6 +10,7 @@ from .auth import Principal
 from .dispatch import DispatchError
 from .dispatch_termination import terminate_editing_dispatch_run_in_session
 from .domain_blueprints import DomainBlueprints
+from .guest_run_choices import require_guest_run_choices
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .route_context import RouteContext
 from .schemas import (
@@ -115,6 +116,10 @@ def register_speech_optimization_dispatch_routes(
         if key_error is not None:
             return key_error
         body = payload.model_dump(mode="json")
+        if payload.tts_service:
+            require_guest_run_choices(
+                database, session_id, {"tts": {"service": payload.tts_service}}
+            )
         try:
             with database.immediate_session() as db_session:
                 reservation = None
