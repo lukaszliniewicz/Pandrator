@@ -2209,8 +2209,9 @@ def redact_secret_text(
         if _redacts_inside_text(secret_value):
             text = text.replace(secret_value, "[REDACTED]")
         elif _redacts_as_whole_word(secret_value):
+            # Underscores separate words here, so embedded short keys are redacted.
             text = re.sub(
-                rf"(?<!\w){re.escape(secret_value)}(?!\w)",
+                rf"(?<![^\W_]){re.escape(secret_value)}(?![^\W_])",
                 "[REDACTED]",
                 text,
             )

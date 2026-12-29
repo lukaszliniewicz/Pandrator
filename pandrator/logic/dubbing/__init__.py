@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 # Describe the lazy submodule exports without loading their dependencies here.
 if TYPE_CHECKING:
     import pandrator.logic.dubbing.audio_sync as audio_sync
-    import pandrator.logic.dubbing.credentials as credentials
     import pandrator.logic.dubbing.crispasr as crispasr
     import pandrator.logic.dubbing.languages as languages
     import pandrator.logic.dubbing.llm_config as llm_config
@@ -27,7 +26,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "audio_sync",
-    "credentials",
     "languages",
     "llm_config",
     "llm_correction",

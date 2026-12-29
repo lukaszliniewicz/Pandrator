@@ -74,7 +74,7 @@ _NOT_A_YEAR = re.compile(
 )
 
 # "no. 5" is the issue, but "The answer is no. 5 men stayed." is a refusal and a new sentence.
-_NO = re.compile(r"\b([Nn])o\.\s?(?=\d)")
+_NO = re.compile(r"\b([Nn])o\.\s?(\d+)")
 _REFUSAL_BEFORE = re.compile(r"\b(?:said|says|answered|replied|is|was)\s*$", re.IGNORECASE)
 _OPENING_QUOTES = "“\"'‘"
 
@@ -92,7 +92,7 @@ _REGNAL = (
     "Albert|Alexander|Alfonso|Amenhotep|Baldwin|Benedict|Boniface|Carl|Casimir|Catherine|Charles|"
     "Christian|Clement|Constantine|Darius|David|Edward|Elizabeth|Eugene|Ferdinand|Francis|"
     "Frederick|George|Gregory|Gustav|Haakon|Henry|Innocent|Ivan|James|John|Joseph|Julius|Leo|"
-    "Leopold|Louis|Margaret|Mary|Maximilian|Mehmed|Murad|Napoleon|Nicholas|Oscar|Otto|"
+    "Leopold|Louis|Malcolm|Margaret|Mary|Maximilian|Mehmed|Murad|Napoleon|Nicholas|Oscar|Otto|"
     "Paul|Pedro|Peter|Philip|Pius|Ptolemy|Ramses|Rameses|Richard|Robert|Rudolf|Selim|Sigismund|"
     "Sixtus|Stephen|Thutmose|Umberto|Urban|Victor|Wilhelm|William|Xerxes"
 )
@@ -209,8 +209,10 @@ def _no(match: re.Match[str]) -> str:
     if match[1] == "n":
         before = match.string[: match.start()]
         if _REFUSAL_BEFORE.search(before) or (before and before[-1] in _OPENING_QUOTES):
-            return match[0]
-    return "number "
+            # "5 people came" is a new sentence; "no. 8 in the table" is not.
+            if re.match(r"\s*(?!(?:in|on|at)\b)[a-z]", match.string[match.end() :]):
+                return match[0]
+    return f"number {match[2]}"
 
 
 def _division(match: re.Match[str]) -> str:
@@ -230,6 +232,8 @@ def _division(match: re.Match[str]) -> str:
 def _ruler(match: re.Match[str]) -> str:
     name = match[1] or match[3]
     numeral = match[2] or match[4]
+    if name == "Malcolm" and numeral == "X":
+        return match[0]  # Malcolm X is a name, not a regnal numeral.
     following = match.string[match.end() :]
     if numeral == "I" and not re.match(r"[,;:.!?)]|\s*$|\s+of\b|\s+and\b|\s+was\b|\s+had\b|[’']s\b", following):
         return match[0]

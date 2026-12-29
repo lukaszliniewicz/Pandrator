@@ -74,9 +74,6 @@ class ApplicationWorkManagerMethods(ApplicationRequests):
             body=body,
         )
 
-    def get_workflow_plan(self, plan_id: str) -> dict[str, Any]:
-        return self._request_json(f"/api/v1/workflow-plans/{quote(plan_id, safe='')}")
-
     def execute_workflow_plan(
         self,
         plan_id: str,

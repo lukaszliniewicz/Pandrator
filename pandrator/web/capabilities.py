@@ -427,14 +427,19 @@ class CapabilityService:
     def _is_fresh(self, generated_at: float | None) -> bool:
         return generated_at is not None and monotonic() - generated_at < self.ttl_seconds
 
-    def _probe_and_store(self) -> dict[str, Any]:
+    def _probe_and_store(self, *, force: bool = False) -> tuple[dict[str, Any], str | None]:
         with self._probe_lock:
+            if not force:
+                with self._state_lock:
+                    if self._snapshot is not None and self._is_fresh(self._generated_at):
+                        return self._snapshot, self._generated_iso
             stable = probe_stable_capabilities(self.paths)
+            generated_iso = datetime.now(UTC).isoformat()
             with self._state_lock:
                 self._snapshot = stable
                 self._generated_at = monotonic()
-                self._generated_iso = datetime.now(UTC).isoformat()
-            return stable
+                self._generated_iso = generated_iso
+            return stable, generated_iso
 
     def _background_refresh(self) -> None:
         try:
@@ -466,9 +471,7 @@ class CapabilityService:
 
     def get(self, *, local_mode: bool, force: bool = False) -> dict[str, Any]:
         if force:
-            snapshot = self._probe_and_store()
-            with self._state_lock:
-                generated_at = self._generated_iso
+            snapshot, generated_at = self._probe_and_store(force=True)
             cache_hit = False
         else:
             with self._state_lock:
@@ -481,9 +484,7 @@ class CapabilityService:
                 self._refresh_in_background()
                 cache_hit = True
             else:
-                snapshot = self._probe_and_store()
-                with self._state_lock:
-                    generated_at = self._generated_iso
+                snapshot, generated_at = self._probe_and_store()
                 cache_hit = False
         assert snapshot is not None
         payload = contextualize_capabilities(snapshot, local_mode=local_mode)

@@ -106,16 +106,22 @@ class EvidenceExecution:
         finally:
             current_job_lease.reset(token)
 
-    def _identity(self, session: Session) -> None:
+    def _identity(self, session: Session, *, allow_cancel_requested: bool = False) -> None:
         with self._scope():
             if self.actor is None:
-                _active_legacy_job(session, self.lease, self.payload)
+                _active_legacy_job(
+                    session,
+                    self.lease,
+                    self.payload,
+                    allow_cancel_requested=allow_cancel_requested,
+                )
             else:
                 require_execution_actor_in_session(
                     session,
                     self.actor,
                     required_scopes=("app.read", "app.run"),
                     allow_host=type(self.actor) is HostActor,
+                    allow_cancel_requested=allow_cancel_requested,
                 )
 
     def _artifact(self, session: Session, artifact_id: str) -> tuple[Any, ...]:
@@ -141,8 +147,8 @@ class EvidenceExecution:
             raise AccessDenied()
         return tuple(row)
 
-    def _read(self, session: Session) -> _Start:
-        self._identity(session)
+    def _read(self, session: Session, *, allow_cancelled: bool = False) -> _Start:
+        self._identity(session, allow_cancel_requested=allow_cancelled)
         job = session.execute(
             select(
                 m.Job.kind,
@@ -275,10 +281,14 @@ class EvidenceExecution:
         self.project_id, self.workspace_id = root.id, root.workspace_id
         return _Start(_json(values), artifacts, tuple(model_headers))
 
-    def check_in_session(self, session: Session) -> None:
-        if self.cancel_event is not None and self.cancel_event.is_set():
+    def check_in_session(self, session: Session, *, allow_cancelled: bool = False) -> None:
+        if (
+            not allow_cancelled
+            and self.cancel_event is not None
+            and self.cancel_event.is_set()
+        ):
             raise ProcessCancelled("Evidence transcription was canceled.")
-        actual = self._read(session)
+        actual = self._read(session, allow_cancelled=allow_cancelled)
         for artifact_id, expected in self.retained.items():
             if self._artifact(session, artifact_id) != expected:
                 raise AccessDenied()
@@ -290,6 +300,12 @@ class EvidenceExecution:
     def check(self) -> None:
         with self.database.snapshot_session() as session:
             self.check_in_session(session)
+        self.last_check = time.monotonic()
+
+    def check_receipt(self) -> None:
+        """Check ownership and lease while permitting a cancelled usage receipt."""
+        with self.database.snapshot_session() as session:
+            self.check_in_session(session, allow_cancelled=True)
         self.last_check = time.monotonic()
 
     def checkpoint(self) -> None:

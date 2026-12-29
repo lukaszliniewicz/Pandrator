@@ -1,6 +1,5 @@
 """Bilingual burned-subtitle ASS output keeps every caption at its own time."""
 
-import shutil
 import subprocess
 import tempfile
 import time
@@ -11,6 +10,7 @@ from pandrator.logic.dubbing.bilingual_ass import write_bilingual_ass
 from pandrator.logic.dubbing.models import SubtitleSegment
 from pandrator.logic.dubbing.srt_utils import compose_srt
 from pandrator.logic.dubbing.video_muxing import escape_ffmpeg_subtitles_filter_path
+from pandrator.logic.ffmpeg_subtitles import resolve_ffmpeg_for_burned_subtitles
 
 
 def _srt(path: Path, cues: list[SubtitleSegment]) -> str:
@@ -171,12 +171,14 @@ class BilingualAssTests(unittest.TestCase):
                 round(49 * 720 / 1080),
             )
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required")
+    @unittest.skipUnless(resolve_ffmpeg_for_burned_subtitles(), "FFmpeg with libass is required")
     def test_rendered_frames_keep_four_lines_inside_each_frame(self):
         from PIL import Image
 
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # A name such as people have, and what FFmpeg reads as its own signs.
+            root = Path(directory) / "Mary O'Brien, [old] files"
+            root.mkdir()
             source_text = (
                 "We walked down to the harbour,\nand the boats came back."
             )
@@ -202,7 +204,7 @@ class BilingualAssTests(unittest.TestCase):
                 frame = root / f"{width}x{height}.png"
                 subprocess.run(
                     [
-                        "ffmpeg",
+                        resolve_ffmpeg_for_burned_subtitles(),
                         "-y",
                         "-loglevel",
                         "error",
@@ -211,7 +213,7 @@ class BilingualAssTests(unittest.TestCase):
                         "-i",
                         f"color=c=gray:s={width}x{height}:d=3:r=5",
                         "-vf",
-                        f"subtitles=filename='{escape_ffmpeg_subtitles_filter_path(str(output))}'",
+                        f"subtitles=filename={escape_ffmpeg_subtitles_filter_path(str(output))}",
                         "-ss",
                         "1",
                         "-frames:v",

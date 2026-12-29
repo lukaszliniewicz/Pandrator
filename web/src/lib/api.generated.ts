@@ -1184,38 +1184,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/manager/legacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getManagerLegacyImportReport"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/manager/legacy/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["importManagerLegacyWorkspace"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/manager/logs": {
         parameters: {
             query?: never;
@@ -8114,16 +8082,6 @@ export interface components {
              * @default null
              */
             quantization?: string | null;
-        };
-        /** ManagerLegacyImportRequest */
-        ManagerLegacyImportRequest: {
-            /**
-             * Confirmed
-             * @default true
-             */
-            confirmed?: boolean;
-            /** Source Digest */
-            source_digest: string;
         };
         /** ManagerOperationRequest */
         ManagerOperationRequest: {
@@ -16242,53 +16200,6 @@ export interface operations {
         responses: {
             /** @description Non-mutating host diagnostics */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getManagerLegacyImportReport: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Read-only legacy workspace inspection */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    importManagerLegacyWorkspace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManagerLegacyImportRequest"];
-            };
-        };
-        responses: {
-            /** @description Import the exact reviewed legacy workspace */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

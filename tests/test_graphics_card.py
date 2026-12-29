@@ -1,6 +1,7 @@
 """The graphics probe Pandrator and the Manager share."""
 
 import ctypes
+import os
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,8 @@ def test_integrated_graphics_are_recognised_when_it_can_be_told(vendor, name, in
 
 
 def _drm_root(directory: Path, cards):
+    if os.name == "nt":
+        pytest.skip("Windows allows no colon in a name, and Linux names cards by their bus address")
     root = directory / "drm"
     root.mkdir()
     for index, (slot, vendor_id, device_id, vram_bytes) in enumerate(cards):
@@ -80,6 +83,8 @@ def _probe_recorded(nvidia_output, lspci, vulkan_output, cards):
 
         real_drm = graphics_card._probe_linux_drm
         with mock.patch.object(graphics_card.sys, "platform", "linux"), mock.patch.object(
+            graphics_card, "_probe_windows_video_controllers", return_value=[]
+        ), mock.patch.object(
             graphics_card.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"
         ), mock.patch.object(graphics_card.subprocess, "run", side_effect=fake_run), mock.patch.object(
             graphics_card, "_probe_linux_drm", side_effect=lambda: real_drm(root)

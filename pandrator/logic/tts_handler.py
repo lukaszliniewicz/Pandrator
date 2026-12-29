@@ -148,6 +148,7 @@ from .tts_retry import (
     AUDIO_CPP_MAX_RETRY_DELAY_SECONDS,
     DEFAULT_TTS_MAX_ATTEMPTS,
     DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
+    MAX_SHARED_COOLDOWN_SECONDS,
     NO_AUDIO_MAX_ATTEMPTS,
     UNREACHABLE_MAX_ATTEMPTS,
     TtsConfigurationError,
@@ -3096,6 +3097,12 @@ def _request_openai_compatible_audio(
         and _normalize_base_url(str(endpoint.get("base_url") or ""), "") != GEMINI_AUDIO_BASE_URL
     )
     if provider == GEMINI_PROVIDER and not uses_nonstandard_gemini_base:
+        if stream:
+            # A discovery sample never takes Google's own route or its key.
+            raise TtsConfigurationError(
+                "Gemini is a service of its own in the list; choose it there "
+                "instead of entering Google's address here."
+            )
         return _request_gemini_native_audio(
             payload, endpoint, request_session=request_session
         )
@@ -3130,7 +3137,7 @@ def _vertex_access_token(
 
     try:
         import google.auth
-        from google.auth.exceptions import GoogleAuthError
+        from google.auth.exceptions import GoogleAuthError, TransportError
         from google.auth.transport.requests import Request as GoogleAuthRequest
         from google.oauth2 import service_account
     except ImportError as error:  # pragma: no cover - dependency guard
@@ -3183,6 +3190,8 @@ def _vertex_access_token(
                 guarded_request if before_io is not None else GoogleAuthRequest()
             )
         token = str(credentials.token or "").strip()
+    except TransportError:
+        raise  # A failed token refresh over the network is retryable, not a bad key.
     except GoogleAuthError as error:
         raise TtsConfigurationError(
             "Google Vertex AI credentials are not configured or were refused."
@@ -4419,6 +4428,10 @@ def text_to_audio(
                 or delay > budget.remaining_seconds()
             ):
                 wait_seconds = retry_after if retry_after > 0 else delay
+                # The provider's wait applies to every caller with this quota key.
+                _TTS_RETRY_GATE.publish_429(
+                    retry_scope_key, min(wait_seconds, MAX_SHARED_COOLDOWN_SECONDS)
+                )
                 exhausted = TtsRetryBudgetExceeded(
                     _retry_after_budget_message(
                         wait_seconds, budget.remaining_seconds(), status

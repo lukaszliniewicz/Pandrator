@@ -228,19 +228,6 @@ export const managerApi = {
       '/api/v1/manager/doctor',
       'get'
     ),
-  legacy: <T>() =>
-    typedApiJson<'/api/v1/manager/legacy', 'get', T>(
-      '/api/v1/manager/legacy',
-      'get'
-    ),
-  importLegacy: <T>(body: ApiSchema<'ManagerLegacyImportRequest'>) =>
-    typedApiJson<'/api/v1/manager/legacy/import', 'post', T>(
-      '/api/v1/manager/legacy/import',
-      'post',
-      {
-        body
-      }
-    ),
   services: <T>() =>
     typedApiJson<'/api/v1/manager/services', 'get', T>(
       '/api/v1/manager/services',

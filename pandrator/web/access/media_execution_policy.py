@@ -121,6 +121,8 @@ def _active_legacy_job(
     session: Session,
     lease: object,
     payload: Mapping[str, Any],
+    *,
+    allow_cancel_requested: bool = False,
 ) -> _JobHeader:
     job_id, owner_id, generation = _lease_values(lease)
     if not _identifier(payload.get("_job_id")) or payload["_job_id"] != job_id:
@@ -128,7 +130,9 @@ def _active_legacy_job(
     header = _read_job_header(session, job_id)
     if (
         header is None
-        or header.status != "running"
+        or header.status not in (
+            {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
+        )
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation

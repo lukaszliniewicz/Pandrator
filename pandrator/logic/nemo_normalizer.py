@@ -132,10 +132,6 @@ def normalize_nemo_language(language: str) -> str | None:
     return None
 
 
-def is_nemo_normalization_supported(language: str) -> bool:
-    return normalize_nemo_language(language) is not None
-
-
 def _get_cache_dir(language: str) -> str:
     """The folder with one language's grammars.
 

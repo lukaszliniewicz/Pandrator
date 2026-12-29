@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web import speech_planning, speech_structure_analysis, tts_optimization
+from pandrator.web import speech_planning, speech_structure_analysis
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     current_execution_actor,
@@ -96,38 +96,10 @@ def _single_plan(messages: list[dict[str, str]]) -> ChatCompletionResult:
     )
 
 
-def test_none_ports_keep_legacy_keywords_for_optimizer_planners_and_annotation(
+def test_without_a_port_the_planners_and_the_annotation_are_called_as_before(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     event = threading.Event()
-    ordinary_calls: list[dict[str, Any]] = []
-
-    def legacy_complete(**kwargs: Any) -> ChatCompletionResult:
-        ordinary_calls.append(kwargs)
-        payload = json.loads(kwargs["messages"][1]["content"].partition("Input JSON:\n")[2])
-        return ChatCompletionResult(
-            content=json.dumps(
-                {
-                    "items": [
-                        {"index": item["index"], "text": item["text"]} for item in payload["items"]
-                    ]
-                }
-            )
-        )
-
-    monkeypatch.setattr(tts_optimization, "chat_completion_with_metadata", legacy_complete)
-    optimize_texts(
-        ["A sentence."],
-        {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
-        {},
-        "synthetic/model",
-        event,
-        lambda *_args: None,
-    )
-    assert len(ordinary_calls) == 1
-    assert set(ordinary_calls[0]) == {"messages", "model_name", "llm_settings", "cancel_event"}
-    assert ordinary_calls[0]["cancel_event"] is event
-
     single_calls: list[dict[str, Any]] = []
     batch_calls: list[dict[str, Any]] = []
 
@@ -189,19 +161,13 @@ def test_none_ports_keep_legacy_keywords_for_optimizer_planners_and_annotation(
 
 
 @pytest.mark.parametrize(
-    ("case", "texts", "batch_size"),
+    ("texts", "batch_size"),
     [
-        ("legacy", ["First sentence.", "Second sentence."], 1),
-        ("guarded-single", ["First sentence.", "Second sentence."], 1),
-        (
-            "guarded-batch",
-            ["First sentence.", "Second sentence.", "Third sentence.", "Fourth sentence."],
-            2,
-        ),
+        (["First sentence.", "Second sentence."], 1),
+        (["First sentence.", "Second sentence.", "Third sentence.", "Fourth sentence."], 2),
     ],
 )
 def test_custom_optimizer_tasks_receive_distinct_caller_contexts(
-    case: str,
     texts: list[str],
     batch_size: int,
     monkeypatch: pytest.MonkeyPatch,
@@ -222,7 +188,6 @@ def test_custom_optimizer_tasks_receive_distinct_caller_contexts(
     def forbidden_completion(**_kwargs: Any) -> ChatCompletionResult:
         pytest.fail("A custom completion port must not use the module fallback.")
 
-    monkeypatch.setattr(tts_optimization, "chat_completion_with_metadata", forbidden_completion)
     monkeypatch.setattr(speech_planning, "chat_completion_with_metadata", forbidden_completion)
 
     def complete(**kwargs: Any) -> ChatCompletionResult:
@@ -243,14 +208,7 @@ def test_custom_optimizer_tasks_receive_distinct_caller_contexts(
             assert actor_in_task is actor
             assert lease_in_task is lease
 
-        if case == "legacy":
-            payload = json.loads(messages[1]["content"].partition("Input JSON:\n")[2])
-            content = {
-                "items": [
-                    {"index": item["index"], "text": item["text"]} for item in payload["items"]
-                ]
-            }
-        elif messages[1]["content"].startswith("Plan these speech units:\n"):
+        if messages[1]["content"].startswith("Plan these speech units:\n"):
             payload = json.loads(messages[1]["content"].partition("Plan these speech units:\n")[2])
             content = {
                 "items": [
@@ -283,9 +241,8 @@ def test_custom_optimizer_tasks_receive_distinct_caller_contexts(
     settings: dict[str, Any] = {
         "llm_concurrent_calls": 2,
         "llm_tts_batch_size": batch_size,
+        "speech_optimization_mode": "guarded",
     }
-    if case != "legacy":
-        settings["speech_optimization_mode"] = "guarded"
     with execution_actor_scope(actor):
         lease_token = current_job_lease.set(lease)
         try:
@@ -313,61 +270,6 @@ def test_custom_optimizer_tasks_receive_distinct_caller_contexts(
     )
 
 
-def test_custom_legacy_retry_keeps_order_usage_and_checkpoints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[dict[str, Any]] = []
-    checkpoints: dict[str, dict[str, Any]] = {}
-
-    def complete(**kwargs: Any) -> ChatCompletionResult:
-        assert set(kwargs) == {"messages", "model_name", "llm_settings"}
-        calls.append(kwargs)
-        payload = json.loads(kwargs["messages"][1]["content"].partition("Input JSON:\n")[2])
-        if len(calls) == 1:
-            content = {"items": [{"index": payload["items"][0]["index"], "text": "first"}]}
-        else:
-            content = {
-                "items": [
-                    {"index": item["index"], "text": f"{item['text']} revised"}
-                    for item in payload["items"]
-                ]
-            }
-        return ChatCompletionResult(
-            content=json.dumps(content),
-            cost=0.01 * len(calls),
-            usage={"prompt_tokens": len(calls), "completion_tokens": 1},
-        )
-
-    monkeypatch.setattr(
-        tts_optimization,
-        "chat_completion_with_metadata",
-        lambda **_kwargs: pytest.fail("The custom completion port must handle retries."),
-    )
-    output, usage = optimize_texts(
-        ["one", "", "two", "three"],
-        {
-            "llm_tts_batch_size": 2,
-            "llm_concurrent_calls": 1,
-            "tts_structured_max_attempts": 2,
-        },
-        {},
-        "synthetic/model",
-        threading.Event(),
-        lambda *_args: None,
-        completion_func=complete,
-        on_unit_completed=lambda key, payload: checkpoints.__setitem__(key, payload),
-    )
-
-    assert output == ["one revised", "", "two revised", "three revised"]
-    assert len(calls) == 3
-    assert usage.response_count == 3
-    assert usage.cost == pytest.approx(0.06)
-    assert usage.usage == {"prompt_tokens": 6, "completion_tokens": 3}
-    assert len(checkpoints) == 2
-    assert checkpoints[optimization_unit_key([0, 2], stage=0)]["response_count"] == 2
-    assert checkpoints[optimization_unit_key([3], stage=0)]["response_count"] == 1
-
-
 def test_custom_planner_port_handles_validation_retry_and_checkpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -389,11 +291,6 @@ def test_custom_planner_port_handles_validation_retry_and_checkpoint(
             return _single_plan(messages)
         return ChatCompletionResult(content="{}")
 
-    monkeypatch.setattr(
-        tts_optimization,
-        "chat_completion_with_metadata",
-        lambda **_kwargs: pytest.fail("The custom planner port must handle retries."),
-    )
     monkeypatch.setattr(
         speech_planning,
         "chat_completion_with_metadata",

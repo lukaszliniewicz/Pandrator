@@ -146,7 +146,7 @@ test('a refused deletion of a voice says so in its dialog', async ({
   const dialog = page.getByRole('dialog', { name: /^Delete/ });
   await dialog.getByRole('button', { name: 'Delete local voice' }).click();
   await expect(dialog.getByRole('button', { name: 'Deleting…' })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await dialog.press('Escape');
   answer();
   await expect(dialog.getByRole('alert')).toHaveText(
     'The voice was not deleted. A narration uses it.'

@@ -105,7 +105,7 @@ def test_mcp_real_http_library_roots_and_capabilities(case, catalogue, monkeypat
         runtime, VoiceCatalogCapabilitiesInput(session_id=project["id"])
     )
     assert capability["workspace_id"] == members.workspace_id and capability["can_edit"]
-    assert [row["service_id"] for row in capability["models"]] == ["openai"]
+    assert {row["service_id"] for row in capability["models"]} == {"openai"}
     collections = list_voice_collections(
         runtime, ListVoiceCollectionsInput(workspace_id=members.workspace_id)
     )
@@ -153,7 +153,9 @@ def test_mcp_real_http_member_collection_annotation_and_revoked_retry(case, cata
         }),
     )
     assert metadata["name"] == "Team lead narrator" and metadata["can_edit"]
-    assert voice_catalog(runtime, query)["items"][0]["name"] == "Team lead narrator"
+    rows = voice_catalog(runtime, query)["items"]
+    named = next(row for row in rows if row["reference"] == choice["reference"])
+    assert named["name"] == "Team lead narrator"
     assert len(list_voice_collections(runtime, ListVoiceCollectionsInput())["items"]) == 0
     with case.database.immediate_session() as session:
         row = session.get_one(m.WorkspaceMembership, (members.workspace_id, members.alice_id))

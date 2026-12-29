@@ -1194,6 +1194,7 @@ def correct_srt_content(
         last_protocol_error: ValueError | None = None
         block_cost = 0.0
         block_response_count = 0
+        block_provider_response_count = 0
         block_cost_sources: list[str] = []
         block_usage: dict[str, Any] = {}
         for attempt in range(1, MAX_CORRECTION_ATTEMPTS + 1):
@@ -1202,7 +1203,7 @@ def correct_srt_content(
                     llm_handler.completion_result_summary(
                         model=resolved.model_name,
                         cost=block_cost,
-                        response_count=block_response_count,
+                        response_count=block_provider_response_count,
                         cost_sources=block_cost_sources,
                         usage=block_usage,
                     ),
@@ -1254,7 +1255,7 @@ def correct_srt_content(
                     llm_handler.completion_result_summary(
                         model=resolved.model_name,
                         cost=block_cost,
-                        response_count=block_response_count,
+                        response_count=block_provider_response_count,
                         cost_sources=block_cost_sources,
                         usage=block_usage,
                     ),
@@ -1266,6 +1267,7 @@ def correct_srt_content(
             if cost_source and cost_source not in block_cost_sources:
                 block_cost_sources.append(cost_source)
             block_response_count += 1
+            block_provider_response_count += llm_handler._result_response_count(result)
             try:
                 if not content:
                     raise ValueError("LLM correction returned an empty response.")
@@ -1417,10 +1419,16 @@ def correct_srt_content(
         try:
             for future in as_completed(futures):
                 ordered[futures[future]] = future.result()
-        except BaseException:
+        except BaseException as error:
             for future in futures:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
+            failures = (
+                future.exception() for future in futures if not future.cancelled()
+            )
+            llm_handler.merge_failed_worker_usage(
+                error, [failure for failure in failures if failure is not None]
+            )
             raise
         else:
             executor.shutdown(wait=True)

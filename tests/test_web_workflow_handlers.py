@@ -33,6 +33,7 @@ from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import (
+    AgentRun,
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -96,6 +97,49 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     @staticmethod
     def progress(_value, _detail=None):
         return None
+
+    def test_retried_checkpoint_receipt_sums_both_paid_attempts(self):
+        with self.database.immediate_session() as session:
+            session.add(AgentRun(id="run-retry-receipt", session_id=self.session.id))
+        settings = {"tts_optimization_model": "provider/model"}
+        first = SimpleNamespace(
+            cost=0.02,
+            cost_sources=(),
+            cost_source="provider",
+            usage={"prompt_tokens": 4, "completion_tokens": 2},
+            response_count=1,
+        )
+        second = SimpleNamespace(
+            cost=0.03,
+            cost_sources=(),
+            cost_source="provider",
+            usage={"prompt_tokens": 5, "completion_tokens": 3},
+            response_count=1,
+        )
+        for result in (first, second):
+            self.handlers._record_usage(
+                self.session.id,
+                "tts_optimization",
+                settings,
+                result,
+                agent_run_id="run-retry-receipt",
+                request_key="unit-retry-receipt",
+            )
+        with self.database.session() as session:
+            events = list(
+                session.scalars(
+                    select(UsageEvent).where(
+                        UsageEvent.agent_run_id == "run-retry-receipt"
+                    )
+                )
+            )
+        self.assertEqual(1, len(events))
+        self.assertAlmostEqual(0.05, events[0].cost_usd)
+        self.assertEqual(9, events[0].input_tokens)
+        self.assertEqual(5, events[0].output_tokens)
+        self.assertEqual("provider", events[0].cost_source)
+        self.assertEqual(2, events[0].raw_usage_json["response_count"])
+        self.assertEqual(9, events[0].raw_usage_json["prompt_tokens"])
 
     def test_media_edit_cue_times_keep_zero_and_reject_missing_fields(self):
         cue = {

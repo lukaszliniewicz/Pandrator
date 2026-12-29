@@ -167,6 +167,7 @@ def test_native_caller_uses_real_status_retry_cause_cancellation_and_wav_decoder
     provider: str,
     mode: str,
 ):
+    monkeypatch.delenv("SILERO_API_KEY", raising=False)
     request_settings = settings(provider, monkeypatch)
     original_settings = copy.deepcopy(request_settings)
     steps = script(mode)

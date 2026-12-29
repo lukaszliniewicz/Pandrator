@@ -1007,6 +1007,7 @@ class _TranslationUnitResult:
     context: str
     cost: float = 0.0
     response_count: int = 0
+    provider_response_count: int = 0
     cost_sources: list[str] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     source_groups: list[list[int]] = field(default_factory=list)
@@ -1022,6 +1023,9 @@ class _TranslationUnitResult:
             context=other.context or self.context,
             cost=self.cost + other.cost,
             response_count=self.response_count + other.response_count,
+            provider_response_count=(
+                self.provider_response_count + other.provider_response_count
+            ),
             cost_sources=list(dict.fromkeys([*self.cost_sources, *other.cost_sources])),
             usage=usage,
             source_groups=[*self.source_groups, *other.source_groups],
@@ -1097,6 +1101,7 @@ def _restore_translation_unit(
         context=str(raw.get("context") or ""),
         cost=cost,
         response_count=response_count,
+        provider_response_count=response_count,
         cost_sources=[
             str(source) for source in raw.get("cost_sources", []) if str(source or "")
         ],
@@ -1555,6 +1560,7 @@ def translate_srt_content(
                 if carried_metrics is not None:
                     restored.cost += carried_metrics.cost
                     restored.response_count += carried_metrics.response_count
+                    restored.provider_response_count += carried_metrics.provider_response_count
                     restored.cost_sources = list(
                         dict.fromkeys(
                             [*carried_metrics.cost_sources, *restored.cost_sources]
@@ -1622,7 +1628,7 @@ def translate_srt_content(
                         llm_handler.completion_result_summary(
                             model=resolved.model_name,
                             cost=metrics.cost,
-                            response_count=metrics.response_count,
+                            response_count=metrics.provider_response_count,
                             cost_sources=metrics.cost_sources,
                             usage=metrics.usage,
                         ),
@@ -1670,7 +1676,7 @@ def translate_srt_content(
                         llm_handler.completion_result_summary(
                             model=resolved.model_name,
                             cost=metrics.cost,
-                            response_count=metrics.response_count,
+                            response_count=metrics.provider_response_count,
                             cost_sources=metrics.cost_sources,
                             usage=metrics.usage,
                         ),
@@ -1680,6 +1686,7 @@ def translate_srt_content(
                 _merge_completion_usage(metrics.usage, result)
                 metrics.cost += cost
                 metrics.response_count += 1
+                metrics.provider_response_count += llm_handler._result_response_count(result)
                 if cost_source and cost_source not in metrics.cost_sources:
                     metrics.cost_sources.append(cost_source)
 
@@ -1888,10 +1895,16 @@ def translate_srt_content(
         try:
             for future in as_completed(futures):
                 ordered[futures[future]] = future.result()
-        except BaseException:
+        except BaseException as error:
             for future in futures:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
+            failures = (
+                future.exception() for future in futures if not future.cancelled()
+            )
+            llm_handler.merge_failed_worker_usage(
+                error, [failure for failure in failures if failure is not None]
+            )
             raise
         else:
             executor.shutdown(wait=True)

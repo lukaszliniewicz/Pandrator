@@ -1,6 +1,5 @@
 """Cross-stage passage identity and real speech timing, without model or TTS calls."""
 
-from copy import deepcopy
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -666,21 +665,6 @@ def test_automatic_stage_projection_retains_raw_passages(app_case):
     assert len(output.read_text().split(" --> ")) - 1 > len(rendered)
     assert stored_passages(original) is None
     assert path.read_text() != output.read_text()
-
-
-def test_legacy_pending_dispatch_keeps_the_original_contract(app_case):
-    case = app_case
-    session_id, _ = case._source()
-    run = case._create(session_id)
-    with case.extension["database"].session() as session:
-        managed = session.get(DispatchRun, run["id"])
-        settings = deepcopy(managed.settings_json)
-        settings.pop("_logical_passages_version")
-        managed.settings_json = settings
-    claim = case._claim(run["id"])
-    assert claim["batch"]["id_namespace"] == "source_revision_cue"
-    output, _ = submit(case, claim, {"kind": "correction", "operations": []})
-    assert stored_passages(output) is None
 
 
 def test_native_workflow_passes_logical_rows_between_models_and_preserves_review(

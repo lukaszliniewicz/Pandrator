@@ -58,6 +58,7 @@
     Trash2
   } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
+  import { modelRows } from './model-chooser';
   import { managerApi } from './admin-api';
   import { appState } from './app-state.svelte';
   import ManagerPlanDialog, {
@@ -171,24 +172,6 @@
     >;
     items: Array<Record<string, unknown>>;
   };
-  type LegacyReport = {
-    source_digest: string;
-    valid: boolean;
-    already_imported: boolean;
-    positively_identified: string[];
-    unknown_paths: string[];
-    warnings: string[];
-    legacy_data?: {
-      size_bytes?: number;
-      file_count?: number;
-      error?: string;
-    };
-  };
-  type LegacyInventory = {
-    available: boolean;
-    report?: LegacyReport | null;
-  };
-
   const status = $derived(managerOperationStore.status);
   let components = $state<Component[]>([]);
   let services = $state<Service[]>([]);
@@ -214,8 +197,6 @@
   let releaseOffline = $state(false);
   let releaseKeepStopped = $state(false);
   let releaseBusy = $state(false);
-  let legacy = $state<LegacyInventory | null>(null);
-  let legacyBusy = $state(false);
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollStopped = false;
   const componentGroups = $derived([
@@ -346,11 +327,24 @@
     return normalizeInstallOptionValue(component, option, rawValue);
   };
 
-  const selectedInstallOption = (component: Component, option: InstallOption) =>
-    chosen(
-      choices.options[component.definition.id]?.[option.key],
-      configuredInstallOption(component, option)
+  // Somebody else may have changed the saved half of a pair of choices, so what
+  // is still open here is fitted to it.
+  const selectedInstallOptions = (component: Component) => {
+    const pending = choices.options[component.definition.id];
+    const values = Object.fromEntries(
+      (component.definition.install_options ?? []).map((option) => [
+        option.key,
+        chosen(
+          pending?.[option.key],
+          configuredInstallOption(component, option)
+        )
+      ])
     );
+    return pending ? fittingOptions(component, values) : values;
+  };
+
+  const selectedInstallOption = (component: Component, option: InstallOption) =>
+    selectedInstallOptions(component)[option.key];
 
   const configuredModelIds = (component: Component) => {
     if (component.definition.id !== 'audio_cpp') return [];
@@ -376,9 +370,15 @@
       added: [],
       removed: []
     };
+    const wanted = added.filter((id) => !saved.includes(id));
+    // Another version of a chosen model may have been installed meanwhile.
+    const replaced = modelRows(component.definition.models ?? [])
+      .map((row) => row.versions.map((version) => version.id))
+      .filter((ids) => ids.some((id) => wanted.includes(id)))
+      .flat();
     return [
-      ...saved.filter((id) => !removed.includes(id)),
-      ...added.filter((id) => !saved.includes(id))
+      ...saved.filter((id) => !removed.includes(id) && !replaced.includes(id)),
+      ...wanted
     ];
   };
 
@@ -419,62 +419,54 @@
     selectedModels(component).length > 0;
 
   const installChoiceAllowed = (
-    component: Component,
     choice: InstallOptionChoice,
-    values: Record<string, string> = {}
+    values: Record<string, string>
   ) =>
-    Object.entries(choice.requires ?? {}).every(([dependency, allowed]) => {
-      const dependencyOption = component.definition.install_options?.find(
-        (option) => option.key === dependency
-      );
-      const selected =
-        values[dependency] ??
-        (dependencyOption
-          ? selectedInstallOption(component, dependencyOption)
-          : '');
-      return allowed.includes(selected);
-    });
+    Object.entries(choice.requires ?? {}).every(([dependency, allowed]) =>
+      allowed.includes(values[dependency] ?? '')
+    );
+
+  /** The same values, but for those another one of them rules out. */
+  function fittingOptions(
+    component: Component,
+    chosenValues: Record<string, string>
+  ) {
+    const options = component.definition.install_options ?? [];
+    const values = { ...chosenValues };
+    for (let pass = 0; pass < options.length; pass += 1) {
+      let changed = false;
+      for (const option of options) {
+        const fits = (choice: InstallOptionChoice) =>
+          installChoiceAllowed(choice, values);
+        const selected = option.choices.find(
+          (choice) => choice.value === values[option.key]
+        );
+        if (selected && fits(selected)) continue;
+        const replacement =
+          option.choices.find(
+            (choice) => choice.value === option.default && fits(choice)
+          ) ?? option.choices.find(fits);
+        if (replacement && replacement.value !== values[option.key]) {
+          values[option.key] = replacement.value;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    return values;
+  }
 
   function selectInstallOption(
     component: Component,
     option: InstallOption,
     value: string
   ) {
-    const options = component.definition.install_options ?? [];
-    const values: Record<string, string> = Object.fromEntries(
-      options.map((item) => [item.key, selectedInstallOption(component, item)])
-    );
-    values[option.key] = value;
-    for (let pass = 0; pass < options.length; pass += 1) {
-      let changed = false;
-      for (const candidateOption of options) {
-        const selected = values[candidateOption.key];
-        const selectedChoice = candidateOption.choices.find(
-          (choice) => choice.value === selected
-        );
-        if (
-          selectedChoice &&
-          installChoiceAllowed(component, selectedChoice, values)
-        )
-          continue;
-        const replacement =
-          candidateOption.choices.find(
-            (choice) =>
-              choice.value === candidateOption.default &&
-              installChoiceAllowed(component, choice, values)
-          ) ??
-          candidateOption.choices.find((choice) =>
-            installChoiceAllowed(component, choice, values)
-          );
-        if (replacement && replacement.value !== selected) {
-          values[candidateOption.key] = replacement.value;
-          changed = true;
-        }
-      }
-      if (!changed) break;
-    }
+    const values = fittingOptions(component, {
+      ...selectedInstallOptions(component),
+      [option.key]: value
+    });
     choices.options[component.definition.id] = Object.fromEntries(
-      options.map((item) => [
+      (component.definition.install_options ?? []).map((item) => [
         item.key,
         {
           value: values[item.key],
@@ -868,57 +860,6 @@
     }
   }
 
-  async function inspectLegacy() {
-    legacyBusy = true;
-    error = '';
-    try {
-      legacy = await managerApi.legacy<LegacyInventory>();
-      notice = legacy.available
-        ? 'Legacy workspace inspection completed without changing the host.'
-        : 'No legacy installer configuration was found.';
-    } catch (caught) {
-      report(caught);
-    } finally {
-      legacyBusy = false;
-    }
-  }
-
-  async function importLegacy() {
-    if (!appState.isAdministrator) return;
-    const reviewed = legacy?.report;
-    if (!reviewed) return;
-    const action = reviewed.valid ? 'import' : 'quarantine';
-    if (
-      !window.confirm(
-        `Confirm ${action} of the exact legacy configuration with digest ${reviewed.source_digest}?`
-      )
-    )
-      return;
-    legacyBusy = true;
-    error = '';
-    try {
-      const result = await managerApi.importLegacy<{
-        restart_manager_required: boolean;
-        report: LegacyReport;
-      }>({
-        source_digest: reviewed.source_digest,
-        confirmed: true
-      });
-      legacy = {
-        available: true,
-        report: { ...result.report, already_imported: true }
-      };
-      notice = result.restart_manager_required
-        ? 'Legacy state imported. Restart the manager before starting imported services.'
-        : 'Legacy configuration import completed.';
-      await load();
-    } catch (caught) {
-      report(caught);
-    } finally {
-      legacyBusy = false;
-    }
-  }
-
   function repairDiagnostic(check: DoctorCheck) {
     if (!appState.isAdministrator) return;
     const target = String(check.repair_target ?? '');
@@ -1218,8 +1159,8 @@
                                 <option
                                   value={choice.value}
                                   disabled={!installChoiceAllowed(
-                                    component,
-                                    choice
+                                    choice,
+                                    selectedInstallOptions(component)
                                   )}>{choice.label}</option
                                 >
                               {/each}
@@ -1450,76 +1391,6 @@
 
       <div class="mt-4 grid gap-4 lg:grid-cols-2">
         <div class="rounded-xl border border-[var(--line)] p-4">
-          <h4 class="font-semibold">Import from the old desktop version</h4>
-          <p class="muted mt-1 text-xs">
-            Finds what an older Pandrator installed and takes it over. Your
-            projects, voices and files stay where they are.
-          </p>
-          <button
-            class="btn btn-secondary mt-4"
-            disabled={legacyBusy}
-            onclick={inspectLegacy}
-          >
-            {#if legacyBusy}<LoaderCircle
-                class="animate-spin"
-                size={15}
-              />{:else}<RotateCcw size={15} />{/if}
-            Look for an older installation
-          </button>
-          {#if legacy}
-            <div
-              class="mt-3 rounded-xl border border-[var(--line)] p-3 text-xs"
-            >
-              {#if !legacy.available || !legacy.report}
-                <span class="muted">No older installation was found.</span>
-              {:else}
-                <strong>
-                  {legacy.report.valid
-                    ? `Recognised: ${legacy.report.positively_identified.length} ${legacy.report.positively_identified.length === 1 ? 'component' : 'components'}`
-                    : 'Its settings file is damaged and can only be set aside'}
-                </strong>
-                {#if !legacy.report.legacy_data?.error}
-                  <div class="muted mt-1">
-                    Your files there: {legacy.report.legacy_data?.file_count ??
-                      0},
-                    {formatBytes(legacy.report.legacy_data?.size_bytes ?? 0)}
-                  </div>
-                {:else}
-                  <div class="mt-1 text-amber-600">
-                    {legacy.report.legacy_data.error}
-                  </div>
-                {/if}
-                {#if legacy.report.unknown_paths.length}
-                  <div class="mt-1 text-amber-600">
-                    Not recognised, left as they are: {legacy.report.unknown_paths.join(
-                      ', '
-                    )}
-                  </div>
-                {/if}
-                {#each legacy.report.warnings as warning}
-                  <div class="mt-1 text-amber-600">{warning}</div>
-                {/each}
-                {#if legacy.report.already_imported}
-                  <div class="muted mt-2">
-                    This installation has already been imported.
-                  </div>
-                {:else}
-                  <button
-                    class="btn btn-sm btn-secondary mt-3"
-                    disabled={!appState.isAdministrator || legacyBusy}
-                    onclick={importLegacy}
-                  >
-                    {legacy.report.valid
-                      ? 'Import it'
-                      : 'Set the damaged file aside'}
-                  </button>
-                {/if}
-              {/if}
-            </div>
-          {/if}
-        </div>
-
-        <div class="rounded-xl border border-[var(--line)] p-4">
           <h4 class="font-semibold">Update from a file</h4>
           <p class="muted mt-1 text-xs">
             For a computer without a connection. Installed now: Pandrator {releases
@@ -1566,20 +1437,18 @@
         </div>
 
         <div class="rounded-xl border border-[var(--line)] p-4">
-          <h4 class="font-semibold">Uninstall Pandrator</h4>
+          <h4 class="font-semibold">Uninstall, or import an old version</h4>
           <p class="muted mt-1 text-xs">
-            Removes the program and what the Manager installed. Your projects
-            and recordings stay unless you choose otherwise there. If you
-            installed the Manager with pipx, uv or pip, remove it there too.
+            Both are done on the Manager's own page, because Pandrator has to
+            stop for them. Your projects and recordings stay unless you choose
+            otherwise there. If you installed the Manager with pipx, uv or pip,
+            remove it there too.
           </p>
           <p class="mt-3 text-sm">
-            This is done on the Manager's own page. Choose <strong
-              >Open setup / recovery</strong
-            >
-            from the Pandrator icon near the clock, or run
+            Choose <strong>Open setup / recovery</strong> from the Pandrator
+            icon near the clock, or run
             <code>pandrator-manager open --recovery</code>. Then choose
-            <strong>Maintenance</strong> and
-            <strong>Uninstall Pandrator</strong>.
+            <strong>Maintenance</strong>.
           </p>
         </div>
       </div>

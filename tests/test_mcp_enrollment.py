@@ -17,7 +17,7 @@ import requests
 from werkzeug.serving import make_server
 
 from pandrator.web.api import create_app
-from pandrator_mcp.__main__ import main
+from pandrator_mcp.__main__ import _shell_argument, main
 from pandrator_mcp.credentials import (
     CredentialReference,
     CredentialResolver,
@@ -404,7 +404,10 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
 
         code, _out, error = _cli([*base, "add", "team", *target, "--replace"])
         assert code == 2
-        assert f"target --config {config} logout" in error
+        assert (
+            f"target --config {_shell_argument(config)} logout"
+            in json.loads(error)["error"]["message"]
+        )
         still = TargetStore(config).load(missing_ok=False)[0]
         assert still.application_credential is not None
 

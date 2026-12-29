@@ -1,5 +1,6 @@
 """Regression witnesses for durable speech optimization workflow state."""
 
+import hashlib
 import inspect
 import json
 import tempfile
@@ -23,7 +24,9 @@ from pandrator.web.models import (
     UsageEvent,
     generation_revision_blocks_table,
 )
+from pandrator.web.pronunciations import PronunciationLibrary
 from pandrator.web.sessions import SessionService
+from pandrator.web.speech_planning import detect_candidates
 from pandrator.web.tts_optimization import OptimizationUsage
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
@@ -370,6 +373,81 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
     def test_legacy_mode_uses_guarded_plan_and_reuses_result(self):
         self._assert_guarded_plan_reused({"speech_optimization_mode": "legacy"})
+
+    def _reused_with_pronunciations(self, text, entries):
+        """Optimise a text twice in the stored "legacy" mode; the second pass must not ask."""
+        library = PronunciationLibrary(self.database)
+        for source_form, phonetic in entries:
+            library.create(
+                {
+                    "source_form": source_form,
+                    "phonetic": phonetic,
+                    "language": "en",
+                    "status": "reviewed",
+                    "scope": "session",
+                    "session_id": self.session.id,
+                }
+            )
+        settings = {
+            "apply_reviewed_pronunciations": True,
+            "speech_optimization_mode": "legacy",
+        }
+        known = [{"source_form": form, "phonetic": spoken} for form, spoken in entries]
+        candidates, _known = detect_candidates(text, language="en", known_pronunciations=known)
+        answer = ChatCompletionResult(
+            content=json.dumps(
+                {
+                    "case_id": hashlib.sha256(f"en\0en\0{text}".encode()).hexdigest()[:16],
+                    "decisions": [
+                        {"span_id": item["id"], "action": "keep", "spoken": None, "confidence": "high"}
+                        for item in candidates
+                    ],
+                    "discoveries": [],
+                    "prosody": [],
+                }
+            ),
+            usage={}, cost=0.0, cost_source="fixture",
+        )
+        ids = self._segments(text=text)
+        with (
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings",
+                side_effect=lambda values, stage, *, session_id=None: {
+                    **self._hydrate(values, stage), **settings,
+                },
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata", return_value=answer
+            ) as completion,
+        ):
+            first, _model = self._inline_texts(ids, text, settings)
+            calls = completion.call_count
+            second, _model = self._inline_texts(ids, text, settings)
+        self.assertEqual(calls, completion.call_count)
+        self.assertEqual(first, second)
+        return first[0]
+
+    def _inline_texts(self, ids, text, settings):
+        return self.handlers._optimize_generation_texts(
+            self.session.id, ids, [text] * len(ids), self._settings(**settings),
+            threading.Event(), lambda *_: None,
+        )
+
+    def test_a_name_said_twice_is_reused_with_its_pronunciation(self):
+        spoken = self._reused_with_pronunciations(
+            "New York and New York City.", [("New York", "noo-york"), ("New York City", "noo-york sit-ee")]
+        )
+        self.assertNotIn("New York", spoken)
+
+    def test_a_no_break_space_in_a_name_does_not_hide_its_pronunciation(self):
+        spoken = self._reused_with_pronunciations("We saw New\u00a0York.", [("New York", "noo-york")])
+        self.assertNotIn("New", spoken)
+
+    def test_a_reused_wording_does_not_get_its_pronunciations_twice(self):
+        spoken = self._reused_with_pronunciations(
+            "We read about a reed.", [("read", "reed"), ("reed", "rid")]
+        )
+        self.assertEqual("We reed about a rid.", spoken)
 
     def test_inline_optimization_keeps_pause_settings_on_success(self):
         for mode in ("legacy", "guarded"):

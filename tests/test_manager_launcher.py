@@ -2787,6 +2787,60 @@ class DesktopEntryTests(unittest.TestCase):
                     second, launcher, system="windows", environ=environ
                 )
             remove_desktop_entry(second, system="windows", environ=environ)
+            self.assertTrue(shortcut.is_file())
+            # Windows lists nothing any more, and it is still known whose it is.
+            self.assertEqual([str(first.root)], list(registry.values.values()))
+
+            remove_desktop_entry(first, system="windows", environ=environ)
+        self.assertFalse(shortcut.exists())
+        self.assertEqual({}, registry.values)
+
+    def test_the_entry_of_an_older_manager_goes_with_its_shortcut(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            remove_desktop_entry,
+            windows_start_menu_shortcut_path,
+        )
+
+        first = WorkspaceLayout.from_value(self.root / "first-win")
+        second = WorkspaceLayout.from_value(self.root / "second-win")
+        environ = {"APPDATA": str(self.root / "appdata")}
+        shortcut = windows_start_menu_shortcut_path(environ=environ)
+        shortcut.parent.mkdir(parents=True, exist_ok=True)
+
+        def older_entry() -> _FakeWinReg:
+            registry = _FakeWinReg()
+            registry.values["InstallLocation"] = str(first.root)
+            shortcut.write_bytes(b"opens the first")
+            return registry
+
+        registry = older_entry()
+        with mock.patch.dict(sys.modules, {"winreg": registry}):
+            remove_desktop_entry(first, system="windows", environ=environ)
+        self.assertFalse(shortcut.exists())
+        self.assertEqual({}, registry.values)
+
+        # A second installation that cannot write the shortcut does not own it.
+        registry = older_entry()
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch(
+                "pandrator_manager.desktop_entry.write_windows_shortcut",
+                side_effect=OSError("Access is denied."),
+            ),
+        ):
+            with self.assertRaises(OSError):
+                install_desktop_entry(
+                    second,
+                    second.bin / "pandrator-manager-launcher.exe",
+                    system="windows",
+                    environ=environ,
+                )
+            remove_desktop_entry(first, system="windows", environ=environ)
+            self.assertFalse(shortcut.exists())
+            self.assertEqual(str(second.root), registry.values["InstallLocation"])
+            shortcut.write_bytes(b"somebody else's")
+            remove_desktop_entry(second, system="windows", environ=environ)
         self.assertTrue(shortcut.is_file())
         self.assertEqual({}, registry.values)
 

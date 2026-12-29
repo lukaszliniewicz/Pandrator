@@ -17,15 +17,6 @@ from pandrator.logic.dubbing import audio_sync
 class DubbingAudioSyncTests(unittest.TestCase):
     def test_audio_sync_ffmpeg_command_builders_are_deterministic(self):
         mix_filter = audio_sync.build_mix_filter_complex()
-        mix = audio_sync.build_mix_audio_command(
-            "original.wav",
-            "amplified.wav",
-            "mixed.wav",
-            ffmpeg_executable="ffmpeg-bin",
-        )
-        self.assertIn(mix_filter, mix)
-        self.assertEqual("[mixed]", mix[mix.index("-map") + 1])
-        self.assertEqual("mixed.wav", mix[-1])
         self.assertIn("sidechaincompress", mix_filter)
         self.assertIn("loudnorm", mix_filter)
         self.assertIn("alimiter", mix_filter)
@@ -39,6 +30,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
             ducking="very_strong",
             ffmpeg_executable="ffmpeg-bin",
         )
+        self.assertEqual("[mixed]", preview_mix[preview_mix.index("-map") + 1])
         self.assertEqual(2, preview_mix.count("-ss"))
         self.assertEqual("42.000", preview_mix[preview_mix.index("-ss") + 1])
         self.assertEqual("12.000", preview_mix[preview_mix.index("-t") + 1])
@@ -537,7 +529,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
             ):
                 output_path = Path(temp_dir, f"{preset}.wav")
                 subprocess.run(
-                    audio_sync.build_mix_audio_command(
+                    audio_sync.build_mix_preview_command(
                         source_path,
                         voice_path,
                         output_path,
@@ -580,7 +572,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
             voice = AudioSegment.silent(duration=250) + Sine(660).to_audio_segment(duration=700).apply_gain(-8) + AudioSegment.silent(duration=550)
             voice.export(voice_path, format="wav").close()
             subprocess.run(
-                audio_sync.build_mix_audio_command(
+                audio_sync.build_mix_preview_command(
                     original_path,
                     voice_path,
                     mixed_path,

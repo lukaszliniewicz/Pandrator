@@ -42,6 +42,7 @@ export class SourcePassageSettingsState {
   private opening = 0;
   private source = 0;
   private edit = 0;
+  private previewRequest = 0;
   private statusRequest = 0;
   private active = false;
 
@@ -76,7 +77,7 @@ export class SourcePassageSettingsState {
       if (edit === this.edit && !this.touched) {
         this.values = coerceSourcePassageValues(settings.effective);
         // A preview made of the defaults meanwhile says nothing about these.
-        this.edit++;
+        this.previewRequest++;
         this.preview = null;
         this.previewLoading = false;
       }
@@ -107,6 +108,7 @@ export class SourcePassageSettingsState {
     this.status = null;
     this.statusLoading = false;
     this.statusError = '';
+    this.previewRequest++;
     this.preview = null;
     this.previewLoading = false;
     this.previewError = '';
@@ -175,6 +177,11 @@ export class SourcePassageSettingsState {
     }
     const source = this.source;
     const edit = this.edit;
+    const request = ++this.previewRequest;
+    const wanted = () =>
+      this.current(source) &&
+      edit === this.edit &&
+      request === this.previewRequest;
     this.preview = null;
     this.previewLoading = true;
     this.previewError = '';
@@ -185,14 +192,13 @@ export class SourcePassageSettingsState {
         this.artifactId,
         sourcePassagePayload(this.values)
       );
-      if (!this.current(source) || edit !== this.edit) return;
+      if (!wanted()) return;
       this.preview = preview;
       await this.loadStatus();
     } catch (caught) {
-      if (this.current(source) && edit === this.edit)
-        this.previewError = errorMessage(caught);
+      if (wanted()) this.previewError = errorMessage(caught);
     } finally {
-      if (this.current(source)) this.previewLoading = false;
+      if (request === this.previewRequest) this.previewLoading = false;
     }
   }
 

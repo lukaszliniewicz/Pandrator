@@ -54,6 +54,10 @@ def _cleaning_fingerprint(settings: dict[str, Any]) -> dict[str, Any]:
     }
     if settings.get("agentic"):
         compared["model_name"] = settings.get("model_name") or ""
+        from pandrator.logic.source_cleaning import PHASE_ORDER
+
+        phases = settings.get("phase_names")
+        compared["phase_names"] = list(phases if isinstance(phases, list) and phases else PHASE_ORDER)
     return compared
 
 

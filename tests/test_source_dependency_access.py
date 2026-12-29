@@ -22,13 +22,9 @@ from pandrator.web.accounts.execution_actor import (
 from pandrator.web.models import (
     Document,
     DocumentRevision,
-    TimedWord,
 )
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.source_document_reads import (
-    list_revision_words,
-    list_session_documents,
-)
+from pandrator.web.source_document_reads import list_session_documents
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import scoped_token
@@ -292,7 +288,7 @@ def test_source_dependency_sql_requires_workspace_root_and_optional_target_inter
     assert "artifacts.state != 'deleted'" in sql
 
 
-def test_foreign_session_document_and_word_reads_are_denied_before_private_bodies(
+def test_foreign_session_document_reads_are_denied_before_private_bodies(
     library,
 ):
     f, u = library, library.u
@@ -308,17 +304,6 @@ def test_foreign_session_document_and_word_reads_are_denied_before_private_bodie
         )
         session.add(revision)
         session.flush()
-        session.add(
-            TimedWord(
-                revision_id=revision.id,
-                ordinal=4,
-                text="private word body",
-                start_ms=400,
-                end_ms=490,
-                metadata_json={"private": "body"},
-            )
-        )
-        revision_id = revision.id
 
     statements: list[str] = []
 
@@ -330,19 +315,12 @@ def test_foreign_session_document_and_word_reads_are_denied_before_private_bodie
     try:
         with execution_actor_scope(actor), pytest.raises(KeyError):
             list_session_documents(f.case.database, private["id"])
-        assert not any("from documents" in sql or "from artifacts" in sql for sql in statements)
-
-        statements.clear()
-        with execution_actor_scope(actor), pytest.raises(KeyError):
-            list_revision_words(f.case.database, revision_id, cursor=0, limit=10)
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", observe)
-    assert any("select documents.session_id" in sql for sql in statements)
-    assert not any("from timed_words" in sql for sql in statements)
-    assert not any("select document_revisions." in sql for sql in statements)
+    assert not any("from documents" in sql or "from artifacts" in sql for sql in statements)
 
 
-def test_authorized_document_and_sparse_word_projections_keep_nulls_and_metadata(library):
+def test_an_authorized_document_keeps_a_revision_without_a_file(library):
     f, u = library, library.u
     target = _project(u.owner, u.oh)
     _share_viewer(u.owner, u.oh, target, u.alice_id)
@@ -357,52 +335,18 @@ def test_authorized_document_and_sparse_word_projections_keep_nulls_and_metadata
         )
         session.add(revision)
         session.flush()
-        session.add_all(
-            [
-                TimedWord(
-                    revision_id=revision.id,
-                    ordinal=3,
-                    text="first",
-                    start_ms=300,
-                    end_ms=390,
-                    metadata_json={"tags": ["kept"]},
-                ),
-                TimedWord(
-                    revision_id=revision.id,
-                    ordinal=10,
-                    text="second",
-                    start_ms=1000,
-                    end_ms=1090,
-                    speaker="speaker-a",
-                    confidence=0.75,
-                    metadata_json={"tags": ["also-kept"]},
-                ),
-            ]
-        )
         revision_id = revision.id
         document_id = document.id
 
     with execution_actor_scope(_alice_actor(f)):
         documents = list_session_documents(f.case.database, target["id"])
-        first = list_revision_words(f.case.database, revision_id, cursor=0, limit=1)
-        second = list_revision_words(f.case.database, revision_id, cursor=4, limit=1)
 
     assert [item["id"] for item in documents["items"]] == [document_id]
     projected_revision = documents["items"][0]["revisions"][0]
     assert projected_revision["id"] == revision_id and projected_revision["artifact"] is None
-    assert [item["ordinal"] for item in first["items"]] == [3]
-    assert first["items"][0]["segment_id"] is None
-    assert first["items"][0]["speaker"] is None
-    assert first["items"][0]["confidence"] is None
-    assert first["items"][0]["metadata_json"] == {"tags": ["kept"]}
-    assert first["next_cursor"] == 4
-    assert [item["ordinal"] for item in second["items"]] == [10]
-    assert second["items"][0]["speaker"] == "speaker-a"
-    assert second["items"][0]["confidence"] == 0.75
-    assert second["next_cursor"] is None
 
 
-def test_none_actor_document_and_word_reads_keep_the_existing_query_counts(library):
+def test_none_actor_document_reads_keep_the_existing_query_count(library):
     f, u = library, library.u
     target = _project(u.owner, u.oh)
     with f.case.database.immediate_session() as session:
@@ -416,7 +360,6 @@ def test_none_actor_document_and_word_reads_keep_the_existing_query_counts(libra
         )
         session.add(revision)
         session.flush()
-        revision_id = revision.id
 
     statements: list[str] = []
 
@@ -428,13 +371,7 @@ def test_none_actor_document_and_word_reads_keep_the_existing_query_counts(libra
     try:
         with execution_actor_scope(None):
             list_session_documents(f.case.database, target["id"])
-        document_selects = len(statements)
-        statements.clear()
-        with execution_actor_scope(None):
-            list_revision_words(f.case.database, revision_id, cursor=0, limit=10)
-        word_selects = len(statements)
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", observe)
 
-    assert document_selects == 4
-    assert word_selects == 2
+    assert len(statements) == 4

@@ -67,6 +67,9 @@ def main() -> None:
     database = app.extensions["pandrator"]["database"]
     paths = app.extensions["pandrator"]["paths"]
 
+    # For a service whose key stays in an environment variable; it opens nothing.
+    os.environ["PANDRATOR_E2E_STT_KEY"] = "pandrator-browser-fixture-key"
+
     # Opt-in fixture for exercising the real Google creation route, durable worker,
     # SQLite readback and UI without cloud credentials or provider calls.
     if os.environ.get("PANDRATOR_GOOGLE_TTS_E2E_FIXTURE") == "1":

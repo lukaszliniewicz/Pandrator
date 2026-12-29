@@ -26,7 +26,6 @@ import requests
 from flask import g, has_request_context, jsonify, request
 
 from .schemas import (
-    ManagerLegacyImportRequest,
     ManagerOperationRequest,
     ManagerPlanRequest,
     ManagerReleasePlanRequest,
@@ -109,8 +108,9 @@ class LocalManagerProxy:
         self._closed = False
         self._session_retired = False
         self._inventory_lock = Lock()
-        self._inventory_cache: tuple[float, dict[str, Any]] | None = None
+        self._inventory_cache: tuple[float, dict[str, Any], int] | None = None
         self._inventory_generation = 0
+        self._inventory_read_seq = 0
 
     def close(self) -> None:
         with self._session_lock:
@@ -331,6 +331,8 @@ class LocalManagerProxy:
             if cached is not None and monotonic() - cached[0] < self.INVENTORY_TTL_SECONDS:
                 return deepcopy(cached[1])
             generation = self._inventory_generation
+            self._inventory_read_seq += 1
+            read_seq = self._inventory_read_seq
         try:
             payload, _ = self.request_json(
                 "GET",
@@ -365,8 +367,10 @@ class LocalManagerProxy:
             "services": list(payload.get("services") or []),
         }
         with self._inventory_lock:
-            if self._inventory_generation == generation:
-                self._inventory_cache = (monotonic(), deepcopy(result))
+            cached = self._inventory_cache
+            newer_cached = cached is not None and cached[2] > read_seq
+            if self._inventory_generation == generation and not newer_cached:
+                self._inventory_cache = (monotonic(), deepcopy(result), read_seq)
         return result
 
     def managed_service(self, service_id: str) -> dict[str, Any]:
@@ -465,24 +469,6 @@ def register_manager_routes(
     @require_auth
     def manager_doctor():
         return forward("GET", "/v1/doctor", timeout=120)
-
-    @app.get("/api/v1/manager/legacy")
-    @require_auth
-    def manager_legacy():
-        return forward("GET", "/v1/legacy", timeout=120)
-
-    @app.post("/api/v1/manager/legacy/import")
-    @require_auth
-    def manager_legacy_import():
-        payload = ManagerLegacyImportRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
-        return forward(
-            "POST",
-            "/v1/legacy/import",
-            body=payload.model_dump(mode="json"),
-            timeout=120,
-        )
 
     @app.get("/api/v1/manager/services")
     @require_auth

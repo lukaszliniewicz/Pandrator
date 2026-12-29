@@ -284,6 +284,73 @@ class LocalManagerProxyTests(unittest.TestCase):
             [("GET", "inventory"), ("POST", "plans"), ("GET", "inventory")], calls
         )
 
+    def test_slower_inventory_read_does_not_replace_a_newer_cached_snapshot(self):
+        proxy = LocalManagerProxy()
+        first_started = threading.Event()
+        installed = threading.Event()
+        release_first = threading.Event()
+        calls = []
+        results = {}
+        errors = []
+
+        def request(_session, method, url, **_kwargs):
+            endpoint = url.rsplit("/v1/", 1)[-1]
+            calls.append((method, endpoint))
+            if endpoint == "inventory":
+                if sum(1 for call in calls if call == ("GET", "inventory")) == 1:
+                    first_started.set()
+                    if not release_first.wait(5):
+                        raise AssertionError("first inventory request was never released")
+                    state = "before"
+                else:
+                    self.assertTrue(installed.is_set())
+                    state = "after"
+                return FakeManagerResponse(
+                    {
+                        "health": {"state": state},
+                        "status": {},
+                        "components": [],
+                        "services": [],
+                    }
+                )
+            raise AssertionError(url)
+
+        def slow_read():
+            try:
+                results["first"] = proxy.inventory()
+            except BaseException as error:  # noqa: BLE001 - reported by the test
+                errors.append(error)
+
+        with (
+            mock.patch.object(
+                proxy,
+                "discover",
+                return_value=ManagerConnection(
+                    "http://manager.invalid", "fixture", "fixture-secret"
+                ),
+            ),
+            mock.patch.object(requests.Session, "request", new=request),
+        ):
+            thread = threading.Thread(target=slow_read)
+            thread.start()
+            try:
+                self.assertTrue(first_started.wait(5))
+                # The Manager installs on its own; the proxy's generation does not change.
+                installed.set()
+                second = proxy.inventory()
+                release_first.set()
+                thread.join(timeout=5)
+            finally:
+                release_first.set()
+            self.assertFalse(thread.is_alive())
+            third = proxy.inventory()
+
+        self.assertEqual([], errors)
+        self.assertEqual({"state": "before"}, results["first"]["health"])
+        self.assertEqual({"state": "after"}, second["health"])
+        self.assertEqual({"state": "after"}, third["health"])
+        self.assertEqual(2, sum(1 for call in calls if call == ("GET", "inventory")))
+
     def test_discovery_rejects_non_loopback_descriptor(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
@@ -509,46 +576,6 @@ class ManagerProxyRouteTests(unittest.TestCase):
         self.assertIn(response.status_code, {404, 405})
         self.assertIn(plan.status_code, {400, 422})
         request_json.assert_not_called()
-
-    def test_legacy_import_forwards_only_reviewed_digest_and_confirmation(self):
-        digest = "a" * 64
-        with mock.patch.object(
-            LocalManagerProxy,
-            "request_json",
-            return_value=({"status": "imported"}, 200),
-        ) as request_json:
-            response = self.client.post(
-                "/api/v1/manager/legacy/import",
-                json={
-                    "source_digest": digest,
-                    "confirmed": True,
-                },
-                headers={
-                    "X-CSRF-Token": self.csrf,
-                    "Idempotency-Key": "legacy-import",
-                },
-            )
-        self.assertEqual(response.status_code, 200)
-        request_json.assert_called_once_with(
-            "POST",
-            "/v1/legacy/import",
-            body={
-                "source_digest": digest,
-                "confirmed": True,
-            },
-            idempotency_key="legacy-import",
-            timeout=120,
-        )
-
-        invalid = self.client.post(
-            "/api/v1/manager/legacy/import",
-            json={
-                "source_digest": "../not-a-digest",
-                "confirmed": True,
-            },
-            headers={"X-CSRF-Token": self.csrf},
-        )
-        self.assertEqual(invalid.status_code, 422)
 
     def test_remove_plan_reports_managed_provider_binding_impact(self):
         configured = self.client.put(

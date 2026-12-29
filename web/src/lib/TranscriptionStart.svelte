@@ -45,6 +45,7 @@
   );
   const target = $derived(newTab ? '_blank' : undefined);
   let asked = $state(0);
+  let unknown = $state(false);
   let answered = '';
 
   $effect(() => {
@@ -80,12 +81,14 @@
         answer = result;
         answered = question;
         checking = false;
+        unknown = false;
       })
       // The start itself is checked too, so nothing is held up by a failure.
       .catch(() => {
         if (controller.signal.aborted) return;
         answer = null;
         checking = false;
+        unknown = true;
       });
     return () => controller.abort();
   });
@@ -146,6 +149,11 @@
     <p class="muted text-sm">
       The model of {answer.engine_name || 'the engine'} is downloaded when the transcription
       starts, so the first one takes longer.
+    </p>
+  {:else if unknown && !checking}
+    <p class="muted text-sm">
+      Pandrator could not find out whether everything for the transcription is
+      there. You can start it; it says so if something is missing.
     </p>
   {/if}
 </div>

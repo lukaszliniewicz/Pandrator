@@ -247,6 +247,15 @@ test('a service that does not answer says so with its reason, and only a test th
   await expect(
     card.getByText('Connection refused at speech.test:9000.')
   ).toBeVisible();
+  // What a list read earlier complained of is no longer the reason.
+  state.saved = [
+    {
+      ...HOME,
+      catalogue: { ...answered(HOME).catalogue, error: 'Timed out earlier.' }
+    }
+  ];
+  await page.reload();
+  await expect(card.getByText('Timed out earlier.')).toBeVisible();
   state.test = (route) =>
     route.fulfill(refuse(500, 'internal_error', 'The server stumbled.'));
   await card.getByRole('button', { name: 'Test' }).click();
@@ -284,6 +293,88 @@ test('settings send only what was changed, and a refused save keeps what was typ
   });
   for (const copied of ['model_catalog', 'voice_metadata', 'settings'])
     expect(record).not.toHaveProperty(copied);
+});
+
+test('saving again after somebody else has saved changes only what was changed here', async ({
+  page
+}) => {
+  const own = {
+    ...HOME,
+    id: 'xtts',
+    name: 'XTTS',
+    kind: 'local',
+    models: ['tiny', 'old'],
+    settings: { temperature: 0.7, top_p: 0.8 },
+    credential_source: 'none'
+  };
+  const state = await services(page, [own]);
+  const card = page.getByRole('article', { name: 'XTTS' });
+  await card.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'XTTS' });
+  await dialog.getByRole('spinbutton', { name: 'Temperature' }).fill('0.9');
+  await dialog.getByLabel(/^Models/).fill('tiny\nnew');
+
+  state.saved = [
+    {
+      ...own,
+      api_base: 'http://moved.test:9000',
+      models: ['tiny', 'old', 'theirs'],
+      settings: { temperature: 0.7, top_p: 0.5 },
+      secret_ref: 'env:MOVED_KEY'
+    }
+  ];
+  state.revision = 7;
+  state.refuseNext = refuse(409, 'revision_conflict', 'Stale revision.');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  const [record] = state.writes[0];
+  expect(record).toMatchObject({
+    api_base: 'http://moved.test:9000',
+    models: ['tiny', 'theirs', 'new'],
+    settings: { temperature: 0.9, top_p: 0.5 },
+    secret_ref: 'env:MOVED_KEY'
+  });
+  for (const key of [
+    'credential_backend',
+    'credential_reference',
+    'delete_previous_credential'
+  ])
+    expect(record).not.toHaveProperty(key);
+});
+
+test('an answer to an earlier test says nothing about the settings saved since', async ({
+  page
+}) => {
+  const state = await services(page, [HOME]);
+  const card = page.getByRole('article', { name: 'Home speech' });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
+  state.test = async (route, service) => {
+    asked += 1;
+    if (asked > 1)
+      return route.fulfill({
+        json: { service: answered(service), revision: 1 }
+      });
+    await held;
+    return route.fulfill(refuse(500, 'internal_error', 'The old address.'));
+  };
+  await card.getByRole('button', { name: 'Test' }).click();
+  await expect.poll(() => asked).toBe(1);
+  await card.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Home speech' });
+  await dialog.getByLabel('Address').fill('http://speech.test:9001');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => asked).toBe(2);
+  await expect(card.getByText('Not tested')).toBeHidden();
+  const old = page.waitForResponse((response) => response.status() === 500);
+  release();
+  await old;
+  await expect(card.getByText('speech.test:9001')).toBeVisible();
+  await expect(page.getByText('The old address.')).toHaveCount(0);
 });
 
 test('removing asks first and says in the question why it did not work', async ({

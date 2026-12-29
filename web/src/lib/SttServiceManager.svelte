@@ -24,6 +24,7 @@
     type CredentialBackendProfile
   } from './CredentialStorageFields.svelte';
   import { modalFocus } from './modal-focus';
+  import { changedFields, withChanges } from './service-changes';
 
   let {
     workspaceId,
@@ -45,6 +46,7 @@
   });
   let credentialBackends = $state<CredentialBackendProfile[]>([]);
   let editing = $state<SttService | null>(null);
+  let editingBefore: SttService | null = null;
   let editingApiKey = $state('');
   let editingCredentialBackend = $state<CredentialBackend>('database');
   let editingExistingCredentialBackend = $state<CredentialBackend>('database');
@@ -113,6 +115,16 @@
     await load();
   }
 
+  // What says where a key goes would move or drop the one that is there.
+  const withoutCredential = (service: SttService) => {
+    const record = { ...service };
+    delete record.credential_backend;
+    delete record.credential_reference;
+    delete record.credential_configured;
+    delete record.credential_source;
+    return record;
+  };
+
   // Starts from the profile; of what was saved, only where the key is stays.
   const useProfile = (profile: SttService) =>
     (resetting ? form : page).run(profile.id, async () => {
@@ -124,7 +136,7 @@
       await persist([
         ...others(profile.id),
         {
-          ...profile,
+          ...withoutCredential(profile),
           api_base:
             (existing ? undefined : sibling?.api_base) ?? profile.api_base,
           secret_ref: existing?.secret_ref ?? profile.secret_ref
@@ -140,6 +152,7 @@
   function openSettings(service: SttService) {
     form.error = '';
     editing = { ...service, settings: { ...(service.settings ?? {}) } };
+    editingBefore = $state.snapshot(editing) as SttService;
     editingApiKey = '';
     editingCredentialBackend =
       service.credential_backend === 'environment' ||
@@ -164,20 +177,29 @@
   const saveEditing = () =>
     form.run('save', async () => {
       if (!editing) return;
-      const baseRecord = { ...editing };
-      delete baseRecord.credential_backend;
-      delete baseRecord.credential_reference;
-      delete baseRecord.credential_configured;
-      delete baseRecord.credential_source;
+      const before = withoutCredential(editingBefore ?? editing);
+      const after = withoutCredential($state.snapshot(editing) as SttService);
+      const record = withChanges(
+        savedRecord(editing.id) ?? before,
+        changedFields(before, after)
+      );
+      const keyChanged =
+        editingCredentialBackend !== editingExistingCredentialBackend ||
+        editingCredentialReference.trim() !==
+          String(editingBefore?.credential_reference ?? '').trim() ||
+        deletePreviousCredential ||
+        Boolean(editingApiKey.trim());
       const credential = removeCredential
         ? { clear_api_key: true }
-        : {
-            credential_backend: editingCredentialBackend,
-            credential_reference: editingCredentialReference.trim() || null,
-            delete_previous_credential: deletePreviousCredential,
-            ...(editingApiKey.trim() ? { api_key: editingApiKey.trim() } : {})
-          };
-      await persist([...others(editing.id), { ...baseRecord, ...credential }]);
+        : keyChanged
+          ? {
+              credential_backend: editingCredentialBackend,
+              credential_reference: editingCredentialReference.trim() || null,
+              delete_previous_credential: deletePreviousCredential,
+              ...(editingApiKey.trim() ? { api_key: editingApiKey.trim() } : {})
+            }
+          : {};
+      await persist([...others(editing.id), { ...record, ...credential }]);
       editing = null;
     });
 

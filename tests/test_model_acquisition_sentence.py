@@ -382,12 +382,12 @@ def test_transient_acquisition_denial_does_not_poison_loader_or_reload_model(
     monkeypatch.setattr(sentence_segmenter, "resolve_sentence_segmenter_assets", resolve)
 
     with model_acquisition_scope(None):
-        assert sentence_segmenter.is_available() is False
+        assert sentence_segmenter._get_segmenter() is None
     assert sentence_segmenter._SEGMENTER_FAILED_AT is None
 
     with model_acquisition_scope(lambda: None):
-        assert sentence_segmenter.is_available() is True
-        assert sentence_segmenter.is_available() is True
+        assert sentence_segmenter._get_segmenter() is not None
+        assert sentence_segmenter._get_segmenter() is not None
         assert sentence_segmenter.split_text("One sentence.") == ["One sentence."]
 
     assert resolve.call_count == 2

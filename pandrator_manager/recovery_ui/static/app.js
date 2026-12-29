@@ -34,6 +34,7 @@ import {
 } from "./request.js";
 import {
   isPollingStopped,
+  READ_TIMEOUT_MS,
   readSnapshot,
   replaceSnapshot,
   resumePolling,
@@ -2135,9 +2136,7 @@ async function downloadDiagnostics() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    showMessage(
-      "The report is saved. Read it before you send it to somebody.",
-    );
+    showMessage("The report is saved. Read it before you send it to somebody.");
   } catch (error) {
     showMessage(`The report could not be made. ${error.message}`, true);
   }
@@ -2263,9 +2262,9 @@ async function saveAutostart(enabled) {
   } catch (error) {
     setNotice(problem, error.message);
     // A refusal can come after a part of the change was made.
-    snapshot.autostart = await requestJson("/v1/autostart").catch(
-      () => snapshot.autostart,
-    );
+    snapshot.autostart = await requestJson("/v1/autostart", {
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    }).catch(() => snapshot.autostart);
     return error.message;
   } finally {
     autostartBusy = false;
@@ -2916,7 +2915,7 @@ async function executePlan() {
     } else {
       showMessage(
         loginProblem &&
-          `Pandrator will not start when you log in: ${loginProblem} You can try again under Maintenance.`,
+          `The setting for starting at login was not saved: ${loginProblem} You can look at it again under Maintenance.`,
         Boolean(loginProblem),
       );
     }

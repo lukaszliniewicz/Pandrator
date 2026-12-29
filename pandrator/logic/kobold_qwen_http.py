@@ -25,7 +25,6 @@ from .tts_openai_http_policy import (
     _openai_auth_headers,
     _openai_capabilities_urls,
     _openai_files_urls,
-    _openai_models_urls,
     _should_try_next_openai_candidate,
 )
 from .tts_retry import request_timeout
@@ -340,84 +339,6 @@ def _iter_kobold_qwen_batch_audio_http(
     raise RuntimeError(
         f"No Qwen3 TTS batch endpoint could be resolved for '{normalized_base_url}'."
     )
-
-
-def check_kobold_qwen_connection(
-    base_url: str = KOBOLD_QWEN_API_BASE_URL,
-    *,
-    resolve_api_key: Callable[[], str],
-    voice_catalog_urls: Callable[[str], list[str]],
-    dedupe_ordered: Callable[[list[str]], list[str]],
-) -> bool:
-    """Checks if the Qwen3 TTS server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, KOBOLD_QWEN_API_BASE_URL)
-    api_key = resolve_api_key()
-    probe_urls = [
-        f"{normalized_base_url}/health",
-        *_openai_models_urls(normalized_base_url),
-        *voice_catalog_urls(normalized_base_url),
-        *_openai_files_urls(normalized_base_url),
-    ]
-
-    for probe_url in dedupe_ordered(probe_urls):
-        try:
-            redirect_options: _RedirectOptions = (
-                {"allow_redirects": False} if current_tts_io_policy() is not None else {}
-            )
-            check_tts_io()
-            response = requests.get(
-                probe_url,
-                headers=_openai_auth_headers(api_key),
-                timeout=4,
-                **redirect_options,
-            )
-            if _should_try_next_openai_candidate(response.status_code):
-                continue
-            if response.status_code < 400:
-                return True
-        except requests.exceptions.RequestException:
-            continue
-
-    return False
-
-
-def get_kobold_qwen_models(
-    base_url: str = KOBOLD_QWEN_API_BASE_URL,
-    *,
-    resolve_api_key: Callable[[], str],
-    extract_models: Callable[[object], list[str]],
-    merge_catalog: Callable[[list[str], list[str]], list[str]],
-    preferred_models: Callable[[], list[str]],
-) -> list[str]:
-    """Fetches available Qwen3 TTS models from server."""
-    normalized_base_url = _normalize_base_url(base_url, KOBOLD_QWEN_API_BASE_URL)
-    api_key = resolve_api_key()
-
-    discovered_models: list[str] = []
-    for models_url in _openai_models_urls(normalized_base_url):
-        try:
-            redirect_options: _RedirectOptions = (
-                {"allow_redirects": False} if current_tts_io_policy() is not None else {}
-            )
-            check_tts_io()
-            response = requests.get(
-                models_url,
-                headers=_openai_auth_headers(api_key),
-                timeout=8,
-                **redirect_options,
-            )
-            if _should_try_next_openai_candidate(response.status_code):
-                continue
-
-            response.raise_for_status()
-            discovered_models = extract_models(response.json())
-            if discovered_models:
-                break
-        except (requests.exceptions.RequestException, ValueError) as e:
-            logging.error("Failed to list Qwen3 TTS models from %s: %s", models_url, e)
-            continue
-
-    return merge_catalog(preferred_models(), discovered_models)
 
 
 def get_kobold_qwen_voice_catalog(

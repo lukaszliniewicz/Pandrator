@@ -2,7 +2,9 @@ import json
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from pandrator.logic.llm_handler import ChatCompletionResult
 from pandrator.web.speech_planning import (
     FLEXIBLE_SYSTEM_PROMPT,
     GUARDED_SYSTEM_PROMPT,
@@ -99,6 +101,49 @@ class SpeechPlanningTests(unittest.TestCase):
             ["valid", "valid"], [item.plan["status"] for item in result.results]
         )
         self.assertEqual(2, len(calls))
+
+    def test_batch_planning_keeps_paid_usage_when_validation_is_interrupted(self):
+        def complete(*, messages, **_kwargs):
+            payload = json.loads(
+                messages[-1]["content"].split("Plan these speech units:\n", 1)[1]
+            )
+            item = payload["items"][0]
+            return ChatCompletionResult(
+                content=json.dumps(
+                    {
+                        "items": [
+                            {
+                                "batch_item_id": item["batch_item_id"],
+                                "plan": {
+                                    "case_id": item["case"]["case_id"],
+                                    "decisions": [],
+                                    "discoveries": [],
+                                    "prosody": [],
+                                },
+                            }
+                        ]
+                    }
+                ),
+                usage={"prompt_tokens": 7},
+                cost=0.04,
+                cost_source="fixture",
+            )
+
+        with patch(
+            "pandrator.web.speech_planning.plan_speech_text",
+            side_effect=InterruptedError("Speech planning was canceled."),
+        ):
+            with self.assertRaises(InterruptedError) as raised:
+                plan_speech_text_batch(
+                    [{"text": "A sentence.", "language": "en"}],
+                    mode="guarded",
+                    model_name="local/test",
+                    llm_settings=SimpleNamespace(),
+                    completion_func=complete,
+                )
+        self.assertIsNotNone(raised.exception.result)
+        self.assertEqual(0.04, raised.exception.result.cost)
+        self.assertEqual(7, raised.exception.result.usage["prompt_tokens"])
 
     def test_polish_guidance_uses_language_not_voice_language_and_normalizes_codes(
         self,

@@ -1,6 +1,3 @@
-import json
-import os
-import tempfile
 import unittest
 
 from pandrator.logic.dubbing import speech_blocks
@@ -693,32 +690,6 @@ but spoken continuously.
             ["This is visually wrapped but spoken continuously."],
         )
         self.assertNotIn("\n", blocks[0]["text"])
-
-    def test_generate_speech_blocks_file_writes_subdub_compatible_json(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "sample.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(MERGE_SRT)
-
-            output_path = speech_blocks.generate_speech_blocks_file(
-                temp_dir,
-                srt_path,
-                target_language="en",
-                min_chars=10,
-                max_chars=80,
-                merge_threshold=200,
-            )
-
-            self.assertEqual(
-                output_path, os.path.join(temp_dir, "sample_speech_blocks.json")
-            )
-            with open(output_path, "r", encoding="utf-8") as handle:
-                payload = json.load(handle)
-            self.assertEqual(payload[0]["number"], "0001")
-            self.assertEqual(payload[0]["text"], "Hello there friend")
-            self.assertEqual(payload[0]["subtitles"], [1, 2])
-
-
 
 if __name__ == "__main__":
     unittest.main()
