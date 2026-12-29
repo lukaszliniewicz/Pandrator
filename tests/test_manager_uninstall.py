@@ -735,6 +735,37 @@ class ManagerUninstallTests(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
+    def test_a_library_protected_against_writing_can_be_used_after_the_copy(self):
+        source = Path(self.temporary.name) / "protected" / "pandrator.sqlite3"
+        source.parent.mkdir()
+        with closing(sqlite3.connect(source)) as database:
+            database.execute("CREATE TABLE kept (value TEXT)")
+            database.commit()
+        source.chmod(0o444)
+        self.addCleanup(source.chmod, 0o644)
+        destination = Path(self.temporary.name) / "copy" / source.name
+        legacy_data_module._copy_file(source, destination)
+        with closing(sqlite3.connect(destination)) as database:
+            database.execute("INSERT INTO kept VALUES ('new')")
+            database.commit()
+        self.assertFalse(source.stat().st_mode & 0o200)
+
+    def test_a_copy_that_is_read_only_is_taken_back(self):
+        copy = self.layout.data / "voices" / "one.wav"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"voice")
+        copy.chmod(0o444)
+        unlink = Path.unlink
+
+        def as_on_windows(path, missing_ok=False):
+            if not path.stat().st_mode & 0o200:
+                raise PermissionError(13, "Access is denied", str(path))
+            unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", as_on_windows):
+            legacy_data_module.rollback_legacy_data(self.layout, {"created": [str(copy)]})
+        self.assertFalse(copy.parent.exists())
+
     @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
     def test_a_link_inside_the_workspace_is_followed(self):
         training = self.layout.root / "Pandrator" / "trained"

@@ -542,6 +542,29 @@ def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monk
     monkeypatch.setattr(download_module.os, "replace", taken)
     assert downloader.download(spec, other).read_bytes() == server.payload
 
+    # A scanner that holds this part as well ends nothing: the file is there.
+    held_part = tmp_path / "held-part"
+    discard = ArtifactDownloader._discard_part
+    refusals = [PermissionError(13, "Access is denied")] * 2
+
+    def taken_as_well(_source, target):
+        held_part.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def discard_later(part):
+        if refusals:
+            raise refusals.pop()
+        discard(part)
+
+    monkeypatch.setattr(download_module.os, "replace", taken_as_well)
+    monkeypatch.setattr(ArtifactDownloader, "_discard_part", staticmethod(discard_later))
+    assert downloader.download(spec, held_part).read_bytes() == server.payload
+    assert not _part_for(held_part, spec).exists()
+    refusals = [PermissionError(13, "Access is denied")] * 9
+    held_part.unlink()
+    assert downloader.download(spec, held_part).read_bytes() == server.payload
+    monkeypatch.setattr(ArtifactDownloader, "_discard_part", staticmethod(discard))
+
     # Somebody who never lets go ends in an error, and the bytes are kept.
     def held(_source, _target):
         raise PermissionError(13, "Access is denied")

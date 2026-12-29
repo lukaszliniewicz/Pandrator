@@ -14,6 +14,7 @@ import hashlib
 import os
 import shutil
 import sqlite3
+import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import closing
@@ -441,8 +442,11 @@ def _copy_sqlite(source: Path, destination: Path) -> None:
                 shutil.copyfile(journal, Path(f"{copy}-journal"))
                 temporary.unlink(missing_ok=True)
                 _back_up_sqlite(copy.as_uri(), temporary)
-        # SQLite makes its copy readable for every account on the computer.
-        shutil.copymode(resolved, temporary)
+        # SQLite makes its copy readable for every account on the computer. A
+        # library that was protected against writing is used from here on.
+        temporary.chmod(
+            stat.S_IMODE(resolved.stat().st_mode) | stat.S_IRUSR | stat.S_IWUSR
+        )
         os.replace(temporary, destination)
     finally:
         try:
@@ -680,6 +684,10 @@ def rollback_legacy_data(
             path.unlink()
         except FileNotFoundError:
             pass
+        except PermissionError:
+            # Windows does not delete a copy that is as read-only as its original.
+            path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+            path.unlink()
         parents.update(path.parents)
     for parent in sorted(
         (path for path in parents if path != data and layout.contains(data, path)),
