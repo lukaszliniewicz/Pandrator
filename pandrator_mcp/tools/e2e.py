@@ -1377,8 +1377,16 @@ def plan_export_variant(
         output["audio_mode"] = arguments.audio_mode
     if arguments.subtitle_selection is not None:
         output["subtitle_selection"] = arguments.subtitle_selection
+    if arguments.generation_run_id and arguments.current_recordings:
+        raise PandratorMcpError(
+            "validation_error",
+            "Choose one: generation_run_id exports what that run recorded, "
+            "current_recordings the recording chosen now for every passage.",
+        )
     if arguments.generation_run_id:
         output["generation_run_id"] = arguments.generation_run_id
+    if arguments.current_recordings:
+        output["current_recordings"] = True
     plan = runtime.require_application().create_workflow_plan(
         arguments.session_id,
         target_stage="export",

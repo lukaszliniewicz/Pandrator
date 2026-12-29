@@ -15,14 +15,16 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .models import (
     Artifact,
+    AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
+    GenerationSegment,
     OutputAssembly,
     SessionRecord,
 )
@@ -127,6 +129,51 @@ def describe_export_audio(db_session: Session, session_id: str) -> dict[str, Any
     if len(details) == 1:
         return {"status": "named", "version": details[0], "candidates": []}
     return {"status": "ambiguous", "version": None, "candidates": details}
+
+
+def current_recordings(db_session: Session, session_id: str) -> dict[str, int]:
+    """How many passages the active speech plan has, and how many have no recording chosen."""
+
+    revision_id = db_session.scalar(
+        select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
+    )
+    if not revision_id:
+        return {"passages": 0, "without_recording": 0}
+    recorded = (
+        select(AudioTake.id)
+        .join(Artifact, Artifact.id == AudioTake.artifact_id)
+        .where(
+            AudioTake.generation_segment_id == GenerationSegment.id,
+            AudioTake.is_active.is_(True),
+            AudioTake.status == "completed",
+            Artifact.state == "current",
+        )
+        .exists()
+    )
+    passages, with_recording = db_session.execute(
+        select(func.count(), func.coalesce(func.sum(case((recorded, 1), else_=0)), 0))
+        .select_from(GenerationSegment)
+        .where(
+            GenerationSegment.plan_revision_id == revision_id,
+            GenerationSegment.removed.is_(False),
+        )
+    ).one()
+    return {"passages": int(passages), "without_recording": int(passages) - int(with_recording)}
+
+
+def require_current_recordings(db_session: Session, session_id: str) -> None:
+    """Refuse an export of the current recordings while a passage has none."""
+
+    counts = current_recordings(db_session, session_id)
+    if not counts["passages"]:
+        raise ValueError("There are no recordings yet. Generate speech before exporting.")
+    missing = counts["without_recording"]
+    if missing:
+        raise ValueError(
+            f"{missing} passage{' has' if missing == 1 else 's have'} no recording yet. "
+            "Continue the unfinished audio in Generation, or choose an earlier run as the "
+            "audio version."
+        )
 
 
 def _legacy_audio(db_session: Session, session_id: str) -> Artifact | None:

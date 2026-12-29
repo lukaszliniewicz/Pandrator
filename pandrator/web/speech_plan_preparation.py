@@ -18,6 +18,12 @@ from .speech_plan_workspace import (
     selected_text,
 )
 
+MARKED_TEXT_REFUSAL = (
+    "This text carries speech markup, whose places would no longer match a changed wording. "
+    "Optimise and review the text before it is annotated, then prepare the speech plan "
+    "without final-unit optimisation."
+)
+
 
 def _job_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Persist the resolved controls, never credentials or provider configs."""
@@ -177,6 +183,13 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     ]
     if not positions:
         raise ValueError("No final speech units remain for optimization.")
+    # Known before the first paid request, so said before it.
+    if any(
+        records[index].get("speech_xml")
+        or (records[index].get("speech_plan") or {}).get("speech_xml")
+        for index in positions
+    ):
+        raise ValueError(MARKED_TEXT_REFUSAL)
     texts = [
         str(records[index].get("tts_optimized_sentence") or records[index].get("text") or records[index].get("original_sentence") or "").strip()
         for index in positions
@@ -289,7 +302,7 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         row = updated[index]
         source_markup = row.get("speech_xml") or (row.get("speech_plan") or {}).get("speech_xml")
         if source_markup and revised.strip() != texts[local_index]:
-            raise ValueError("Speech markup anchors would no longer match optimized wording. Optimize and review the document before preparing this speech plan.")
+            raise ValueError(MARKED_TEXT_REFUSAL)
         row["tts_optimized_sentence"] = revised.strip()
         if local_index in plans:
             row["speech_plan"] = {**dict(row.get("speech_plan") or {}), **plans[local_index], "model": model}

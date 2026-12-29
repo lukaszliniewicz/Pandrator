@@ -36,6 +36,7 @@ from .speech_input_contracts import (
     validate_speech_input_pin,
     validate_speech_source_reference,
 )
+from .voice_conversion import new_recording_conversion
 from .voice_identity import voice_creation_workspace
 
 IDENTITY_KEY = "generation_audio_identity"
@@ -405,7 +406,7 @@ class AudioIdentityContext:
         self.selected_tts = filter_segment_tts_override(
             snapshot.get("tts") or {}, selected.get("tts") or {}
         )
-        self.selected_rvc = dict(selected.get("rvc") or {})
+        self.conversion = new_recording_conversion(snapshot)
         self.voices: dict[str, list[dict[str, Any]]] = {}
         self._voice_references_loaded = False
         self.workspace_id: str | None = None
@@ -740,7 +741,7 @@ class AudioIdentityContext:
                 # Base narrator settings/references are not audible when every
                 # part has a cast binding. Hash the actual resolved requests.
                 part_settings = [part["settings"] for part in requests]
-                rvc_material = self.selected_rvc if self.selected_rvc.get("enabled") else {}
+                rvc_material = self.conversion
                 identity = {
                     "schema_version": IDENTITY_VERSION,
                     "settings_hash": stable_hash({
@@ -991,7 +992,7 @@ class AudioIdentityContext:
                     self._voice_reference_cache[settings_hash_key] = cached
                 references = cached
         material = self._memoized_material_settings(settings)
-        rvc_material = self.selected_rvc if self.selected_rvc.get("enabled") else {}
+        rvc_material = self.conversion
         identity = {
             "schema_version": IDENTITY_VERSION,
             "settings_hash": stable_hash({"tts": material, "rvc": rvc_material}),

@@ -73,8 +73,23 @@ def export_audio_paths() -> dict:
                                             "type": "array",
                                             "items": version,
                                         },
+                                        "current_recordings": {
+                                            "type": "object",
+                                            "additionalProperties": False,
+                                            "description": (
+                                                "Passages of the active speech plan, and how "
+                                                "many of them have no recording chosen."
+                                            ),
+                                            "properties": {
+                                                "passages": {"type": "integer"},
+                                                "without_recording": {"type": "integer"},
+                                            },
+                                            "required": ["passages", "without_recording"],
+                                        },
                                     },
-                                    "required": ["status", "version", "candidates"],
+                                    "required": [
+                                        "status", "version", "candidates", "current_recordings",
+                                    ],
                                 }
                             }
                         },

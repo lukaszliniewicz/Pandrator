@@ -614,8 +614,19 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             warning = "This plan was prepared from a different text version. Select matching text or prepare a new plan."
             blocking = True
         elif limit and longest > limit:
-            warning = f"A speech block has {longest} characters, exceeding the configured {limit}-character limit. Review or rebuild the plan."
-            blocking = True
+            ordinal = session.scalar(
+                select(revision_blocks.c.ordinal)
+                .select_from(block_rows)
+                .where(*active_block, func.length(block_text) == longest)
+                .order_by(revision_blocks.c.ordinal)
+                .limit(1)
+            )
+            which = "A passage" if ordinal is None else f"Passage {ordinal + 1}"
+            # Speaking it works; numbers written out make a passage longer than its text.
+            warning = (
+                f"{which} has {longest} characters, more than the {limit} set for this "
+                "project. It can be spoken as it is, or split on the Audio page."
+            )
         elif active and compatibility == "timing_only":
             warning = TIMING_ONLY_WARNING
         return {

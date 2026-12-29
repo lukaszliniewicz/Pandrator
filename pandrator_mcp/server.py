@@ -1330,6 +1330,15 @@ def build_server(runtime: McpRuntime):
     def export_variant_plan_tool(
         session_id: str,
         generation_run_id: Annotated[NativeNullableString, Field(max_length=80)] = None,
+        current_recordings: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Use the recording chosen now for every passage, whichever run made "
+                    "it. Leave out generation_run_id."
+                )
+            ),
+        ] = False,
         audio_version_side: Literal["before", "after"] = "after",
         export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media",
         audio_mode: Annotated[
@@ -1358,6 +1367,7 @@ def build_server(runtime: McpRuntime):
             lambda: PlanExportVariantInput(
                 session_id=session_id,
                 generation_run_id=generation_run_id,
+                current_recordings=current_recordings,
                 audio_version_side=audio_version_side,
                 export_mode=export_mode,
                 audio_mode=audio_mode,

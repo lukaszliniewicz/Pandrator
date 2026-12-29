@@ -18,6 +18,21 @@ _ALIASES = {
     "openai_compatible": "openai_compatible",
 }
 
+# The setting that holds the address of each speech server. One project's settings
+# can hold several; only that of the chosen service is used.
+SERVICE_ADDRESS_SETTINGS = {
+    "audio_cpp": "audio_cpp_base_url",
+    "xtts": "xtts_base_url",
+    "voxcpm": "voxcpm_base_url",
+    "fishs2": "fishs2_base_url",
+    "voxtral": "voxtral_base_url",
+    "kokoro": "kokoro_base_url",
+    "silero": "silero_base_url",
+    "chatterbox": "chatterbox_base_url",
+    "kobold_qwen": "kobold_qwen_base_url",
+    "magpie": "magpie_base_url",
+}
+
 
 def _normalize(value: object) -> str:
     return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")

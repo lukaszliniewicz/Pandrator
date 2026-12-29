@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from .jobs import JobQueue
 from .models import Artifact, GenerationRun, Job, OutputAssembly, utcnow
 
+# Set on an assembly of the current recordings while it is made, when they change.
+SELECTION_CHANGED = "selection_changed"
+
 
 def mark_output_assemblies_stale(
     session: Session,
@@ -30,8 +33,21 @@ def mark_output_assemblies_stale(
     run is given (segment edits, take selection), only current-selection
     assemblies without a run are affected, because run-scoped assemblies keep
     reproducing the immutable takes of their own run.
+
+    Without ``cancel_active`` a current-selection assembly that is being made goes on,
+    and is told: it is stored as outdated when it is ready, with the work kept.
     """
     from .artifacts import ArtifactService
+
+    if not cancel_active:
+        for running in session.scalars(
+            select(OutputAssembly).where(
+                OutputAssembly.session_id == session_id,
+                OutputAssembly.status == "running",
+                OutputAssembly.generation_run_id.is_(None),
+            )
+        ):
+            running.settings_json = {**dict(running.settings_json or {}), SELECTION_CHANGED: True}
 
     statuses = (
         ("completed", "queued", "running", "cancel_requested")

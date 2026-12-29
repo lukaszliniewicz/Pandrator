@@ -179,7 +179,9 @@ Plan and execute generation, then poll its durable work handle. Use
 assuming “latest.” For each deliverable, call
 `pandrator_plan_export_variant` with its audio mode, subtitle mode, subtitle
 selection, and the run's `generation_run_id`: the plan then lists the assembly
-it reuses or prepares and reports `speech_timing`. Without a run ID the export
+it reuses or prepares and reports `speech_timing`. A run is exported as it was
+recorded; `current_recordings=true` takes the recording chosen for every passage
+now, takes chosen or made again afterwards included. Without either the export
 uses the session's current assembly, the one made from the active speech plan.
 Read `export_audio` before executing: it names the version the export will use
 (its run, assembly time and plan revision), or, when it cannot tell, lists

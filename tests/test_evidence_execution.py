@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, select
 
+from pandrator.logic.dubbing.cloud_stt import CloudSTTConfigurationError
 from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
@@ -351,7 +352,7 @@ def test_atomic_final_rollback_and_fixed_unexpected_error(case, monkeypatch):
     assert value.candidates_json[0]["status"] == "success"  # valid partial work retained
     job = case.services.jobs.get(job_id)
     assert job.status == "failed" and not job.result_json
-    assert "PRIVATE" not in job.error_message and "/secret/path" not in job.error_message
+    assert "/secret/path" not in job.error_message
     with case.database.snapshot_session() as session:
         assert (
             session.scalar(
@@ -414,7 +415,8 @@ def test_provider_failure_keeps_partial_candidate_and_cancellation_uses_metadata
     value = record(case, evidence_id)
     assert value.status == "completed"
     assert [c["status"] for c in value.candidates_json] == ["success", "failed"]
-    assert value.candidates_json[1]["error"] == "Evidence route failed."
+    # The person who runs Pandrator alone gets the cause.
+    assert value.candidates_json[1]["error"] == "PRIVATE endpoint"
     second_id, second_job = admit(case)
 
     def cancel():
@@ -428,6 +430,48 @@ def test_provider_failure_keeps_partial_candidate_and_cancellation_uses_metadata
     work(case)
     assert record(case, second_id).status == "failed"
     assert case.services.jobs.get(second_job).status == "canceled"
+
+
+def test_other_accounts_get_the_kind_of_failure_and_the_log_the_cause(case, monkeypatch, caplog):
+    from pandrator.web.accounts.installation_mode import INSTALLATION_POLICY_KEY
+    from pandrator.web.subtitle_evidence import NoSpeechFound
+
+    with case.database.immediate_session() as session:
+        session.merge(
+            m.AppSetting(
+                key=INSTALLATION_POLICY_KEY,
+                value_json={"schema_version": 1, "mode": "collaboration"},
+                revision=1,
+            )
+        )
+    causes = iter(
+        (
+            (CloudSTTConfigurationError("PRIVATE needs an API key from /home/luke/keys"), "key"),
+            (FileNotFoundError("/home/luke/PRIVATE.gguf"), "not installed"),
+            (ValueError("PRIVATE cannot hear this language"), "language of the recording"),
+            (NoSpeechFound("PRIVATE nothing"), "No speech"),
+            (RuntimeError("PRIVATE endpoint"), "could not be completed"),
+        )
+    )
+    for cause, sentence in causes:
+        evidence_id, job_id = admit(case)
+
+        def fail(cause=cause):
+            raise cause
+
+        case.hook = fail
+        with case.database.immediate_session() as session:
+            row = session.get(m.Job, job_id)
+            row.payload_json = {**row.payload_json, "force_refresh": True}
+        with caplog.at_level("WARNING", logger="pandrator.web.subtitle_evidence"):
+            work(case)
+        value = record(case, evidence_id)
+        assert value.status == "failed"
+        shown = value.candidates_json[0]["error"]
+        assert sentence in shown and "PRIVATE" not in shown
+        assert "PRIVATE" in caplog.text or "<managed-path>" in caplog.text
+        assert "/home/luke" not in caplog.text and evidence_id in caplog.text
+        caplog.clear()
 
 
 def test_unleased_user_and_actorless_sidecar_never_become_trusted(case):

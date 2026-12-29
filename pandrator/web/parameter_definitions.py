@@ -357,7 +357,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "synchronization_trim_silence": "Trims silence before and after each speech block's audio before fitting it to the subtitle timing, keeping a short margin. Speech providers often pad short takes with silence, which pushes later speech late. Turn off to fit takes exactly as generated.",
     },
     "rvc": {
-        "enabled": "Enables applying the selected RVC voice-conversion model to generated or explicitly converted audio; a model is still required for conversion.",
+        "enabled": "Converts every new recording of the project with the selected RVC model. A model and the running RVC service are needed: without them the run stops before anything is spoken.",
         "model": "Selects the RVC model identifier sent to the local RVC conversion service; the available identifiers come from that service's model catalogue.",
         "pitch": "Sets the integer pitch shift sent to the RVC conversion service; the service defines the audible semitone interpretation.",
         "filter_radius": "Sets the RVC filter radius sent to the conversion service; the service defines the smoothing behavior and accepted range.",

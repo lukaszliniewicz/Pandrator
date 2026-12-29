@@ -48,7 +48,13 @@ TOKEN_RE = unicode_regex.compile(
     r"(?!\s)\X",
     flags=unicode_regex.UNICODE,
 )
-ROMAN_RE = re.compile(r"\b[IVXLCDM]{2,}\b")
+# Well formed, so that DVD and XXL stay ordinary capitals.
+ROMAN_RE = re.compile(
+    r"\b(?=[IVXLCDM]{2})M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
+    r"(?<=[IVXLCDM])\b"
+)
+# CV, CD, XL or MIX are more often a word or an abbreviation than a number.
+AMBIGUOUS_ROMAN_RE = re.compile(r"(?=.*[LCDM]).{2,3}")
 ALL_CAPS_RE = re.compile(r"\b[A-Z]{2,8}\b")
 ABBREVIATION_RE = re.compile(
     r"\b(?:(?:[A-Za-z]\.){2,}|Dr\.|Prof\.|Capt\.|Mr\.|Mrs\.|Ms\.|"
@@ -196,9 +202,8 @@ Decide every unresolved span exactly once. Required spans cannot use keep. Actio
 Do not rewrite the sentence and do not decide reviewed pronunciations. Audit the whole
 sentence for a missed abbreviation, number, symbol, repeated word, broken range, or OCR
 debris. Report a new issue only as a discovery using exact token IDs and exact source text.
-Never duplicate a supplied span. Prosody is normally empty and may contain at most two
-items. Return JSON only:
-{"case_id":"same ID","decisions":[{"span_id":"P1","action":"pronounce|verbalize|spell_letters|keep|uncertain","spoken":"string or null","confidence":"high|medium|low"}],"discoveries":[{"start_token_id":"T1","end_token_id":"T1","source_text":"exact text","action":"pronounce|verbalize|spell_letters","spoken":"string","confidence":"high|medium|low"}],"prosody":[{"after_token_id":"T1","kind":"short_pause|sentence_break"}]}
+Never duplicate a supplied span. Return JSON only:
+{"case_id":"same ID","decisions":[{"span_id":"P1","action":"pronounce|verbalize|spell_letters|keep|uncertain","spoken":"string or null","confidence":"high|medium|low"}],"discoveries":[{"start_token_id":"T1","end_token_id":"T1","source_text":"exact text","action":"pronounce|verbalize|spell_letters","spoken":"string","confidence":"high|medium|low"}]}
 Use empty arrays where appropriate. Never add explanations."""
 
 
@@ -221,8 +226,8 @@ Decide every unresolved span exactly once. Required spans cannot use keep. Actio
 
 Do not decide reviewed pronunciations. Any additional fix must also be reported as a
 discovery against exact token IDs and source_text. Never duplicate a supplied span.
-Prosody is normally empty and may contain at most two items. Return JSON only:
-{"case_id":"same ID","speech_template":"complete template with placeholders","decisions":[{"span_id":"P1","action":"pronounce|verbalize|spell_letters|keep|uncertain","spoken":"string or null","confidence":"high|medium|low"}],"discoveries":[{"start_token_id":"T1","end_token_id":"T1","source_text":"exact text","action":"pronounce|verbalize|spell_letters","spoken":"string","confidence":"high|medium|low"}],"prosody":[{"after_token_id":"T1","kind":"short_pause|sentence_break"}]}
+Return JSON only:
+{"case_id":"same ID","speech_template":"complete template with placeholders","decisions":[{"span_id":"P1","action":"pronounce|verbalize|spell_letters|keep|uncertain","spoken":"string or null","confidence":"high|medium|low"}],"discoveries":[{"start_token_id":"T1","end_token_id":"T1","source_text":"exact text","action":"pronounce|verbalize|spell_letters","spoken":"string","confidence":"high|medium|low"}]}
 Use empty arrays where appropriate. Never add explanations."""
 
 
@@ -423,7 +428,8 @@ def detect_candidates(
                 match.end(),
                 task=task,
                 signals=signals,
-                required=required,
+                required=required
+                and not (pattern is ROMAN_RE and AMBIGUOUS_ROMAN_RE.fullmatch(match.group())),
             )
 
     words = list(WORD_RE.finditer(text))
@@ -570,16 +576,12 @@ def validate_plan(
         errors.append("case_id does not match.")
     decisions = parsed.get("decisions")
     discoveries = parsed.get("discoveries")
-    prosody = parsed.get("prosody")
     if not isinstance(decisions, list):
         decisions = []
         errors.append("decisions must be a list.")
     if not isinstance(discoveries, list):
         discoveries = []
         errors.append("discoveries must be a list.")
-    if not isinstance(prosody, list):
-        prosody = []
-        errors.append("prosody must be a list.")
 
     candidates_by_id = {item["id"]: item for item in candidates}
     returned: list[str] = []
@@ -668,16 +670,6 @@ def validate_plan(
             errors.append(f"Discovery {index} has invalid confidence.")
             continue
         valid_discoveries.append({**raw, "start": start, "end": end})
-    if len(prosody) > 2:
-        errors.append("prosody may contain at most two entries.")
-    for index, raw in enumerate(prosody[:2]):
-        if not isinstance(raw, dict):
-            errors.append(f"Prosody item {index} is not an object.")
-            continue
-        if str(raw.get("after_token_id") or "") not in token_lookup:
-            errors.append(f"Prosody item {index} has an invalid token.")
-        if raw.get("kind") not in {"short_pause", "sentence_break"}:
-            errors.append(f"Prosody item {index} has an invalid kind.")
 
     retention = None
     placeholder_integrity = None
@@ -1239,7 +1231,6 @@ def plan_speech_text(
         status = "valid"
         mode_used = accepted.mode
         discoveries = accepted.parsed.get("discoveries", [])
-        prosody = accepted.parsed.get("prosody", [])
         validation = {
             key: value
             for key, value in accepted.validation.items()
@@ -1266,7 +1257,6 @@ def plan_speech_text(
         compiled = clean_text(compiled)
         decisions = []
         discoveries = []
-        prosody = []
         status = "safe_fallback"
         mode_used = "deterministic"
         validation = {
@@ -1300,7 +1290,6 @@ def plan_speech_text(
         "candidates": candidates,
         "decisions": decisions,
         "discoveries": discoveries,
-        "prosody": prosody,
         "validation": validation,
         "attempts": [
             {

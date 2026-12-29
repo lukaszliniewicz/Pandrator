@@ -20489,6 +20489,11 @@ export interface operations {
                             run_sequence_number: number | null;
                             run_status: string | null;
                         }[];
+                        /** @description Passages of the active speech plan, and how many of them have no recording chosen. */
+                        current_recordings: {
+                            passages: number;
+                            without_recording: number;
+                        };
                         /** @enum {string} */
                         status: "named" | "ambiguous" | "none";
                         version: {

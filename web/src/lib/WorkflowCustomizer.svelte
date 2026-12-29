@@ -331,7 +331,7 @@
           <div class="rounded-2xl border border-[var(--line)] p-5">
             <div class="section-label">Transformations</div>
             <div class="mt-4 space-y-3">
-              {#each [{ key: 'transcribe', label: 'Transcribe media' }, { key: 'correct', label: 'Correct same-language subtitles' }, { key: 'translate', label: 'Translate' }, { key: 'deterministic_normalization', label: 'Deterministic speech normalization' }, { key: 'generate_audio', label: 'Generate speech' }, { key: 'rvc', label: 'Create RVC variants' }].filter((item) => payload?.value.workflow_kind !== 'subtitles' || !['deterministic_normalization', 'generate_audio', 'rvc'].includes(item.key)) as item}<label
+              {#each [{ key: 'transcribe', label: 'Transcribe media' }, { key: 'correct', label: 'Correct same-language subtitles' }, { key: 'translate', label: 'Translate' }, { key: 'deterministic_normalization', label: 'Deterministic speech normalization' }, { key: 'generate_audio', label: 'Generate speech' }].filter((item) => payload?.value.workflow_kind !== 'subtitles' || !['deterministic_normalization', 'generate_audio'].includes(item.key)) as item}<label
                   class="flex items-start gap-3 text-sm"
                   ><input
                     type="checkbox"

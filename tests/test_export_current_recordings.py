@@ -1,0 +1,214 @@
+"""An export of the recordings somebody chose, whichever runs made them."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from pydub import AudioSegment
+from sqlalchemy import select
+
+from pandrator.web import models as m
+from pandrator.web.api import create_app
+from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.jobs import Worker
+
+
+class ExportCurrentRecordingsTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        bootstrap = BootstrapTokenStore()
+        app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.services = app.extensions["pandrator"]
+        self.database = self.services["database"]
+        self.addCleanup(self.database.dispose)
+        self.client = app.test_client()
+        csrf = self.client.post(
+            "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
+        ).get_json()
+        self.headers = {"X-CSRF-Token": csrf["csrf_token"]}
+        self.counter = 0
+        created = self._post("sessions", {"name": "Chosen", "workflow_kind": "audiobook"}, 201)
+        self.session_id = created["id"]
+        for section, value in {
+            "tts": {"service": "XTTS", "voice": "fixture"},
+            "text": {"llm_tts_optimization": False},
+            "audio": {
+                "tts_service": "XTTS", "sentence_silence_ms": 0, "paragraph_silence_ms": 0,
+                "trim_silence": False,
+            },
+            "output": {"format": "wav"},
+        }.items():
+            path = f"/api/v1/sessions/{self.session_id}/settings/{section}"
+            revision = self.client.get(path).get_json().get("revision", 0)
+            saved = self.client.patch(
+                path, json={"value": value},
+                headers={**self.headers, "If-Match": f'"{revision}"'},
+            )
+            self.assertEqual(200, saved.status_code, saved.get_json())
+        self._post(
+            f"sessions/{self.session_id}/generation-plan",
+            {"segments": [
+                {"text": "First passage.", "language": "en"},
+                {"text": "Second passage.", "language": "en"},
+            ]},
+            201,
+        )
+
+    def _post(self, path: str, payload: dict, expected: int, **headers: str) -> dict:
+        self.counter += 1
+        response = self.client.post(
+            f"/api/v1/{path}", json=payload,
+            headers={
+                **self.headers, **headers, "Idempotency-Key": f"chosen-key-{self.counter:04d}"
+            },
+        )
+        self.assertEqual(expected, response.status_code, response.get_json())
+        return response.get_json()
+
+    def _work(self, duration_ms: int = 0, during=None) -> None:
+        handlers = self.services["workflow_handlers"]
+        worker = Worker(self.services["jobs"], "chosen-worker", handlers.handlers())
+        with patch.object(
+            handlers.tts_providers, "synthesize",
+            side_effect=lambda *_a, **_k: AudioSegment.silent(duration=duration_ms),
+        ):
+            while worker.run_once():
+                if during is not None:
+                    during()
+
+    def _speak(self, duration_ms: int) -> None:
+        self._post(f"sessions/{self.session_id}/generation-runs", {"operation": "generate"}, 202)
+        self._work(duration_ms)
+
+    def _choose_older_first_passage(self) -> None:
+        with self.database.session() as session:
+            segment = session.scalar(
+                select(m.GenerationSegment).where(m.GenerationSegment.ordinal == 0)
+            )
+            older = session.scalars(
+                select(m.AudioTake)
+                .where(m.AudioTake.generation_segment_id == segment.id)
+                .order_by(m.AudioTake.created_at)
+            ).first()
+            path = f"generation-segments/{segment.id}/takes/{older.id}/select"
+            revision = segment.revision
+        self._post(path, {}, 200, **{"If-Match": f'"{revision}"'})
+
+    def _export(self, settings: dict, expected: int = 202) -> dict:
+        return self._post(f"sessions/{self.session_id}/stages/export/run", settings, expected)
+
+    def _exports(self) -> list[int]:
+        with self.database.session() as session:
+            failed = [
+                (job.kind, job.error_message)
+                for job in session.scalars(select(m.Job).where(m.Job.status == "failed"))
+            ]
+            self.assertEqual([], failed)
+            paths = [
+                self.services["paths"].managed_path(item.relative_path)
+                for item in session.scalars(
+                    select(m.Artifact)
+                    .where(m.Artifact.kind == "export")
+                    .order_by(m.Artifact.created_at)
+                )
+            ]
+        return [round(len(AudioSegment.from_wav(path)), -1) for path in paths]
+
+    def _state(self) -> dict:
+        return self.client.get(
+            f"/api/v1/sessions/{self.session_id}/export-audio"
+        ).get_json()["current_recordings"]
+
+    def test_the_file_holds_the_recordings_that_were_chosen(self):
+        self.assertEqual({"passages": 2, "without_recording": 2}, self._state())
+        self._speak(300)
+        self._speak(700)
+        self.assertEqual({"passages": 2, "without_recording": 0}, self._state())
+        self._choose_older_first_passage()
+
+        self._export({"current_recordings": True})
+        self._work()
+        self.assertEqual([1000], self._exports())
+
+        # The same choice again uses the audio that is there.
+        self._export({"current_recordings": True})
+        self._work()
+        self.assertEqual([1000, 1000], self._exports())
+        with self.database.session() as session:
+            assemblies = session.scalars(select(m.OutputAssembly)).all()
+            self.assertEqual([(None, "completed")], [
+                (item.generation_run_id, item.status) for item in assemblies
+            ])
+
+        # A run is still exported as it was recorded.
+        with self.database.session() as session:
+            newest = session.scalars(
+                select(m.GenerationRun.id).order_by(m.GenerationRun.sequence_number.desc())
+            ).first()
+        self._export({"generation_run_id": newest})
+        self._work()
+        self.assertEqual([1000, 1000, 1400], self._exports())
+
+    def test_a_choice_made_while_the_file_is_put_together_is_not_lost(self):
+        self._speak(300)
+        self._speak(700)
+        self._post(f"sessions/{self.session_id}/output-assemblies", {}, 202)
+        from pandrator.web import workflow_output_assembly
+
+        read = workflow_output_assembly._validate_loaded_takes
+
+        def choose_meanwhile(**kwargs):
+            loaded = read(**kwargs)
+            self._choose_older_first_passage()
+            return loaded
+
+        with patch.object(workflow_output_assembly, "_validate_loaded_takes", choose_meanwhile):
+            self._work()
+        with self.database.session() as session:
+            assembly = session.scalar(select(m.OutputAssembly))
+            artifact = session.get(m.Artifact, assembly.artifact_id)
+            self.assertEqual(("stale", "stale"), (assembly.status, artifact.state))
+
+        self._export({"current_recordings": True})
+        self._work()
+        self.assertEqual([1000], self._exports())
+
+    def test_an_assistant_plans_and_exports_the_same_choice(self):
+        self._speak(300)
+        self._speak(700)
+        self._choose_older_first_passage()
+        for decision in ("run", "reuse_if_unchanged"):
+            plan = self._post(
+                f"sessions/{self.session_id}/workflow-plans",
+                {
+                    "target_stage": "export",
+                    "continuation": False,
+                    "overrides": {
+                        "output": {"current_recordings": True, "export_mode": "media"}
+                    },
+                },
+                201,
+            )
+            step = next(item for item in plan["ordered_steps"] if item["stage"] == "assemble_audio")
+            self.assertEqual(decision, step["decision"])
+            self._post(
+                f"workflow-plans/{plan['plan_id']}/execute",
+                {
+                    "plan_digest": plan["plan_digest"],
+                    "accepted_confirmations": plan["required_confirmations"],
+                },
+                202,
+            )
+            self._work()
+        self.assertEqual([1000, 1000], self._exports())
+
+    def test_a_missing_recording_is_named_before_anything_is_queued(self):
+        refused = self._export({"current_recordings": True}, 409)
+        self.assertIn("2 passages have no recording yet", str(refused))
+
+
+if __name__ == "__main__":
+    unittest.main()

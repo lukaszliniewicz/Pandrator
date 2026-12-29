@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
@@ -15,6 +16,15 @@ from .settings_policy import RevisionConflict
 
 WORKFLOW_INPUT_CONSUMERS = frozenset({"translation", "generation"})
 SPEECH_OPTIMIZATION_KEYS = ("llm_tts_optimization", "llm_tts_document_optimization")
+
+
+def outcome_includes(transformations: Mapping[str, Any], stage: str) -> bool:
+    """Whether a saved outcome asks for 'correct' or 'translate'.
+
+    The product stores the name of the stage; plans made by an assistant may hold the noun.
+    """
+    noun = {"correct": "correction", "translate": "translation"}[stage]
+    return bool(transformations.get(stage) or transformations.get(noun))
 
 
 def resolved_transformations(
@@ -166,8 +176,6 @@ def resolve_pipeline(
         or deliverables.get("voiceover")
     ):
         stages.append(("generate_audio", "Generate audio"))
-    if transformations.get("rvc"):
-        stages.append(("apply_rvc", "Apply RVC"))
     if any(bool(value) for value in deliverables.values()):
         stages.append(("export", "Export"))
     return [{"key": key, "title": title} for key, title in stages]

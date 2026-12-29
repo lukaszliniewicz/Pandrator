@@ -19,6 +19,9 @@ def _confirmation_sentence(
             if not isinstance(item, dict):
                 continue
             provider = str(item.get("provider") or "external provider")
+            if provider == "unresolved":
+                services.append("a language model that has not been chosen yet")
+                continue
             model = str(item.get("model") or "").strip()
             base_url = str(item.get("base_url") or "").strip()
             parts = [provider]

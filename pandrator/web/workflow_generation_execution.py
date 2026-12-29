@@ -55,6 +55,7 @@ from .pronunciations import CONTEXT_KEY as PRONUNCIATION_CONTEXT_KEY
 from .pronunciations import pronunciation_backend
 from .speech_input_contracts import SpeechInputOwner
 from .tts_provider_contracts import TtsSynthesisResult, synthesize_with_optional_timing
+from .voice_conversion import new_recording_conversion, recordings_to_convert
 from .voice_execution_identity import voice_execution_workspace
 from .workflow_generation_finalization import (
     finalize_generation_run,
@@ -291,6 +292,7 @@ def _run_generation(
         str(value) for value in (payload.get("segment_ids") or []) if str(value)
     }
     operation = str(payload.get("operation") or "generate")
+    resuming = operation == "resume"
     speech_input_parents: dict[str, set[str]] = {}
     input_parent_lock = threading.RLock()
     identity_catalogue_cache: dict[Any, Any] | None = None
@@ -322,6 +324,10 @@ def _run_generation(
             raise ValueError(
                 "The output generation run does not match this session and plan."
             )
+        if run.operation == "rvc":
+            # A paused conversion goes on converting: resumed as speech, the rest
+            # of the book would be spoken again with the project's own voice.
+            operation = "rvc"
         run.status = "running"
         run.updated_at = utcnow()
         settings_snapshot = dict(run.settings_snapshot_json or {})
@@ -336,7 +342,6 @@ def _run_generation(
         is_audio_version = audio_version is not None
         session_id = run.session_id
         plan_revision_id = run.plan_revision_id
-        run_sequence_number = run.sequence_number
         job_id = run.job_id or str(payload.get("_job_id") or "") or None
 
     from .generation_audio_identity import (
@@ -474,8 +479,11 @@ def _run_generation(
             take.generation_segment_id
             for take, artifact in session.execute(completed_takes_query)
             if take.generation_segment_id in selected_by_id
-            and take_reuse_reason(selected_by_id[take.generation_segment_id], take, artifact,
-                                  audio_identities[take.generation_segment_id]) == "reusable"
+            and (
+                operation == "rvc"
+                or take_reuse_reason(selected_by_id[take.generation_segment_id], take, artifact,
+                                     audio_identities[take.generation_segment_id]) == "reusable"
+            )
         }
     if not segment_ids and not nothing_to_speak:
         with context.database.immediate_session() as session:
@@ -656,7 +664,7 @@ def _run_generation(
             optimization_segment_ids = [
                 segment_id
                 for segment_id in segment_ids
-                if operation != "resume" or segment_id not in completed_take_ids
+                if not resuming or segment_id not in completed_take_ids
             ]
             # Read before the words are made: a name corrected in between then counts as
             # changed afterwards, and is not passed over.
@@ -759,21 +767,24 @@ def _run_generation(
     )
     if selected_rvc_override:
         rvc_settings.update(adapt_runtime_settings("rvc", selected_rvc_override))
-    rvc_source_sequence = None
+    converts_new = bool(new_recording_conversion(settings_snapshot))
+    if operation == "rvc" or converts_new:
+        # Before the first passage: nothing is spoken for a conversion that cannot follow.
+        rvc_handler.require_rvc(rvc_settings)
+    conversion_sources: dict[str, str] = {}
     if operation == "rvc":
-        source_run_id = str(rvc_settings.get("source_run_id") or "").strip()
-        if source_run_id:
-            with context.database.session() as session:
-                source_run = session.get(GenerationRun, source_run_id)
-                if (
-                    source_run is None
-                    or source_run.session_id != session_id
-                    or source_run.plan_revision_id != plan_revision_id
-                ):
-                    raise ValueError(
-                        "The selected source generation run is unavailable."
-                    )
-                rvc_source_sequence = source_run.sequence_number
+        with context.database.session() as session:
+            conversion_sources = recordings_to_convert(
+                session,
+                session_id=session_id,
+                plan_revision_id=plan_revision_id,
+                segment_ids=segment_ids,
+                source_run_id=str(rvc_settings.get("source_run_id") or "").strip(),
+            )
+        # A book need not be complete to be converted.
+        segment_ids = [item for item in segment_ids if item in conversion_sources]
+        if not segment_ids:
+            raise ValueError("There is no recording to convert yet.")
     generated = 0
     # A resume keeps every block that already has a completed take. Count them
     # all before the loop: the pace estimate must divide by the blocks that
@@ -783,7 +794,7 @@ def _run_generation(
     # done - kept is always the number of blocks synthesised in this attempt.
     skipped = (
         sum(1 for segment_id in segment_ids if segment_id in completed_take_ids)
-        if operation == "resume"
+        if resuming
         else 0
     )
     # Kept blocks the loop has already passed. They are added to the reported
@@ -1033,7 +1044,7 @@ def _run_generation(
             batch_request_total = sum(
                 1
                 for segment_id in segment_ids
-                if operation != "resume" or segment_id not in completed_take_ids
+                if not resuming or segment_id not in completed_take_ids
             )
             progress(
                 optimization_share,
@@ -1043,7 +1054,7 @@ def _run_generation(
             if interruption is not None:
                 return interruption
             for segment_id in segment_ids:
-                if operation == "resume" and segment_id in completed_take_ids:
+                if resuming and segment_id in completed_take_ids:
                     continue
                 seed = segment_seeds[segment_id]
                 segment_tts_settings = context._apply_segment_tts_overrides(
@@ -1196,7 +1207,7 @@ def _run_generation(
                     "generated": generated,
                     **({"failed_segments": failed_segments} if failed_segments else {}),
                 }
-            if operation == "resume" and segment_id in completed_take_ids:
+            if resuming and segment_id in completed_take_ids:
                 kept_seen += 1
                 progress(
                     optimization_share
@@ -1241,43 +1252,10 @@ def _run_generation(
             take_model = optimization_model
             if operation == "rvc":
                 with context.database.session() as session:
-                    source_take = session.scalar(
-                        select(AudioTake)
-                        .join(
-                            GenerationRun,
-                            AudioTake.generation_run_id == GenerationRun.id,
-                        )
-                        .where(
-                            AudioTake.generation_segment_id == segment_id,
-                            AudioTake.status.in_(("completed", "stale")),
-                            GenerationRun.session_id == session_id,
-                            GenerationRun.plan_revision_id == plan_revision_id,
-                            GenerationRun.sequence_number
-                            <= (
-                                rvc_source_sequence
-                                if rvc_source_sequence is not None
-                                else run_sequence_number - 1
-                            ),
-                        )
-                        .order_by(
-                            GenerationRun.sequence_number.desc(),
-                            AudioTake.created_at.desc(),
-                        )
-                    )
-                    if source_take is None:
-                        source_take = session.scalar(
-                            select(AudioTake)
-                            .where(
-                                AudioTake.generation_segment_id == segment_id,
-                                AudioTake.generation_run_id.is_(None),
-                                AudioTake.is_active.is_(True),
-                                AudioTake.status.in_(("completed", "stale")),
-                            )
-                            .order_by(AudioTake.created_at.desc())
-                        )
+                    source_take = session.get(AudioTake, conversion_sources[segment_id])
                     if source_take is None or source_take.artifact_id is None:
                         raise ValueError(
-                            "The selected segment has no active audio take for RVC."
+                            f"The recording of passage {table_number} is not there any more."
                         )
                     source_artifact = session.get(Artifact, source_take.artifact_id)
                     if source_artifact is None:
@@ -1516,15 +1494,7 @@ def _run_generation(
                 take_kind = "tts"
                 parent_take_id = previous_active_take_id
                 take_settings = segment_tts_settings
-                if bool(selected_rvc_override.get("enabled")):
-                    if not str(
-                        rvc_settings.get("model")
-                        or rvc_settings.get("rvc_model")
-                        or ""
-                    ).strip():
-                        raise ValueError(
-                            "Choose an RVC model before generating an alternate RVC take."
-                        )
+                if converts_new:
                     source_frames, source_rate = int(audio.frame_count()), audio.frame_rate
                     audio = rvc_handler.process_with_rvc(audio, rvc_settings)
                     render_manifest = remap_render_parts_after_rvc(

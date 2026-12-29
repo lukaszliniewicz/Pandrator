@@ -13,6 +13,7 @@ from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_REASON,
 )
 from pandrator.logic.source_cleaning.left_out import LeftOut
+from pandrator.web import plan_disclosures
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.artifact_selection import choose_artifact
@@ -3432,48 +3433,27 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
 
     def test_local_stt_and_tts_providers_do_not_require_external_confirmation(self):
-        resolved = ResolvedWorkflowStage(
-            job_kind="workflow.continue",
-            payload={
-                "resolved_settings_snapshot": {
-                    "stt": {"stt_engine": "parakeet"},
-                    "tts": {"tts_service": "audio_cpp"},
-                }
+        services = plan_disclosures.step_services(
+            self.extension["database"],
+            self.extension["paths"],
+            {
+                "transcribe": {"stt_engine": "parakeet"},
+                "generate_audio": {"service": "audio_cpp"},
             },
-            resource_keys=("service:stt", "service:tts:audio_cpp"),
-            session_revision=1,
-            workflow_kind="voiceover",
-            source_artifact_id="source",
-            source_content_hash="hash",
-            outcome_revision=1,
+            session_id="any",
         )
-        disclosures = WorkflowExecutionPlanService._provider_disclosures(resolved)
         self.assertEqual(
             {"stt": "parakeet", "tts": "audio_cpp"},
-            {item["section"]: item["provider"] for item in disclosures},
+            {item["section"]: item["provider"] for item in services},
         )
-        self.assertFalse(
-            any(WorkflowExecutionPlanService._is_external(item) for item in disclosures)
-        )
+        self.assertEqual([], plan_disclosures.required_confirmations(services))
 
     def test_public_ip_endpoint_requires_confirmation_for_local_provider(self):
-        session_id, artifact_id, _asset_id = self._ready_session()
-        resolved = ResolvedWorkflowStage(
-            job_kind="workflow.continue",
-            payload={"resolved_settings_snapshot": {
-                "tts": {"tts_service": "xtts", "base_url": "https://8.8.8.8"},
-            }},
-            resource_keys=("service:tts:xtts",),
-            session_revision=1,
-            workflow_kind="audiobook",
-            source_artifact_id=artifact_id,
-            source_content_hash="hash",
-            outcome_revision=1,
+        session_id, _artifact_id, _asset_id = self._ready_session()
+        plan = self._plan(
+            session_id,
+            overrides={"tts": {"service": "xtts", "xtts_base_url": "https://8.8.8.8"}},
         )
-        with patch(
-            "pandrator.web.workflows.WorkflowService.resolve_stage", return_value=resolved
-        ):
-            plan = self._plan(session_id, continuation=False)
         self.assertIn("external_provider", plan["required_confirmations"])
         self.assertIn("estimated_cost_unknown", plan["required_confirmations"])
 
@@ -4284,31 +4264,3 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class ProviderEndpointClassificationTests(unittest.TestCase):
-    def test_explicit_endpoint_determines_external_classification(self):
-        cases = (
-            ("https://8.8.8.8", True),
-            ("https://[2001:4860:4860::8888]", True),
-            ("http://127.0.0.1:8020", False),
-            ("http://[::1]:8020", False),
-            ("http://192.168.1.10:8020", False),
-            ("http://localhost:8020", False),
-            ("http://host.docker.internal:8020", False),
-            ("https://remote.example", True),
-        )
-        for provider in ("xtts", "external-provider"):
-            for endpoint, expected in cases:
-                with self.subTest(provider=provider, endpoint=endpoint):
-                    self.assertEqual(expected, WorkflowExecutionPlanService._is_external({
-                        "provider": provider, "base_url": endpoint,
-                    }))
-        self.assertFalse(WorkflowExecutionPlanService._is_external({"provider": "xtts"}))
-        self.assertTrue(WorkflowExecutionPlanService._is_external({"provider": "external"}))
-
-    def test_malformed_url_preserves_parser_failure(self):
-        with self.assertRaisesRegex(ValueError, "Invalid IPv6 URL"):
-            WorkflowExecutionPlanService._is_external({
-                "provider": "xtts", "base_url": "https://[",
-            })

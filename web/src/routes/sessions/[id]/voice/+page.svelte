@@ -74,7 +74,12 @@
     section="audio"
     title="Verification, silence, fades, and assembly"
     description="Optional signal verification examines each raw generated take before fades or future normalization, and marks suspicious segments for review."
-  /><SettingsPanel {sessionId} section="rvc" title="RVC variants" />
+  /><SettingsPanel
+    {sessionId}
+    section="rvc"
+    title="Voice conversion (RVC)"
+    description="Gives every new recording of this project another voice after it is spoken. To convert recordings you already have, use “RVC conversion” on the Generation page."
+  />
 </div>
 {#if voicesOpen}<VoiceLibraryModal
     {sessionId}

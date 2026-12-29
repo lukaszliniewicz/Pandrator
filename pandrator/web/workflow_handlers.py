@@ -550,7 +550,10 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
         from pandrator.logic import tts_handler
         from pandrator.logic.tts_io_policy import TtsIoDenied, tts_io_scope
-        from pandrator.logic.tts_service_identity import normalize_service_id
+        from pandrator.logic.tts_service_identity import (
+            SERVICE_ADDRESS_SETTINGS,
+            normalize_service_id,
+        )
 
         from .credential_identity import credential_namespace
         from .speech_input_contracts import SpeechInputOwner, validate_speech_input_pin
@@ -640,13 +643,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
         adapter_id = self.tts_providers.service_id_for_settings(settings)
         api_base = str(settings.get("preview_api_base") or "").strip()
-        url_key = {
-            "audio_cpp": "audio_cpp_base_url", "xtts": "xtts_base_url",
-            "voxcpm": "voxcpm_base_url", "fishs2": "fishs2_base_url",
-            "voxtral": "voxtral_base_url", "kokoro": "kokoro_base_url",
-            "silero": "silero_base_url", "chatterbox": "chatterbox_base_url",
-            "kobold_qwen": "kobold_qwen_base_url", "magpie": "magpie_base_url",
-        }.get(adapter_id)
+        url_key = SERVICE_ADDRESS_SETTINGS.get(adapter_id)
         if url_key and api_base:
             urls[url_key] = api_base
         with self.jobs.secret_redactor.scoped_values((credential_value,)):
@@ -3235,6 +3232,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 if (
                     session_record is None
                     or session_record.workflow_kind != "audiobook"
+                    or result.get("outdated")
                     or assembly_settings.get("include_sounds", True) is False
                 ):
                     return result
@@ -3395,25 +3393,42 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         progress,
         cancel_event: threading.Event,
     ) -> str | None:
-        """Reuse or synchronously build the exact assembly required by an export plan."""
+        """Reuse or synchronously build the exact assembly required by an export plan.
+
+        Without a run it is the assembly of the recordings chosen now.
+        """
 
         from .access.assembly_execution_policy import require_export_assembly_job
-        from .workspace import find_matching_output_assembly
+        from .workspace import find_current_recordings_assembly, find_matching_output_assembly
+        from .workspace_settings import WorkspaceSettingsService
 
         cached_artifact_id = None
         assembly_id = None
         with self.database.immediate_session() as session:
             parent_job_id = require_export_assembly_job(session, session_id)
-            run = session.get(GenerationRun, generation_run_id)
-            if run is None or run.session_id != session_id:
+            run = session.get(GenerationRun, generation_run_id) if generation_run_id else None
+            if generation_run_id and (run is None or run.session_id != session_id):
                 raise ValueError("The selected generation run does not belong to this session.")
-            if run.status != "completed" and run.audio_version_json is None:
-                raise ValueError("Only a completed generation run can be exported.")
-            existing, assembly_snapshot, settings_hash = find_matching_output_assembly(
-                session, session_id=session_id, run=run,
-                resolved_settings_snapshot=resolved_settings_snapshot,
-                audio_version_side=audio_version_side,
-            )
+            if run is None:
+                tts_settings = WorkspaceSettingsService(self.database).resolve_in_session(
+                    session, session_id, ["tts"]
+                )[0]["tts"]
+                existing, assembly_snapshot, settings_hash, plan_revision_id = (
+                    find_current_recordings_assembly(
+                        session, session_id=session_id,
+                        resolved_settings_snapshot=resolved_settings_snapshot,
+                        tts_settings=tts_settings,
+                    )
+                )
+            else:
+                if run.status != "completed" and run.audio_version_json is None:
+                    raise ValueError("Only a completed generation run can be exported.")
+                plan_revision_id = run.plan_revision_id
+                existing, assembly_snapshot, settings_hash = find_matching_output_assembly(
+                    session, session_id=session_id, run=run,
+                    resolved_settings_snapshot=resolved_settings_snapshot,
+                    audio_version_side=audio_version_side,
+                )
             if existing is not None and existing.artifact_id:
                 output = resolved_settings_snapshot.get("output", {})
                 record = session.get(SessionRecord, session_id)
@@ -3431,11 +3446,11 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     session, session_id, run, audio_version_side,
                 )
                 assembly = OutputAssembly(
-                    session_id=session_id, generation_run_id=generation_run_id,
+                    session_id=session_id, generation_run_id=run.id if run else None,
                     job_id=parent_job_id, status="queued",
                     settings_json={
                         "resolved": assembly_snapshot,
-                        "plan_revision_id": run.plan_revision_id,
+                        "plan_revision_id": plan_revision_id,
                         **(selection or {}),
                     },
                     settings_hash=settings_hash,
@@ -3444,7 +3459,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 session.flush()
                 assembly_id = assembly.id
         if cached_artifact_id is not None:
-            progress(0.68, "Using the selected generation run assembly")
+            progress(0.68, "Using the audio that was assembled before")
             return cached_artifact_id
         assert assembly_id is not None
         result = self.assemble_generation_output(
@@ -3455,11 +3470,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             return None
         artifact_id = str((result or {}).get("artifact_id") or "")
         if not artifact_id:
-            raise ValueError("The selected generation run could not be assembled for export.")
+            raise ValueError("The selected recordings could not be assembled for export.")
+        if not generation_run_id:
+            with self.database.session() as session:
+                state = session.scalar(select(Artifact.state).where(Artifact.id == artifact_id))
+            if state != "current":
+                raise ValueError(
+                    "The recordings were changed while this file was being made. Export again."
+                )
         return artifact_id
 
     def export_variant(self, payload, progress, cancel_event):
-        """Assemble the selected completed generation run when needed, then export once."""
+        """Assemble the chosen recordings when needed, then export once."""
 
         from .access.delivery_execution_policy import (
             capture_delivery_execution,
@@ -3494,11 +3516,16 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             export_progress = _scaled_progress_callback(progress, 0.7, 1.0)
         else:
             export_progress = progress
+        # A run's assembly is found again by its run; the current recordings have none,
+        # so the export is bound to the file by its ID, as a planned export is.
+        binding = (
+            "pinned_assembly_artifact_id" if generation_run_id else "expected_assembly_artifact_id"
+        )
         export_payload = (
             {
                 **payload,
                 "resolved_settings_snapshot": resolved_snapshot,
-                "pinned_assembly_artifact_id": pinned_assembly_artifact_id,
+                binding: pinned_assembly_artifact_id,
             }
             if pinned_assembly_artifact_id
             else payload

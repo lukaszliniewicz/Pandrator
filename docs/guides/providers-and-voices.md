@@ -610,9 +610,19 @@ key into a prompt, MCP tool argument, target profile, log, or source document.
 ## RVC is a separate transformation
 
 RVC converts generated speech into a trained target voice. It does not replace
-the TTS stage. Pandrator retains the original generated take and the converted
-take so you can compare them. Listen for consonant loss, pitch artifacts,
-noise, and identity drift before selecting the converted result.
+the TTS stage. There are two ways to use it:
+
+- **RVC conversion** in the menu of the Generation page converts recordings you already have: the one
+  chosen for each passage, or those of the run you are looking at. The original
+  stays, so you can compare the two, and another model starts from the original
+  again. Passages without a recording are left out.
+- **Voice conversion (RVC) in the project's voice settings** converts every new
+  recording as it is made. Only the converted recording is kept.
+
+Pandrator asks the RVC service before the first passage. If it cannot be
+reached, the run stops there and says so; if it is lost on the way, the
+recordings converted so far are kept. Listen for consonant loss, pitch
+artifacts, noise, and identity drift before you choose a converted recording.
 
 For how voices enter an audiobook or timed voiceover, continue with
 [your first audiobook](../getting-started/first-audiobook.md) or

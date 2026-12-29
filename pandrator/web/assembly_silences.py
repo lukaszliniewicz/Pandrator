@@ -8,6 +8,9 @@ from typing import Any
 
 from .audio_assembly import AudioSilenceInsertion
 
+# RVC works in steps of 10 ms and loses the last one or two of them: a recording comes
+# back 17 to 23 ms shorter at its end, whatever its length (measured with rvc-python).
+RVC_LENGTH_TOLERANCE_MS = 50
 SILENCE_POLICY = "assembly-v1"
 
 
@@ -79,8 +82,12 @@ def remap_render_parts_after_rvc(
         render_part_silences({"render_parts": result})
         if result[-1]["end_frame"] != source_frames or result[-1]["sample_rate_hz"] != source_rate:
             raise ValueError("RVC source render parts do not match the source PCM frames.")
-        if len(result) > 1 and source_frames * target_rate != target_frames * source_rate:
-            raise ValueError("RVC changed raw take duration; assembly-only voice boundaries cannot be mapped safely.")
+        source_ms, target_ms = source_frames * 1000 / source_rate, target_frames * 1000 / target_rate
+        if len(result) > 1 and abs(source_ms - target_ms) > max(RVC_LENGTH_TOLERANCE_MS, source_ms / 100):
+            raise ValueError(
+                "The voice conversion (RVC) changed the length of a passage with several "
+                "voices, so the places where they change are not known any more."
+            )
     for part in result:
         part.pop("speech_timing", None)
         if marked:
@@ -89,7 +96,9 @@ def remap_render_parts_after_rvc(
                 part["duration_ms"] = round(target_frames * 1000 / target_rate)
             else:
                 for key in ("start_frame", "end_frame"):
-                    part[key] = round(part[key] * target_rate / source_rate)
+                    part[key] = min(round(part[key] * target_rate / source_rate), target_frames)
+                if part is result[-1]:
+                    part["end_frame"] = target_frames
             part["sample_rate_hz"] = target_rate
         else:
             for key in ("start_frame", "end_frame", "sample_rate_hz"):

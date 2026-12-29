@@ -140,6 +140,7 @@ def test_member_reads_and_edits_another_members_project(design):
         "status": "none",
         "version": None,
         "candidates": [],
+        "current_recordings": {"passages": 1, "without_recording": 1},
     }
     body(f.users.bob.get(f"/api/v1/generation-runs/{p.run_id}"))
     body(

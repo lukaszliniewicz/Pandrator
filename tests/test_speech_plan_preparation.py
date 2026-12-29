@@ -305,6 +305,44 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             with self.assertRaises(RevisionConflict):
                 run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
 
+    def test_marked_text_is_refused_before_the_first_paid_request(self):
+        from pandrator.web import speech_plan_preparation as preparation
+
+        payload = self._queue()
+        prepare = preparation.prepare_speech_plan_data
+
+        def marked(*args, **kwargs):
+            prepared = prepare(*args, **kwargs)
+            prepared["records"][-1]["speech_xml"] = "<segment><dialogue>Second.</dialogue></segment>"
+            return prepared
+
+        with patch.object(preparation, "prepare_speech_plan_data", side_effect=marked), patch.object(
+            preparation, "build_llm_settings", side_effect=self._model
+        ), patch("pandrator.web.tts_optimization.optimize_texts") as optimize:
+            with self.assertRaisesRegex(ValueError, "speech markup"):
+                run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+        optimize.assert_not_called()
+
+    def test_a_passage_longer_than_the_limit_can_be_spoken(self):
+        plan = self.services.generation.create_plan(
+            self.sid, source_revision_id=None, settings={},
+            segments=[
+                {"text": "Short."},
+                {"text": "In 1789 and 1848.", "optimized_text": "In seventeen eighty-nine " * 12},
+            ],
+        )
+        with self.services.database.session() as session:
+            rows = list(session.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == plan["active_revision_id"])
+                .order_by(m.GenerationSegment.ordinal)
+            ))
+            rows[1].optimized_text = "In seventeen eighty-nine " * 12
+        status = self.client.get(f"/api/v1/sessions/{self.sid}/generation-plan/status").get_json()
+        self.assertIn("Passage 2 has 300 characters", status["warning"])
+        self.assertIsNone(status["generation_blocked_reason"])
+        self.assertTrue(status["can_generate"])
+
     def test_settings_changed_during_optimizer_never_selects_result(self):
         initial = self._prepare().get_json()
         payload = self._queue()
