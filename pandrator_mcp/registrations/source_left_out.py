@@ -43,5 +43,9 @@ def register_source_left_out_tools(
             source_left_out,
             runtime,
             SourceLeftOutInput,
-            {key: value for key, value in locals().items() if key in SourceLeftOutInput.model_fields},
+            {
+                key: value
+                for key, value in locals().items()
+                if key in SourceLeftOutInput.model_fields and value is not None
+            },
         )

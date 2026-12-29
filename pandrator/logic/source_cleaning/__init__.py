@@ -38,6 +38,7 @@ from .pipeline import (
     PHASE_HELP_TEXT,
     PHASE_ORDER,
     SourceCleaningPipelineConfig,
+    current_phase_names,
     resolve_phase_max_iterations,
     run_cleaning_pipeline,
 )
@@ -67,6 +68,7 @@ __all__ = [
     "SourceDocument",
     "apply_cleaning_operations",
     "counts_by_reason",
+    "current_phase_names",
     "oversized_deletions",
     "read_left_out",
     "word_share_left_out",

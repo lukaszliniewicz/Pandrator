@@ -20,17 +20,26 @@ from .media_input_policy import (
 )
 
 
+def _in_eight_bits(img: Image.Image) -> Image.Image:
+    """A 16-bit picture with its greys scaled; any other comes back as it is.
+
+    Pillow cuts 16-bit greys off at 255 instead of scaling them.
+    """
+    if not img.mode.startswith('I'):
+        return img
+    transparent = img.info.get('transparency')
+    exact = img.convert('I')
+    scaled = exact.point(lambda grey: grey / 256).convert('L')
+    if isinstance(transparent, int):
+        visible = [0 if grey == transparent else 255 for grey in range(65536)]
+        scaled.putalpha(exact.point(visible, 'L'))
+    return scaled
+
+
 def _optimize_image(image_path: str, target_format: str = 'JPEG', max_size: tuple = (500, 500)) -> bytes:
     """Optimizes an image for embedding."""
     with Image.open(image_path) as img:
-        if img.mode.startswith('I'):
-            # Pillow cuts 16-bit greys off at 255 instead of scaling them.
-            transparent = img.info.get('transparency')
-            exact = img.convert('I')
-            img = exact.point(lambda grey: grey / 256).convert('L')
-            if isinstance(transparent, int):
-                visible = [0 if grey == transparent else 255 for grey in range(65536)]
-                img.putalpha(exact.point(visible, 'L'))
+        img = _in_eight_bits(img)
         if img.mode != 'RGB':
             if img.mode in {'RGBA', 'LA'} or (img.mode == 'P' and 'transparency' in img.info):
                 rgba = img.convert('RGBA')
@@ -95,11 +104,11 @@ def _save_metadata_and_cover(output_path: str, output_format: str, metadata: dic
                     else:
                         # Palette, CMYK, WebP and GIF covers are converted the
                         # same way as uploaded covers, to a playable PNG.
-                        has_alpha = (
-                            image.mode in {"RGBA", "LA", "PA"}
-                            or "transparency" in image.info
+                        picture = _in_eight_bits(image)
+                        has_alpha = picture.mode in {"RGBA", "LA", "PA"} or (
+                            picture is image and "transparency" in image.info
                         )
-                        converted = image.convert("RGBA") if has_alpha else image.convert("RGB")
+                        converted = picture.convert("RGBA" if has_alpha else "RGB")
                         png_buffer = io.BytesIO()
                         converted.save(png_buffer, format="PNG")
                         cover_data = png_buffer.getvalue()

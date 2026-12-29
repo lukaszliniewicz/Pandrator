@@ -267,10 +267,11 @@ class JobQueue:
         self._unreleased_retry_at = 0.0
         self._unreleased_retry_seconds = UNRELEASED_RESUME_RETRY_SECONDS
         self._unreleased_lock = threading.Lock()
-        # job id -> ((owner, generation), monotonic time the passed lease was
-        # first seen by this reaper). Ownership and the generation are the
-        # fences; the grace only decides when a silent live worker is taken over.
-        self._passed_lease_grace: dict[str, tuple[tuple[str, int], float]] = {}
+        # job id -> ((owner, generation, expiry), monotonic time that lease was
+        # first seen passed by this reaper). Ownership and the generation are
+        # the fences; the grace only decides when a silent live worker is taken
+        # over.
+        self._passed_lease_grace: dict[str, tuple[tuple[str, int, datetime], float]] = {}
         self._passed_lease_lock = threading.Lock()
         self._unreleased_scan_at = time.monotonic()
 
@@ -417,7 +418,9 @@ class JobQueue:
                 self._clear_passed_lease_grace(job_id)
                 stale.append(job_id)
                 continue
-            key = (owner, int(generation or 0))
+            # A renewal moves the expiry, and may have been heard only by
+            # the owner's queue, so the expiry is part of what was observed.
+            key = (owner, int(generation or 0), as_utc(expires_at))
             if as_utc(expires_at) <= now and alive[owner]:
                 with self._passed_lease_lock:
                     seen = self._passed_lease_grace.get(job_id)
@@ -428,7 +431,7 @@ class JobQueue:
                         first_seen = seen[1]
                 if monotonic_now - first_seen < grace:
                     continue
-                # Keep the expired grace with this generation: a later reaper
+                # Keep the expired grace with this expiry: a later reaper
                 # pass must not start a fresh grace and let the dead beat live.
                 stale.append(job_id)
                 continue
@@ -621,21 +624,19 @@ class JobQueue:
                     {"code": job.error_code, "message": job.error_message},
                 )
                 terminal_job_ids.append(job.id)
-            elif as_utc(job.lease_expires_at) > now:
-                # Attempts remain and the owner is gone before its lease ran
-                # out: end the lease where the owner was judged dead, so the
-                # claim path, which reclaims only passed leases, retries the
-                # job now instead of when the long lease would have passed.
-                self._end_lease_locked(
-                    session,
-                    job,
-                    min(
+            elif job.lease_owner is not None or as_utc(job.lease_expires_at) > now:
+                # Attempts remain: put the job back into the queue by ending
+                # its lease, which is what the claim path takes. An owner gone
+                # before its lease ran out is retried now instead of when the
+                # long lease would have passed.
+                ended_at = as_utc(job.lease_expires_at)
+                if ended_at > now:
+                    ended_at = min(
                         now,
-                        as_utc(job.lease_expires_at)
+                        ended_at
                         - timedelta(seconds=WORKER_LEASE_SECONDS - DEAD_WORKER_SECONDS),
-                    ),
-                    now,
-                )
+                    )
+                self._end_lease_locked(session, job, ended_at, now)
         if terminal_job_ids:
             for job_id in terminal_job_ids:
                 self._clear_passed_lease_grace(job_id)
@@ -1653,8 +1654,12 @@ class JobQueue:
             .where(
                 or_(
                     self._available_filter(now),
+                    # Only what the reconciliation has put back: a passed
+                    # lease alone may belong to a sleeping owner, and a
+                    # cancelled job is never started again.
                     and_(
-                        Job.status.in_(OWNED_JOB_STATUSES),
+                        Job.status == "running",
+                        Job.lease_owner.is_(None),
                         Job.lease_expires_at.is_not(None),
                         Job.lease_expires_at <= now,
                     ),
@@ -3088,13 +3093,15 @@ class Worker:
                 error,
             )
             if job is not None and lease_generation is not None:
+                # A full disk can stop the record of a failure as well.
+                problem = database_problem(error)
                 try:
                     if resources_acquired:
                         self.queue.fail(
                             job.id,
                             self.worker_id,
-                            "worker_infrastructure_error",
-                            safe_message,
+                            problem.code if problem else "worker_infrastructure_error",
+                            problem.message if problem else safe_message,
                             lease_generation=lease_generation,
                             trace=safe_trace,
                         )

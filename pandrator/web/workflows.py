@@ -242,6 +242,7 @@ class WorkflowService:
                     WorkspaceSettingsService(self.database),
                     session_id,
                     resolved.payload,
+                    run_values=settings,
                 )
         with self.database.immediate_session() as session:
             require_session_access(session, context, session_id, ProjectAction.RUN)

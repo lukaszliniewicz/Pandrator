@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import replace
 
 from ..epub_narration import validate_narration_modes
@@ -8,9 +9,9 @@ from ..left_out import (
     LeftOut,
     cleaned_paragraphs,
     finalize_left_out,
-    human_place,
     leave_out,
     slot_before,
+    word_tokens,
 )
 from ..prose import ends_sentence, is_protected_prose, legal_phrases, reads_as_prose
 from . import boilerplate, chapters, diagnostics, footnotes, illustrations, parser, toc
@@ -18,6 +19,10 @@ from .diagnostics import EpubExtractionError as EpubExtractionError
 from .diagnostics import EpubExtractionResult as EpubExtractionResult
 from .diagnostics import EpubSourceProbe as EpubSourceProbe
 from .note_targets import NoteDocumentIndex
+
+# In place of a file name, for the licence cut from the text of the whole book.
+GUTENBERG_START = "gutenberg-start"
+GUTENBERG_END = "gutenberg-end"
 
 
 def extract_clean_epub_with_left_out(
@@ -54,6 +59,7 @@ def extract_clean_epub_with_left_out(
         if boilerplate.is_front_position(idx, total_spine_files)
     }
 
+    note_files: list[str] = []
     for idx, item in enumerate(spine):
         href = item["href"]
         if href not in parsed_docs:
@@ -68,8 +74,7 @@ def extract_clean_epub_with_left_out(
             left_out.extend(entries)
             continue
         if footnotes.is_footnote_file(href, size, parsed_doc=doc, spine_item=item):
-            _, entries = leave_out(blocks, range(len(blocks)), "note", file=href)
-            left_out.extend(entries)
+            note_files.append(href)
             continue
         if boilerplate.is_front_boilerplate(
             idx, total_spine_files, size, href, blocks=blocks, book_words=book_words,
@@ -254,7 +259,11 @@ def extract_clean_epub_with_left_out(
 
             if title:
                 if title and _norm_title(title) != last_chapter_title_norm:
-                    if not title.startswith("[[Chapter]]"):
+                    if Counter(word_tokens(block.get("text", ""))) - Counter(word_tokens(title)):
+                        # A title from the contents over the first paragraph of a
+                        # chapter: the paragraph stays.
+                        formatted_blocks.append(_heading_block(doc_href, title))
+                    elif not title.startswith("[[Chapter]]"):
                         block_copy["text"] = f"[[Chapter]]{title}"
                     last_chapter_title_norm = _norm_title(title)
 
@@ -271,7 +280,7 @@ def extract_clean_epub_with_left_out(
             backlink_map=backlink_map,
             document_index=document_index,
             left_out=left_out,
-            line_of_index_out=line_of_index_by_href.setdefault(doc_href, {}),
+            lines_by_href=line_of_index_by_href,
         )
         doc_lines_by_href[doc_href] = doc_lines
 
@@ -279,35 +288,48 @@ def extract_clean_epub_with_left_out(
         if chapter_text:
             extracted_chapters.append(chapter_text)
 
+    # Notes that a marker led to are in the text or in the list by now.
+    for href in note_files:
+        blocks = parsed_docs[href].get("blocks", [])
+        unread = [
+            index
+            for index, block in enumerate(blocks)
+            if (href, block["block_index"]) not in repositioned_block_ids
+        ]
+        left_out.extend(leave_out(blocks, unread, "note", file=href)[1])
+
     full_text = "\n\n".join(extracted_chapters)
 
-    gutenberg_prefix = ""
+    prefix_paragraphs = start_removed = 0
     start_match = boilerplate.PROJECT_GUTENBERG_START_RE.search(full_text)
     if start_match:
         removed = full_text[:start_match.end()].strip()
         if removed:
             left_out.append(
-                LeftOut(removed, "publishing_details", "before Chapter 1", file="gutenberg")
+                LeftOut(removed, "publishing_details", "before Chapter 1", file=GUTENBERG_START)
             )
-        gutenberg_prefix = full_text[: start_match.end()]
+        all_paragraphs = len(cleaned_paragraphs(full_text))
+        prefix_paragraphs = len(cleaned_paragraphs(removed))
         full_text = full_text[start_match.end():].strip()
-        left_out[-1] = replace(left_out[-1], before_index=0)
+        # The last of them stays if only its beginning was cut.
+        start_removed = all_paragraphs - len(cleaned_paragraphs(full_text))
 
     end_match = boilerplate.PROJECT_GUTENBERG_END_RE.search(full_text)
     if end_match:
         removed = full_text[end_match.start():].strip()
         if removed:
             left_out.append(
-                LeftOut(removed, "publishing_details", "at the end", file="gutenberg")
+                LeftOut(removed, "publishing_details", "at the end", file=GUTENBERG_END)
             )
         full_text = full_text[:end_match.start()].strip()
 
     # Exact paragraph numbers for every block of every spine document, in one
     # pass from the end. No search by text is used anywhere.
-    start_removed = len(cleaned_paragraphs(gutenberg_prefix)) if gutenberg_prefix else 0
+    kept_count = len(cleaned_paragraphs(full_text))
     spine_hrefs = [item["href"] for item in spine]
     ordered_keys: list[tuple[str, int]] = []
     kept_paragraph: dict[tuple[str, int], int] = {}
+    start_key: tuple[str, int] = (GUTENBERG_START, 0)
     paragraph_cursor = 0
     for href in spine_hrefs:
         doc = parsed_docs.get(href)
@@ -329,32 +351,29 @@ def extract_clean_epub_with_left_out(
             if line_no is None or line_no >= len(lines_paragraph_counts):
                 continue
             if lines_paragraph_counts[line_no]:
-                kept_paragraph[key] = max(
-                    0, paragraph_cursor + running_counts[line_no] - start_removed
-                )
+                paragraph = paragraph_cursor + running_counts[line_no]
+                if paragraph < prefix_paragraphs:
+                    start_key = key
+                if start_removed <= paragraph < start_removed + kept_count:
+                    kept_paragraph[key] = paragraph - start_removed
         paragraph_cursor += sum(lines_paragraph_counts)
-    slot_before_index = slot_before(ordered_keys, kept_paragraph)
-    final_paragraphs = cleaned_paragraphs(full_text)
+    slots = slot_before(ordered_keys, kept_paragraph)
+    position = {key: number for number, key in enumerate(ordered_keys)}
 
-    def place_for_index(index: int | None, page: int | None) -> str:
-        if index is None:
-            return human_place(at_end=True, page=page)
-        if index < len(final_paragraphs) and final_paragraphs[index].startswith("[[Chapter]]"):
-            title = final_paragraphs[index].removeprefix("[[Chapter]]").strip()
-            return human_place(chapter_title="before " + title, page=page)
-        for pos in range(index - 1, -1, -1):
-            if final_paragraphs[pos].startswith("[[Chapter]]"):
-                return human_place(
-                    chapter_title=final_paragraphs[pos].removeprefix("[[Chapter]]").strip(),
-                    page=page,
-                )
-        return human_place(at_start=True, page=page)
+    def stands(entry: LeftOut) -> tuple[str, int]:
+        return start_key if entry.file == GUTENBERG_START else (entry.file, entry.block_index or 0)
 
+    # In the order of the book, whichever rule came first.
+    left_out.sort(key=lambda entry: position.get(stands(entry), len(ordered_keys)))
     return full_text, finalize_left_out(
-        left_out,
+        [
+            replace(
+                entry,
+                before_index=0 if entry.file == GUTENBERG_START else slots.get(stands(entry)),
+            )
+            for entry in left_out
+        ],
         full_text,
-        slot_before_index=slot_before_index,
-        place_for_index=place_for_index,
     )
 
 

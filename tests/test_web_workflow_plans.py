@@ -12,6 +12,7 @@ from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_MARKER_KEY,
     EARLY_REPAIR_REASON,
 )
+from pandrator.logic.source_cleaning.left_out import LeftOut
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.artifact_selection import choose_artifact
@@ -608,6 +609,36 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             "payload",
             first.get_data(as_text=True).lower(),
         )
+
+    def test_what_was_put_back_binds_only_a_plan_that_cleans(self):
+        from pandrator.web.source_left_out import choice_for, set_choices
+
+        session_id, _artifact_id, _asset_id = self._ready_session()
+
+        def put_back(text):
+            with self.extension["database"].immediate_session() as db_session:
+                set_choices(db_session, session_id, [choice_for(LeftOut(text, "note", ""))])
+
+        # Its steps run the cleaning, which keeps what was put back.
+        plan = self._plan(session_id)
+        self.assertIn(
+            ("clean_source", "run"),
+            [(step["stage"], step["decision"]) for step in plan["ordered_steps"]],
+        )
+        put_back("A note.")
+        stale = self._execute(plan, key="plan-before-the-choice")
+        self.assertEqual(409, stale.status_code, stale.get_json())
+        self.assertEqual("plan_stale", stale.get_json()["error"]["code"])
+
+        plan = self._plan(session_id, target_stage="clean_source")
+        self.assertEqual(202, self._execute(plan, key="plan-after-the-choice").status_code)
+
+        # A plan that does not clean has nothing to do with it.
+        session_id, _translation_id = self._voiceover_session_with_translation()
+        plan = self._plan(session_id)
+        self.assertNotIn("clean_source", [step["stage"] for step in plan["ordered_steps"]])
+        put_back("Another note.")
+        self.assertEqual(202, self._execute(plan, key="plan-without-cleaning").status_code)
 
     def test_dispatch_translation_is_reused_with_its_evidence(self):
         session_id, _translation_id = self._voiceover_session_with_translation(

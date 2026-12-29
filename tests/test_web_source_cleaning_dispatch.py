@@ -10,7 +10,9 @@ from pandrator.logic.source_cleaning import SourceBlock, SourceDocument
 from pandrator.logic.source_cleaning.deterministic import (
     EpubExtractionResult,
     EpubSourceProbe,
+    extract_epub_with_diagnostics,
 )
+from pandrator.logic.source_cleaning.left_out import read_left_out
 from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
@@ -27,6 +29,13 @@ from pandrator.web.schemas import (
     SourceCleaningDispatchBatchSubmitResponse,
 )
 from pandrator.web.source_cleaning_dispatch import _applicable_operation, _build_phase_packets
+from pandrator.web.source_left_out import insert_passages
+from tests.left_out_assertions import (
+    assert_before_matches_cleaned_text,
+    assert_each_goes_back_to_its_own_place,
+    assert_words_accounted_for,
+)
+from tests.test_source_cleaning_keeps_text import write_book
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -84,7 +93,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             headers["Idempotency-Key"] = key
         return headers
 
-    def _source(self):
+    def _source(self, documents=None):
         session = self.extension["sessions"].create(
             "Passive EPUB",
             workflow_kind="audiobook",
@@ -93,7 +102,10 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         directory = self.extension["paths"].sessions / session.storage_key
         directory.mkdir(parents=True, exist_ok=True)
         source_path = directory / "book.epub"
-        source_path.write_bytes(b"test-epub-placeholder")
+        if documents:
+            write_book(source_path, documents)
+        else:
+            source_path.write_bytes(b"test-epub-placeholder")
         artifact = self.extension["artifacts"].register(
             source_path,
             kind="source",
@@ -486,6 +498,86 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertNotIn("Table of Contents", output)
         self.assertNotIn("Copyright 2026", output)
 
+    def test_epub_dispatch_lists_what_the_extraction_left_out(self):
+        legal = "Copyright 1901 by Example Press. All rights reserved."
+        advert = "Also by this author: The Lighthouse, The Ferry and The Long Quay."
+        chapters = [
+            f"<h1>Chapter {number}</h1><p>Morning {number} came slowly over the old harbour.</p>"
+            f"{middle}<p>Evening {number} found the same people on the same quay.</p>"
+            for number, middle in enumerate((f"<p>{legal}</p>", f"<p>{advert}</p>", f"<p>{legal}</p>"), 1)
+        ]
+        session_id, source_id = self._source(
+            [(f"c{number}.xhtml", body) for number, body in enumerate(chapters)]
+        )
+        with self.extension["database"].session() as session:
+            path = self.extension["paths"].managed_path(session.get(Artifact, source_id).relative_path)
+        extraction = extract_epub_with_diagnostics(str(path))
+        self.assertEqual([legal, legal], [entry.text for entry in extraction.left_out])
+        source = insert_passages(extraction.text, list(extraction.left_out))[0]
+
+        run_id = self._create(session_id, source_id)["run_id"]
+        prepared = self.extension["source_cleaning_dispatch"].prepare_run(
+            run_id, lambda _fraction, _message: None, Event()
+        )
+        final = {}
+        for ordinal in range(prepared["batch_count"]):
+            claimed = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-runs/{run_id}/claim",
+                json={"lease_seconds": 900},
+                headers=self._headers(f"left-out-claim-{ordinal}"),
+            ).get_json()
+            operations = [
+                {"op": "delete_blocks", "block_ids": [block["block_id"]], "reason": "An advertisement."}
+                for block in claimed["batch"]["evidence"]["candidate_blocks"]
+                if claimed["task"]["phase"] == "text_repair" and advert in block["text"]
+            ]
+            submitted = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-batches/{claimed['batch_id']}/submit",
+                json={
+                    "lease_token": claimed["lease_token"],
+                    "result": {
+                        "kind": "source_cleaning",
+                        "phase": claimed["task"]["phase"],
+                        "decisions": [
+                            {"operation_id": proposal["operation_id"], "verdict": "accept"}
+                            for proposal in claimed["batch"]["proposals"]
+                        ],
+                        "operations": operations,
+                        "summary": "Reviewed.",
+                        "confidence": 0.9,
+                    },
+                },
+                headers=self._headers(f"left-out-submit-{ordinal}"),
+            )
+            self.assertEqual(200, submitted.status_code, submitted.get_json())
+            final = submitted.get_json()
+        self.assertEqual("completed", final["run_status"])
+
+        with self.extension["database"].session() as session:
+            clean = session.get(Artifact, final["result_artifact_id"])
+            left_list = session.scalar(
+                select(Artifact).where(
+                    Artifact.session_id == session_id, Artifact.role == "left_out_list"
+                )
+            )
+            managed = self.extension["paths"].managed_path
+            cleaned = managed(clean.relative_path).read_text(encoding="utf-8")
+            left_out = read_left_out(managed(left_list.relative_path))
+            metadata = clean.metadata_json
+        self.assertEqual([legal, advert, legal], [entry.text for entry in left_out])
+        assert_words_accounted_for(source, cleaned, left_out)
+        assert_before_matches_cleaned_text(cleaned, left_out)
+        whole = assert_each_goes_back_to_its_own_place(source, cleaned, left_out)
+        self.assertEqual(
+            source.replace("[[Chapter]]", "").split(), whole.replace("[[Chapter]]", "").split()
+        )
+        self.assertEqual(len(source.split()), metadata["left_out_source_words"])
+
+        # A run prepared by an older version knows nothing of the extraction.
+        older = self._document("book.epub").to_dict()
+        older.pop("left_out")
+        self.assertEqual([], SourceDocument.from_dict(older).left_out)
+
     def test_epub_dispatch_fails_before_artifacts_or_batches_for_encrypted_input(self):
         session_id, source_id = self._source()
         created = self._create(session_id, source_id)
@@ -688,6 +780,51 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             batch = db_session.get(SourceCleaningDispatchBatch, claim["batch_id"])
             assert batch is not None
             self.assertNotIn("raw-only", batch.input_json["valid_block_ids"])
+
+    def test_a_waiting_metadata_batch_of_an_earlier_run_counts_as_done(self):
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_id)
+        document = self._document("book.epub")
+        with (
+            # An earlier version prepared a batch for the metadata phase.
+            patch(
+                "pandrator.web.source_cleaning_dispatch._DISPATCH_PHASE_ORDER",
+                ["metadata", "navigation", "text_repair"],
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch._build_phase_packets",
+                return_value=[],
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                return_value=EpubExtractionResult.success(document.plain_text()),
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "build_cleaned_epub_source_document",
+                return_value=document,
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "propose_embedded_chapter_operations",
+                return_value=[],
+            ),
+        ):
+            self.extension["source_cleaning_dispatch"].prepare_run(
+                created["run_id"], lambda *_args: None, Event()
+            )
+
+        claim = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-runs/{created['run_id']}/claim",
+            json={},
+            headers=self._headers("source-cleaning-retired-claim"),
+        )
+
+        self.assertEqual(200, claim.status_code, claim.get_json())
+        self.assertEqual("navigation", claim.get_json()["task"]["phase"])
+        with self.extension["database"].session() as session:
+            run = session.get(SourceCleaningDispatchRun, created["run_id"])
+            self.assertEqual(1, run.completed_batch_count)
 
     def test_custom_operation_cannot_target_an_unexposed_block(self):
         session_id, source_id = self._source()

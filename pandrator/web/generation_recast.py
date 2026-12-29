@@ -606,12 +606,14 @@ def prepare_recast(
         by_revision: dict[str, list[str]] = {}
         for value in provenance.values():
             run = provenance_runs.get(value[2])
-            if run is not None:
-                by_revision.setdefault(run.plan_revision_id, []).append(value[3])
+            # A recording copied with its project has no run here; its block is one
+            # of those the plan lists now.
+            recorded_revision_id = run.plan_revision_id if run is not None else revision_id
+            by_revision.setdefault(recorded_revision_id, []).append(value[3])
         recorded_segments: dict[str, Any] = {}
-        for revision_id, block_ids in by_revision.items():
+        for recorded_revision_id, block_ids in by_revision.items():
             recorded_segments.update(
-                plan_blocks.blocks_in_revision(session, revision_id, block_ids)
+                plan_blocks.blocks_in_revision(session, recorded_revision_id, block_ids)
             )
         context = AudioIdentityContext(session, snapshot)
         counts = {

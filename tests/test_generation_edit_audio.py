@@ -1452,6 +1452,29 @@ def test_reconcile_copies_the_same_takes_as_the_full_scan(case, monkeypatch):
 
 
 @pytest.mark.usefixtures("host_execution_actor")
+def test_a_reconcile_after_the_run_ended_keeps_its_pronunciation_setting(case):
+    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.pronunciations import PronunciationLibrary
+
+    revision_id = _build_edit_copy_with_two_ancestors(case)
+    with case.database.immediate_session() as session:
+        for run in session.scalars(select(GenerationRun)):
+            run.status = "completed"
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "text": {"apply_reviewed_pronunciations": False},
+            }
+    PronunciationLibrary(case.database).create(
+        {"source_form": "Sentence", "phonetic": "sentens", "language": "und", "status": "reviewed"}
+    )
+
+    outcome = _reconcile_outcome(case, inherit_edit_copy_audio, revision_id)
+
+    # The late recording that matches its unchanged plain text stays current.
+    assert outcome["segments"][2] == ("completed", False)
+
+
+@pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_candidate_query_avoids_the_global_status_index(case):
     from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
 

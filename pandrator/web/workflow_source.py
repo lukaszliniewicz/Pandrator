@@ -805,7 +805,14 @@ def prepare_text(
     )
     from pandrator.logic.text_reading import read_text_file
 
-    text = read_text_file(source_path).text
+    text_read = read_text_file(source_path)
+    text = text_read.text
+    damaged_note = (
+        f"Characters that could not be read in the text file: {text_read.damaged}. "
+        "Each appears as \ufffd. Check the text, or save the file as UTF-8 and prepare it again."
+        if text_read.damaged
+        else ""
+    )
     _check_text_preparation_access(
         context,
         session_id,
@@ -1010,6 +1017,7 @@ def prepare_text(
             metadata={
                 "segment_count": len(prepared),
                 "segmentation": segmentation,
+                **text_read.report,
                 PREPARATION_SETTINGS_KEY: preparation_settings,
                 **({INFERRED_LANGUAGE_KEY: inferred_language} if inferred_language else {}),
             },
@@ -1052,7 +1060,9 @@ def prepare_text(
             "segmentation_budget": budget,
             **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
             **({"not_carried": not_carried} if not_carried else {}),
+            **({"report": text_read.report} if text_read.report else {}),
+            **({"warnings": [damaged_note]} if damaged_note else {}),
         }
 
-    progress(1.0, "Narration segments ready")
+    progress(1.0, " ".join(["Narration segments ready.", damaged_note]) if damaged_note else "Narration segments ready")
     return result

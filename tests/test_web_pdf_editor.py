@@ -512,22 +512,22 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         self.assertEqual(4, len(self._derived_records()))
         self._assert_files_and_attempts_clean(self._output_paths(first_output) | self._output_paths(second_output))
 
-    def test_canceled_first_cannot_change_second_completed_publication(self) -> None:
+    def test_the_next_job_waits_for_a_canceled_one_and_is_the_only_one_published(self) -> None:
         first = self._enqueue([1])
         second = self._enqueue([])
         with self._paused_first_worker() as (release, thread, outcome):
             canceled = self.queue.request_cancel(first.id)
             self.assertEqual("cancel_requested", canceled.status)
             self.assertIsNotNone(canceled.lease_owner)
-            self.assertTrue(self.workers[1].run_once())
-            before = self._output_snapshot(second.id, ["page0", "page1", "page2"])
-            before_records = self._derived_records()
+            # Its worker still writes in this project until it has really stopped.
+            self.assertFalse(self.workers[1].run_once())
             self._finish_paused_worker(release, thread, outcome)
         self.assertEqual("canceled", self.queue.get(first.id).status)
-        self.assertEqual(before, self._output_snapshot(second.id, ["page0", "page1", "page2"]))
-        self.assertEqual(before_records, self._derived_records())
+        self.assertEqual({}, self._derived_records())
+        self.assertTrue(self.workers[1].run_once())
+        output = self._output_snapshot(second.id, ["page0", "page1", "page2"])
         self.assertEqual(2, len(self._derived_records()))
-        self._assert_files_and_attempts_clean(self._output_paths(before))
+        self._assert_files_and_attempts_clean(self._output_paths(output))
 
     def test_null_queue_session_jobs_publish_independent_stable_outputs(self) -> None:
         first = self._enqueue([1], queue_session=False)

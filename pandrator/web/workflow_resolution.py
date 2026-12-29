@@ -796,14 +796,13 @@ def resolve_workflow_stage_in_session(
         if rerun_stages:
             payload["rerun_stages"] = rerun_stages
         if stage_key == "generate_audio":
-            with database.session() as session:
-                refuse_outdated_edited_plan(
-                    session,
-                    session_id,
-                    prepare_text_flat_settings(flattened, resolved.get("tts")),
-                    reuse_stages=reuse_stages,
-                    rerun_stages=rerun_stages,
-                )
+            refuse_outdated_edited_plan(
+                session,
+                session_id,
+                prepare_text_flat_settings(flattened, resolved.get("tts")),
+                reuse_stages=reuse_stages,
+                rerun_stages=rerun_stages,
+            )
         stage_resource_keys = resource_keys(session_id, stage_key, flattened)
         if any(
             bool(transformations.get(key))

@@ -14,15 +14,15 @@ import re
 CHAPTER_LABELS = (
     r"chapter|ch|part|section|sect|book|volume|vol|stave|appendi(?:x|ces)|act|"
     r"prologue|epilogue|preface|foreword|introduction|afterword|conclusion|postscript|"
-    r"rozdzia[lł]|rozdz|cz[eę][sś][cć]|cz|ksi[eę]ga|ksi[eę]gi|tom|wst[eę]p|pos[lł]owie|"
+    r"rozdzia[lł]|rozdz|cz[eę][sś][cć]|cz|ksi[eę]ga|ksi[eę]gi|tom|tomo|t|wst[eę]p|pos[lł]owie|"
     r"kapitel|kap|teil|abschnitt|band|bd|buch|prolog|epilog|vorwort|nachwort|einleitung|"
-    r"danksagung|hoofdstuk|hst|deel|boek|proloog|epiloog|inleiding|nawoord|"
-    r"chapitre|chap|partie|livre|tome|pr[eé]face|avant-propos|postface|"
-    r"cap[ií]tulo|cap|capitolo|secci[oó]n|sezione|se[cç][aã]o|parte|libro|livro|"
-    r"pr[oó]logo|ep[ií]logo|introducci[oó]n|introduzione|prefacio|pref[aá]cio|"
+    r"danksagung|hoofdstuk|sectie|sekcja|hst|deel|boek|proloog|epiloog|inleiding|nawoord|"
+    r"chapitre|chap|partie|livre|tome|pr[eé]face|[eé]pilogue|prologus|epilogus|avant-propos|postface|"
+    r"cap[ií]tulo|cap|capitolo|secci[oó]n|sezione|se[cç][aã]o|secção|parte|libro|livro|"
+    r"pr[oó]logo|ep[ií]logo|introducci[oó]n|introduzione|prefacio|pref[aá]cio|introdu[cç][aã]o|"
     r"posf[aá]cio|fejezet|fej|r[eé]sz|szakasz|k[oö]tet|k[oö]t|k[oö]nyv|"
     r"bevezet[eé]s|el[oő]sz[oó]|ut[oó]sz[oó]|"
-    r"глава|гл|часть|ч|книга|кн|пролог|эпилог|введение|предисловие|послесловие|"
+    r"глава|гл|часть|ч|книга|кн|том|т|пролог|эпилог|введение|предисловие|послесловие|"
     r"अध्याय|भाग|खण्ड|सर्ग|भूमिका|प्रस्तावना|"
     r"kapitull|pjesë|seksion|vëllim|vël|libër|parathënie|pasthënie"
 )
@@ -30,19 +30,20 @@ CHAPTER_LABELS = (
 NUMBER_WORDS = (
     # English, up to thirty
     r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
-    r"twenty[- ](?:one|two|three|four|five|six|seven|eight|nine)|thirty|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty[- ](?:one|two|three|four|five|six|seven|eight|nine|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|twenty|thirty|"
     r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|"
     r"thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|"
-    r"twentieth|twenty[- ](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|"
+    r"twentieth|"
     r"thirtieth|"
     # Polish, up to thirty
     r"jeden|jedna|dwa|dwie|trzy|cztery|pi[eę][cć]|sze[sś][cć]|siedem|osiem|"
     r"dziewi[eę][cć]|dziesi[eę][cć]|jedena[sś]cie|dwana[sś]cie|trzyna[sś]cie|"
     r"czterna[sś]cie|pi[eę]tna[sś]cie|szesna[sś]cie|siedemna[sś]cie|osiemna[sś]cie|"
-    r"dziewi[eę]tna[sś]cie|dwadzie[sś]cia|dwadzie[sś]cia\s+(?:jeden|jedna|dwa|trzy|"
+    r"dziewi[eę]tna[sś]cie|dwadzie[sś]cia\s+(?:jeden|jedna|dwa|trzy|"
     r"cztery|pi[eę][cć]|sze[sś][cć]|siedem|osiem|dziewi[eę][cć]|dziesi[eę][cć])|"
-    r"trzydzie[sś]ci|"
+    r"dwadzie[sś]cia|trzydzie[sś]ci|"
     r"pierwsz[ay]|pierwszej|drug[ai]|drugiej|trzeci(?:a|e|ej)?|czwart[ay]|czwartej|"
     r"pi[aą]t[ay]|pi[aą]tej|sz[oó]st[ay]|sz[oó]stej|si[oó]dm[ay]|si[oó]dmej|"
     r"[oó]sm[ay]|[oó]smej|dziewi[aą]t[ay]|dziewi[aą]tej|dziesi[aą]t[ay]|dziesi[aą]tej|"
@@ -61,19 +62,20 @@ NUMBER_WORDS = (
     r"f[uü]nfzehnte[rsn]?|sechzehnte[rsn]?|siebzehnte[rsn]?|achtzehnte[rsn]?|"
     r"neunzehnte[rsn]?|zwanzigste[rsn]?|drei[sß]igste[rsn]?|"
     # French, up to thirty
-    r"un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|"
-    r"treize|quatorze|quinze|seize|dix[- ]sept|dix[- ]huit|dix[- ]neuf|vingt|"
-    r"vingt[- ]et[- ]un|vingt[- ](?:deux|trois|quatre|cinq|six|sept|huit|neuf)|trente|"
+    r"un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|"
+    r"dix[- ](?:septi[eè]me|huiti[eè]me|neuvi[eè]me|sept|huit|neuf)|dix|onze|douze|"
+    r"treize|quatorze|quinze|seize|"
+    r"vingt[- ]et[- ]un|vingt[- ](?:deux|trois|quatre|cinq|six|sept|huit|neuf)|vingt|trente|"
     r"premier|premi[eè]re|second|seconde|deuxi[eè]me|troisi[eè]me|quatri[eè]me|"
     r"cinqui[eè]me|sixi[eè]me|septi[eè]me|huiti[eè]me|neuvi[eè]me|dixi[eè]me|"
     r"onzi[eè]me|douzi[eè]me|treizi[eè]me|quatorzi[eè]me|quinzi[eè]me|seizi[eè]me|"
-    r"dix[- ]septi[eè]me|dix[- ]huiti[eè]me|dix[- ]neuvi[eè]me|vingti[eè]me|trenti[eè]me|"
+    r"vingti[eè]me|trenti[eè]me|"
     # Spanish, up to thirty
     r"uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|"
     r"trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|"
     r"veinti[uú]n|veintiuna|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|"
     r"veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|"
-    r"primero|primera|segundo|segunda|tercero|tercera|cuarto|quinto|"
+    r"primero|primera|primo|segundo|segunda|tercero|tercera|cuarto|quinto|"
     r"d[eé]cimo|und[eé]cimo|duod[eé]cimo|vig[eé]simo|trig[eé]simo|"
     # Dutch, Hungarian, Russian
     r"een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf|"
@@ -87,7 +89,7 @@ NUMBER_WORDS = (
 STANDALONE_LABELS = (
     r"prologue|epilogue|prolog|epilog|preface|foreword|introduction|afterword|"
     r"acknowledg(?:e)?ments?|danksagung|podzi[eę]kowania|remerciements|"
-    r"agradecimientos|ringraziamenti|k[oö]sz[oö]netnyilv[aá]n[ií]t[aá]s|благодарности|"
+    r"agradecimientos|contenido|ringraziamenti|k[oö]sz[oö]netnyilv[aá]n[ií]t[aá]s|благодарности|"
     r"contents|table\s+of\s+contents|spis\s+tre[sś]ci|inhaltsverzeichnis|"
     r"inhoudsopgave|inhoud|sommaire|table\s+des\s+mati[eè]res|indice|[ií]ndice|"
     r"sommario|oglavlenie|содержание|оглавление|tartalom|विषय-सूची|"
@@ -105,7 +107,8 @@ _WELL_FORMED_ROMAN_RE = re.compile(
     re.IGNORECASE,
 )
 _ARABIC_RE = re.compile(r"^\d{1,4}$")
-_NUMBER_TOKEN = rf"(?:\d{{1,4}}|[ivxlcdm]{{1,12}}|{NUMBER_WORDS})"
+# Words before numerals: "dix" spells a Roman number and begins "dix-sept".
+_NUMBER_TOKEN = rf"(?:\d{{1,4}}|(?:{NUMBER_WORDS})\b|[ivxlcdm]{{1,12}})"
 
 _LABEL_THEN_NUMBER_RE = re.compile(
     rf"^(?:{CHAPTER_LABELS})\s+(?P<number>{_NUMBER_TOKEN})\b", re.IGNORECASE
@@ -114,7 +117,7 @@ _NUMBER_THEN_LABEL_RE = re.compile(
     rf"^(?P<number>{NUMBER_WORDS})\s+(?:{CHAPTER_LABELS})\b", re.IGNORECASE
 )
 _EMBEDDED_LABEL_NUMBER_RE = re.compile(
-    rf"\b(?:{CHAPTER_LABELS})\s+(?:\d{{1,4}}|[ivxlcdm]{{1,12}}|{NUMBER_WORDS})\b",
+    rf"\b(?:{CHAPTER_LABELS})\s+{_NUMBER_TOKEN}\b",
     re.IGNORECASE,
 )
 _STANDALONE_LABEL_RE = re.compile(rf"^(?:{STANDALONE_LABELS})\b", re.IGNORECASE)
@@ -132,11 +135,17 @@ _INITIALS_RE = re.compile(r"^[CDLM]\.\s+")
 
 # Chinese and Japanese chapter and section forms.
 _CJK_DIGITS = "一二三四五六七八九十百千兩两零〇"
-_CJK_COUNTERS = "章節回话話卷部篇幕册冊"
+_CJK_COUNTERS = "章節节回话話卷巻部篇幕册冊"
 _CJK_CHAPTER_RE = re.compile(
     rf"^第\s*[{_CJK_DIGITS}\d]{{1,6}}\s*[{_CJK_COUNTERS}]"
 )
 _CJK_SECTION_RE = re.compile(rf"^[{_CJK_DIGITS}]{{1,6}}\s*[、.．]")
+# Headings that are a word of their own, without a number.
+_CJK_STANDALONE = (
+    r"プロローグ|エピローグ|楔子|前言|序幕|尾声|尾聲|序|跋|序章|終章|まえがき|あとがき|"
+    r"后记|後記|引言|绪论|緒論"
+)
+_CJK_STANDALONE_RE = re.compile(rf"(?:{_CJK_STANDALONE})")
 _MINOR_SECTION_RE = re.compile(
     r"^(?:section|sectie|abschnitt|secci[oó]n|se[cç][aã]o|secção|szakasz|"
     r"seksion|sekcja|parte)\s+(?P<number>\d{1,4}|[ivxlcdm]{1,12}|"
@@ -180,6 +189,8 @@ def _is_cjk_heading(text: str, *, chapter_only: bool = False) -> bool:
         return True
     if chapter_only:
         return False
+    if _CJK_STANDALONE_RE.fullmatch(text):
+        return True
     match = _CJK_SECTION_RE.match(text)
     if not match:
         return False
@@ -263,7 +274,10 @@ STANDALONE_CHAPTER_RE = _STANDALONE_LABEL_RE
 # Number words only after a label; a numeral only alone or before a delimiter.
 NUMBERED_HEADING_PATTERN = (
     r"^(?!(?:[CDLM]\.)(?:\s|$))"
-    rf"(?:(?:{CHAPTER_LABELS})\s+(?:\d{{1,4}}|[ivxlcdm]{{1,12}}|{NUMBER_WORDS})\b"
+    rf"(?:(?:{CHAPTER_LABELS})\s+{_NUMBER_TOKEN}\b"
+    # "First Chapter", but not "One part of the story was lost."
+    rf"|(?:{NUMBER_WORDS})\s+(?:{CHAPTER_LABELS})\b(?!\s+(?-i:[a-zß-öø-ÿα-ωά-ώа-џ]))"
+    rf"|(?:{_CJK_STANDALONE})$"
     r"|(?:\d{1,4}|(?-i:[IVXLCDM]){1,12})(?:[.:)]\s*|\s*[-–—]\s*|$)"
     rf"|[{_CJK_DIGITS}]{{1,6}}[、.．](?![{_CJK_DIGITS}\d])"
     rf"|第[{_CJK_DIGITS}\d]{{1,6}}[{_CJK_COUNTERS}])"

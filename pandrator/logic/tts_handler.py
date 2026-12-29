@@ -4348,7 +4348,7 @@ def text_to_audio(
             _TTS_RETRY_GATE.record_success(admission)
             return audio
 
-        except (TtsIoDenied, ModelAcquisitionDenied):
+        except (TtsIoDenied, ModelAcquisitionDenied, TtsRetryPaused):
             raise
         except TtsRetryBudgetExceeded as e:
             audio_cpp_kind = ""
@@ -4537,6 +4537,7 @@ def text_to_audio(
                         timeout_seconds=recovery_timeout,
                         retry_after=0.0,
                         cancel_event=cancel_event,
+                        pause_event=pause_event,
                     )
                 except TtsRetryBudgetExceeded as exhausted:
                     last_error = _retry_budget_failure(exhausted, e)

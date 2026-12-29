@@ -220,13 +220,19 @@ const SOURCE = {
   filename: 'book.txt'
 };
 
-/** Answers the starts of a narration one after the other, and notes them. */
-async function answerStarts(page: Page, id: string, errors: object[]) {
+/** Answers the starts of a narration one after the other, and notes them; `held` keeps every answer but the first back. */
+async function answerStarts(
+  page: Page,
+  id: string,
+  errors: object[],
+  held?: Promise<void>
+) {
   const bodies: Record<string, unknown>[] = [];
   await page.route(
     `**/api/v1/sessions/${id}/stages/generate_audio/run`,
     async (route) => {
       bodies.push(route.request().postDataJSON());
+      if (bodies.length > 1) await held;
       const error = errors.shift();
       if (error) await route.fulfill({ status: 409, json: { error } });
       else
@@ -250,7 +256,9 @@ test('edited blocks are kept or prepared again as the person says', async ({
       changed_settings: ['max_sentence_length', 'max_segment_words', 'language']
     }
   };
-  const bodies = await answerStarts(page, id, [refusal, refusal]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const bodies = await answerStarts(page, id, [refusal, refusal], held);
   await page.goto(`/sessions/${id}`);
   await page
     .getByRole('button', { name: 'Automatic workflow', exact: true })
@@ -268,6 +276,7 @@ test('edited blocks are kept or prepared again as the person says', async ({
   await expect(question).toBeHidden();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].reuse_stages).toEqual(['prepare_text']);
+  release();
   // The second start is refused again, and this time the blocks are renewed.
   await question.getByRole('button', { name: 'Refresh text first' }).click();
   await expect.poll(() => bodies.length).toBe(3);

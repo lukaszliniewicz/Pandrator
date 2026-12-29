@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select, true, union_all
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
@@ -124,6 +125,68 @@ def classify_failures(
     return sorted(failed, key=order), sorted(kept, key=order)
 
 
+def receipt_failures(result_json: Any) -> list[Any]:
+    """The failed passages a job reports, whichever job ran the generation.
+
+    A generation job reports them itself; a continued workflow reports them in
+    the result of its audio stage.
+    """
+
+    if not isinstance(result_json, dict):
+        return []
+    stages = result_json.get("artifacts")
+    return [
+        entry
+        for source in (result_json, *(stages if isinstance(stages, list) else []))
+        if isinstance(source, dict) and isinstance(source.get("failed_segments"), list)
+        for entry in source["failed_segments"]
+    ]
+
+
+def _receipts_for_passages(session_id: str, wanted: set[str]):
+    """Every entry for these passages in the session's receipts, newest first.
+
+    SQLite picks the entries out of the receipts, so no receipt is decoded for
+    a passage that was not asked for and there is no limit on their age.
+    """
+
+    def entries_of(document: Any, name: str):
+        return func.json_each(document, "$.failed_segments").table_valued(
+            "value", "type", name=name
+        )
+
+    def only_objects(table: Any, value: Any):
+        # SQLite's JSON functions stop on a plain text, and a condition in WHERE
+        # may be read after the call, so anything else is never handed to them.
+        return case((table.c.type == "object", value))
+
+    def select_from(entry: Any, *sources: Any):
+        statement = select(
+            entry.c.value.label("entry"),
+            Job.created_at.label("created_at"),
+            Job.id.label("job_id"),
+        ).select_from(Job)
+        for source in (*sources, entry):
+            statement = statement.join(source, true())
+        return statement.where(
+            Job.session_id == session_id,
+            Job.kind.in_(("generation.run", "workflow.continue")),
+            only_objects(
+                entry, func.json_extract(only_objects(entry, entry.c.value), "$.segment_id")
+            ).in_(wanted),
+        )
+
+    direct = entries_of(Job.result_json, "direct_entry")
+    stage = func.json_each(Job.result_json, "$.artifacts").table_valued(
+        "value", "type", name="stage"
+    )
+    staged = entries_of(only_objects(stage, stage.c.value), "stage_entry")
+    receipts = union_all(select_from(direct), select_from(staged, stage)).subquery()
+    return select(receipts.c.entry).order_by(
+        receipts.c.created_at.desc(), receipts.c.job_id.desc()
+    )
+
+
 def standing_failures_for_segments(
     session: Session,
     session_id: str,
@@ -135,27 +198,10 @@ def standing_failures_for_segments(
 
     if not segment_ids:
         return {}
-    wanted = set(segment_ids)
-    rows = session.execute(
-        select(Job.result_json["failed_segments"])
-        .where(
-            Job.session_id == session_id,
-            Job.kind == "generation.run",
-            Job.result_json["failed_segments"].is_not(None),
-        )
-        .order_by(Job.created_at.desc(), Job.id.desc())
-        .limit(50)
-    ).all()
     latest: dict[str, dict[str, Any]] = {}
-    for (entries,) in rows:
-        if not isinstance(entries, list):
-            continue
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            segment_id = str(entry.get("segment_id") or "")
-            if segment_id in wanted and segment_id not in latest:
-                latest[segment_id] = entry
+    for value in session.scalars(_receipts_for_passages(session_id, set(segment_ids))):
+        entry = json.loads(value)
+        latest.setdefault(str(entry["segment_id"]), entry)
     if not latest:
         return {}
     failed, kept = classify_failures(

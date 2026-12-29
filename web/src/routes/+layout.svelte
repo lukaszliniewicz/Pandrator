@@ -123,7 +123,9 @@
   /** What the tab says; null for the few pages that name themselves. */
   const pageName = $derived.by(() => {
     const path = page.url.pathname;
-    if (path === '/password-reset' || /^\/shared?\/./.test(path)) return null;
+    if (path === '/password-reset' || path.startsWith('/shared/')) return null;
+    if (path.startsWith('/share/'))
+      return path.endsWith('/review') ? 'Review' : 'Shared project';
     if (!appState.authenticated || path === '/') return '';
     if (path.startsWith('/sessions/')) {
       const section =

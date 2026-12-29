@@ -1140,8 +1140,18 @@ class GenerationService(GenerationHistoryReader):
         text_changed_from_effective = new_effective_speech != old_effective_speech
         spoken_still_current = not text_changed_from_effective
         if text_changed_from_effective:
+            # One passage edited alone brings no takes with it, as a batch does.
+            if completed_takes is None:
+                completed_takes = list(
+                    session.scalars(
+                        select(AudioTake).where(
+                            AudioTake.generation_segment_id == segment.id,
+                            AudioTake.status == "completed",
+                        )
+                    ).all()
+                )
             active_take = next(
-                (take for take in (completed_takes or []) if take.is_active), None
+                (take for take in completed_takes if take.is_active), None
             )
             artifact = (
                 session.get(Artifact, active_take.artifact_id)
@@ -2281,6 +2291,8 @@ class GenerationService(GenerationHistoryReader):
                         "run_override": run_override,
                     },
                 )
+            active = session.get(GenerationPlanRevision, bound_revision_id)
+            plan_reviewed = active is not None and plan_is_reviewed(session, active)
         public = {
             key: selection[key]
             for key in (
@@ -2307,13 +2319,8 @@ class GenerationService(GenerationHistoryReader):
         public["provider_preflight"] = generation_provider_preflight(
             self.database, resolved, session_id=session_id
         )
-        active = session.get(GenerationPlanRevision, bound_revision_id)
         text_settings = adapt_runtime_settings("text", dict(resolved.get("text") or {}))
-        if (
-            active is not None
-            and plan_is_reviewed(session, active)
-            and bool(text_settings.get("llm_tts_optimization"))
-        ):
+        if plan_reviewed and bool(text_settings.get("llm_tts_optimization")):
             public["optimization_skipped"] = {
                 "code": "reviewed_speech_plan",
                 "message": (

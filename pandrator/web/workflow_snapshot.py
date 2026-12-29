@@ -384,6 +384,24 @@ def _latest_stage_agent_states(
     }
 
 
+def _current_job(continued: Job | None, own: Job | None) -> Job | None:
+    """Which job a stage's card shows: a live one first, then the newer one.
+
+    A stage that failed in a continued workflow and was started again on its
+    own shows that attempt.
+    """
+
+    return max(
+        (job for job in (continued, own) if job is not None),
+        key=lambda job: (
+            job.status in {"queued", "running", "pausing", "cancel_requested"},
+            job.created_at,
+            job.id,
+        ),
+        default=None,
+    )
+
+
 def build_workflow_snapshot(
     database: Database, session_id: str, *, access_context: AccessContext | None = None,
 ) -> dict[str, Any]:
@@ -714,11 +732,12 @@ def build_workflow_snapshot(
             active = (
                 generation_job
                 if definition.key == "generate_audio" and generation_job is not None
-                else continue_job
-                if continue_job is not None and definition.key in continued_keys
-                else job_by_kind.get(effective_definition.job_kind or "")
-                if effective_definition.job_kind != "workflow.continue"
-                else None
+                else _current_job(
+                    continue_job if definition.key in continued_keys else None,
+                    job_by_kind.get(effective_definition.job_kind or "")
+                    if effective_definition.job_kind != "workflow.continue"
+                    else None,
+                )
             )
             agent_kind = {
                 "correct": "correction",

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -49,6 +51,17 @@ def prepare_epub_book_metadata(
         "from": "the EPUB",
     }
     return metadata, cover_path
+
+
+@contextmanager
+def cover_kept_on_success(cover_path: Path | None) -> Iterator[None]:
+    """Remove a prepared cover again unless the transaction inside is committed."""
+    try:
+        yield
+    except BaseException:
+        if cover_path is not None:
+            cover_path.unlink(missing_ok=True)
+        raise
 
 
 def attach_prepared_epub_metadata(

@@ -442,7 +442,7 @@ def test_removed_notes_stand_after_the_paragraph_with_their_marker(tmp_path):
         for doc in unpack_epub_structure(str(path))["parsed_documents"].values()
         for block in doc["blocks"]
     )
-    assert_words_accounted_for(source, cleaned, left_out)
+    assert_words_accounted_for(source, cleaned, left_out, named_rules=("footnote_marker",))
     from pandrator.logic.source_cleaning.left_out import cleaned_paragraphs
 
     paragraphs = cleaned_paragraphs(cleaned)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from ..accounts.credential_resources import credential_project_clause, credential_workspace_clause
@@ -58,7 +58,11 @@ def require_assembly_cover(
             .where(
                 Artifact.id == artifact_id,
                 Artifact.state == "current",
-                Artifact.mime_type.like("image/%"),
+                or_(
+                    Artifact.mime_type.like("image/%"),
+                    # On Windows a WebP cover was stored without a type once.
+                    and_(Artifact.mime_type.is_(None), Artifact.kind == "image"),
+                ),
                 Workspace.state == "active",
             )
         ).one_or_none()

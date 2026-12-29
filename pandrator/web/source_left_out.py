@@ -13,11 +13,15 @@ from sqlalchemy import select
 
 from pandrator.logic.source_cleaning.left_out import (
     BEFORE_CHARS,
+    CHAPTER_MARK,
     LEFT_OUT_REASONS,
     LeftOut,
     cleaned_paragraphs,
     counts_by_reason,
+    occurrence_numbers,
+    paragraph_spans,
     read_left_out,
+    word_share_left_out,
     words_left_out,
     write_left_out,
 )
@@ -33,7 +37,6 @@ from .models import (
 )
 
 CHOICES_SECTION = "left_out_choices"
-CHAPTER_MARK = "[[Chapter]]"
 MAX_PAGE = 500
 
 
@@ -52,8 +55,10 @@ class LeftOutRevisionConflict(LeftOutError):
     code = "revision_conflict"
 
 
-def choice_key(text: str) -> str:
-    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:24]
+def choice_key(text: str, occurrence: int = 1) -> str:
+    """Name a passage by its text and by which of its occurrences in the source it is."""
+    basis = f"{text or ''}\x1f{occurrence}"
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:24]
 
 
 def get_choices(session, session_id: str) -> list[dict[str, str]]:
@@ -106,13 +111,28 @@ def set_choices(session, session_id: str, choices: list[dict[str, str]]) -> None
         )
 
 
-def choice_for(entry: LeftOut) -> dict[str, str]:
+def choice_for(entry: LeftOut, occurrence: int = 1) -> dict[str, str]:
     return {
-        "key": choice_key(entry.text),
+        "key": choice_key(entry.text, occurrence),
         "first_words": entry.first_words,
         "place": entry.place,
         "reason": entry.reason,
     }
+
+
+def _choices_with(
+    choices: list[dict[str, str]], entry: LeftOut, first: int
+) -> list[dict[str, str]]:
+    """Add one choice for each passage an entry stands for, as many as its count."""
+    known = {item["key"] for item in choices}
+    added: list[dict[str, str]] = []
+    number = first
+    while len(added) < entry.count:
+        choice = choice_for(entry, number)
+        if choice["key"] not in known:
+            added.append(choice)
+        number += 1
+    return [*choices, *added]
 
 
 def resolve_left_out_artifacts(
@@ -236,13 +256,16 @@ def insert_passages(
 ) -> tuple[str, list[dict[str, Any]], list[tuple[int, int, int | None]]]:
     """Insert passages before their paragraph in their original list order.
 
-    Returns the new text, placements for passages moved to a chapter end, and
-    the paragraph shifts (index, delta, passage order) for remaining entries.
+    The rest of the text stays as it is, to the last space. Returns the new
+    text, placements for passages moved to a chapter end, and the paragraph
+    shifts (index, delta, passage order) for remaining entries.
     """
-    paragraphs = [line.strip() for line in str(cleaned_text or "").split("\n\n") if line.strip()]
+    text = str(cleaned_text or "")
+    spans = paragraph_spans(text)
+    paragraphs = cleaned_paragraphs(text)
     placements: list[dict[str, Any]] = []
     by_anchor: OrderedDict[int, list[LeftOut]] = OrderedDict()
-    exchanges: dict[int, str] = {}
+    exchanges: dict[int, LeftOut] = {}
     fallback: list[LeftOut] = []
     ranked = [
         replace(item, order=item.order if item.order is not None else position)
@@ -251,10 +274,10 @@ def insert_passages(
     ordered = sorted(ranked, key=lambda item: (item.order if item.order is not None else 10**9, item.entry_id))
     for entry in ordered:
         index = _find_anchor(paragraphs, entry)
-        if index is None or index > len(paragraphs):
+        if index is None or index + entry.replaces > len(paragraphs):
             fallback.append(entry)
         elif entry.replaces:
-            exchanges[index] = entry.text.strip()
+            exchanges[index] = entry
         else:
             by_anchor.setdefault(index, []).append(entry)
 
@@ -276,45 +299,54 @@ def insert_passages(
     shifts: list[tuple[int, int, int | None]] = []
     for index in sorted(set(by_anchor) | set(exchanges), reverse=True):
         if index in exchanges:
-            paragraphs[index] = exchanges[index]
-        group = by_anchor.get(index) or []
-        if group:
-            offset = 0
-            for item in group:
-                inserted = [
-                    part.strip()
-                    for part in item.text.strip().split("\n\n")
-                    if part.strip()
-                ]
-                if not inserted:
-                    continue
-                paragraphs[index + offset : index + offset] = inserted
-                shifts.append((index + offset, len(inserted), item.order))
-                offset += len(inserted)
-    return "\n\n".join(paragraphs), placements, shifts
+            entry = exchanges[index]
+            after = index + entry.replaces
+            text = text[: spans[index][0]] + entry.text + text[spans[after - 1][1] :]
+            grown = len(cleaned_paragraphs(entry.text)) - entry.replaces
+            if grown:
+                shifts.append((after, grown, None))
+        offset = index
+        inserted: list[str] = []
+        for item in by_anchor.get(index) or []:
+            inserted.extend([item.text] * item.count)
+            size = len(cleaned_paragraphs(item.text)) * item.count
+            shifts.append((offset, size, item.order))
+            offset += size
+        if inserted and index < len(spans):
+            start = spans[index][0]
+            text = text[:start] + "\n\n".join([*inserted, text[start:]])
+        elif inserted:
+            end = spans[-1][1] if spans else 0
+            text = "\n\n".join([*([text[:end]] if end else []), *inserted]) + text[end:]
+    return text, placements, shifts
 
 
 def shift_entries(
     entries: list[LeftOut], shifts: list[tuple[int, int, int | None]], cleaned_text: str
 ) -> list[LeftOut]:
-    """Shift before_index of remaining entries by earlier passages only."""
+    """Move the remaining entries along with the paragraphs they belong to."""
     paragraphs = cleaned_paragraphs(cleaned_text)
+    before_that = len(paragraphs) - sum(delta for _position, delta, _order in shifts)
     updated: list[LeftOut] = []
     for entry in entries:
-        index = entry.before_index
-        if index is not None:
-            for position, delta, order in shifts:
-                if order is None or (entry.order is not None and order < entry.order):
-                    if position <= index:
-                        index += delta
-        if entry.replaces:
-            updated.append(entry)
-            continue
-        before = paragraphs[index][:BEFORE_CHARS] if index is not None and index < len(paragraphs) else ""
-        updated.append(replace(entry, before=before, before_index=index))
-    for position, item in enumerate(updated):
-        updated[position] = replace(item, order=position)
-    return updated
+        index = before_that if entry.before_index is None else entry.before_index
+        for position, delta, order in shifts:
+            # In front of the same paragraph the order of the source decides. An
+            # entry that stands for the paragraph itself moves with it.
+            if position < index or position == index and (
+                order is None
+                or entry.replaces
+                or entry.order is not None and order < entry.order
+            ):
+                index += delta
+        updated.append(
+            replace(
+                entry,
+                before=paragraphs[index] if index < len(paragraphs) else "",
+                before_index=index if index < len(paragraphs) else None,
+            )
+        )
+    return [replace(item, order=position) for position, item in enumerate(updated)]
 
 
 def apply_kept_choices(
@@ -324,12 +356,23 @@ def apply_kept_choices(
     kept_keys = {str(item.get("key") or "") for item in choices}
     if not kept_keys:
         return cleaned_text, entries
-    selected = [entry for entry in entries if choice_key(entry.text) in kept_keys]
+    numbers = occurrence_numbers(cleaned_text, entries)
+    selected: list[LeftOut] = []
+    remaining: list[LeftOut] = []
+    for entry in entries:
+        first = numbers.get(entry.entry_id, 0)
+        kept = 0 if entry.part else sum(
+            choice_key(entry.text, number) in kept_keys
+            for number in range(first, first + entry.count)
+        )
+        if kept:
+            selected.append(replace(entry, count=kept))
+        if kept < entry.count:
+            remaining.append(replace(entry, count=entry.count - kept))
     if not selected:
         return cleaned_text, entries
-    restored_text, _placements, _shifts = insert_passages(cleaned_text, selected)
-    remaining = [entry for entry in entries if choice_key(entry.text) not in kept_keys]
-    return restored_text, remaining
+    restored_text, _placements, shifts = insert_passages(cleaned_text, selected)
+    return restored_text, shift_entries(remaining, shifts, restored_text)
 
 
 def _write_new_file(artifacts: ArtifactService, relative_path: str, content: str) -> Path:
@@ -337,12 +380,6 @@ def _write_new_file(artifacts: ArtifactService, relative_path: str, content: str
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(content, encoding="utf-8", newline="\n")
     return destination
-
-
-def _share(remaining: list[LeftOut], source_words: int) -> float:
-    if not source_words:
-        return 0.0
-    return round(min(1.0, words_left_out(remaining) / source_words), 4)
 
 
 def put_back_left_out(
@@ -388,11 +425,13 @@ def put_back_left_out(
             "clean_text_artifact_id": clean.id,
         }
 
+    selection = session.get(SessionStageSelection, (session_id, "clean_source"))
+    if selection is None or selection.artifact_id != clean.id:
+        # Its list was read before someone else put a passage back.
+        raise LeftOutRevisionConflict(
+            "Someone else has already changed the cleaned text. Reload the left-out list."
+        )
     entries = read_left_out(Path(artifacts.paths.managed_path(left_list.relative_path)))
-    entries = [
-        replace(entry, order=entry.order if entry.order is not None else position)
-        for position, entry in enumerate(entries)
-    ]
     matched = [
         entry
         for entry in entries
@@ -415,18 +454,19 @@ def put_back_left_out(
     )
     source_words = int(
         (clean.metadata_json or {}).get("left_out_source_words")
-        or len(new_text.split()) + words_left_out(
-            [entry for entry in entries if not entry.replaces]
-        )
+        or len(old_text.split()) + words_left_out(entries)
     )
     counts = counts_by_reason(remaining)
-    share = _share(remaining, source_words)
+    share = word_share_left_out(source_words, remaining)
+    numbers = occurrence_numbers(old_text, entries)
 
     suffix = uuid4().hex[:12]
     clean_path = artifacts.paths.managed_path(clean.relative_path)
-    new_clean_path = clean_path.with_name(f"{clean_path.stem}-restored-{suffix}.txt")
+    # Bounded: a file system takes 255 bytes, up to four for each character.
+    name = clean_path.stem.partition("-restored-")[0][:40]
+    new_clean_path = clean_path.with_name(f"{name}-restored-{suffix}.txt")
     left_path = Path(artifacts.paths.managed_path(left_list.relative_path))
-    new_left_path = left_path.with_name(f"{left_path.stem}-restored-{suffix}.json")
+    new_left_path = left_path.with_name(f"{name}-restored-{suffix}.json")
     written: list[Path] = []
     try:
         _write_new_file(
@@ -451,8 +491,10 @@ def put_back_left_out(
             role="clean_text",
             session_id=session_id,
             parent_ids=[clean.id],
+            # The settings of the cleaning and where its text came from still hold.
             metadata={
-                "extraction": (clean.metadata_json or {}).get("extraction", "clean_text"),
+                "extraction": "clean_text",
+                **(clean.metadata_json or {}),
                 "left_out_counts": counts,
                 "left_out_word_share": share,
                 "left_out_source_words": source_words,
@@ -460,6 +502,7 @@ def put_back_left_out(
                 "restored_from_artifact_id": clean.id,
             },
         )
+        new_clean.settings_hash = clean.settings_hash
         new_left = artifacts.register_in_session(
             session,
             new_left_path,
@@ -484,11 +527,9 @@ def put_back_left_out(
             selection.artifact_id = new_clean.id
             selection.revision = int(selection.revision or 1) + 1
             selection.updated_at = utcnow()
-        set_choices(
-            session,
-            session_id,
-            choices + [choice_for(entry) for entry in selected],
-        )
+        for entry in selected:
+            choices = _choices_with(choices, entry, numbers[entry.entry_id])
+        set_choices(session, session_id, choices)
     except Exception:
         for path in written:
             path.unlink(missing_ok=True)

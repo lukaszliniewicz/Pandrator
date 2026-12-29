@@ -15,6 +15,8 @@ export type WorkNotice = {
 const LONG_MS = 60_000;
 /** The next step of a project starts within a moment; only the last one speaks. */
 const SETTLED_MS = 4_000;
+/** The times and the reason of an ended job come with a request of their own. */
+const DETAILS_MS = 60_000;
 
 const DONE: Record<string, string> = {
   'generation.run': 'The narration is done.',
@@ -118,13 +120,16 @@ export class WorkWatch {
     for (const [key, work] of this.work) {
       if (busy.has(key)) continue;
       work.quietSince ??= now;
-      const left = work.quietSince + SETTLED_MS - now;
+      const notice = this.outcome(work);
+      const complete =
+        notice?.state === 'finished' ||
+        [...work.ended.values()].every((job) => job.finished_at);
+      const left = work.quietSince + (complete ? SETTLED_MS : DETAILS_MS) - now;
       if (left > 0) {
         again = Math.min(again ?? left, left);
         continue;
       }
       this.work.delete(key);
-      const notice = this.outcome(work);
       if (notice) notices.push(notice);
     }
     return { notices, again };
@@ -152,11 +157,22 @@ export class WorkWatch {
       apiTimestamp(last.finished_at) - Math.min(work.started, ...started);
     const watched = (work.quietSince ?? work.seen) - work.seen;
     if (!(duration >= LONG_MS || watched >= LONG_MS)) return null;
-    if (last.status === 'failed')
+    // Exports run side by side: only a later run of its kind makes up for a failure.
+    const failed = ended.findLast(
+      (job) =>
+        job.status === 'failed' &&
+        !ended.some(
+          (other) =>
+            other.kind === job.kind &&
+            other.status === 'succeeded' &&
+            apiTimestamp(other.started_at) >= apiTimestamp(job.finished_at)
+        )
+    );
+    if (failed)
       return this.notice(
-        last,
+        failed,
         'failed',
-        last.error_message?.split('\n')[0] || 'See what happened.'
+        failed.error_message?.split('\n')[0] || 'See what happened.'
       );
     return this.notice(
       last,

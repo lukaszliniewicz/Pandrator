@@ -23,6 +23,7 @@ from .artifacts import ArtifactService
 from .generation_audio_version_assembly import revalidate_audio_version_assembly
 from .generation_audio_versions import audio_version_take_ids
 from .generation_run_selection import resolve_generation_run_take_ids
+from .media_types import is_picture
 from .models import (
     Artifact,
     AudioTake,
@@ -778,11 +779,24 @@ def assemble_generation_output(
         sample_rate_hz, channels = cap_pcm_format(sample_rate_hz, channels)
         # Budget before creating normalized/aligned copies. Caption-timed work
         # can retain both segment WAVs and its complete aligned timeline.
-        duration_bound_ms = sum(item[4] for item in loaded) + sum(
+        spoken_ms = sum(item[4] for item in loaded)
+        sequential_ms = spoken_ms + sum(
             assembly_pause(item[0], resolved) for item in loaded[:-1]
-        ) + (max((end for _start, end, _ordinal in source_timing_by_ref.values()), default=0)
-             if subtitle_timed else 0)
-        check_wav_output_limit(output_format, duration_bound_ms, sample_rate_hz, channels)
+        )
+        timeline_ms = (
+            max((end for _start, end, _ordinal in source_timing_by_ref.values()), default=0)
+            if subtitle_timed
+            else 0
+        )
+        # Room on the disk is reserved for the most the work could take.
+        duration_bound_ms = sequential_ms + timeline_ms
+        # A file timed by subtitles speaks inside their timeline, not after it.
+        check_wav_output_limit(
+            output_format,
+            max(spoken_ms, timeline_ms) if subtitle_timed else sequential_ms,
+            sample_rate_hz,
+            channels,
+        )
         assembly_bytes = estimated_assembly_bytes(duration_bound_ms, sample_rate_hz, channels)
         reserve_output_space(context, assemblies_dir, assembly_bytes, label="assembly")
 
@@ -1153,7 +1167,12 @@ def assemble_generation_output(
         cover_path = None
         if session_record.workflow_kind == "audiobook":
             metadata = {
-                "title": str(output_settings.get("title") or session_record.name),
+                # The name the run was queued under, which its record keeps.
+                "title": str(
+                    output_settings.get("title")
+                    or output_settings.get("resolved_title")
+                    or session_record.name
+                ),
                 "artist": str(output_settings.get("artist") or ""),
                 "album": str(output_settings.get("album") or ""),
                 "genre": str(output_settings.get("genre") or ""),
@@ -1170,7 +1189,7 @@ def assemble_generation_output(
                 if (
                     cover_artifact.state != "current"
                     or not candidate.is_file()
-                    or not str(cover_artifact.mime_type or "").startswith("image/")
+                    or not is_picture(cover_artifact.mime_type, candidate.name)
                 ):
                     raise ValueError(
                         "The selected cover artifact is not an available image."

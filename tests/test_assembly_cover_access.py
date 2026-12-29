@@ -18,7 +18,7 @@ from tests.test_generation_execution_policy import no_network as no_network
 from tests.test_generation_execution_policy import template as template
 
 
-def image(case, *, root=None, workspace_id=None):
+def image(case, *, root=None, workspace_id=None, kind="image", mime_type="image/png"):
     root = case.a if root is None and workspace_id is None else root
     identifier = new_id()
     with case.database.immediate_session() as session:
@@ -29,13 +29,13 @@ def image(case, *, root=None, workspace_id=None):
         session.add(
             Artifact(
                 id=identifier,
-                kind="image",
+                kind=kind,
                 role="cover",
                 session_id=root.id if root else None,
                 project_id=root.project_id if root else None,
                 workspace_id=workspace_id or case.team,
                 relative_path=f"artifacts/{identifier}.png",
-                mime_type="image/png",
+                mime_type=mime_type,
                 content_hash="a" * 64,
                 metadata_json={"private": "cover metadata sentinel"},
             )
@@ -53,6 +53,16 @@ def test_member_reads_project_and_workspace_owned_covers_without_file_io(case, o
             proof = require_assembly_cover(session, identifier)
             assert require_assembly_cover(session, identifier, expected=proof) == proof
     assert proof.workspace_id == case.team and proof.content_hash == "a" * 64
+
+
+def test_a_picture_stored_without_its_type_is_a_cover_and_other_files_are_not(case):
+    picture = image(case, mime_type=None)
+    text = image(case, kind="text", mime_type=None)
+    with execution_actor_scope(credential(case, "member").actor):
+        with case.database.snapshot_session() as session:
+            assert require_assembly_cover(session, picture).artifact_id == picture
+            with pytest.raises(AccessDenied):
+                require_assembly_cover(session, text)
 
 
 def test_member_cannot_resolve_another_users_private_cover_metadata(case):

@@ -438,6 +438,24 @@ def test_toc_map_ignores_page_landmark_blocks_but_keeps_real_toc_and_ncx(tmp_pat
     assert "[[Chapter]]Body" in extract_clean_epub(path)
 
 
+def test_a_list_of_illustrations_in_the_navigation_document_names_no_chapter():
+    from pandrator.logic.source_cleaning.deterministic.toc import build_global_toc_map
+
+    parser = EPUBHTMLParser("nav.xhtml")
+    parser.feed(
+        '<nav epub:type="toc"><ol><li><a href="body.xhtml#chapter">Real Chapter</a></li></ol></nav>'
+        '<nav epub:type="loi"><ol><li><a href="body.xhtml#plate">A MAP OF THE TOWN</a></li></ol></nav>'
+    )
+    parser.close()
+    structure = {
+        "spine": [{"href": "body.xhtml"}],
+        "nav_hrefs": ["nav.xhtml"],
+        "parsed_documents": {"nav.xhtml": {"blocks": parser.blocks}},
+    }
+
+    assert set(build_global_toc_map(structure)) == {"body.xhtml#chapter", "body.xhtml"}
+
+
 def test_structured_quoted_rows_do_not_merge_in_audiobook_preprocessing(tmp_path):
     from pandrator.logic.text_preprocessor import preprocess_text
 

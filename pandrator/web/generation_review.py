@@ -192,7 +192,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                 from .pronunciation_marks import PronunciationMarks
 
                 audio_identity = AudioIdentityContext(session, _identity_snapshot)
-                pronunciations: dict[str, PronunciationMarks] = {}
+                pronunciations: dict[tuple[str, bool], PronunciationMarks] = {}
                 # A run speaks for the blocks it froze; the rest are counted
                 # under the run's settings with the cast and the speaker plan
                 # as they are now, as the block list judges them.
@@ -266,9 +266,12 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                         and take.status == "completed"
                         and artifact is not None
                     )
+                    # A block the run did not freeze is judged as a new start would
+                    # find it, pronunciations included.
+                    inside = frozen_by_run(_identity_snapshot, run_scope, segment)
                     if not complete:
                         expected: dict[str, Any] = {}
-                    elif frozen_by_run(_identity_snapshot, run_scope, segment):
+                    elif inside:
                         expected = audio_identity.for_segment(segment)
                     else:
                         if current_identity is None:
@@ -276,13 +279,17 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                                 session, settings_beyond_scope(_identity_snapshot)
                             )
                         expected = current_identity.for_segment(segment)
-                    if complete and segment.plan_revision_id not in pronunciations:
-                        pronunciations[segment.plan_revision_id] = PronunciationMarks(
-                            session, segment.plan_revision_id, _identity_snapshot
+                    marks_key = (segment.plan_revision_id, inside)
+                    if complete and marks_key not in pronunciations:
+                        pronunciations[marks_key] = PronunciationMarks(
+                            session,
+                            segment.plan_revision_id,
+                            _identity_snapshot
+                            if inside
+                            else settings_beyond_scope(_identity_snapshot),
                         )
                     reason = take_reuse_reason(
-                        segment, take, artifact, expected,
-                        pronunciations.get(segment.plan_revision_id),
+                        segment, take, artifact, expected, pronunciations.get(marks_key),
                     )
                     values = counts[segment.plan_revision_id]
                     bucket = _REUSE_BUCKET_BY_REASON.get(reason, "identity_unknown")

@@ -59,6 +59,29 @@ def test_a_full_disk_in_a_job_says_so_and_hides_the_books_text(tmp_path, caplog)
         database.dispose()
 
 
+def test_a_full_disk_is_named_when_the_failure_itself_could_not_be_kept(tmp_path, monkeypatch):
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    queue = JobQueue(database)
+    full = OperationalError(
+        "INSERT INTO job_events", {}, sqlite3.OperationalError("database or disk is full")
+    )
+    try:
+        def handler(_payload, _progress, _cancel):
+            raise RuntimeError("The service stopped.")
+
+        def cannot_be_kept(*_args, **_kwargs):
+            raise full
+
+        monkeypatch.setattr(Worker, "_record_failure", cannot_be_kept)
+        job = queue.enqueue("demo", {})
+        Worker(queue, "full-disk-worker", {"demo": handler}).run_once()
+        stored = queue.get(job.id)
+        assert (stored.status, stored.error_code) == ("failed", DATABASE_DISK_FULL_CODE)
+        assert stored.error_message == DATABASE_DISK_FULL_MESSAGE
+    finally:
+        database.dispose()
+
+
 def test_a_full_disk_in_a_request_returns_507_and_hides_the_books_text(
     tmp_path, caplog
 ):

@@ -188,6 +188,53 @@ def test_explicit_chapter_labels_are_also_recognised_by_the_epub_rules(text):
     assert is_explicit_chapter_title(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Compound numbers are read whole, not as their first word.
+        "Chapter twenty one", "Chapter twenty-first", "Rozdział dwadzieścia jeden",
+        "Chapitre vingt-deux", "Chapitre dix-sept", "Chapitre dix-septième",
+        # Words the lists had before they were joined.
+        "Cap primo", "том I", "т II", "Tomo 2", "T 3", "Sectie 2", "Secção 2",
+        "Sekcja 2", "Épilogue 2", "Prologus 1", "Epilogus 1", "Introdução 2",
+        "第3节", "第一巻",
+    ],
+)
+def test_compound_numbers_and_older_words_make_a_chapter_line(text):
+    assert headings.is_explicit_chapter_heading_text(text)
+    assert re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Chapter twenty-one was missing.", "Chapter twenty one was missing.",
+        "Chapitre dix-sept est court.",
+    ],
+)
+def test_a_sentence_about_a_compound_numbered_chapter_is_no_heading(text):
+    assert not headings.is_explicit_chapter_heading_text(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "プロローグ", "エピローグ", "序章", "終章", "あとがき", "后记", "Erstes Kapitel",
+        "Zweiter Teil",
+    ],
+)
+def test_the_suggested_selector_matches_what_is_counted_as_a_heading(text):
+    assert headings.is_numbered_heading(text)
+    assert re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE)
+
+
+def test_a_sentence_that_begins_like_a_chapter_gets_no_chapter_mark():
+    for text in ("One part of the story was lost.", "Первая часть рассказа пропала."):
+        assert not re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE), text
+    for text in ("First Chapter", "First Chapter: Loomings", "First Chapter Loomings"):
+        assert re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE), text
+
+
 @pytest.mark.parametrize("text", SENTENCES)
 def test_sentences_are_not_recognised_as_headings(text):
     flags = _users(text)

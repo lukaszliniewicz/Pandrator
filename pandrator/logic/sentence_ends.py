@@ -24,8 +24,10 @@ SENTENCE_ENDS = frozenset(
 GREEK_QUESTION_MARKS = frozenset(";")
 STRONG_CLAUSE_MARKS = frozenset(";:\u2014\u2013\uff1b\uff1a\u061b")
 WEAK_CLAUSE_MARKS = frozenset(",\u060c\uff0c\u3001")
+# Only marks that can close: a Japanese or Chinese opening quote belongs to
+# the sentence after it.
 CLOSING_MARKS = frozenset(
-    "\"'“‘”’»›«‹)]}）］｝〕】〉》〘〙〚〛「」『』《〟〞〃"
+    "\"'“‘”’»›«‹)]}）］｝〕】〉》〙〛」』〟〞〃"
 )
 
 _CLOSING_PATTERN = "[" + re.escape("".join(sorted(CLOSING_MARKS))) + "]*"
@@ -51,7 +53,8 @@ _ANY_END_CLASS = "[" + re.escape("".join(sorted(SENTENCE_ENDS))) + "]"
 # A run is looked at once, from its first mark: a row of dots in a table of
 # contents would take a time that grows with the square of its length.
 AFTER_SENTENCE_RE = re.compile(
-    f"(?<!{_ANY_END_CLASS})(?:"
+    # A full-width point between two digits is a decimal point.
+    f"(?<!{_ANY_END_CLASS})(?!(?<=\\d)\uff0e\\d)(?:"
     f"{_ANY_END_CLASS}++{_CLOSING_PATTERN}(?=\\s|$)"
     f"|{_ASCII_CLASS}*+{_NON_ASCII_CLASS}{_ANY_END_CLASS}*+{_CLOSING_PATTERN})"
 )

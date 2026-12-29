@@ -145,7 +145,9 @@ def _segment_read_scope_parity(
             scoped = services["generation"].list_segments(
                 case["session_id"], generation_run_id=generation_run_id
             )
-            scoped_resolve.assert_called_once_with(case["session_id"], sections=["tts", "audio"])
+            scoped_resolve.assert_called_once_with(
+                case["session_id"], sections=["tts", "audio", "text"]
+            )
             if expected_snapshot is not None:
                 identity_context.assert_called_once()
                 assert identity_context.call_args.args[1] == expected_snapshot

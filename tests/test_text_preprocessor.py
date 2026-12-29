@@ -1396,6 +1396,9 @@ class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
 
 
 def test_chapter_titles_keep_the_books_wording_with_normalisation_on():
+    import pytest
+
+    pytest.importorskip("nemo_text_processing")
     from pandrator.logic.text_preprocessor import preprocess_text
 
     text = (

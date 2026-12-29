@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import io
 import threading
 from uuid import uuid4
 
 import pytest
 
+from pandrator.logic import text_reading
 from pandrator.logic.dubbing.srt_utils import read_caption_text
 from pandrator.logic.text_reading import TextRead, decode_text_bytes
+from pandrator.web.api import create_app
 from pandrator.web.artifacts import ArtifactService
+from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.database import Database
+from pandrator.web.models import Artifact
 from pandrator.web.sessions import SessionService
 from pandrator.web.subtitle_sources import parse_subtitle_source
 from pandrator.web.workflow_handlers import WorkflowHandlers
@@ -132,6 +137,112 @@ def test_a_single_bad_byte_is_reported_next_to_the_encoding():
     assert from_cp.report["text_encoding_damaged"] == 1
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32"])
+def test_a_damaged_byte_behind_a_byte_order_mark_keeps_the_named_encoding(encoding):
+    text = "A short book about a café.\n" * 100
+    raw = text.encode(encoding) + b"\x81"
+
+    decoded = decode_text_bytes(raw, "marked.txt")
+
+    assert decoded.text == text + "\ufffd"
+    assert decoded.encoding == encoding
+    assert decoded.damaged == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [
+        # Each of these is also valid in a multibyte encoding.
+        ("Bonjour, ça va ?", "cp1252"),
+        ("Łódź czeka.", "iso8859_2"),
+        ("Őszintén.", "cp1250"),
+        ("Где ты?", "cp1251"),
+        ("Była", "cp1250"),
+        ("ПРИВЕТ", "cp1251"),
+    ],
+)
+def test_a_short_caption_is_not_read_as_an_east_asian_one(text, encoding):
+    raw = f"1\n00:00:01,000 --> 00:00:03,000\n{text}\n".encode(encoding)
+
+    assert decode_text_bytes(raw, "short.srt").text == raw.decode(encoding)
+
+
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [
+        ("こんにちは。", "cp932"), ("どこですか？", "euc_jp"), ("明日来ます", "cp932"),
+        ("她坐在箱子上，数着车站的灯。", "gb18030"), ("我們走吧", "big5"), ("안녕하세요", "cp949"),
+        ("謝謝", "big5"), ("警察署", "cp932"),
+    ],
+)
+def test_a_short_east_asian_caption_is_still_read(text, encoding):
+    raw = f"1\n00:00:01,000 --> 00:00:03,000\n{text}\n".encode(encoding)
+
+    assert decode_text_bytes(raw, "short.srt").text == raw.decode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32"])
+def test_the_old_line_separator_is_no_damage(encoding):
+    text = "First line\x85Second line."
+
+    assert decode_text_bytes(text.encode(encoding), "lines.txt").text == text
+
+
+def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
+    monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", 4_000)
+    seen: list[int] = []
+    decode = text_reading.decode_text_bytes
+    monkeypatch.setattr(
+        text_reading, "decode_text_bytes",
+        lambda raw, name: seen.append(len(raw)) or decode(raw, name),
+    )
+    book = tmp_path / "upload.part"
+    book.write_bytes("\n".join([ENCODING_CASES[0][1]] * 500).encode("cp1250"))
+
+    read = text_reading.validate_text_source(book, "large.txt")
+
+    assert (read.encoding, read.damaged) == ("cp1250", 0)
+    assert seen and seen[0] <= 4_000
+    book.write_bytes(bytes(range(256)) * 100)
+    with pytest.raises(ValueError, match="large.txt.*Save the file as UTF-8"):
+        text_reading.validate_text_source(book, "large.txt")
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
+@pytest.mark.parametrize("ending", ["\n", " "], ids=["lines", "one-line"])
+def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
+    tmp_path, monkeypatch, encoding, ending
+):
+    book = tmp_path / "upload.part"
+    book.write_bytes((("Zażółć gęślą 謝謝." + ending) * 200).encode(encoding))
+    for limit in range(1_000, 1_009):
+        monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
+
+        read = text_reading.validate_text_source(book, "large.txt")
+
+        assert (read.encoding, read.damaged) == (encoding, 0)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "text"),
+    [("cp932", "警察署の前で待っていました。"), ("big5", "他在警察局前面等了很久。"),
+     ("gb18030", "他在警察局前面等了很久。"), ("cp949", "그는 경찰서 앞에서 기다렸다.")],
+)
+def test_one_long_line_is_judged_in_the_encoding_of_the_whole_file(
+    tmp_path, monkeypatch, encoding, text
+):
+    book = tmp_path / "upload.part"
+    book.write_bytes((text * 200).encode(encoding))
+    whole = text_reading.read_text_file(book)
+    assert whole.text == text * 200
+    for limit in range(1_000, 1_006):
+        monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
+
+        read = text_reading.validate_text_source(book, "large.txt")
+
+        assert text.startswith(read.text[:5]) and read.damaged == 0
+
+
 def test_a_file_of_all_byte_values_is_refused():
     with pytest.raises(ValueError, match="Save the file as UTF-8"):
         decode_text_bytes(bytes(range(256)), "binary.txt")
@@ -212,6 +323,100 @@ def test_polish_page_reaches_prepared_text_in_every_encoding(prepared_text, enco
         assert report["text_encoding"].lower() == "cp1250"
     else:
         assert "text_encoding_guessed" not in report
+
+
+@pytest.mark.parametrize("ending", ["\r\n", "\r"], ids=["windows", "old-mac"])
+def test_a_text_with_the_line_ends_of_another_system_keeps_its_paragraphs(
+    tmp_path, prepared_text, ending
+):
+    book = "The first paragraph.\n\nThe second one\ngoes on here.\n\nThe third."
+    plain, _report = prepared_text(book.encode(), "plain.txt")
+
+    other, _report = prepared_text(book.replace("\n", ending).encode(), "other.txt")
+
+    assert other == plain
+    assert len(plain) >= 3
+    path = tmp_path / "read.txt"
+    path.write_bytes(book.replace("\n", ending).encode("cp1252"))
+    assert text_reading.read_text_file(path).text == book
+
+
+def test_preparing_narration_says_that_characters_were_damaged(tmp_path):
+    paths = prepare_web_test_data_root(tmp_path)
+    database = Database(paths.database)
+    project = SessionService(database).create("Damaged book")
+    (paths.sessions / project.storage_key).mkdir(exist_ok=True)
+    path = paths.uploads / "damaged.txt"
+    path.write_bytes(("A short book about a café.\n" * 100).encode("utf-8") + b"\x81")
+    source = ArtifactService(database, paths).register(
+        path, kind="source", role="upload", session_id=project.id
+    )
+    messages: list[str] = []
+
+    result = WorkflowHandlers(database, paths).prepare_text(
+        {"session_id": project.id, "source_artifact_id": source.id, "settings": {}},
+        lambda _fraction, message: messages.append(message),
+        threading.Event(),
+    )
+
+    assert result["report"]["text_encoding_damaged"] == 1
+    assert "could not be read" in result["warnings"][0]
+    assert "could not be read" in messages[-1]
+    with database.session() as session:
+        metadata = session.get(Artifact, result["artifact_id"]).metadata_json
+    assert metadata["text_encoding_damaged"] == 1
+    database.dispose()
+
+
+@pytest.fixture
+def web(tmp_path):
+    bootstrap = BootstrapTokenStore()
+    app = create_app(data_root=str(tmp_path / "data"), testing=True, bootstrap_tokens=bootstrap)
+    client = app.test_client()
+    token = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()})
+    headers = {"X-CSRF-Token": token.get_json()["csrf_token"]}
+    database = app.extensions["pandrator"]["database"]
+    yield client, headers, database
+    database.dispose()
+
+
+def _multipart(client, headers, data: bytes, name: str):
+    return client.post(
+        "/api/v1/uploads", data={"file": (io.BytesIO(data), name)}, headers=headers
+    )
+
+
+def _chunked(client, headers, data: bytes, name: str):
+    started = client.post(
+        "/api/v1/uploads/init",
+        json={"filename": name, "size_bytes": len(data)},
+        headers=headers | {"Idempotency-Key": f"read-{uuid4()}"},
+    ).get_json()
+    client.put(
+        f"/api/v1/uploads/{started['id']}/chunks/0",
+        data=data,
+        content_type="application/octet-stream",
+        headers=headers,
+    )
+    return client.post(f"/api/v1/uploads/{started['id']}/complete", headers=headers)
+
+
+@pytest.mark.parametrize("upload", [_multipart, _chunked])
+def test_an_uploaded_text_file_is_read_and_reported_under_its_own_name(web, upload):
+    client, headers, database = web
+
+    refused = upload(client, headers, bytes(range(256)), "binary.txt")
+
+    assert refused.status_code in {409, 422}, refused.get_json()
+    assert "Save the file as UTF-8" in str(refused.get_json())
+
+    accepted = upload(client, headers, POLISH_PAGE.encode("cp1250"), "polish.txt")
+
+    assert accepted.status_code == 201, accepted.get_json()
+    with database.session() as session:
+        metadata = session.get(Artifact, accepted.get_json()["artifact_id"]).metadata_json
+    assert metadata["text_encoding"] == "cp1250"
+    assert metadata["text_encoding_guessed"] is True
 
 
 def test_windows_1252_srt_reaches_prepared_captions(tmp_path):

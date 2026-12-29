@@ -16,7 +16,12 @@ from sqlalchemy.orm import Session
 
 from .generation_performance_snapshot import performance_enabled
 from .models import GenerationPlan, GenerationPlanRevision, GenerationSegment
-from .pronunciations import ReviewedPronunciationCache, normalize_backend, pronunciation_backend
+from .pronunciations import (
+    CONTEXT_KEY,
+    ReviewedPronunciationCache,
+    normalize_backend,
+    pronunciation_backend,
+)
 from .settings_policy import adapt_runtime_settings
 from .speech_plan_state import plan_is_reviewed
 from .speech_planning import reviewed_spans
@@ -37,6 +42,10 @@ def _pairs(spans: Iterable[Mapping[str, Any]]) -> list[list[str]]:
             (str(span.get("text") or ""), str(span.get("spoken") or "")) for span in spans
         }
     )
+
+
+def _as_spoken(pairs: list) -> list[list[str]]:
+    return sorted([written, str(spoken).replace("-", "")] for written, spoken in pairs)
 
 
 def _written_by_hand(block: GenerationSegment) -> bool:
@@ -144,7 +153,9 @@ class PronunciationMarks:
             return saved
         return block.text
 
-    def _replacements(self, block: GenerationSegment) -> list[list[str]] | None:
+    def _replacements(
+        self, block: GenerationSegment, chosen: Mapping[str, Any] | None = None
+    ) -> list[list[str]] | None:
         text = self._respelled_text(block)
         if text is None:
             return None
@@ -152,8 +163,11 @@ class PronunciationMarks:
             return []
         known = self._dictionary.resolve(
             block.text,
-            language=self._chosen_language or str(block.language or "").strip() or self._language,
-            backend=self._backend,
+            language=str((chosen or {}).get("language") or "")
+            or self._chosen_language
+            or str(block.language or "").strip()
+            or self._language,
+            backend=str((chosen or {}).get("backend") or "") or self._backend,
         )
         return _pairs(reviewed_spans(text, known))
 
@@ -171,6 +185,11 @@ class PronunciationMarks:
         made_with = take_metadata.get(MARK_KEY) if isinstance(take_metadata, Mapping) else None
         if not isinstance(made_with, list):
             return False
-        now = self._replacements(block)
+        chosen = take_metadata.get(CONTEXT_KEY)
+        now = self._replacements(block, chosen if isinstance(chosen, Mapping) else None)
+        if now is not None and not self._model_writes:
+            # Without a model the words are replaced, hyphens left out: two
+            # respellings that are spoken alike are no change.
+            made_with, now = _as_spoken(made_with), _as_spoken(now)
         # The speech plan is a large column that a list leaves out, so it is asked last.
         return now is not None and made_with != now and not _written_by_hand(block)

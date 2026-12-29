@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from . import plan_blocks
+from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 from .pronunciations import (
+    CONTEXT_KEY,
     ReviewedPronunciationCache,
     apply_reviewed_pronunciations,
-    normalize_backend,
+    pronunciation_backend,
 )
 from .settings_policy import adapt_runtime_settings
 
@@ -88,14 +90,14 @@ def take_speaks_block_text(
                 **dict(snapshot.get("audio") or {}),
                 **dict(snapshot.get("tts") or {}),
             }
-            backend = normalize_backend(
-                settings.get("service")
-                or settings.get("tts_service")
-                or settings.get("backend")
-                or "*"
-            )
-            language = str(target.language or "").strip() or str(
-                settings.get("language") or settings.get("target_language") or "en"
+            # A take a run gave another service or language says so itself.
+            chosen = metadata.get(CONTEXT_KEY)
+            chosen = chosen if isinstance(chosen, Mapping) else {}
+            backend = str(chosen.get("backend") or "") or pronunciation_backend(settings)
+            language = (
+                str(chosen.get("language") or "")
+                or str(target.language or "").strip()
+                or str(settings.get("language") or settings.get("target_language") or "en")
             )
             expected = apply_reviewed_pronunciations(
                 target.text,
@@ -114,6 +116,10 @@ def take_words_match(
     ``None`` where an old recording kept no record of its words. The pronunciations
     play no part: a name corrected afterwards is offered on its own
     (``pronunciation_marks``) and does not make a recording speak other words.
+
+    A take also stands for the text it was made from where its spoken form was
+    worked out by the program (dictionary or model). One that speaks words a
+    person wrote does not: they are gone once that spoken form is.
     ``generation_summary`` asks the same question in SQL.
     """
 
@@ -121,7 +127,13 @@ def take_words_match(
     if not isinstance(metadata.get("synthesized_text"), str):
         return None
     words = target.optimized_text or target.text
-    return words in (metadata["synthesized_text"], metadata.get("source_text"))
+    if words == metadata["synthesized_text"]:
+        return True
+    # A spoken form written by hand is recorded with neither of these.
+    derived = isinstance(metadata.get(PRONUNCIATION_MARK_KEY), list) or bool(
+        metadata.get("llm_model")
+    )
+    return derived and words == metadata.get("source_text")
 
 
 def _chunks(values: list[str]) -> Iterable[list[str]]:

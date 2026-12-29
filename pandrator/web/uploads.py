@@ -497,7 +497,7 @@ class ChunkUploadService:
                     raise ValueError("Assembled upload SHA-256 mismatch.")
                 from pandrator.logic.text_reading import validate_text_source
 
-                text_read = validate_text_source(assembled)
+                text_read = validate_text_source(assembled, record.filename)
                 epub_metadata = {}
                 cover_path = None
                 if safe_name.lower().endswith(".epub"):

@@ -134,7 +134,10 @@ def _measure_dot_pattern(language: str) -> regex.Pattern[str] | None:
 
 
 def _remove_expanded_measure_dots(text: str, language: str) -> str:
-    """Drop the abbreviation dot of a measured unit in the source, before TN."""
+    """Drop the abbreviation dot of a measured unit in the source, before TN.
+
+    It is decided on the source text; NeMo's answer is never rewritten.
+    """
     pattern = _measure_dot_pattern(language)
     if pattern is None:
         return text
@@ -342,7 +345,9 @@ def _call_normalizer(normalizer, core: str) -> str:
     )
 
 
-def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> str:
+def _normalize_body_segment(
+    normalize_core: Callable[[str], str], body: str, language: str
+) -> str:
     if not body or not body.strip():
         return body
 
@@ -354,7 +359,8 @@ def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> 
         return body
 
     try:
-        normalized = normalize_core(core)
+        # The source is returned as it was whenever NeMo gives no answer.
+        normalized = normalize_core(_remove_expanded_measure_dots(core, language))
     except PreparationStopped:
         raise
     except _NormalizerUnavailable:
@@ -373,7 +379,7 @@ def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> 
 
 
 def _normalize_body_with_literal_apostrophes(
-    normalize_core: Callable[[str], str], body: str
+    normalize_core: Callable[[str], str], body: str, language: str
 ) -> str:
     matches = [
         match
@@ -381,19 +387,23 @@ def _normalize_body_with_literal_apostrophes(
         if match.group(2) and match.group(2)[0].islower()
     ]
     if not matches:
-        return _normalize_body_segment(normalize_core, body)
+        return _normalize_body_segment(normalize_core, body, language)
 
     normalized_parts = []
     cursor = 0
     for match in matches:
-        normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:match.start()]))
+        normalized_parts.append(
+            _normalize_body_segment(normalize_core, body[cursor:match.start()], language)
+        )
         normalized_parts.append(match.group(0))
         cursor = match.end()
-    normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:]))
+    normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:], language))
     return "".join(normalized_parts)
 
 
-def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
+def _normalize_unit(
+    normalize_core: Callable[[str], str], text: str, language: str
+) -> str:
     if not text or not text.strip():
         return text
 
@@ -404,11 +414,11 @@ def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
     if not body:
         return text
 
-    normalized = _normalize_body_with_literal_apostrophes(normalize_core, body)
+    normalized = _normalize_body_with_literal_apostrophes(normalize_core, body, language)
     return f"{leading}{normalized}{trailing}"
 
 
-def _cores_of(pieces: list[str]) -> list[str]:
+def _cores_of(pieces: list[str], language: str) -> list[str]:
     """Every core the normalising pass over ``pieces`` will ask NeMo for, in order.
 
     The same functions as the real pass walk the text, with a stand-in that
@@ -424,7 +434,7 @@ def _cores_of(pieces: list[str]) -> list[str]:
         if piece.startswith(_CHAPTER_MARKER) or piece.lstrip("\r\n") == "":
             continue
         for unit in _split_long_unit(piece):
-            _normalize_unit(record, unit)
+            _normalize_unit(record, unit, language)
     return cores
 
 
@@ -586,10 +596,6 @@ def normalize_text_for_tts(
     if not text or nemo_language is None:
         return text
 
-    # The abbreviation dot of a measured unit is decided on the source text,
-    # before expansion; NeMo's answer is never rewritten afterwards.
-    text = _remove_expanded_measure_dots(text, nemo_language)
-
     cache = text_pipeline_cache.active()
     identity = _cache_identity(nemo_language) if cache is not None else None
     digest = (
@@ -601,7 +607,7 @@ def normalize_text_for_tts(
     output = []
     with _NORMALIZER_LOCK:
         pieces = [piece for piece in _PROTECTED_BOUNDARY_RE.split(text) if piece]
-        missing = list(dict.fromkeys(_cores_of(pieces)))
+        missing = list(dict.fromkeys(_cores_of(pieces, nemo_language)))
         normalizer = None
         if cache is not None and digest is not None:
             missing = [core for core in missing if not cache.holds(digest, core)]
@@ -633,6 +639,9 @@ def normalize_text_for_tts(
             if protected_piece.startswith(_CHAPTER_MARKER) or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue
-            output.extend(_normalize_unit(normalize_core, unit) for unit in _split_long_unit(protected_piece))
+            output.extend(
+                _normalize_unit(normalize_core, unit, nemo_language)
+                for unit in _split_long_unit(protected_piece)
+            )
 
     return "".join(output)

@@ -111,6 +111,17 @@ def is_toc_file(href: str, parsed_doc: dict, spine: list[dict]) -> bool:
         and (num_spine_links / max(1, total_words)) > 0.08
     )
 
+def _navigation_values(block: dict) -> set[str]:
+    """What the block and everything around it says it is."""
+    found = set()
+    for key in ("epub_type", "epub_types", "role", "roles"):
+        values = block.get(key, [])
+        if isinstance(values, str):
+            values = [values]
+        found.update(word for value in values for word in str(value).lower().split())
+    return found
+
+
 def build_global_toc_map(structure: dict) -> dict[str, str]:
     """
     Builds a global TOC map from the parsed structure.
@@ -147,17 +158,18 @@ def build_global_toc_map(structure: dict) -> dict[str, str]:
         if href not in nav_hrefs and not is_toc_file(href, doc, spine):
             continue
         blocks = doc.get("blocks", [])
+        # A navigation document may hold a list of illustrations or of tables
+        # beside its table of contents, which alone names chapters.
+        if href in nav_hrefs:
+            blocks = [
+                block for block in blocks
+                if _navigation_values(block) & {"toc", "doc-toc"}
+            ] or blocks
         for block in blocks:
-            navigation_values = set()
-            for key in ("epub_type", "epub_types", "role", "roles"):
-                values = block.get(key, [])
-                if isinstance(values, str):
-                    values = values.split()
-                navigation_values.update(str(value).lower() for value in values)
-            if navigation_values.intersection({
+            if _navigation_values(block) & {
                 "page-list", "pagelist", "doc-pagelist", "doc-page-list",
                 "landmarks", "landmark", "doc-landmarks", "doc-landmark",
-            }):
+            }:
                 # Page destinations and landmarks are navigation evidence,
                 # never chapter-title authority. Keep them in the raw index.
                 continue

@@ -23,6 +23,7 @@ from .export_names import export_file_stem
 from .export_publication import publish_video_export
 from .job_execution import current_job_lease
 from .media_process import MediaProcessCancelled
+from .media_types import is_picture
 from .models import Artifact, Job
 from .output_settings_snapshot import build_output_settings_snapshot
 from .output_storage import estimated_assembly_bytes, reserve_output_space
@@ -179,9 +180,9 @@ def _cover_path(
     if not cover_id:
         return None, None
     cover, resolved = context._resolve_input(cover_id)
-    if (cover.session_id, cover.state, cover.kind) != (session_id, "current", "image") or not str(
-        cover.mime_type or ""
-    ).startswith("image/"):
+    if (cover.session_id, cover.state, cover.kind) != (
+        session_id, "current", "image"
+    ) or not is_picture(cover.mime_type, cover.relative_path):
         raise ValueError("The selected cover must be a current image from this session.")
     managed = context.paths.managed_path(cover.relative_path)
     if managed.is_symlink() or not managed.is_file() or managed != resolved.resolve():

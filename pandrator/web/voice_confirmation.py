@@ -59,15 +59,40 @@ def _spoken_language(
     return str(record.source_language or "")
 
 
+def _speaks_a_translation(
+    session: Session, record: m.SessionRecord, payload: Mapping[str, Any]
+) -> bool:
+    if "translate" in (record.included_stages_json or []):
+        return True
+    source_id = str(payload.get("source_artifact_id") or "")
+    source = session.get(m.Artifact, source_id) if source_id else None
+    return source is not None and source.role == "translation"
+
+
+def _chosen_for_this_run(run_values: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The service and voice a start names itself, whatever is saved."""
+    values = dict(run_values or {})
+    section = values.pop("tts", None)
+    if isinstance(section, Mapping):
+        values.update(section)
+    chosen = {
+        "service": values.get("service") or values.get("tts_service"),
+        "voice": values.get("voice") or values.get("speaker"),
+    }
+    return {key: value for key, value in chosen.items() if str(value or "").strip()}
+
+
 def refuse_unconfirmed_voice(
     session: Session,
     settings: WorkspaceSettingsService,
     session_id: str,
     payload: Mapping[str, Any],
+    run_values: Mapping[str, Any] | None = None,
 ) -> None:
     """Refuse a dub whose voice was only inherited and may not know the language.
 
-    ``payload`` is the resolved start. A narration in the language of its source
+    ``payload`` is the resolved start and ``run_values`` what the caller sent for this
+    start only; a service or voice named there was chosen. A narration in the language of its source
     keeps the default voice without a question, and so does a project whose
     voices were cast one by one.
     """
@@ -77,6 +102,10 @@ def refuse_unconfirmed_voice(
     language = _base(_spoken_language(session, record, payload))
     if not language or language == _base(record.source_language):
         return
+    # A source language left on 'auto' is that of the text itself, so only a
+    # translation makes the spoken one differ from it.
+    if not _base(record.source_language) and not _speaks_a_translation(session, record, payload):
+        return
     snapshot = settings.get_in_session(session, session_id, "tts")
     speech = (payload.get("resolved_settings_snapshot") or {}).get("tts") or {}
     if speech.get("casting_enabled"):
@@ -84,6 +113,8 @@ def refuse_unconfirmed_voice(
     decision = tts_language_support_decision({**speech, "language": language})
     if decision["decision"] != "unverified":
         return
-    origins = settings_provenance(snapshot, TTS_ROUTE_KEYS)
+    origins = settings_provenance(
+        snapshot, TTS_ROUTE_KEYS, run_override=_chosen_for_this_run(run_values)
+    )
     if any(origins[key]["origin"] in INHERITED_SETTING_ORIGINS for key in ("service", "voice")):
         raise VoiceNotConfirmed(speech, language)

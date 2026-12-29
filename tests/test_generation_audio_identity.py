@@ -1832,7 +1832,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         calls = []
 
         def pause_after_first_block(_value, detail=None):
-            if str(detail or "") != "Generated passage 2 of 2":
+            if str(detail or "") != "Generated passage 2 of 3":
                 return
             with self.database.session() as session:
                 session.get(GenerationRun, started["id"]).pause_requested = True

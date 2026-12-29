@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 from typing import Any
 
-from .headings import is_pdf_numbered_heading
+from .headings import STANDALONE_CHAPTER_RE, is_pdf_numbered_heading
 from .models import SourceBlock, SourceDocument
 from .pdf_native_layout import (
     _is_explicit_chapter_heading_text,
@@ -77,7 +77,9 @@ def _is_non_narrative_heading(
 ) -> bool:
     """Two ways in: the phrase alone with size or place, or with a short tail
     and no sentence end with size or weight."""
-    phrase_only = bool(_NON_NARRATIVE_HEADING_RE.fullmatch(text))
+    phrase_only = bool(
+        _NON_NARRATIVE_HEADING_RE.fullmatch(re.sub(r"\s*[:：]$", "", text))
+    )
     phrase_match = _NON_NARRATIVE_HEADING_PHRASE_RE.match(text)
     tail_words = (
         len(text.split()) - len(phrase_match.group(0).split())
@@ -894,6 +896,12 @@ def _annotate_page_continuations(document: SourceDocument) -> None:
         for block in document.blocks
         for word in re.findall(r"[^\W\d_]+", block.text, re.UNICODE)
     }
+    # Words the book prints with a hyphen inside a line.
+    hyphenated = {
+        word.lower()
+        for block in document.blocks
+        for word in re.findall(r"(?<![^\W\d_])[^\W\d_]+(?:-[^\W\d_]+)+", block.text)
+    }
     pages = sorted(blocks_by_page)
     for previous_page, current_page in pairwise(pages):
         if current_page != previous_page + 1:
@@ -908,7 +916,9 @@ def _annotate_page_continuations(document: SourceDocument) -> None:
             continue
         if _has_structural_separator_before(blocks_by_page[current_page], current):
             continue
-        continuation = _page_continuation_details(previous, current, book_words)
+        continuation = _page_continuation_details(
+            previous, current, book_words, hyphenated
+        )
         if continuation is None:
             continue
         mode, reasons = continuation
@@ -1041,7 +1051,10 @@ def _is_structural_page_separator(block: SourceBlock) -> bool:
 
 
 def _page_continuation_details(
-    previous: SourceBlock, current: SourceBlock, book_words: set[str] | None = None
+    previous: SourceBlock,
+    current: SourceBlock,
+    book_words: set[str] | None = None,
+    hyphenated: set[str] | None = None,
 ) -> tuple[str, list[str]] | None:
     if (
         previous.role_score("tabular_region") >= 0.90
@@ -1100,7 +1113,18 @@ def _page_continuation_details(
             if before_hyphen and after_hyphen
             else ""
         )
-        known_word = bool(book_words is not None and joined_word.lower() in book_words)
+        # The same word in one piece elsewhere says the hyphen is the
+        # typesetter's, unless the book also writes it with the hyphen.
+        compound = (
+            f"{before_hyphen.group(0)}-{after_hyphen.group(0)}".lower()
+            if before_hyphen and after_hyphen
+            else ""
+        )
+        known_word = bool(
+            book_words is not None
+            and joined_word.lower() in book_words
+            and compound not in (hyphenated or ())
+        )
         return _continuation_join_mode(
             previous_text, remove_printed_hyphen=known_word
         ), reasons + ["hyphenated_word_continues"]
@@ -1451,6 +1475,8 @@ def _is_title_followed_by_byline(
             and candidate_font <= font_size * 0.88
             and not _is_structural_heading_text(candidate_text)
             and not is_pdf_numbered_heading(candidate_text)
+            # "Introduction to Biology" under a chapter label names a section.
+            and not STANDALONE_CHAPTER_RE.match(candidate_text)
         ):
             return True
     return False

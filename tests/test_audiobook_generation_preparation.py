@@ -695,7 +695,7 @@ def test_preserves_authored_or_unknown_plans(case, change):
         assert state(case) == before
 
 
-def test_plain_review_does_not_disable_automatic_refresh(case):
+def test_a_reviewed_plan_is_never_prepared_again_by_itself(case):
     with case.database.immediate_session() as unit:
         unit.add(
             m.SpeechPlanReview(
@@ -703,7 +703,12 @@ def test_plain_review_does_not_disable_automatic_refresh(case):
             )
         )
     switch(case, BREEZE)
-    assert prepare(case)["status"] == "queued"
+    before = state(case)
+    response = prepare(case)
+    assert response["status"] == "preserved"
+    assert "reviewed" in response["message"]
+    assert response["changed_settings"]
+    assert state(case) == before
 
 
 def test_explicit_historical_settings_and_other_workflow_are_read_only(case):

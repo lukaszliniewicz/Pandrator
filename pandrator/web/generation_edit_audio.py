@@ -132,13 +132,27 @@ def capture_selection_guards(session: Any, revision_id: str) -> dict[str, Any]:
     return guards
 
 
+def _latest_full_run(session: Any, revision: GenerationPlanRevision) -> GenerationRun | None:
+    """The last full run of this plan or the copies it came from, finished or not.
+
+    Its settings say how that audio was made when no run is going on any more.
+    """
+    return session.scalar(select(GenerationRun).where(
+        GenerationRun.plan_revision_id.in_(
+            [revision.id, *edit_copy_ancestors(session, revision)]
+        ),
+        GenerationRun.operation == "generate",
+        GenerationRun.output_generation_run_id.is_(None),
+    ).order_by(GenerationRun.sequence_number.desc()).limit(1))
+
+
 def _take_reuse_context(session: Any, revision_id: str):
     """Snapshot and one reviewed-entry cache for a whole copy pass."""
     revision = session.get(GenerationPlanRevision, revision_id)
     plan = session.get(GenerationPlan, revision.plan_id) if revision else None
     if plan is None:
         return "", {}, None
-    ancestor = running_edit_ancestor(session, revision_id)
+    ancestor = running_edit_ancestor(session, revision_id) or _latest_full_run(session, revision)
     snapshot = (
         ancestor.settings_snapshot_json
         if ancestor is not None and isinstance(ancestor.settings_snapshot_json, dict)

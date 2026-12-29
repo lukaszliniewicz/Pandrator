@@ -468,7 +468,6 @@ def test_malformed_and_mismatched_lease(case: Any, field: str, value: Any):
         {"status": "queued"},
         {"lease_owner": "other"},
         {"lease_generation": 2},
-        {"lease_expires_at": utcnow() - timedelta(seconds=10)},
         {"lease_expires_at": None},
     ],
 )
@@ -1273,7 +1272,10 @@ def test_trusted_host_leased_and_unleased_active_roots(case: Any):
     assert _call(case, host, None, {"generation_run_id": run_id}).legacy_host_access is False
     _, _, job, payload = _job(case, host)
     assert _call(case, host, job, payload)
+    # The time alone ends nothing: the computer may have slept.
     _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+    assert _call(case, host, job, payload)
+    _change(case, Job, job.id, lease_owner="successor")
     with pytest.raises(AccessDenied):
         _call(case, host, job, payload)
 
@@ -1321,7 +1323,7 @@ def test_unleased_none_validates_captured_identity(case: Any, actor_kind: str):
             _call(case, None, None, payload)
 
 
-def test_leased_none_requires_absent_actor_record_and_active_lease(case: Any):
+def test_leased_none_requires_absent_actor_record_and_owned_lease(case: Any):
     root = case.services.sessions.create(
         "Solo legacy job", workspace_id=case.personal[case.users["owner"]]
     )
@@ -1332,6 +1334,8 @@ def test_leased_none_requires_absent_actor_record_and_active_lease(case: Any):
         session.execute(delete(JobActorRecord).where(JobActorRecord.job_id == job.id))
     assert _call(case, None, job, payload)
     _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+    assert _call(case, None, job, payload)
+    _change(case, Job, job.id, lease_owner="successor")
     with pytest.raises(AccessDenied):
         _call(case, None, job, payload)
 
@@ -1476,7 +1480,7 @@ def test_denial_does_not_fetch_protected_bodies_or_autoflush(case: Any, denial: 
     if denial == "root":
         _change(case, SessionRecord, case.a.id, trashed_at=utcnow())
     if denial == "lease":
-        _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+        _change(case, Job, job.id, lease_owner="successor")
     expected = (
         GenerationExecutionProof(
             run_id, "wrong", "wrong", "wrong", "wrong", None, None, None, False, False
@@ -1561,6 +1565,8 @@ def test_derived_host_and_original_namespace_none_keep_lease_rules(case: Any, id
         proof = _call(case, actor, job, _resume(child_id))
         assert proof.legacy_host_access is (identity == "legacy_none")
         _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+        assert _call(case, actor, job, _resume(child_id)).run_id == child_id
+        _change(case, Job, job.id, lease_owner="successor")
         with pytest.raises(AccessDenied):
             _call(case, actor, job, _resume(child_id))
 
@@ -1760,7 +1766,7 @@ def test_derived_scope_reproves_current_parent_and_child_authority(case: Any, dr
         elif drift == "child_hash":
             _change(case, GenerationRun, child_id, settings_hash="child-drift")
         elif drift == "lease":
-            _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+            _change(case, Job, job.id, lease_owner="successor")
         elif drift == "trash":
             _change(case, SessionRecord, case.a.id, trashed_at=utcnow())
         else:

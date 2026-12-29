@@ -557,6 +557,10 @@ class GenerationTopologyTests(unittest.TestCase):
         with self.database.immediate_session() as session:
             first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
             first.node_kind = "chapter_marker"
+        self._put_markup(
+            self.initial_segment_ids[0],
+            f'<segment id="{self.initial_segment_ids[0]}" boundary_after="chapter">A🙂 B</segment>',
+        )
         response = self._topology(
             self.initial_revision_id,
             {"action": "split", "segment_id": self.initial_segment_ids[0],
@@ -567,6 +571,8 @@ class GenerationTopologyTests(unittest.TestCase):
         items = self._segments()["items"]
         self.assertEqual(["chapter_marker", "paragraph", "paragraph"],
                          [item["node_kind"] for item in items])
+        # The prose cut off the title does not end a chapter.
+        self.assertEqual("paragraph", self._parse_markup(items[1]).boundary_after)
 
     def tearDown(self):
         self.database.dispose()

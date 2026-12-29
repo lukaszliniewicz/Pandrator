@@ -49,6 +49,11 @@ def normalize_backend(value: object) -> str:
     return str(value or "*").strip().lower().replace(" ", "_") or "*"
 
 
+# What a take records when a run chose its own service or language for it, so that its
+# words are looked up in the same dictionary later.
+CONTEXT_KEY = "pronunciation_context"
+
+
 def pronunciation_backend(settings: Mapping[str, Any]) -> str:
     """The service whose respellings apply; a custom endpoint is one of its own."""
     service = str(

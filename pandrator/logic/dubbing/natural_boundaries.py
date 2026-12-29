@@ -539,6 +539,9 @@ def _sentence_end_is_genuine(text: str, end: int) -> bool:
     index = end - 1
     while index >= 0 and text[index] in CLOSING_MARKS:
         index -= 1
+    if index >= 0 and text[index] == "\uff0e":
+        # A full-width point between two digits is a decimal point.
+        return not (text[index - 1 : index].isdigit() and text[end : end + 1].isdigit())
     if index < 0 or text[index] != ".":
         return True
     if text[end:end + 1] == ".":
