@@ -7,13 +7,14 @@ import os
 import tempfile
 import threading
 import wave
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 
 import numpy as np
 
-from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.media_input_policy import LOCAL_MEDIA_DEMUXERS, LOCAL_MEDIA_INPUT_OPTIONS
 
 from .media_process import (
     MediaProcessCancelled,
@@ -28,6 +29,73 @@ OUTPUT_FORMATS = {"wav", "mp3", "m4b", "opus", "flac"}
 STREAMING_BACKEND = "streaming"
 PCM_SAMPLE_WIDTH_BYTES = 2
 PCM_COPY_FRAMES = 64 * 1024
+# A 16-bit RIFF WAV stores its data size in 32 bits; 4 GiB - 44-byte header.
+WAV_RIFF_LIMIT_BYTES = 2**32 - 44
+
+
+class _PcmWriter:
+    """Headerless s16le PCM timeline stream, free of RIFF's 32-bit size limit."""
+
+    def __init__(self, stream, bytes_per_frame: int) -> None:
+        self._stream = stream
+        self._bytes_per_frame = bytes_per_frame
+        self.frames = 0
+
+    def tell(self) -> int:
+        return self.frames
+
+    def writeframesraw(self, frames: bytes) -> None:
+        self._stream.write(frames)
+        self.frames += len(frames) // self._bytes_per_frame
+
+
+@contextmanager
+def _timeline_writer(
+    path: Path, encoding: AudioEncodingSettings
+) -> Iterator[_PcmWriter | wave.Wave_write]:
+    """Open the timeline: a WAV book is its own result, the others are read by FFmpeg."""
+    if encoding.output_format == "wav":
+        with wave.open(str(path), "wb") as writer:
+            writer.setnchannels(encoding.channels)
+            writer.setsampwidth(encoding.sample_width_bytes)
+            writer.setframerate(encoding.sample_rate_hz)
+            yield writer
+    else:
+        with path.open("wb") as stream:
+            yield _PcmWriter(stream, encoding.sample_width_bytes * encoding.channels)
+
+
+def wav_hours_limit(sample_rate_hz: int, channels: int) -> float:
+    """Hours of 16-bit PCM that fit in one RIFF WAV file."""
+    return WAV_RIFF_LIMIT_BYTES / (sample_rate_hz * channels * PCM_SAMPLE_WIDTH_BYTES) / 3600
+
+
+def check_wav_output_limit(
+    output_format: str, duration_ms: float, sample_rate_hz: int, channels: int
+) -> None:
+    """Refuse WAV output before any block is read when RIFF cannot hold it."""
+    if output_format == "wav":
+        refuse_wav_output_if_too_long(duration_ms, sample_rate_hz, channels)
+
+
+def refuse_wav_output_if_too_long(
+    duration_ms: float, sample_rate_hz: int, channels: int
+) -> None:
+    """Refuse a WAV book before any block is read, naming the formats that work."""
+    estimated_bytes = (
+        math.ceil(duration_ms * sample_rate_hz / 1000)
+        * channels
+        * PCM_SAMPLE_WIDTH_BYTES
+    )
+    if estimated_bytes > WAV_RIFF_LIMIT_BYTES:
+        hours = wav_hours_limit(sample_rate_hz, channels)
+        raise ValueError(
+            f"A WAV file holds at most about {hours:.1f} hours at "
+            f"{sample_rate_hz // 1000 if sample_rate_hz % 1000 == 0 else sample_rate_hz / 1000:g} kHz "
+            f"and {channels} channel{'s' if channels > 1 else ''}; this book is longer. "
+            "Choose M4B or FLAC instead."
+        )
+
 
 # Public compatibility name for callers and tests.
 AudioAssemblyCancelled = MediaProcessCancelled
@@ -208,6 +276,13 @@ def preferred_pcm_format(
     )
 
 
+def cap_pcm_format(sample_rate_hz: int, channels: int) -> tuple[int, int]:
+    """Return the output PCM rate and channels, capped at 48 kHz."""
+    rate = sample_rate_hz if sample_rate_hz > 0 else 24000
+    count = channels if channels > 0 else 1
+    return min(48000, rate), count
+
+
 def highest_pcm_format(
     paths: Iterable[str | os.PathLike[str]],
     *,
@@ -235,7 +310,9 @@ def highest_pcm_format(
         )
         rate = max(rate, part_rate)
         channels = max(channels, part_channels)
-    return rate or 24000, channels or 1
+    # 48 kHz keeps the PCM timeline bounded without downgrading ordinary
+    # 44.1/48 kHz takes; higher-rate sources are resampled during encoding.
+    return cap_pcm_format(rate, channels)
 
 
 def build_audio_assembly_plan(
@@ -382,7 +459,7 @@ def _normalize_part(
 
 
 def _write_silence(
-    writer: wave.Wave_write,
+    writer: _PcmWriter | wave.Wave_write,
     frame_count: int,
     bytes_per_frame: int,
     *,
@@ -423,7 +500,7 @@ def _output_bounds(
 
 def _copy_direct_pcm_wav(
     source: Path,
-    writer: wave.Wave_write,
+    writer: _PcmWriter | wave.Wave_write,
     *,
     encoding: AudioEncodingSettings,
     cancel_event: threading.Event | None,
@@ -491,7 +568,7 @@ def _copy_direct_pcm_wav(
 
 def _copy_normalized_wav(
     source: Path,
-    writer: wave.Wave_write,
+    writer: _PcmWriter | wave.Wave_write,
     *,
     encoding: AudioEncodingSettings,
     cancel_event: threading.Event | None,
@@ -527,6 +604,20 @@ def _encoding_command(
         "error",
         "-y",
         *LOCAL_MEDIA_INPUT_OPTIONS,
+        *(
+            [
+                "-format_whitelist",
+                f"{LOCAL_MEDIA_DEMUXERS},s16le",
+                "-f",
+                "s16le",
+                "-ar",
+                str(encoding.sample_rate_hz),
+                "-ac",
+                str(encoding.channels),
+            ]
+            if timeline.suffix == ".pcm"
+            else []
+        ),
         "-i",
         str(timeline),
         "-map",
@@ -565,6 +656,16 @@ def _assemble_streaming(
     work_dir.mkdir(parents=True, exist_ok=True)
     encoding = plan.encoding
     bytes_per_frame = encoding.sample_width_bytes * encoding.channels
+    # Refuse from the plan's expected durations before the first block is read.
+    check_wav_output_limit(
+        encoding.output_format,
+        sum(
+            part.expected_duration_ms + part.silence_before_ms + part.silence_after_ms
+            for part in plan.parts
+        ),
+        encoding.sample_rate_hz,
+        encoding.channels,
+    )
     chapters_by_part: dict[int, list[int]] = {}
     for chapter_index, chapter in enumerate(plan.chapters):
         chapters_by_part.setdefault(chapter.part_index, []).append(chapter_index)
@@ -579,13 +680,13 @@ def _assemble_streaming(
         before_io()
     with tempfile.TemporaryDirectory(prefix=".assembly-stream-", dir=work_dir) as temporary:
         temporary_path = Path(temporary)
-        timeline = temporary_path / "timeline.wav"
+        encoded = temporary_path / f"encoded.{encoding.output_format}"
+        timeline = (
+            encoded if encoding.output_format == "wav" else temporary_path / "timeline.pcm"
+        )
         if before_io is not None:
             before_io()
-        with wave.open(str(timeline), "wb") as writer:
-            writer.setnchannels(encoding.channels)
-            writer.setsampwidth(encoding.sample_width_bytes)
-            writer.setframerate(encoding.sample_rate_hz)
+        with _timeline_writer(timeline, encoding) as writer:
             for index, part in enumerate(plan.parts):
                 if cancel_event is not None and cancel_event.is_set():
                     raise MediaProcessCancelled("Audio assembly was canceled.")
@@ -656,10 +757,7 @@ def _assemble_streaming(
 
         if cancel_event is not None and cancel_event.is_set():
             raise MediaProcessCancelled("Audio assembly was canceled.")
-        encoded = temporary_path / f"encoded.{encoding.output_format}"
-        if encoding.output_format == "wav":
-            os.replace(timeline, encoded)
-        else:
+        if timeline is not encoded:
             if progress is not None:
                 progress(0.8, f"Encoding {encoding.output_format.upper()} output")
             if before_io is not None:

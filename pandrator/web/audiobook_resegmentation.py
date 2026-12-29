@@ -382,8 +382,8 @@ def prepare_resegmentation(
     selected = rows[first : first + len(ids)]
     if [row.id for row in selected] != ids:
         raise ValueError("Select contiguous segments in reading order.")
-    if any(row.node_kind in {"chapter_marker", "heading"} for row in selected):
-        raise ValueError("Resegment prose within a chapter; keep headings separate.")
+    if any(row.node_kind in plan_blocks.HEADING_NODE_KINDS for row in selected):
+        raise ValueError(plan_blocks.HEADING_RESEGMENT_REASON)
     for field in ("voice", "voice_id", "language", "speaker"):
         if len({getattr(row, field) for row in selected}) > 1:
             raise ValueError(

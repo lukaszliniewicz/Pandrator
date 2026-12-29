@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import GenerationPlan, GenerationRun, Job
+from pandrator.web.models import GenerationPlan, GenerationPlanRevision, GenerationRun, Job
 from pandrator.web.settings_policy import stable_hash
 from pandrator_mcp.schemas.generation import (
     GenerateSpeechPlanInput,
@@ -557,6 +557,37 @@ class GenerationSettingsSourceTests(unittest.TestCase):
                 self.session_id,
                 settings_source="run",
                 settings_source_run_id=source_id,
+            )
+
+    def test_settings_source_walk_reaches_sixty_revisions_old_and_stops_on_a_cycle(self):
+        from pandrator.web.workspace import _settings_source_revision_ids
+
+        ids = [self.revision_id]
+        with self.database.immediate_session() as session:
+            for index in range(65):
+                revision_id = f"revision-{index:03d}"
+                session.add(
+                    GenerationPlanRevision(
+                        id=revision_id,
+                        plan_id=session.get(
+                            GenerationPlanRevision, self.revision_id
+                        ).plan_id,
+                        parent_revision_id=ids[-1],
+                        revision_number=index + 2,
+                        settings_json={},
+                        operation_json={},
+                        content_hash="h",
+                    )
+                )
+                ids.append(revision_id)
+            self.assertEqual(
+                set(ids), _settings_source_revision_ids(session, ids[-1])
+            )
+        with self.database.immediate_session() as session:
+            session.get(GenerationPlanRevision, ids[-10]).parent_revision_id = ids[-1]
+        with self.database.session() as session:
+            self.assertEqual(
+                set(ids[-10:]), _settings_source_revision_ids(session, ids[-1])
             )
 
     def test_mcp_results_carry_the_settings_source_diff(self):

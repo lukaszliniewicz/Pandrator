@@ -13,7 +13,7 @@
   } from '@lucide/svelte';
   import type { GenerationSegment } from './api-models';
   import type { GenerationSegmentChanges } from './domain-api';
-  import type { PlayableTake } from './generation-view-models';
+  import { mergeRefusal, type PlayableTake } from './generation-view-models';
   import type { SettingOption } from './settings-fields';
   import type { VoiceDescriptor } from './voice-catalog';
   import SegmentAudioPreview from './SegmentAudioPreview.svelte';
@@ -1154,8 +1154,10 @@
                   type="button"
                   class="action icon-action"
                   aria-label={`Merge segment ${item.ordinal + 1} with next`}
-                  title="Merge with next segment"
-                  disabled={loading ||
+                  title={mergeRefusal(item, items[itemIndex + 1]) ??
+                    'Merge with next segment'}
+                  disabled={Boolean(mergeRefusal(item, items[itemIndex + 1])) ||
+                    loading ||
                     topologyDisabled ||
                     item.removed ||
                     !items[itemIndex + 1] ||
@@ -1401,6 +1403,10 @@
             {#if ['generation_settings_changed', 'voice_reference_changed'].includes(item.audio_reuse_reason ?? '')}
               <span class="mt-1 block text-xs text-[var(--warning)]"
                 >Audio settings changed</span
+              >
+            {:else if item.audio_reuse_reason === 'pronunciation_changed'}
+              <span class="mt-1 block text-xs text-[var(--warning)]"
+                >Pronunciation changed</span
               >
             {:else if item.audio_reuse_reason === 'performance_changed'}
               <span class="mt-1 block text-xs text-[var(--warning)]"

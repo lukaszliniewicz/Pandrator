@@ -477,6 +477,65 @@ def _selected_segments(
     return selected
 
 
+def _validate_loaded_takes(
+    *,
+    context,
+    selected,
+    captured,
+    session_id: str,
+    cancel_event,
+    progress,
+    prove_once,
+) -> tuple[
+    list[tuple[GenerationSegment, AudioTake, Artifact, Path, int]], list[str], int, int
+]:
+    """Read every take's header once and return the highest PCM format."""
+    from .audio_assembly import preferred_pcm_format
+    from .media_process import MediaProcessCancelled, probe_audio_stream
+
+    loaded: list[tuple[GenerationSegment, AudioTake, Artifact, Path, int]] = []
+    parent_ids: list[str] = []
+    sample_rate_hz = 0
+    channels = 0
+    for index, (segment, take, artifact) in enumerate(selected):
+        if (
+            artifact.session_id != session_id
+            or artifact.project_id != captured.project_id
+            or artifact.workspace_id != captured.workspace_id
+        ):
+            raise ValueError("The selected audio input is not owned by this project.")
+        if cancel_event.is_set():
+            raise MediaProcessCancelled("Audio assembly was canceled.")
+        progress(
+            0.2 * (index / len(selected)),
+            f"Validating audio segment {index + 1} of {len(selected)}",
+        )
+        path = context.paths.managed_path(artifact.relative_path)
+        if not path.is_file():
+            raise ValueError(
+                f"Audio take file is missing for segment {segment.ordinal + 1}."
+            )
+        part_rate, part_channels = preferred_pcm_format(
+            path, cancel_event=cancel_event, before_io=prove_once
+        )
+        sample_rate_hz = max(sample_rate_hz, part_rate)
+        channels = max(channels, part_channels)
+        duration_ms = int(
+            take.duration_ms
+            or (artifact.metadata_json or {}).get("duration_ms")
+            or 0
+        )
+        if duration_ms <= 0:
+            prove_once()
+            duration_ms = probe_audio_stream(
+                path, cancel_event=cancel_event
+            ).duration_ms
+        loaded.append((segment, take, artifact, path, duration_ms))
+        parent_ids.append(artifact.id)
+    progress(0.2, f"Validated {len(loaded)} audio segments")
+    return loaded, parent_ids, sample_rate_hz, channels
+
+
 def assemble_generation_output(
     context: OutputWorkflowContext,
     payload: dict[str, Any],
@@ -499,7 +558,8 @@ def assemble_generation_output(
         AudioAssemblyPart,
         assemble_audio_plan,
         build_audio_assembly_plan,
-        highest_pcm_format,
+        cap_pcm_format,
+        check_wav_output_limit,
     )
     from .media_process import MediaProcessCancelled, probe_audio_stream
 
@@ -674,44 +734,15 @@ def assemble_generation_output(
                 "No active generation segments are available for assembly."
             )
 
-        loaded: list[tuple[GenerationSegment, AudioTake, Artifact, Path, int]] = []
+        loaded, parent_ids, sample_rate_hz, channels = _validate_loaded_takes(
+            context=context, selected=selected, captured=captured, session_id=session_id,
+            cancel_event=cancel_event, progress=progress,
+            prove_once=_prove_once,
+        )
         manifest: list[dict[str, Any]] = []
         timeline_metadata: dict[str, Any] = {}
         breath_diagnostics: dict[str, Any] = {}
         chapter_markers: list[tuple[float, str]] = []
-        parent_ids: list[str] = []
-        for index, (segment, take, artifact) in enumerate(selected):
-            if (
-                artifact.session_id != session_id
-                or artifact.project_id != captured.project_id
-                or artifact.workspace_id != captured.workspace_id
-            ):
-                raise ValueError("The selected audio input is not owned by this project.")
-            if cancel_event.is_set():
-                record_failure("canceled")
-                return {}
-            progress(
-                0.2 * (index / len(selected)),
-                f"Validating audio segment {index + 1} of {len(selected)}",
-            )
-            path = context.paths.managed_path(artifact.relative_path)
-            if not path.is_file():
-                raise ValueError(
-                    f"Audio take file is missing for segment {segment.ordinal + 1}."
-                )
-            duration_ms = int(
-                take.duration_ms
-                or (artifact.metadata_json or {}).get("duration_ms")
-                or 0
-            )
-            if duration_ms <= 0:
-                _prove_once()
-                duration_ms = probe_audio_stream(
-                    path, cancel_event=cancel_event
-                ).duration_ms
-            loaded.append((segment, take, artifact, path, duration_ms))
-            parent_ids.append(artifact.id)
-        progress(0.2, f"Validated {len(loaded)} audio segments")
 
         source_timing_by_ref: dict[str, tuple[int, int, int]] = {}
         for source_id, ordinal, start_ms, end_ms in source_timings:
@@ -744,17 +775,14 @@ def assemble_generation_output(
         staging = tempfile.TemporaryDirectory(prefix=f".assembly-{assembly_id}-", dir=assemblies_dir)
         destination = Path(staging.name) / requested_destination.name
         fade_in_ms, fade_out_ms = _assembly_fades(audio_settings)
-        sample_rate_hz, channels = highest_pcm_format(
-            [item[3] for item in loaded],
-            cancel_event=cancel_event,
-            before_io=_prove_once,
-        )
+        sample_rate_hz, channels = cap_pcm_format(sample_rate_hz, channels)
         # Budget before creating normalized/aligned copies. Caption-timed work
         # can retain both segment WAVs and its complete aligned timeline.
         duration_bound_ms = sum(item[4] for item in loaded) + sum(
             assembly_pause(item[0], resolved) for item in loaded[:-1]
         ) + (max((end for _start, end, _ordinal in source_timing_by_ref.values()), default=0)
              if subtitle_timed else 0)
+        check_wav_output_limit(output_format, duration_bound_ms, sample_rate_hz, channels)
         assembly_bytes = estimated_assembly_bytes(duration_bound_ms, sample_rate_hz, channels)
         reserve_output_space(context, assemblies_dir, assembly_bytes, label="assembly")
 

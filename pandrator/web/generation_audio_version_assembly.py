@@ -69,8 +69,19 @@ def audio_version_assembly_selection(
         GenerationSegment.plan_revision_id == run.plan_revision_id,
         GenerationSegment.removed.is_(False),
     ).order_by(GenerationSegment.ordinal, GenerationSegment.id)))
-    if not segments or set(take_ids) != {item.id for item in segments}:
-        raise ValueError("The recast audio version has no complete baseline for this speech plan.")
+    missing = [
+        item.ordinal + 1 for item in segments if item.id not in take_ids
+    ]
+    if missing:
+        named = ", ".join(str(ordinal) for ordinal in missing[:20])
+        rest = f" and {len(missing) - 20} more" if len(missing) > 20 else ""
+        raise ValueError(
+            "This version cannot be put together yet: no recording of "
+            f"{'passage' if len(missing) == 1 else 'passages'} {named}{rest}. "
+            "Record what is missing first."
+        )
+    if not segments or not set(take_ids) <= {item.id for item in segments}:
+        raise ValueError("This version was recorded from another state of the text.")
     ids = list(take_ids.values())
     takes: dict[str, tuple[AudioTake, Artifact | None]] = {}
     for offset in range(0, len(ids), 500):

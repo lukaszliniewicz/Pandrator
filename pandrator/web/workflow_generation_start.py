@@ -217,7 +217,9 @@ def run_reviewable_generation(
     with context.database.session() as session:
         assert_current_revision(session, plan_revision_id)
         guard = snapshot_guard(session, session_id, plan_revision_id)
-        freeze_speech_snapshot(session, plan_revision_id, snapshot)
+        freeze_speech_snapshot(
+            session, plan_revision_id, snapshot, guard_revision=bool(expected_revision_id)
+        )
         snapshot["generation_audio_identities"] = plan_audio_identities(session, plan_revision_id, snapshot)
     frozen_hash = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     with context.database.immediate_session() as session:

@@ -269,6 +269,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                         "pandrator_update_pronunciation",
                         "pandrator_sound_catalogue",
                         "pandrator_sound_library",
+                        "pandrator_source_left_out",
                         "pandrator_update_voice_collection",
                         "pandrator_update_voice_metadata",
                         "pandrator_configure_voice_setup",

@@ -791,6 +791,7 @@ def optimize_generation_texts(
         ReviewedPronunciationCache,
         apply_reviewed_pronunciations,
         normalize_backend,
+        pronunciation_backend,
     )
 
     # This pass writes run output to the blocks of the run it belongs to. Its
@@ -897,22 +898,7 @@ def optimize_generation_texts(
     )
     pronunciation_language_override = str(pronunciation_language or "").strip()
     pronunciation_voice_language_override = str(pronunciation_voice_language or "").strip()
-    pronunciation_service = str(
-        pronunciation_context.get("service")
-        or pronunciation_context.get("tts_service")
-        or pronunciation_context.get("backend")
-        or ""
-    ).strip()
-    pronunciation_endpoint = str(pronunciation_context.get("openai_audio_endpoint") or "").strip()
-    if pronunciation_endpoint and pronunciation_service.casefold().replace("-", "_") in {
-        "custom",
-        "openai_compatible",
-        "openai_compatible_service",
-    }:
-        pronunciation_backend_value = pronunciation_endpoint
-    else:
-        pronunciation_backend_value = pronunciation_service or pronunciation_endpoint or "*"
-    pronunciation_backend = normalize_backend(pronunciation_backend_value)
+    reviewed_backend = pronunciation_backend(pronunciation_context)
     if not bool(settings.get("llm_tts_optimization")):
         pronunciation_library = PronunciationLibrary(context.database)
         default_language = str(
@@ -935,7 +921,7 @@ def optimize_generation_texts(
                     entries_by_position[position] = cache.resolve(
                         text,
                         language=language,
-                        backend=pronunciation_backend,
+                        backend=reviewed_backend,
                     )
         output = list(texts)
         manual_override_positions: set[int] = set()
@@ -1010,7 +996,7 @@ def optimize_generation_texts(
         resolved.get("service") or resolved.get("tts_service") or resolved.get("backend") or "*"
     )
     if pronunciation_settings is not None:
-        backend = pronunciation_backend
+        backend = reviewed_backend
 
     pronunciation_library = PronunciationLibrary(context.database)
     output = list(texts)

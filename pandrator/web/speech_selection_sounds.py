@@ -38,16 +38,26 @@ def _source(session, session_id: str, values: dict[str, Any]):
     return model, plan, revision, segment, text
 
 
+def split_sound_markers(
+    speech_xml: Any, expected_sound_plan_revision: Any
+) -> tuple[Any, Any]:
+    """One rule for speech XML with no sound cues, used by single and batch edits."""
+    if speech_xml is None:
+        return None, None
+    stripped, markers = split_sound_markup(speech_xml)
+    if not markers and expected_sound_plan_revision is None:
+        markers = None
+    return stripped, markers
+
+
 def _prepare(session, session_id: str, values: dict[str, Any]):
     model, _plan, revision, segment, text = _source(session, session_id, values)
     core_values = deepcopy(values)
     core_values.pop("expected_sound_plan_revision", None)
     core_values.pop("expected_preview_revision", None)
-    markers = None
-    if model.speech_xml is not None:
-        core_values["speech_xml"], markers = split_sound_markup(model.speech_xml)
-        if not markers and model.expected_sound_plan_revision is None:
-            markers = None
+    core_values["speech_xml"], markers = split_sound_markers(
+        model.speech_xml, model.expected_sound_plan_revision
+    )
     proposal = propose(
         session, session_id, segment.id, revision.id, text, markers,
         values.get("expected_sound_plan_revision"),

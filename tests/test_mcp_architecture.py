@@ -506,6 +506,7 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_update_session_trash_policy",
                 "pandrator_update_pronunciation",
                 "pandrator_sound_library",
+                "pandrator_source_left_out",
                 "pandrator_update_voice_metadata",
                 "pandrator_create_voice",
                 "pandrator_promote_voice_design",

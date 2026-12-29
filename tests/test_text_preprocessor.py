@@ -560,7 +560,7 @@ class TextPreprocessorTests(unittest.TestCase):
 
         self.assertTrue(seen_texts)
         self.assertTrue(all("[[Chapter]]" not in text for text in seen_texts))
-        self.assertEqual(sentences[0]["original_sentence"], "By CHARLES DICKENS.")
+        self.assertEqual(sentences[0]["original_sentence"], "By CHARLES DICKENS")
         self.assertEqual(sentences[0]["chapter"], "yes")
         self.assertEqual(sentences[1]["original_sentence"], "This is body text.")
         self.assertEqual(sentences[1]["chapter"], "no")
@@ -613,7 +613,7 @@ class TextPreprocessorTests(unittest.TestCase):
             settings,
         )
 
-        self.assertEqual(sentences[0]["original_sentence"], "STAVE ONE. MARLEY'S GHOST.")
+        self.assertEqual(sentences[0]["original_sentence"], "STAVE ONE: MARLEY'S GHOST")
         self.assertEqual(sentences[0]["chapter"], "yes")
         split_text.assert_called_once_with("Body starts here.")
 
@@ -642,7 +642,7 @@ class TextPreprocessorTests(unittest.TestCase):
 
         self.assertEqual(sentences[0]["original_sentence"], "The last sentence of the previous chapter.")
         self.assertEqual(sentences[0]["paragraph"], "yes")
-        self.assertEqual(sentences[1]["original_sentence"], "STAVE TWO.")
+        self.assertEqual(sentences[1]["original_sentence"], "STAVE TWO")
         self.assertEqual(sentences[1]["chapter"], "yes")
 
     def test_punctuation_split_keeps_closing_quote_with_previous_part(self):
@@ -1393,6 +1393,41 @@ class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
 
         self.assertIn("CJK narration exceeds", str(raised.exception))
         self.assertIn(passage[:80], str(raised.exception))
+
+
+def test_chapter_titles_keep_the_books_wording_with_normalisation_on():
+    from pandrator.logic.text_preprocessor import preprocess_text
+
+    text = (
+        "[[Chapter]]CHAPTER 12: 1984\n\n"
+        "[[Chapter]]THE ARRIVAL\n\n"
+        "It weighed 2 lbs. of tea, and then some.\n\n"
+        "It weighed 2 lbs."
+    )
+    settings = {
+        "audiobook_preparation": True,
+        "language": "en",
+        "enable_nemo_normalization": True,
+        "normalize_all_caps": True,
+        "enable_sentence_appending": False,
+        "max_sentence_length": 200,
+        "tts_service": "XTTS",
+    }
+    sentences = preprocess_text(text, settings)
+    assert [item["original_sentence"] for item in sentences] == [
+        "CHAPTER 12: 1984: THE ARRIVAL",
+        "It weighed two pounds of tea, and then some.",
+        "It weighed two pounds.",
+    ]
+    assert sentences[0]["chapter"] == "yes"
+
+
+def test_join_chapter_titles_uses_a_space_after_a_mark_of_its_own():
+    from pandrator.logic.text_preprocessor import _join_chapter_titles
+
+    assert _join_chapter_titles(["Chapter I.", "The Arrival"]) == "Chapter I. The Arrival"
+    assert _join_chapter_titles(["Chapter I", "The Arrival"]) == "Chapter I: The Arrival"
+    assert _join_chapter_titles(["第一章", "どこへ？"]) == "第一章: どこへ？"
 
 
 def test_nested_and_double_emphasis_marks_are_removed():

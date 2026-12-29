@@ -2,6 +2,7 @@
   import { GitMerge, TriangleAlert } from '@lucide/svelte';
   import type { GenerationSegment, SpeechBlockDecision } from './api-models';
   import { onDestroy } from 'svelte';
+  import { mergeRefusal } from './generation-view-models';
   import { helpPopover } from './help-popover';
 
   let {
@@ -30,6 +31,7 @@
   const boundary = $derived<SpeechBlockDecision>(
     right.speech_block_provenance?.boundary_before ?? {}
   );
+  const refusal = $derived(mergeRefusal(left, right));
   const risks = $derived(right.speech_block_provenance?.risk_flags ?? []);
   const formationEvents = $derived(
     right.speech_block_provenance?.formation_events ?? []
@@ -140,9 +142,15 @@
     {#if risks.length}
       <span class="risks">Review: {risks.join(' · ')}</span>
     {/if}
-    <button type="button" class="merge-action" {disabled} onclick={merge}>
-      <GitMerge size={12} /> Join blocks {left.ordinal + 1}–{right.ordinal + 1}
-    </button>
+    {#if refusal}<span>{refusal}</span>{:else}<button
+        type="button"
+        class="merge-action"
+        {disabled}
+        onclick={merge}
+      >
+        <GitMerge size={12} /> Join passages {left.ordinal + 1}–{right.ordinal +
+          1}
+      </button>{/if}
   </span>
 </span>
 

@@ -335,7 +335,12 @@ def register_session_settings_routes(
             from .workspace import output_assembly_settings_hash
 
             if sections is None or {"audio", "output"}.issubset(set(sections)):
-                assembly_digest = output_assembly_settings_hash(value)
+                with database.snapshot_session() as session:
+                    project = session.get(SessionRecord, session_id)
+                assembly_digest = output_assembly_settings_hash(
+                    value,
+                    session_name=str(project.name or "") if project is not None else None,
+                )
         except (TypeError, ValueError, AttributeError):
             assembly_digest = None
         return public_response(

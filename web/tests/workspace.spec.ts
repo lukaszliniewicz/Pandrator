@@ -1301,7 +1301,7 @@ test('speech-block boundaries expose evidence and cursor edits are reversible', 
     .getByRole('group', { name: 'Speech block boundary details' })
     .first();
   await expect(details).toBeVisible();
-  await expect(details).toContainText('Join blocks 1–2');
+  await expect(details).toContainText('Join passages 1–2');
   expect(
     await details.evaluate((element) => {
       const rect = element.getBoundingClientRect();
@@ -1318,7 +1318,7 @@ test('speech-block boundaries expose evidence and cursor edits are reversible', 
       );
     })
   ).toBe(true);
-  await details.getByRole('button', { name: 'Join blocks 1–2' }).click();
+  await details.getByRole('button', { name: 'Join passages 1–2' }).click();
 
   await expect(rows).toHaveCount(2);
   await expect.poll(() => topologyRequests.at(1)?.action).toBe('merge');

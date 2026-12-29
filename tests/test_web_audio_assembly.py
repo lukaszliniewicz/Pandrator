@@ -758,7 +758,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         key = "trailing_breath_removal_enabled"
         run_id, snapshot, _, assembly_id = self._legacy_completed_run_assembly()
         self.assertIs(snapshot["audio"].pop(key), False)
-        legacy_hash = output_assembly_settings_hash(snapshot)
+        legacy_hash = output_assembly_settings_hash(snapshot, session_name=self.record.name)
         with self.database.session() as session:
             for enabled in (True, False):
                 snapshot["audio"][key] = enabled

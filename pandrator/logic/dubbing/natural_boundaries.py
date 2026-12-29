@@ -23,6 +23,8 @@ import re
 
 from pandrator.constants import XTTS_LANGUAGES
 
+from ..sentence_ends import CLOSING_MARKS, STRONG_CLAUSE_MARKS, WEAK_CLAUSE_MARKS
+from ..sentence_ends import SENTENCE_ENDS as SENTENCE_TERMINALS
 from .languages import normalize_language_code
 
 #: Languages with first-class synthesis support.  Conjunction tables cover
@@ -313,12 +315,6 @@ CONJUNCTIONS: dict[str, list[str]] = {
         "परंतु",
     ],
 }
-
-SENTENCE_TERMINALS = frozenset(".!?…。！？।॥")
-STRONG_CLAUSE_MARKS = frozenset(";:\u2014\u2013；：")
-WEAK_CLAUSE_MARKS = frozenset(",\u060c\uff0c\u3001")
-
-CLOSING_MARKS = frozenset("\"'”’“‘»›«‹)]}」』》〟〕）］｝〉】")
 
 _CLOSING_PATTERN = "[" + re.escape("".join(sorted(CLOSING_MARKS))) + "]*"
 _SENTENCE_END_RE = re.compile(

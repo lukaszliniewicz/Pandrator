@@ -453,7 +453,7 @@ class TailExportTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(
             payload["assembly_settings_hash"],
-            output_assembly_settings_hash(payload["value"]),
+            output_assembly_settings_hash(payload["value"], session_name="Tail regression"),
         )
         # The full resolve digest never equals an assembly digest; the export
         # page must compare against assembly_settings_hash.

@@ -26,6 +26,7 @@ from .models import (
     GenerationSegment,
     SessionRecord,
 )
+from .plan_blocks import HEADING_MERGE_REASON, HEADING_NODE_KINDS
 from .workspace_settings import WorkspaceSettingsService
 
 
@@ -591,6 +592,11 @@ class GenerationSegmentReader:
                     "id": item.id,
                     "ordinal": item.ordinal,
                     "node_kind": item.node_kind,
+                    "merge_blocked_reason": (
+                        HEADING_MERGE_REASON
+                        if item.node_kind in HEADING_NODE_KINDS
+                        else None
+                    ),
                     "paragraph_break_after": item.paragraph_break_after,
                     "speaker": item.speaker,
                     "text": item.text,
@@ -648,6 +654,7 @@ class GenerationSegmentReader:
                 frozen_by_run,
                 take_reuse_reason,
             )
+            from .pronunciation_marks import PronunciationMarks
 
             # Only a response that carries a reuse field pays for the identity
             # pass; project_segments drops the fields otherwise. The pass freezes
@@ -683,6 +690,11 @@ class GenerationSegmentReader:
                 _cast_segment_ids=outside,
             ) if needs_reuse and outside else None
             outside_ids = set(outside)
+            pronunciations = (
+                PronunciationMarks(session, plan_revision_id, identity_snapshot)
+                if needs_reuse
+                else None
+            )
 
             reuse_inputs: list[tuple[GenerationSegment, dict[str, Any], Any, Any]] = []
             for row, item in zip(rows, items, strict=True):
@@ -718,7 +730,9 @@ class GenerationSegmentReader:
                         else audio_identity
                     )
                     assert context is not None
-                    reason = take_reuse_reason(row, active_take, artifact, context.for_segment(row))
+                    reason = take_reuse_reason(
+                        row, active_take, artifact, context.for_segment(row), pronunciations
+                    )
                     item["audio_reuse_reason"] = reason
                     item["has_reusable_take"] = reason == "reusable"
             total = int(
@@ -865,6 +879,11 @@ def updated_segment_payload(segment: GenerationSegment) -> dict[str, Any]:
         "plan_revision_id": segment.plan_revision_id,
         "ordinal": segment.ordinal,
         "node_kind": segment.node_kind,
+        "merge_blocked_reason": (
+            HEADING_MERGE_REASON
+            if segment.node_kind in HEADING_NODE_KINDS
+            else None
+        ),
         "paragraph_break_after": segment.paragraph_break_after,
         "speaker": segment.speaker,
         "alignment_group": segment.alignment_group,

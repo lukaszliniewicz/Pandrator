@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,6 +47,21 @@ def normalize_language(value: object) -> str:
 
 def normalize_backend(value: object) -> str:
     return str(value or "*").strip().lower().replace(" ", "_") or "*"
+
+
+def pronunciation_backend(settings: Mapping[str, Any]) -> str:
+    """The service whose respellings apply; a custom endpoint is one of its own."""
+    service = str(
+        settings.get("service") or settings.get("tts_service") or settings.get("backend") or ""
+    ).strip()
+    endpoint = str(settings.get("openai_audio_endpoint") or "").strip()
+    if endpoint and service.casefold().replace("-", "_") in {
+        "custom",
+        "openai_compatible",
+        "openai_compatible_service",
+    }:
+        return normalize_backend(endpoint)
+    return normalize_backend(service or endpoint)
 
 
 def validate_respelling(value: object) -> str:

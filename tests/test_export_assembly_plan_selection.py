@@ -162,7 +162,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
     def test_creation_pins_selected_run_plan_not_active_mix(self):
         snapshot = {"audio": {"format": "wav"}, "output": {"export_mode": "media"}}
         other = {"audio": {"format": "wav"}, "output": {"export_mode": "audio"}}
-        other_hash = output_assembly_settings_hash(other)
+        other_hash = output_assembly_settings_hash(other, session_name=self.record.name)
         with self.database.session() as session:
             self._assembly(
                 session, self.run_new_id, self.revision_p2,
@@ -189,6 +189,57 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
                 (created.settings_json or {}).get("plan_revision_id"),
                 self.revision_p1,
             )
+
+    def test_resolved_title_makes_a_project_rename_produce_new_audio(self):
+        from pandrator.web.models import SessionRecord
+        from pandrator.web.workspace import expected_output_assembly_snapshot
+
+        snapshot = {"audio": {}, "output": {"format": "m4b"}}
+        with self.database.session() as session:
+            run = session.get(GenerationRun, self.run_new_id)
+            stored = expected_output_assembly_snapshot(session, run, snapshot)
+            self.assertEqual(stored["output"]["resolved_title"], "Plan selection")
+            self._assembly(
+                session, self.run_new_id, self.revision_p2, stored, self.artifact_new_id
+            )
+        self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
+        with self.database.immediate_session() as session:
+            session.get(SessionRecord, self.record.id).name = "New name"
+        with self.assertRaises(ValueError):
+            self._ensure(self.run_new_id, snapshot)
+
+    def test_old_assembly_without_resolved_title_matches_when_its_file_title_agrees(self):
+        snapshot = {"audio": {}, "output": {"format": "m4b"}}
+        legacy = {
+            "audio": {},
+            "output": {"format": "m4b", "title": None},
+            "assembly_algorithm": OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
+        }
+        with self.database.session() as session:
+            assembly_id = self._assembly(
+                session, self.run_new_id, self.revision_p2, legacy, self.artifact_new_id
+            )
+            session.get(Artifact, self.artifact_new_id).metadata_json = {
+                "metadata": {"title": "Plan selection"}
+            }
+            session.flush()
+        # Same title in the finished file: the old export stays current.
+        self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
+        with self.database.session() as session:
+            session.get(OutputAssembly, assembly_id).settings_hash = (
+                output_assembly_settings_hash(legacy)
+            )
+            session.get(Artifact, self.artifact_new_id).metadata_json = {
+                "metadata": {"title": "Old name"}
+            }
+            session.flush()
+        with self.assertRaises(ValueError):
+            self._ensure(self.run_new_id, snapshot)
+        # When the file title is not known, keep the old comparison.
+        with self.database.session() as session:
+            session.get(Artifact, self.artifact_new_id).metadata_json = {}
+            session.flush()
+        self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
 
     def test_assembly_snapshot_records_the_algorithm_version(self):
         from pandrator.web.workspace import (
@@ -245,7 +296,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
                     OutputAssembly.session_id == self.record.id,
                     OutputAssembly.generation_run_id == self.run_old_id,
                     OutputAssembly.settings_hash
-                    == output_assembly_settings_hash(current),
+                    == output_assembly_settings_hash(current, session_name=self.record.name),
                 )
                 .order_by(OutputAssembly.created_at.desc())
             ).first()
@@ -289,7 +340,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
                     OutputAssembly.session_id == self.record.id,
                     OutputAssembly.generation_run_id == self.run_old_id,
                     OutputAssembly.settings_hash
-                    == output_assembly_settings_hash(stored),
+                    == output_assembly_settings_hash(stored, session_name=self.record.name),
                 )
                 .order_by(OutputAssembly.created_at.desc())
             ).first()

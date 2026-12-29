@@ -43,6 +43,8 @@ from .job_lease_fence import (
 )
 from .jobs import JobQueue
 from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, new_id, utcnow
+from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
+from .pronunciation_marks import PronunciationMarks
 from .speech_input_contracts import SpeechInputOwner
 from .tts_provider_contracts import TtsSynthesisResult, synthesize_with_optional_timing
 from .voice_execution_identity import voice_execution_workspace
@@ -82,6 +84,23 @@ if TYPE_CHECKING:
     from .manager_proxy import LocalManagerProxy
     from .models import SessionRecord
     from .tts_providers import TtsProviderRegistry
+
+
+def _spoken_text_for_request(text: str, node_kind: str | None) -> str:
+    """Give a heading a sentence end for the speech service only.
+
+    Chapter titles are stored and shown exactly as the book wrote them. Some
+    engines speak an unpunctuated title with an open ending, so the mark is
+    added where a request is built, never in the plan.
+    """
+    if node_kind != "chapter_marker":
+        return text
+    from pandrator.logic.text_preprocessor import _ends_with_terminal_punctuation
+
+    stripped = text.rstrip()
+    if not stripped or _ends_with_terminal_punctuation(stripped):
+        return text
+    return stripped + "."
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,7 +321,7 @@ def _run_generation(
         identity_matches,
         plan_audio_identities,
     )
-    from .generation_performance_snapshot import frozen_semantic_contexts
+    from .generation_performance_snapshot import frozen_semantic_contexts, performance_enabled
     from .speech_plan_context import signature_matches
 
     # The semantic windows of the frozen snapshot, decoded once for the whole
@@ -410,6 +429,7 @@ def _run_generation(
                 "optimized_text": item.optimized_text,
                 "language": context._usable_language(item.language),
                 "voice": str(item.voice or "").strip() or None,
+                "node_kind": item.node_kind,
             }
             for item in selected_segments
         }
@@ -560,6 +580,7 @@ def _run_generation(
     )
     frozen = bool(settings_snapshot.get("speech_plan_frozen"))
     optimization_model = ""
+    pronunciations_by_id: dict[str, list[list[str]] | None] = {}
     optimized_by_id: dict[str, str] = {
         key: value["optimized_text"] or value["text"] for key, value in segment_seeds.items()
     } if frozen else {}
@@ -604,14 +625,32 @@ def _run_generation(
                 for segment_id in segment_ids
                 if operation != "resume" or segment_id not in completed_take_ids
             ]
+            # Read before the words are made: a name corrected in between then counts as
+            # changed afterwards, and is not passed over.
+            with context.database.session() as session:
+                marks = PronunciationMarks(
+                    session, plan_revision_id, settings_snapshot,
+                    alternate=alternate_pronunciation_settings,
+                    language=alternate_pronunciation_language,
+                )
+                for offset in range(0, len(optimization_segment_ids), 500):
+                    pronunciations_by_id.update(
+                        (block.id, marks.words(block))
+                        for block in plan_blocks.blocks_in_revision(
+                            session, plan_revision_id,
+                            optimization_segment_ids[offset : offset + 500],
+                        ).values()
+                    )
             if frozen:
                 # A reviewed plan keeps every spoken form it already has. Only
                 # blocks without one get reviewed pronunciations, with no model
-                # call and no second rewriting of a prepared spoken form.
+                # call and no second rewriting of a prepared spoken form. An
+                # adopted performance directs these very words, so they all stay.
                 plain_ids = [
                     segment_id
                     for segment_id in optimization_segment_ids
                     if not segment_seeds[segment_id]["optimized_text"]
+                    and not performance_enabled(settings_snapshot)
                 ]
                 if plain_ids:
                     optimized, _ = context._optimize_generation_texts(
@@ -881,7 +920,11 @@ def _run_generation(
                     "settings": segment_tts_settings,
                 }
                 batch_items.append(
-                    (segment_id, synthesized_text, segment_tts_settings)
+                    (
+                        segment_id,
+                        _spoken_text_for_request(synthesized_text, seed["node_kind"]),
+                        segment_tts_settings,
+                    )
                 )
                 prepared_count = len(batch_items)
                 if prepared_count % 25 == 0:
@@ -1002,6 +1045,7 @@ def _run_generation(
             segment.updated_at = utcnow()
             own_write(session)
             text = segment.text
+            segment_node_kind = segment.node_kind
             preserve_assembly_boundaries = workflow_kind == "audiobook" and segment.node_kind != "subtitle_cue"
             segment_speaker = segment.speaker
             segment_language = context._usable_language(segment.language)
@@ -1151,10 +1195,11 @@ def _run_generation(
                     text_to_synthesize: str = synthesized_text,
                     settings_for_segment: dict[str, Any] = segment_tts_settings,
                     segment_index: int = index,
+                    node_kind: str | None = segment_node_kind,
                 ) -> TtsSynthesisResult:
                     return synthesize_with_optional_timing(
                         context.tts_providers,
-                        text_to_synthesize,
+                        _spoken_text_for_request(text_to_synthesize, node_kind),
                         settings_for_segment,
                         max_attempts=int(
                             settings_for_segment.get("max_attempts")
@@ -1377,6 +1422,11 @@ def _run_generation(
                             "speaker": segment_speaker,
                             "source_text": text,
                             "synthesized_text": synthesized_text,
+                            **(
+                                {PRONUNCIATION_MARK_KEY: pronunciations_by_id[segment_id]}
+                                if pronunciations_by_id.get(segment_id) is not None
+                                else {}
+                            ),
                             **({"render_parts": render_manifest} if render_manifest else {}),
                             **({"speech_timing": speech_timing} if speech_timing is not None else {}),
                             "llm_optimized": (operation != "rvc" and synthesized_text != text),
