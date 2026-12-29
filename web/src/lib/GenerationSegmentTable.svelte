@@ -44,6 +44,7 @@
 
   let {
     items,
+    activePlayingId = '',
     pendingGeneration = {},
     selectedRows,
     loading,
@@ -106,6 +107,7 @@
     onvisiblesegments
   }: {
     items: GenerationSegment[];
+    activePlayingId?: string;
     pendingGeneration?: Record<string, string>;
     selectedRows: string[];
     loading: boolean;
@@ -746,6 +748,7 @@
         use:measureRow={item.id}
         onclick={(event) => onselect(item, event)}
         class:selected={selectedRows.includes(item.id)}
+        class:now-playing={item.id === activePlayingId}
         class:removed={item.removed}
         data-segment-id={item.id}
         data-segment-ordinal={item.ordinal}
@@ -1517,6 +1520,12 @@
   }
   tr.selected {
     background: var(--accent-soft);
+  }
+  tr.now-playing > td {
+    background: var(--accent-soft);
+  }
+  tr.now-playing > td:first-child {
+    box-shadow: inset 4px 0 0 var(--accent);
   }
   .status {
     font-size: 0.68rem;

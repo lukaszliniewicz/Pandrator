@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 import shutil
 import threading
@@ -31,6 +32,7 @@ from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.dubbing.transcription import transcribe_source_file_with_metadata
 from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 from pandrator.logic.timeline_audio import timeline_audio_filter, timeline_video_null_output
 from pandrator.runtime import DataPaths
 
@@ -41,6 +43,7 @@ from .access.private_transcription_policy import (
     get_private_transcription,
     require_private_workspace,
 )
+from .accounts.administration import AdministratorRequired
 from .accounts.execution_actor import UserActor, actor_from_principal, current_execution_actor
 from .accounts.private_work_models import QuickTranscriptionOwner
 from .auth import Principal
@@ -69,6 +72,8 @@ from .quick_transcription_schemas import (
 )
 from .settings_identity import workspace_setting_in_workspace
 from .stt_resources import stt_resource_keys
+
+logger = logging.getLogger(__name__)
 
 TERMINAL = {"succeeded", "failed", "canceled", "interrupted"}
 MIME_TYPES = {
@@ -356,26 +361,92 @@ class TranscriptionError(ValueError):
         self.status = status
 
 
-# Causes that say nothing of the recording, its words or a service's answer.
-_TOLD_FAILURES = frozenset(
+# The five causes told on the base branch, with their exact codes and sentences.
+_BASE_TOLD_CODES = frozenset(
     {"disk_full", "ffmpeg_missing", "media_too_long", "no_audio_track", "service_unreachable"}
 )
+_SERVICE_UNREACHABLE_MESSAGE = (
+    "The transcription service does not answer. Start it or choose another engine, "
+    "then try again."
+)
+# Safe sentences for the new causes. None carries a recording's words, a file
+# name, a path, or a provider's answer.
+_SAFE_FAILURES: dict[str, str] = {
+    "media_unreadable": "The recording could not be read. Check the file and try again.",
+    "engine_missing": (
+        "The selected speech recognition engine is not installed. "
+        "Install it or choose another engine, then try again."
+    ),
+    "model_download_not_allowed": (
+        "The selected model is not on this computer and only an Administrator may "
+        "download it. Ask an Administrator to install it, or choose another model."
+    ),
+    "provider_refused": (
+        "The speech service refused the request. Check the provider's settings or try again later."
+    ),
+}
+_TOLD_FAILURES = _BASE_TOLD_CODES | frozenset(_SAFE_FAILURES)
+_GENERIC_FAILURE_MESSAGE = (
+    "Transcription failed. Check that the media is readable and the selected STT service is available."
+)
+_BASE_GENERIC_FAILURE = "Transcription failed. Check the media and configured STT service."
+_MEDIA_SUFFIXES = frozenset(
+    {".wav", ".mp3", ".mp4", ".m4a", ".flac", ".ogg", ".mkv", ".webm", ".mov", ".avi"}
+)
+# cloud_stt.py:984 puts the HTTP status into this fixed form.
+_CLOUD_STT_STATUS = re.compile(r"Azure Speech request failed with HTTP (401|403|429)\.")
+_REFUSED_HTTP_STATUSES = frozenset({401, 403, 429})
+
+
+def _response_status(error: Exception) -> int | None:
+    response = getattr(error, "response", None)
+    if response is None:
+        return None
+    try:
+        return int(response.status_code)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _classify_failure(error: Exception) -> str | None:
+    """A new safe code from explicit exception types or a fixed HTTP status, else None."""
+
+    if isinstance(error, (ModelAcquisitionDenied, AdministratorRequired)):
+        return "model_download_not_allowed"
+    status = _response_status(error)
+    if status in _REFUSED_HTTP_STATUSES or _CLOUD_STT_STATUS.search(str(error)):
+        return "provider_refused"
+    if isinstance(error, (ModuleNotFoundError, ImportError)):
+        return "engine_missing"
+    if isinstance(error, FileNotFoundError):
+        missing = str(error.filename or "")
+        suffix = Path(missing).suffix.casefold()
+        if suffix in _MEDIA_SUFFIXES:
+            return "media_unreadable"
+        return "engine_missing" if missing else "media_unreadable"
+    known = explain_job_failure(error)
+    if known is not None and known.code not in _BASE_TOLD_CODES:
+        return "media_unreadable"
+    return None
 
 
 def _told_failure(error: Exception) -> Exception:
     if isinstance(error, TranscriptionError):
         return error
     known = explain_job_failure(error)
-    if known is None or known.code not in _TOLD_FAILURES:
-        return RuntimeError("Transcription failed. Check the media and configured STT service.")
-    return TranscriptionError(
-        known.code,
-        # Without the address, which not everybody who may transcribe may know.
-        "The transcription service does not answer. Start it or choose another engine, "
-        "then try again."
-        if known.code == "service_unreachable"
-        else known.message,
-    )
+    if known is not None and known.code in _BASE_TOLD_CODES:
+        message = (
+            _SERVICE_UNREACHABLE_MESSAGE
+            if known.code == "service_unreachable"
+            else known.message
+        )
+        return TranscriptionError(known.code, message)
+    code = _classify_failure(error)
+    if code is None:
+        # Outside the filtered job log, and without any text of the recording.
+        logger.warning("Quick transcription failed with %s.", type(error).__name__)
+        return RuntimeError(_BASE_GENERIC_FAILURE)
+    return TranscriptionError(code, _SAFE_FAILURES[code])
 
 
 def _aware(value):
@@ -792,14 +863,15 @@ class QuickTranscriptionService:
                 }
                 result["inline_result"] = True
         if status in {"failed", "interrupted"}:
-            result["error"] = (
-                {"code": job.error_code, "message": job.error_message}
-                if job is not None and job.error_code in _TOLD_FAILURES
-                else {
+            code = job.error_code if job is not None else None
+            message = job.error_message if job is not None else None
+            if code in _TOLD_FAILURES and message:
+                result["error"] = {"code": code, "message": message}
+            else:
+                result["error"] = {
                     "code": "transcription_failed",
-                    "message": "Transcription failed. Check that the media is readable and the selected STT service is available.",
+                    "message": _GENERIC_FAILURE_MESSAGE,
                 }
-            )
         return result
 
     def get(
@@ -875,21 +947,32 @@ class QuickTranscriptionService:
                     self._erase(session, record, "deleted")
             return self._snapshot(session, record, include_result=False)
 
+    def _remove_path(self, path: Path):
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as error:
+            # Report the class only; nothing about the file's name or contents.
+            logger.warning("Quick transcription cleanup could not remove an item: %s", type(error).__name__)
+
     def _remove_inputs(self, identifier: str):
         directory = self._directory(identifier)
         if directory.is_dir():
             for child in directory.iterdir():
                 if not child.name.startswith("result."):
-                    if child.is_dir():
-                        shutil.rmtree(child)
-                    else:
-                        child.unlink(missing_ok=True)
+                    self._remove_path(child)
 
     def _erase(self, session, record, state):
         directory = self._directory(record.id)
+        removed = True
         if directory.exists():
-            shutil.rmtree(directory)
-        record.state = state
+            self._remove_path(directory)
+            removed = not directory.exists()
+        # A held-open folder stays in "deleting" so maintenance tries again,
+        # while its settings, hash and job text are cleared immediately.
+        record.state = state if removed else "deleting"
         record.settings_json = {}
         record.sha256 = ""
         record.source_suffix = ""
@@ -935,7 +1018,7 @@ class QuickTranscriptionService:
             known = set(session.scalars(select(QuickTranscription.id)).all())
             for directory in self.root.iterdir():
                 if directory.is_dir() and directory.name not in known:
-                    shutil.rmtree(directory)
+                    self._remove_path(directory)
 
     def start_maintenance(self):
         if self._thread is not None:

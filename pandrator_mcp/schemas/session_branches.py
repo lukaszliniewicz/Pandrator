@@ -114,6 +114,7 @@ class PreviewTranslationProjectOperationInput(ToolInput):
     )
     override_hold_ids: list[StrictStr] | None = Field(default=None, max_length=50)
     override_note: StrictStr | None = Field(default=None, max_length=2_000)
+    mode: Literal["missing", "all"] = "missing"
     idempotency_key: StrictStr = Field(min_length=8, max_length=200, pattern=_KEY)
 
     @field_validator("selected_branch_ids")

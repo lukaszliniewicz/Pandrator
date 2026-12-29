@@ -7371,6 +7371,15 @@
             "title": "Export Kind",
             "type": "string"
           },
+          "mode": {
+            "default": "missing",
+            "enum": [
+              "missing",
+              "all"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "outputs": {
             "anyOf": [
               {

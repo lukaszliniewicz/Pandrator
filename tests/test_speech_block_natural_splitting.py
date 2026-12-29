@@ -144,7 +144,7 @@ def test_single_token_beyond_cap_raises_actionable_error():
     with pytest.raises(UnsplittableSpeechBlockError) as excinfo:
         create_speech_blocks(content, target_language="en", min_chars=10, max_chars=220)
     assert isinstance(excinfo.value, ValueError)
-    assert "220" in str(excinfo.value)
+    assert "Caption 1 is longer than a voice can speak at once" in str(excinfo.value)
     assert excinfo.value.details["subtitles"] == [1]
     assert excinfo.value.details["speech_length"] == 300
 
@@ -262,7 +262,10 @@ def test_hindi_safe_conjunctions_are_recognized():
 ])
 def test_words_are_not_a_fallback_for_an_unsplittable_utterance(text):
     content = _srt([("00:00:00,000", "00:00:20,000", text)])
-    with pytest.raises(UnsplittableSpeechBlockError, match="natural boundary"):
+    with pytest.raises(
+        UnsplittableSpeechBlockError,
+        match="Caption 1 is longer than a voice can speak at once",
+    ):
         create_speech_blocks(content, target_language="en", max_chars=40)
 
 

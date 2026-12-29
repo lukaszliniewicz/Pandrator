@@ -225,6 +225,26 @@ def test_gap_coverage_requires_speech_inside_the_apparent_gap():
     ]
 
 
+def test_unlabelled_document_rebalances_but_partly_labelled_keeps_the_barrier():
+    from copy import deepcopy
+
+    values = _fixture_values()[:3]
+    words = _fixture_words()
+    for item in [*values, *words]:
+        item["speaker"] = ""
+    rebalanced = rebalance_display_cues(values, _config(), timing_words=words)
+    assert rebalanced != values
+    assert " ".join(" ".join(cue["text"].split()) for cue in rebalanced) == " ".join(
+        " ".join(cue["text"].split()) for cue in values
+    )
+    partly_labelled = deepcopy(values)
+    partly_labelled[1]["speaker"] = SPEAKER
+    unchanged = rebalance_display_cues(partly_labelled, _config(), timing_words=words)
+    assert [(cue["start_ms"], cue["end_ms"], cue["speaker"]) for cue in unchanged] == [
+        (cue["start_ms"], cue["end_ms"], cue["speaker"]) for cue in partly_labelled
+    ]
+
+
 def test_speaker_and_review_metadata_boundaries_are_untouched():
     values = [
         _cue(0, 1000, "A continuing", speaker=SPEAKER),

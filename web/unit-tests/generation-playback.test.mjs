@@ -21,7 +21,7 @@ const compiled = compileModule(javascript, {
 const bundle = await build({
   stdin: {
     contents: compiled,
-    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+    resolveDir: fileURLToPath(new URL('../src/lib', import.meta.url)),
     sourcefile: filename
   },
   bundle: true,

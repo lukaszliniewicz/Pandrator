@@ -2065,6 +2065,44 @@
   $effect(() => {
     if (playback.activePlayingId) selectedRow = playback.activePlayingId;
   });
+  // The page goes along with what is read until the person scrolls away.
+  const SCROLL_KEYS = new Set([
+    'ArrowUp',
+    'ArrowDown',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'End',
+    ' '
+  ]);
+  let followPlayback = $state(true);
+  $effect(() => {
+    if (!playback.active) followPlayback = true;
+  });
+  const playingHere = $derived(
+    payload.items.some((item) => item.id === playback.activePlayingId)
+  );
+  $effect(() => {
+    const id = playback.activePlayingId;
+    if (id && playingHere && followPlayback)
+      untrack(() => void revealSegment(id));
+  });
+  $effect(() => {
+    const root = segmentScrollRoot;
+    if (!root || !playback.active) return;
+    const byHand = (event: Event) => {
+      if (event instanceof KeyboardEvent && !SCROLL_KEYS.has(event.key)) return;
+      // A press counts on the scroll bar itself only.
+      if (event.type === 'pointerdown' && event.target !== root) return;
+      followPlayback = false;
+    };
+    const signs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+    for (const sign of signs)
+      root.addEventListener(sign, byHand, { passive: true });
+    return () => {
+      for (const sign of signs) root.removeEventListener(sign, byHand);
+    };
+  });
   const playlistActive = $derived(playback.active);
   const playlistPaused = $derived(playback.paused);
   const activePlayingId = $derived(playback.activePlayingId);
@@ -4004,6 +4042,7 @@
               showPassageBoundaries={!simpleMode && showPassageBoundaries}
               onpassage={inspectPassage}
               items={payload.items}
+              {activePlayingId}
               {pendingGeneration}
               {selectedRows}
               loading={loading || inspectorDirty || inspectorPending}

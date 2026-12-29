@@ -77,10 +77,12 @@ def test_generation_preview_is_metadata_only_and_json_serializable(case: Any) ->
 
     assert len(calls) == 1
     assert calls[0]["retain_speech_inputs"] is False
+    assert calls[0]["stale_only"] is True
+    assert calls[0]["expected_selection_hash"]
     stored = _stored_preview(case, operation["id"])
     capture = stored["captures"][branch["id"]]
-    prepared = capture["prepared"]
-    assert "_speech_preparation" not in prepared
+    assert "prepared" not in capture
+    assert "snapshot_guard" in capture["generation_guard"]
     json.dumps(stored, sort_keys=True)
 
 
@@ -185,10 +187,8 @@ def test_generation_child_prepares_fresh_outside_writer_and_cleans_after_commit(
         and seen_actor == actor
         for session_id, writer_depth, seen_actor in state["guards"]
     )
-    assert not any(
-        key == "_test_process_local_sentinel"
-        for key in preview_before["captures"][branch["id"]]["prepared"]
-    )
+    assert "prepared" not in preview_before["captures"][branch["id"]]
+    json.dumps(preview_before, sort_keys=True)
     assert _stored_preview(case, operation["id"]) == preview_before
     assert len(jobs(case)) == 1
 
@@ -263,37 +263,27 @@ def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> N
         )
     assert ordinary_replay == first
 
-    prepare_start = generation.prepare_start
-    cleanup_prepared_start = generation.cleanup_prepared_start
-    losing_preparations: list[dict[str, Any]] = []
-    cleaned: list[dict[str, Any]] = []
-
-    def prepare_spy(session_id: str, **kwargs: Any) -> dict[str, Any]:
-        prepared = prepare_start(session_id, **kwargs)
-        prepared["snapshot_guard"] = "drift-after-concurrent-winner"
-        losing_preparations.append(prepared)
-        return prepared
-
-    def cleanup_spy(prepared: dict[str, Any]) -> None:
-        cleaned.append(prepared)
-        cleanup_prepared_start(prepared)
+    def winner_receipt(_db: Any, _operation: Any, _child: Any) -> dict[str, Any]:
+        return first
 
     with (
         patch.object(case.operations, "_receipt", return_value=None),
-        patch.object(generation, "prepare_start", side_effect=prepare_spy),
-        patch.object(generation, "cleanup_prepared_start", side_effect=cleanup_spy),
+        patch.object(
+            generation,
+            "prepare_start",
+            side_effect=AssertionError("selection changed while a winner was committed"),
+        ),
     ):
-        concurrent_winner = case.operations._start_child(
-            operation["id"],
-            child,
-            case.principal,
-            case.target,
-            _accepted_confirmations(operation),
-        )
+        with patch.object(case.operations, "_receipt", side_effect=winner_receipt):
+            concurrent_winner = case.operations._start_child(
+                operation["id"],
+                child,
+                case.principal,
+                case.target,
+                _accepted_confirmations(operation),
+            )
 
     assert concurrent_winner == first
-    assert len(losing_preparations) == 1
-    assert cleaned == losing_preparations
     assert len(jobs(case)) == job_count
 
 

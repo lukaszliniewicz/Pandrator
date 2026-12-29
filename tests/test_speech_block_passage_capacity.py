@@ -1,5 +1,7 @@
 """Capacity limits must not manufacture boundaries inside timed passages."""
 
+import time
+
 import pytest
 
 from pandrator.logic.dubbing.speech_blocks import create_speech_blocks
@@ -109,11 +111,78 @@ def test_unnatural_source_seam_uses_natural_chunks_in_shared_window():
     assert {ref for block in blocks for ref in block["subtitles"]} == {1, 2}
 
 
-def test_unnatural_source_seam_is_not_an_escape_from_unsplittable_error():
+def test_unnatural_source_seam_packs_whole_captions_at_their_edges():
+    blocks = plan(["a" * 60, "b" * 60], cap=100)
+    assert [block["text"] for block in blocks] == ["a" * 60, "b" * 60]
+    assert all(
+        "timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks
+    )
+
+
+@pytest.mark.parametrize(
+    "language, text, count",
+    [
+        ("th", "วันนี้เราจะไปตลาดเพื่อซื้อของกิน", 12),
+        ("zh-cn", "今天我们去市场买一些东西然后回家做饭", 20),
+        ("en", "we went down to the market early in the morning", 8),
+    ],
+)
+def test_unpunctuated_captions_produce_forced_whole_caption_blocks(
+    language, text, count
+):
+    blocks = plan([text] * count, cap=220, target_language=language)
+    assert len(blocks) == 2
+    assert [ref for block in blocks for ref in block["subtitles"]] == list(
+        range(1, count + 1)
+    )
+    separator = "" if language in {"zh-cn", "ja"} else " "
+    assert separator.join(block["text"] for block in blocks) == separator.join([text] * count)
+    assert all(len(block["text"]) <= 220 for block in blocks)
+    assert all(
+        "timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks
+    )
+
+
+def test_one_caption_longer_than_the_cap_still_names_its_number():
     from pandrator.logic.dubbing.speech_blocks import UnsplittableSpeechBlockError
 
-    with pytest.raises(UnsplittableSpeechBlockError):
-        plan(["a" * 60, "b" * 60], cap=100)
+    texts = ["Short caption."] * 11 + ["x" * 240]
+    with pytest.raises(
+        UnsplittableSpeechBlockError,
+        match="Caption 12 is longer than a voice can speak at once. Split it in the editor.",
+    ):
+        plan(texts, cap=100)
+
+
+def test_forced_blocks_keep_only_their_own_formation_events():
+    import json
+    import time
+
+    from pandrator.logic.dubbing import srt_utils
+
+    text = "we went down to the market early in the morning"
+    content = srt_utils.compose_srt(
+        [
+            srt_utils.SubtitleSegment(
+                index,
+                (index - 1) * 2500,
+                (index - 1) * 2500 + 2400,
+                text,
+                "",
+            )
+            for index in range(1, 401)
+        ]
+    )
+    started = time.monotonic()
+    blocks = create_speech_blocks(content, "en", max_chars=220)
+    elapsed = time.monotonic() - started
+    assert elapsed < 4
+    assert len(json.dumps(blocks).encode("utf-8")) < 1_000_000
+    assert all("timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks)
+    for block in blocks:
+        own = set(block["subtitles"])
+        for event in block["provenance"]["formation_events"]:
+            assert set(event["source_references"]).issubset(own)
 
 
 @pytest.mark.parametrize("gap, count", [(1499, 1), (1500, 1), (1501, 2)])
@@ -130,3 +199,38 @@ def test_whole_passages_still_obey_merge_threshold(gap, count):
         generation_mode="legacy",
     )
     assert len(blocks) == count
+
+
+def test_captions_without_punctuation_are_cut_at_the_longest_pauses():
+    starts = [0, 2000, 4000, 7000, 9000, 11000]
+    rows = [
+        {"text": f"we walked along the river {word}", "start_ms": start, "end_ms": start + 1900}
+        for start, word in zip(starts, ("one", "two", "three", "four", "five", "six"), strict=True)
+    ]
+
+    blocks = create_speech_blocks(
+        passage_srt(rows), max_chars=130, preserve_source_boundaries=True, target_language="en"
+    )
+
+    assert [block["subtitles"] for block in blocks] == [[1, 2, 3], [4, 5, 6]]
+
+
+def test_a_long_talk_without_punctuation_is_planned_in_seconds():
+    rows = [
+        {
+            "text": f"and then we walked along the river number {index}",
+            "start_ms": index * 2000,
+            "end_ms": index * 2000 + 1900 - (index % 7) * 100,
+        }
+        for index in range(1500)
+    ]
+
+    started = time.process_time()
+    blocks = create_speech_blocks(
+        passage_srt(rows), max_chars=300, preserve_source_boundaries=True, target_language="en"
+    )
+
+    assert [ref for block in blocks for ref in block["subtitles"]] == list(range(1, 1501))
+    assert all(len(block["text"]) <= 300 for block in blocks)
+    # It took minutes while every number of blocks was tried in turn.
+    assert time.process_time() - started < 20

@@ -119,3 +119,24 @@ test('leaving a link removes its tab selector without altering normal request cr
   assert.equal(headers.get('X-CSRF-Token'), 'owner-csrf');
   assert.equal(headers.has('X-Pandrator-Project-Link'), false);
 });
+
+test('media and downloads that the browser fetches itself name the link', async () => {
+  // A plain element or link sends no header, so its address must say it.
+  const { globSync, readFileSync } = await import('node:fs');
+  const root = new URL('../src/', import.meta.url).pathname;
+  const native =
+    /<(?:a|audio|video|img|iframe|source|track|embed)\b(?:[^>]|=>)*?\s(?:src|href)=\{([^}]*(?:\$\{[^}]*\}[^}]*)*)\}/g;
+  const own = /\/api\/v1\/|\b(?:download|content|preview)_url\b/;
+  const bare = [];
+  for (const file of globSync('**/*.{svelte,ts}', { cwd: root })) {
+    const text = readFileSync(root + file, 'utf8');
+    const found = [
+      ...text.matchAll(native),
+      ...text.matchAll(/new Audio\(\s*([^;]*?)\);/g)
+    ];
+    for (const [, value] of found)
+      if (own.test(value) && !value.includes('projectLinkUrl('))
+        bare.push(`${file}: ${value.trim()}`);
+  }
+  assert.deepEqual(bare, []);
+});

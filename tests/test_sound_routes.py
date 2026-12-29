@@ -720,3 +720,21 @@ def test_sound_reads_do_not_hash_or_probe_managed_audio(case, monkeypatch):
         client.get(f"/api/v1/sounds/candidates/{candidate_id}", headers=headers).status_code == 200
     )
     assert client.get(f"/api/v1/sounds/{item_id}", headers=headers).status_code == 200
+
+
+def test_audio_import_accepts_long_non_latin_names_and_bounds_the_request_size(case):
+    services = case["services"]
+    long_name = "あ" * 100 + ".wav"
+    accepted = _raw_import(case, _wav(), long_name, "sound-long-name-001")
+    assert accepted.status_code == 201, accepted.get_json()
+    with services["database"].session() as session:
+        variant = session.get(SoundVariant, accepted.get_json()["id"])
+        assert variant is not None and variant.provenance_json["display_name"] == long_name
+
+    uploads = services["paths"].root / "sounds" / "uploads"
+    assert not any(path.name.endswith(long_name) for path in uploads.rglob("*"))
+    oversized = _raw_import(
+        case, b"x" * (60 * 1024 * 1024), "too-large.wav", "sound-oversize-request-001"
+    )
+    assert oversized.status_code == 413
+    assert not any(path.is_file() for path in uploads.rglob("*"))

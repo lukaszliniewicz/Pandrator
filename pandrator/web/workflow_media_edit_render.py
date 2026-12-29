@@ -143,9 +143,9 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
     plan_id = str(revision.get("plan_id") or "")
     revision_id = str(revision.get("revision_id") or "")
     revision_tag = f"{plan_id}-r{revision_number}-{revision_id}"
-    subtitle_path = operation_dir / f"media-edit-{revision_tag}.srt"
-    word_timestamps_path = operation_dir / f"media-edit-{revision_tag}.json"
-    output_path = operation_dir / f"media-edit-{revision_tag}.mp4"
+    subtitle_path = operation_dir / f"edit-{revision_tag}.srt"
+    word_timestamps_path = operation_dir / f"edit-{revision_tag}.json"
+    output_path = operation_dir / f"edit-{revision_tag}.mp4"
     word_count = sum(len(cue.words) for cue in retimed_cues)
     word_timestamps_path.write_text(
         json.dumps(

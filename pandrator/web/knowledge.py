@@ -209,6 +209,7 @@ class KnowledgeLedgerStore:
         entries: Iterable[Mapping[str, Any]],
         origin: str,
         locked: bool = False,
+        replace_origin: str | None = None,
     ) -> dict[str, Any]:
         current = self.get(
             session_id,
@@ -221,6 +222,7 @@ class KnowledgeLedgerStore:
             dict(item)
             for item in payload.get("entries", [])
             if isinstance(item, Mapping)
+            and not (replace_origin and item.get("origin") == replace_origin)
         ]
         positions = {
             _normalized(item.get("source")): index for index, item in enumerate(records)

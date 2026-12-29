@@ -297,6 +297,24 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   color: var(--muted);
 }
 
+/* Without a border, browsers draw their own green on grey. */
+progress {
+  appearance: none;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+progress::-webkit-progress-value {
+  background: var(--accent);
+}
+progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
 /* Keep native radio behavior; the tile carries the visible control states. */
 .selection-tile {
   position: relative;

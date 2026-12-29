@@ -353,6 +353,36 @@ class _DownloadLog:
         logger.error("yt-dlp: %s", message)
 
 
+def _preview_is_playlist(preview: Any) -> bool:
+    """Refuse a playlist or channel, while allowing a link that names one entry."""
+
+    if not isinstance(preview, dict):
+        return False
+    entries = preview.get("entries")
+    if entries is None:
+        return preview.get("_type") == "playlist"
+    if isinstance(entries, (str, bytes)):
+        return True
+    count = 0
+    for _entry in entries:
+        count += 1
+        if count > 1:
+            return True
+    return count == 0
+
+
+def _url_display_name(information: Mapping[str, Any], suffix: str) -> str:
+    """Use the video's title as it is, without controls, slashes or excess length."""
+
+    title = str(information.get("title") or "").strip()
+    if not title:
+        title = str(information.get("id") or "source").strip() or "source"
+    cleaned = "".join(
+        character for character in title if character.isprintable() and character not in "/\\"
+    ).strip()[:200]
+    return f"{cleaned or 'source'}{suffix}"
+
+
 def download_source_url(
     context: SourceWorkflowContext,
     payload: dict[str, Any],
@@ -380,131 +410,169 @@ def download_source_url(
     destination_dir = context._session_dir(session_id) / "sources" / new_id()
     _check_source_ingress(context, session_id, "source.download_url")
     destination_dir.mkdir(parents=True, exist_ok=True)
-    _forward_source_progress(
-        context,
-        session_id,
-        "source.download_url",
-        progress,
-        0.03,
-        "Inspecting source URL",
-    )
-    download_fraction = 0.0
-    last_reported_fraction = -1.0
-    last_reported_bytes = 0
-    last_reported_at = 0.0
-    ingress_error: AccessDenied | SessionNotFound | None = None
-
-    def download_progress(status: Mapping[str, Any]) -> None:
-        nonlocal download_fraction, ingress_error, last_reported_fraction
-        nonlocal last_reported_bytes, last_reported_at
-        try:
-            if ingress_error is not None:
-                raise ingress_error
-            if cancel_event.is_set():
-                raise DownloadError("Source download was canceled.")
-            state = str(status.get("status") or "")
-            if state == "downloading":
-                downloaded = max(0, int(status.get("downloaded_bytes") or 0))
-                total = max(
-                    0,
-                    int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0),
-                )
-                if total:
-                    download_fraction = max(
-                        download_fraction,
-                        min(1.0, downloaded / total),
-                    )
-                now = time.monotonic()
-                should_report = (
-                    last_reported_fraction < 0
-                    or (total and download_fraction - last_reported_fraction >= 0.005)
-                    or (not total and downloaded - last_reported_bytes >= 4 * 1024 * 1024)
-                    or now - last_reported_at >= 1.0
-                )
-                if not should_report:
-                    return
-                detail = (
-                    f"Downloading source — {round(download_fraction * 100)}%"
-                    if total
-                    else f"Downloading source — {downloaded / (1024 * 1024):.1f} MiB received"
-                )
-                _forward_source_progress(
-                    context,
-                    session_id,
-                    "source.download_url",
-                    progress,
-                    0.05 + download_fraction * 0.8,
-                    detail,
-                )
-                last_reported_fraction = download_fraction
-                last_reported_bytes = downloaded
-                last_reported_at = now
-            elif state == "finished":
-                download_fraction = 1.0
-                _forward_source_progress(
-                    context,
-                    session_id,
-                    "source.download_url",
-                    progress,
-                    0.88,
-                    "Source download complete; processing media",
-                )
-        except (AccessDenied, SessionNotFound) as error:
-            ingress_error = error
-            raise
-
-    options: dict[str, Any] = {
-        "outtmpl": str(destination_dir / "%(title).160B-%(id)s.%(ext)s"),
-        "restrictfilenames": True,
-        "noplaylist": True,
-        "quiet": True,
-        "logger": _DownloadLog(),
-        "progress_hooks": [download_progress],
-    }
+    published = False
     try:
-        with yt_dlp.YoutubeDL(cast(Any, options)) as downloader:
-            _check_source_ingress(context, session_id, "source.download_url")
-            information = downloader.extract_info(url, download=True)
-            output_candidate = Path(downloader.prepare_filename(information))
-    except Exception as error:
+        _forward_source_progress(
+            context,
+            session_id,
+            "source.download_url",
+            progress,
+            0.03,
+            "Inspecting source URL",
+        )
+        download_fraction = 0.0
+        last_reported_fraction = -1.0
+        last_reported_bytes = 0
+        last_reported_at = 0.0
+        ingress_error: AccessDenied | SessionNotFound | None = None
+
+        def download_progress(status: Mapping[str, Any]) -> None:
+            nonlocal download_fraction, ingress_error, last_reported_fraction
+            nonlocal last_reported_bytes, last_reported_at
+            try:
+                if ingress_error is not None:
+                    raise ingress_error
+                if cancel_event.is_set():
+                    raise DownloadError("Source download was canceled.")
+                state = str(status.get("status") or "")
+                if state == "downloading":
+                    downloaded = max(0, int(status.get("downloaded_bytes") or 0))
+                    total = max(
+                        0,
+                        int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0),
+                    )
+                    if total:
+                        download_fraction = max(
+                            download_fraction,
+                            min(1.0, downloaded / total),
+                        )
+                    now = time.monotonic()
+                    should_report = (
+                        last_reported_fraction < 0
+                        or (total and download_fraction - last_reported_fraction >= 0.005)
+                        or (not total and downloaded - last_reported_bytes >= 4 * 1024 * 1024)
+                        or now - last_reported_at >= 1.0
+                    )
+                    if not should_report:
+                        return
+                    detail = (
+                        f"Downloading source — {round(download_fraction * 100)}%"
+                        if total
+                        else f"Downloading source — {downloaded / (1024 * 1024):.1f} MiB received"
+                    )
+                    _forward_source_progress(
+                        context,
+                        session_id,
+                        "source.download_url",
+                        progress,
+                        0.05 + download_fraction * 0.8,
+                        detail,
+                    )
+                    last_reported_fraction = download_fraction
+                    last_reported_bytes = downloaded
+                    last_reported_at = now
+                elif state == "finished":
+                    download_fraction = 1.0
+                    _forward_source_progress(
+                        context,
+                        session_id,
+                        "source.download_url",
+                        progress,
+                        0.88,
+                        "Source download complete; processing media",
+                    )
+            except (AccessDenied, SessionNotFound) as error:
+                ingress_error = error
+                raise
+
+        options: dict[str, Any] = {
+            "outtmpl": str(destination_dir / "%(id)s.%(ext)s"),
+            "noplaylist": True,
+            # A link that turns out to lead to a list only then stops at two.
+            "playlistend": 2,
+            "quiet": True,
+            "logger": _DownloadLog(),
+            "progress_hooks": [download_progress],
+        }
+        try:
+            with yt_dlp.YoutubeDL(cast(Any, options)) as downloader:
+                _check_source_ingress(context, session_id, "source.download_url")
+                preview = downloader.extract_info(url, download=False, process=False)
+                if _preview_is_playlist(preview):
+                    raise ValueError(
+                        "This link points to a playlist or channel. "
+                        "Paste a link to a single video or audio file."
+                    )
+                information = downloader.extract_info(url, download=True)
+                if isinstance(information, Mapping) and information.get("entries") is not None:
+                    entries = information.get("entries")
+                    if (
+                        not isinstance(entries, list)
+                        or len(entries) != 1
+                        or not isinstance(entries[0], Mapping)
+                    ):
+                        raise ValueError(
+                            "This link points to a playlist or channel. "
+                            "Paste a link to a single video or audio file."
+                        )
+                    information = entries[0]
+                output_candidate = Path(downloader.prepare_filename(information))
+        except Exception as error:
+            if ingress_error is not None:
+                raise ingress_error from error
+            raise
         if ingress_error is not None:
-            raise ingress_error from error
-        raise
-    if ingress_error is not None:
-        raise ingress_error
-    if cancel_event.is_set():
-        return {}
-    _check_source_ingress(context, session_id, "source.download_url")
-    output = output_candidate.resolve()
-    resolved_destination_dir = destination_dir.resolve()
-    _check_source_ingress(context, session_id, "source.download_url")
-    if resolved_destination_dir not in output.parents or not output.is_file():
-        raise RuntimeError("Downloaded source was not created in the managed session directory.")
-    _forward_source_progress(
-        context,
-        session_id,
-        "source.download_url",
-        progress,
-        0.93,
-        "Registering downloaded source",
-    )
-    source_metadata = {
-        "original_filename": output.name,
-        "source_url": url,
-        "downloader": "yt-dlp",
-    }
-    result = _publish_ingressed_source(
-        context,
-        session_id,
-        "source.download_url",
-        output,
-        kind=output.suffix.lower().lstrip(".") or "url",
-        display_name=output.name,
-        artifact_metadata=source_metadata,
-        source_metadata={"url": url, "downloader": "yt-dlp"},
-    )
-    progress(1.0, "Source download ready")
-    return result
+            raise ingress_error
+        if cancel_event.is_set():
+            return {}
+        _check_source_ingress(context, session_id, "source.download_url")
+        output = output_candidate.resolve()
+        resolved_destination_dir = destination_dir.resolve()
+        _check_source_ingress(context, session_id, "source.download_url")
+        if resolved_destination_dir not in output.parents or not output.is_file():
+            raise RuntimeError("Downloaded source was not created in the managed session directory.")
+        _forward_source_progress(
+            context,
+            session_id,
+            "source.download_url",
+            progress,
+            0.93,
+            "Registering downloaded source",
+        )
+        display_name = _url_display_name(information, output.suffix)
+        source_metadata = {
+            "original_filename": display_name,
+            "source_url": url,
+            "downloader": "yt-dlp",
+        }
+        result = _publish_ingressed_source(
+            context,
+            session_id,
+            "source.download_url",
+            output,
+            kind=output.suffix.lower().lstrip(".") or "url",
+            display_name=display_name,
+            artifact_metadata=source_metadata,
+            source_metadata={"url": url, "downloader": "yt-dlp"},
+        )
+        published = True
+        progress(1.0, "Source download ready")
+        return result
+    finally:
+        if not published:
+            # A publication can commit and then fail before returning; never
+            # delete a file that a source artifact already owns.
+            registered = None
+            try:
+                relative = destination_dir.relative_to(context.paths.root).as_posix()
+                with context.database.snapshot_session() as unit:
+                    registered = unit.scalar(
+                        select(Artifact.id).where(Artifact.relative_path.like(f"{relative}/%"))
+                    )
+            except Exception:  # noqa: BLE001 - cleanup must not mask the publication error
+                registered = None
+            if registered is None:
+                shutil.rmtree(destination_dir, ignore_errors=True)
 
 
 def reuse_source(

@@ -30,3 +30,13 @@ def test_projection_can_merge_within_same_turn_and_keeps_legacy_when_ids_absent(
     assert len(same_turn) == 1
     assert same_turn[0]["turn_id"] == "turn-a"
     assert len(legacy) == 1
+
+
+def test_unlabelled_document_can_merge_but_partly_labelled_keeps_the_barrier():
+    unlabelled = [
+        {"start_ms": 0, "end_ms": 2000, "text": "First fragment", "speaker": ""},
+        {"start_ms": 1500, "end_ms": 3000, "text": "continues here", "speaker": ""},
+    ]
+    partly_labelled = [{**unlabelled[0]}, {**unlabelled[1], "speaker": "A"}]
+    assert len(project_subtitle_display(unlabelled, {})) == 1
+    assert len(project_subtitle_display(partly_labelled, {})) == 2

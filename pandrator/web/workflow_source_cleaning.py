@@ -128,6 +128,42 @@ def _why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
     )
 
 
+def _pipeline_summary(pipeline: Any) -> dict[str, Any]:
+    """Keep counts, warnings and validation; the full trace stays in the audit files."""
+    phases = []
+    for phase in getattr(pipeline, "phases", None) or []:
+        operations = getattr(phase, "operations", None) or []
+        phases.append(
+            {
+                "name": phase.phase_name,
+                "phase_description": phase.phase_description,
+                "status": "stopped" if phase.stopped else "completed",
+                "iterations": phase.iterations,
+                "max_iterations": phase.max_iterations,
+                "operation_count": len(operations),
+                "operation_types": sorted(
+                    {
+                        str(item.get("type") or item.get("operation") or "edit")
+                        for item in operations
+                        if isinstance(item, dict)
+                    }
+                ),
+                "summary": phase.summary,
+                "confidence": phase.confidence,
+                "warnings": list(phase.warnings or []),
+            }
+        )
+    return {
+        "phases": phases,
+        "total_iterations": getattr(pipeline, "total_iterations", 0),
+        "operation_count": len(getattr(pipeline, "all_operations", None) or []),
+        "stopped": bool(getattr(pipeline, "stopped", False)),
+        "warnings": list(getattr(pipeline, "warnings", None) or []),
+        "llm_usage": dict(getattr(pipeline, "llm_usage", None) or {}),
+        "audit_files": "source_cleaning/cleaning_rules.json, cleaning_report.json, diff.patch",
+    }
+
+
 def _record_spent_cleaning_usage(
     context: SourceWorkflowContext,
     *,
@@ -299,12 +335,19 @@ def clean_source(
         ingestion_dir = session_dir() / "source_ingestion"
         extraction_progress = fraction(0.05, 0.35)
         prove()
-        document = source_cleaning.build_source_document(
-            str(source_path),
-            pdf_config=pdf_config,
-            artifact_dir=str(ingestion_dir),
-            progress_callback=extraction_progress,
-        )
+        try:
+            document = source_cleaning.build_source_document(
+                str(source_path),
+                pdf_config=pdf_config,
+                artifact_dir=str(ingestion_dir),
+                progress_callback=extraction_progress,
+                stop_event=stop_event,
+            )
+        except InterruptedError:
+            prove()
+            if cancel_event.is_set():
+                return {}
+            raise
         prove()
         pdf_document = document
         deterministic_operations = source_cleaning.propose_deterministic_operations(
@@ -324,8 +367,17 @@ def clean_source(
     elif extension in {".docx", ".mobi"}:
         extracted = operation_dir() / f"{source_path.stem}_extracted.txt"
         prove()
-        if not file_handler.convert_doc_to_text(str(source_path), str(extracted)):
-            raise RuntimeError(f"Could not extract text from {source_path.name}.")
+        try:
+            reason = file_handler.convert_doc_to_text(
+                str(source_path), str(extracted), cancel_event=cancel_event
+            )
+        except InterruptedError:
+            prove()
+            if cancel_event.is_set():
+                return {}
+            raise
+        if reason is not None:
+            raise RuntimeError(reason)
         prove()
         cleaned_text = extracted.read_text(encoding="utf-8-sig")
         baseline_text = cleaned_text
@@ -361,12 +413,19 @@ def clean_source(
                 ingestion_dir = session_dir() / "source_ingestion"
                 extraction_progress = fraction(0.4, 0.45)
                 prove()
-                document = source_cleaning.build_source_document(
-                    str(source_path),
-                    pdf_config=pdf_config,
-                    artifact_dir=str(ingestion_dir),
-                    progress_callback=extraction_progress,
-                )
+                try:
+                    document = source_cleaning.build_source_document(
+                        str(source_path),
+                        pdf_config=pdf_config,
+                        artifact_dir=str(ingestion_dir),
+                        progress_callback=extraction_progress,
+                        stop_event=stop_event,
+                    )
+                except InterruptedError:
+                    prove()
+                    if cancel_event.is_set():
+                        return {}
+                    raise
                 prove()
         else:
             from pandrator.logic.source_cleaning.pdf_text_adapter import (
@@ -498,7 +557,7 @@ def clean_source(
         cleaned_text = cleaning_result.cleaned_text
         report = {
             **cleaning_result.report,
-            "pipeline": pipeline.to_dict(),
+            "pipeline": _pipeline_summary(pipeline),
             "validation": validation.to_dict(),
             "warnings": source_warnings
             + pipeline.warnings
@@ -592,13 +651,18 @@ def clean_source(
                     operations = operations_raw if isinstance(operations_raw, list) else []
                     warnings_raw = safe_phase.get("warnings")
                     warnings = warnings_raw if isinstance(warnings_raw, list) else []
-                    operation_types = sorted(
-                        {
-                            str(item.get("type") or item.get("operation") or "edit")
-                            for item in operations
-                            if isinstance(item, dict)
-                        }
-                    )
+                    operation_types = safe_phase.get("operation_types")
+                    if not isinstance(operation_types, list):
+                        operation_types = sorted(
+                            {
+                                str(item.get("type") or item.get("operation") or "edit")
+                                for item in operations
+                                if isinstance(item, dict)
+                            }
+                        )
+                    operation_count = safe_phase.get("operation_count")
+                    if not isinstance(operation_count, int):
+                        operation_count = len(operations)
                     session.add(
                         AgentStep(
                             agent_run_id=agent_run_id,
@@ -611,9 +675,9 @@ def clean_source(
                             status=str(safe_phase.get("status") or "completed"),
                             summary=str(
                                 safe_phase.get("summary")
-                                or f"{len(operations)} proposed operation(s), {len(warnings)} warning(s)."
+                                or f"{operation_count} proposed operation(s), {len(warnings)} warning(s)."
                             ),
-                            input_json={"operation_count": len(operations)},
+                            input_json={"operation_count": operation_count},
                             output_json={
                                 "warnings": warnings,
                                 "operation_types": operation_types,

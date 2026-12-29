@@ -7,6 +7,15 @@
   import { useGenerationWorkspace } from './generation-workspace-state.svelte';
   import type { GenerationActivitySummary } from './api-models';
 
+  const RUN_LABELS: Record<string, string> = {
+    queued: 'Waiting',
+    running: 'Generating',
+    pausing: 'Pausing',
+    pause_requested: 'Pausing',
+    paused: 'Paused',
+    cancel_requested: 'Stopping'
+  };
+
   let {
     sessionId,
     workspaceVisible,
@@ -20,6 +29,20 @@
   const store = workspaceState.summary;
   const summary = $derived(store.value);
   const run = $derived(summary?.active_run);
+  let busy = $state(false);
+  let error = $state('');
+  // The summary knows runs under way only, so a failed one is looked up here.
+  let followedJob = $state('');
+  $effect(() => {
+    if (run?.job_id) followedJob = run.job_id;
+  });
+  const failed = $derived(
+    run
+      ? undefined
+      : appState.jobs.find(
+          (job) => job.id === followedJob && job.status === 'failed'
+        )
+  );
   const active = $derived(
     [
       'queued',
@@ -37,8 +60,27 @@
       Math.min(100, Math.round(Number(activity?.progress ?? 0) * 100))
     )
   );
-  let busy = $state(false);
-  let error = $state('');
+  const label = $derived(
+    run
+      ? (RUN_LABELS[run.status] ?? '')
+      : active
+        ? 'Putting the audio together'
+        : failed
+          ? 'Generation stopped with an error'
+          : ''
+  );
+  const shown = $derived(
+    !workspaceVisible &&
+      Boolean(
+        active ||
+        run ||
+        failed ||
+        workspaceState.playback.active ||
+        error ||
+        workspaceState.error ||
+        store.status === 'failed'
+      )
+  );
 
   $effect(() => {
     const activity = run;
@@ -91,10 +133,9 @@
   });
 </script>
 
-{#if !workspaceVisible && (summary?.plan_revision_id || active || workspaceState.playback.active || store.status === 'failed')}
-  <div class="h-24" aria-hidden="true"></div>
+{#if shown}
   <section
-    class="surface generation-status fixed inset-x-3 bottom-3 z-40 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--line)] px-4 py-3 text-sm shadow-lg md:left-[calc(var(--sidebar-offset,5rem)+.35rem)] md:right-[.35rem]"
+    class="generation-status sticky bottom-3 z-40 mt-8 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--paper-strong)] px-4 py-3 text-sm shadow-lg"
     aria-label="Generation status"
     data-testid="generation-status-bar"
   >
@@ -102,14 +143,10 @@
       class="font-semibold text-[var(--accent)]"
       href={`/sessions/${sessionId}/generation`}>Open generation</a
     >
-    <span class="muted text-xs"
-      >{summary?.total ?? 0} segments{run
-        ? ` · ${run.status.replaceAll('_', ' ')}`
-        : ''}</span
-    >
+    {#if label}<span class="font-medium">{label}</span>{/if}
     {#if active}
       <progress
-        class="w-28 accent-[var(--accent)]"
+        class="w-28"
         max="100"
         value={percent}
         aria-label="Generation progress"
@@ -119,10 +156,16 @@
         title={activity?.progress_detail ?? ''}
         >{activity?.progress_detail ??
           (run?.status === 'queued'
-            ? 'Waiting for an available worker'
-            : run?.status === 'running' && !percent
-              ? 'Preparing generation…'
-              : `${percent}%`)}</span
+            ? 'It begins when other work is done.'
+            : `${percent}%`)}</span
+      >
+    {:else if failed}
+      <span class="muted min-w-0 flex-1 truncate text-xs"
+        >{failed.progress_detail ??
+          'Open generation to see what happened.'}</span
+      >
+      <button class="btn btn-secondary" onclick={() => (followedJob = '')}
+        >Dismiss</button
       >
     {/if}
     {#if run && ['queued', 'running'].includes(run.status)}
@@ -176,3 +219,10 @@
     {/if}
   </section>
 {/if}
+
+<style>
+  /* What gets the focus comes to rest above the bar, not behind it. */
+  :global(html:has(.generation-status)) {
+    scroll-padding-bottom: 7rem;
+  }
+</style>

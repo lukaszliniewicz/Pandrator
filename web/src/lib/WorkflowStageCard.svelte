@@ -335,7 +335,7 @@
     </div>
     {#if stage.status === 'running'}<div class="mt-3" role="status">
         <progress
-          class="w-full accent-[var(--accent)]"
+          class="w-full"
           max="100"
           value={progressPercent(stage.progress)}
           aria-label={`${stage.title} progress`}

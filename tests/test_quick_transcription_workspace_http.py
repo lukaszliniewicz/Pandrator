@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import io
 import json
+import shutil
 import subprocess
 import wave
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -18,10 +21,14 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select, text
 
+from pandrator.logic.dubbing.cloud_stt import CloudSTTRequestError
+from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 from pandrator.web import models as m
+from pandrator.web.accounts.administration import AdministratorRequired
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
 from pandrator.web.job_execution import current_job_lease
 from pandrator.web.jobs import Worker
+from pandrator.web.quick_transcription import TranscriptionError
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError
@@ -459,3 +466,149 @@ def test_a_known_cause_is_told_without_paths_or_addresses(case, monkeypatch, fau
     assert error["code"] == code
     assert words in error["message"]
     assert "10.0.0.7" not in error["message"] and "/private" not in error["message"]
+
+
+def _status_error(status):
+    error = RuntimeError("Provider answered with a status.")
+    error.response = SimpleNamespace(status_code=status)
+    return error
+
+
+@pytest.mark.parametrize(
+    ("fault", "code", "words", "forbidden"),
+    [
+        (
+            TranscriptionError("media_too_long", "Quick transcription supports media up to two hours."),
+            "media_too_long",
+            "two hours",
+            None,
+        ),
+        (
+            OSError(errno.ENOSPC, "No space left on device"),
+            "disk_full",
+            "no space left",
+            None,
+        ),
+        (
+            FileNotFoundError(2, "No such file", "ffmpeg"),
+            "ffmpeg_missing",
+            "FFmpeg was not found",
+            None,
+        ),
+        (
+            FileNotFoundError(2, "No such file", "/home/lliniewicz/private/recording.wav"),
+            "media_unreadable",
+            "could not be read",
+            "/home/lliniewicz",
+        ),
+        (
+            FileNotFoundError(2, "No such file", "/opt/bin/whisper-cli"),
+            "engine_missing",
+            "not installed",
+            "/opt/bin",
+        ),
+        (
+            ModelAcquisitionDenied(),
+            "model_download_not_allowed",
+            "Administrator",
+            None,
+        ),
+        (
+            AdministratorRequired(),
+            "model_download_not_allowed",
+            "Administrator",
+            None,
+        ),
+        (
+            CloudSTTRequestError("Azure Speech request failed with HTTP 401. secret token xyzzy"),
+            "provider_refused",
+            "refused",
+            "secret token",
+        ),
+        (
+            _status_error(429),
+            "provider_refused",
+            "refused",
+            None,
+        ),
+    ],
+)
+def test_each_failure_code_reaches_the_api_without_storing_provider_text(
+    case, monkeypatch, fault, code, words, forbidden
+):
+    auth = {"X-CSRF-Token": case.csrf}
+
+    def fail():
+        raise fault
+
+    _fake_asr(case, monkeypatch, case.actor.user_id, effect=fail)
+    started, _content = _queue(case, case.client, auth)
+    assert _run(case, started).status == "failed"
+    error = body(case.client.get(f"/api/v1/transcriptions/{started['id']}", headers=auth))["error"]
+    assert error["code"] == code
+    assert words in error["message"]
+    with case.database.snapshot_session() as unit:
+        job = unit.get_one(m.Job, started["job_id"])
+        assert job.error_code == code
+        assert job.error_message == error["message"]
+    if forbidden:
+        assert forbidden not in error["message"]
+
+
+def test_one_undeletable_folder_does_not_stop_expiry_or_a_new_transcription(case, monkeypatch):
+    auth = {"X-CSRF-Token": case.csrf}
+    created = [_queue(case, case.client, auth)[0] for _ in range(3)]
+    service = _services(case).quick_transcriptions
+    directories = [service._directory(item["id"]) for item in created]
+    refused = directories[0]
+    real_rmtree = shutil.rmtree
+
+    def selective_rmtree(path, *args, **kwargs):
+        if Path(path) == refused:
+            raise PermissionError("file held open")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr("pandrator.web.quick_transcription.shutil.rmtree", selective_rmtree)
+    with case.database.immediate_session() as unit:
+        for item in created:
+            record = unit.get_one(m.QuickTranscription, item["id"])
+            record.job_id = None
+            record.expires_at = datetime(2020, 1, 1, tzinfo=UTC)
+    service.cleanup()
+    assert refused.is_dir()
+    assert not directories[1].exists() and not directories[2].exists()
+    with case.database.snapshot_session() as unit:
+        assert unit.get_one(m.QuickTranscription, created[0]["id"]).state == "deleting"
+    new_started, _content = _queue(case, case.client, auth)
+    assert new_started["job_id"]
+
+
+def test_delete_keeps_deleting_state_until_the_folder_can_be_removed(case, monkeypatch):
+    auth = {"X-CSRF-Token": case.csrf}
+    _fake_asr(case, monkeypatch, case.actor.user_id)
+    started, _content = _queue(case, case.client, auth)
+    assert _run(case, started).status == "succeeded"
+    service = _services(case).quick_transcriptions
+    directory = service._directory(started["id"])
+    real_rmtree = shutil.rmtree
+    failed_once = False
+
+    def refuse_once(path, *args, **kwargs):
+        nonlocal failed_once
+        if Path(path) == directory and not failed_once:
+            failed_once = True
+            raise PermissionError("file held open")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr("pandrator.web.quick_transcription.shutil.rmtree", refuse_once)
+    deleted = body(case.client.delete(f"/api/v1/transcriptions/{started['id']}", headers=auth))
+    assert deleted["status"] == "deleting"
+    with case.database.snapshot_session() as unit:
+        record = unit.get_one(m.QuickTranscription, started["id"])
+        job = unit.get_one(m.Job, started["job_id"])
+        assert record.settings_json == {} and record.sha256 == "" and record.source_suffix == ""
+        assert job.result_json is None and job.error_message is None
+    service.cleanup()
+    assert not directory.exists()
+    with case.database.snapshot_session() as unit:
+        assert unit.get_one(m.QuickTranscription, started["id"]).state in {"deleted", "expired"}

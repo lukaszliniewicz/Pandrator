@@ -1973,7 +1973,7 @@ class DispatchRunService:
             int(cue_id)
             for operation in operations
             if str(operation.get("action") or "").strip().lower() == "delete"
-            for cue_id in operation.get("cue_ids") or operation.get("ids") or []
+            for cue_id in operation.get("cue_ids") or []
         }
         normalized: dict[int, dict[str, Any]] = {}
         for position, item in enumerate(raw_uncertainties, start=1):
