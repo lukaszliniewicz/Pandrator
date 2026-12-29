@@ -134,7 +134,7 @@ def enqueue_speech_preparation(
 
 def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_event) -> dict[str, Any]:
     """Compute outside the write lock, then atomically select a validated plan."""
-    from .pronunciations import PronunciationLibrary, normalize_backend
+    from .pronunciations import ReviewedPronunciationCache, normalize_backend
     from .tts_optimization import (
         OptimizationUsage,
         optimize_texts,
@@ -190,18 +190,19 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     backend = normalize_backend(
         settings.get("service") or settings.get("tts_service") or settings.get("backend") or "*"
     )
-    library = PronunciationLibrary(handlers.database)
-    known = [
-        library.resolve(text, session_id=session_id, language=languages[index], backend=backend)
-        if apply_reviewed else []
-        for index, text in enumerate(texts)
-    ]
+    known_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    if apply_reviewed:
+        with handlers.database.session() as session:
+            cache = ReviewedPronunciationCache(session, session_id=session_id)
+            known_by_key = {
+                (text, languages[index]): cache.resolve(
+                    text, language=languages[index], backend=backend
+                )
+                for index, text in enumerate(texts)
+            }
 
     def resolve_known(text: str, language: str) -> list[dict[str, Any]]:
-        for index, source_text in enumerate(texts):
-            if source_text == text and languages[index] == language:
-                return deepcopy(known[index])
-        return []
+        return deepcopy(known_by_key.get((text, language), []))
 
     llm_settings, resolved_model = build_llm_settings(
         handlers.database, handlers.paths, requested_model=model,

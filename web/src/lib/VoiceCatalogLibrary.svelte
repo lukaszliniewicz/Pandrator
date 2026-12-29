@@ -86,9 +86,8 @@
   let deliveryPreset = $state('');
   let tag = $state('');
   let collectionId = $state('');
-  const defaultKind = $derived(
-    initialView === 'prebuilt' ? 'provider' : 'managed'
-  );
+  // My voices, or the voices of the service while there are none of my own.
+  let defaultKind = $state('managed');
   let kind = $state('managed');
   let service = $state('');
   let model = $state('');
@@ -230,6 +229,18 @@
       reviewedOnly
     ].filter(Boolean).length
   );
+  const kindLabels = $derived({
+    managed: 'My voices',
+    provider: selectedService
+      ? `Voices of ${selectedService.name}`
+      : 'Voices of the services',
+    all: 'All voices'
+  } as Record<string, string>);
+  const narrowed = $derived(
+    Boolean(
+      query || collectionId || filterCount - Number(kind !== defaultKind) > 0
+    )
+  );
   const languages = $derived(Object.keys(page?.facets.language ?? {}).sort());
   const origins = $derived(Object.keys(page?.facets.origin ?? {}).sort());
   function openDesigner(voice: CatalogVoice | null = null) {
@@ -238,14 +249,24 @@
     designerOpen = true;
   }
 
-  async function load(cursor?: string) {
+  let firstLook = true;
+  let loadedFor = '';
+  async function load(cursor?: string): Promise<void> {
     const ticket = ++sequence;
     const request = { ...parameters, limit: 100, cursor };
+    loadedFor = JSON.stringify(parameters);
     loading = true;
     error = '';
     try {
       const result = await voiceLibraryApi.query(request, scope);
       if (!alive || ticket !== sequence) return;
+      const nothingOfMine =
+        firstLook && kind === 'managed' && !result.total && !query;
+      firstLook = false;
+      if (nothingOfMine) {
+        defaultKind = kind = 'provider';
+        return load();
+      }
       page =
         cursor && page
           ? { ...result, items: [...page.items, ...result.items] }
@@ -257,8 +278,8 @@
     }
   }
   $effect(() => {
-    void parameters;
-    if (!initialized) return;
+    const wanted = JSON.stringify(parameters);
+    if (!initialized || wanted === loadedFor) return;
     const timeout = setTimeout(() => void load(), 220);
     return () => clearTimeout(timeout);
   });
@@ -319,6 +340,7 @@
   onMount(() => {
     service = initialService || route.url.searchParams.get('service') || '';
     model = initialModel || route.url.searchParams.get('model') || '';
+    if (initialView === 'prebuilt') defaultKind = 'provider';
     kind = defaultKind;
     initialized = true;
     void refreshAuxiliary().catch((caught) => (error = errorMessage(caught)));
@@ -989,19 +1011,18 @@
   {:else}
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div class="flex flex-wrap gap-1" aria-label="Voice sources">
-        {#each [{ value: 'managed', label: 'Saved voices' }, { value: 'provider', label: 'Provider catalog' }, { value: 'all', label: 'All voices' }] as scope}<button
+        {#each Object.entries(kindLabels) as [value, label] (value)}<button
             class="btn btn-sm"
-            class:btn-primary={kind === scope.value}
-            aria-pressed={kind === scope.value}
-            onclick={() => (kind = scope.value)}>{scope.label}</button
+            class:btn-primary={kind === value}
+            aria-pressed={kind === value}
+            onclick={() => (kind = value)}>{label}</button
           >{/each}
       </div>
     </div>
     {#if initialService || initialModel}<p class="muted mb-4 text-xs">
-        Casting context: {services.find((item) =>
+        Voices for {services.find((item) =>
           serviceMatches(item, initialService)
-        )?.name ?? initialService}{initialModel ? ` · ${initialModel}` : ''}.
-        Clear filters restores this context.
+        )?.name ?? initialService}{initialModel ? `, ${initialModel}` : ''}.
       </p>{/if}
     <div class="catalog-toolbar mb-4">
       <label
@@ -1301,9 +1322,11 @@
                 size={15}
                 class="animate-spin"
               />{/if}{page?.total ?? '…'}
-            {kind === 'managed' ? 'voices' : 'voice entries'}{collectionId
-              ? ' in this collection'
-              : ''}
+            {page?.total === 1
+              ? 'voice'
+              : kind === 'managed'
+                ? 'voices'
+                : 'voice entries'}{collectionId ? ' in this collection' : ''}
           </p>
           <button
             class="btn btn-sm"
@@ -1324,7 +1347,7 @@
           >
         </div>
         {#if filterCount}<div class="mb-4 flex flex-wrap gap-2">
-            {#each [language && voiceLanguageName(language), origin && voiceOriginLabel(origin), accent, category && voiceFacetLabel(category), pitch && `${voiceFacetLabel(pitch)} pitch`, useCase && voiceFacetLabel(useCase), texture, perceivedAge && voiceFacetLabel(perceivedAge), deliveryPreset && voiceFacetLabel(deliveryPreset), tag && `#${tag}`, kind !== defaultKind && (kind === 'provider' ? 'Provider catalog' : kind === 'managed' ? 'Saved voices' : 'All voices'), service && (services.find((item) => item.id === service)?.name ?? service), model, readyOnly && 'Ready', reviewedOnly && 'Reviewed'].filter(Boolean) as filter}<span
+            {#each [language && voiceLanguageName(language), origin && voiceOriginLabel(origin), accent, category && voiceFacetLabel(category), pitch && `${voiceFacetLabel(pitch)} pitch`, useCase && voiceFacetLabel(useCase), texture, perceivedAge && voiceFacetLabel(perceivedAge), deliveryPreset && voiceFacetLabel(deliveryPreset), tag && `#${tag}`, kind !== defaultKind && kindLabels[kind], service && (services.find((item) => item.id === service)?.name ?? service), model, readyOnly && 'Ready', reviewedOnly && 'Reviewed'].filter(Boolean) as filter}<span
                 class="catalog-chip">{filter}</span
               >{/each}
           </div>{/if}
@@ -1348,7 +1371,9 @@
                     </p>{/if}
                 </div>
                 <span class="muted shrink-0 text-xs"
-                  >{voice.kind === 'managed' ? 'Saved' : 'Provider'}</span
+                  >{voice.kind === 'managed'
+                    ? 'My voice'
+                    : 'Service voice'}</span
                 >
               </div>
               <p class="muted mt-2 break-words text-xs">
@@ -1450,19 +1475,39 @@
             >
               <Library size={28} class="muted mx-auto" />
               <h3 class="mt-3 text-lg font-semibold">
-                {loading ? 'Finding voices…' : 'No voices match yet'}
+                {loading
+                  ? 'Finding voices…'
+                  : narrowed
+                    ? 'No voices match yet'
+                    : kind === 'managed'
+                      ? 'You have no voices of your own yet'
+                      : 'No service offers voices yet'}
               </h3>
               {#if !loading}<p class="muted mx-auto mt-2 max-w-sm text-sm">
-                  Try fewer filters, add a voice to this collection, or design
-                  one for the role.
+                  {#if narrowed}Try fewer filters, add a voice to this
+                    collection, or design one for the role.
+                  {:else if kind === 'managed'}Record or upload a sample of a
+                    voice, or design one from a description. Voices that are
+                    ready to use are under “{kindLabels.provider}”.
+                  {:else}Voices come with a speech service. Connect one, or
+                    record a voice of your own.{/if}
                 </p>
                 <div class="mt-5 flex flex-wrap justify-center gap-2">
-                  <button class="btn btn-secondary" onclick={clearFilters}
-                    >Clear filters</button
-                  ><button
-                    class="btn btn-primary"
-                    onclick={() => openDesigner()}>Design a voice</button
-                  >
+                  {#if narrowed}<button
+                      class="btn btn-secondary"
+                      onclick={clearFilters}>Clear filters</button
+                    >{:else if kind === 'managed'}<button
+                      class="btn btn-secondary"
+                      onclick={() => (kind = 'provider')}
+                      >Show voices of {selectedService?.name ??
+                        'the services'}</button
+                    >{:else}<a
+                      class="btn btn-secondary"
+                      href="/providers?tab=speech">Connect a service</a
+                    >{/if}{#if canEdit}<button
+                      class="btn btn-primary"
+                      onclick={() => openDesigner()}>Design a voice</button
+                    >{/if}
                 </div>{/if}
             </div>
           {/each}

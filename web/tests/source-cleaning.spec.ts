@@ -130,6 +130,164 @@ test('a cleaning page that cannot be loaded says so and tries again', async ({
   broken = false;
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(
-    page.getByRole('heading', { name: 'Source cleaning' })
+    page.getByRole('heading', { name: 'Text cleaning' })
   ).toBeVisible();
+});
+
+test('a passage left out of the narration is put back with one click', async ({
+  page
+}) => {
+  const passage = (id: string, reason: string, text: string, more = {}) => ({
+    id,
+    reason,
+    reason_words: reason.replace('_', ' '),
+    text,
+    first_words: text.split(' ').slice(0, 12).join(' ') + '...',
+    place: 'before Chapter 1',
+    count: 1,
+    ...more
+  });
+  const foreword = `Foreword. ${'These letters lay in a tin box for sixty years. '.repeat(8)}`;
+  const texts: Record<string, ReturnType<typeof passage>[]> = {
+    'text-1': [
+      passage('contents', 'table_of_contents', 'Contents'),
+      passage('foreword', 'publishing_details', foreword),
+      passage('imprint', 'publishing_details', 'Printed in Leeds.'),
+      passage('mark', 'note', 'a', { part: true, place: 'Chapter 2, page 14' })
+    ]
+  };
+  let current = 'text-1';
+  let kept: object[] = [];
+  const requests: Record<string, unknown>[] = [];
+  const counts = (items: { reason: string }[]) =>
+    items.reduce<Record<string, number>>(
+      (sum, item) => ({ ...sum, [item.reason]: (sum[item.reason] ?? 0) + 1 }),
+      {}
+    );
+  await page.route('**/api/v1/sessions/*/workflow', async (route) => {
+    const answer = await route.fetch();
+    const json = await answer.json();
+    for (const stage of json.stages)
+      if (stage.key === 'clean_source')
+        stage.artifact = {
+          id: current,
+          role: 'clean_text',
+          version: 1,
+          metadata_json: {
+            left_out_counts: counts(texts[current]),
+            left_out_word_share: 0.031
+          }
+        };
+    await route.fulfill({ response: answer, json });
+  });
+  await page.route('**/left-out?*', (route) => {
+    const url = new URL(route.request().url());
+    const id = url.pathname.split('/').at(-2) ?? '';
+    const reason = url.searchParams.get('reason');
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const items = texts[id].filter((item) => !reason || item.reason === reason);
+    return route.fulfill({
+      json: {
+        clean_text_artifact_id: id,
+        expected_content_hash: `hash-${id}`,
+        total: items.length,
+        has_more: false,
+        groups: Object.entries(counts(items)).map(([key, count]) => ({
+          reason: key,
+          label: key.replaceAll('_', ' '),
+          count
+        })),
+        entries: items.slice(offset),
+        kept
+      }
+    });
+  });
+  await page.route('**/left-out/restore', (route) => {
+    // Without this the real server reads no body.
+    expect(route.request().headers()['content-type']).toBe('application/json');
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    if (requests.length === 1)
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'revision_conflict',
+            message: 'Someone else has already changed the cleaned text.'
+          }
+        }
+      });
+    if (body.take_back) {
+      kept = [];
+      return route.fulfill({
+        json: { taken_back: body.entry_ids, clean_text_artifact_id: current }
+      });
+    }
+    texts['text-2'] = texts['text-1'].filter((item) => item.id !== 'foreword');
+    kept = [
+      {
+        key: 'foreword-key',
+        first_words: 'Foreword. These letters lay in a tin box...',
+        place: 'before Chapter 1',
+        reason: 'publishing_details'
+      }
+    ];
+    current = 'text-2';
+    return route.fulfill({
+      json: {
+        clean_text_artifact_id: current,
+        restored_count: 1,
+        placements: []
+      }
+    });
+  });
+
+  await openCleaning(page);
+  const list = page.getByRole('region', { name: 'Left out of the narration' });
+  await expect(list).toContainText('4 passages, 3 % of the text');
+  await list.getByText('Publishing details', { exact: true }).click();
+  const item = list
+    .getByRole('listitem')
+    .filter({ hasText: 'These letters lay' });
+  await expect(item).toContainText('before Chapter 1');
+  const back = item.getByRole('button', { name: 'Read it after all' });
+  await back.click();
+  // Somebody was faster: the list is read again and says so.
+  await expect(list.getByRole('alert')).toContainText(
+    'Someone else has already changed the cleaned text.'
+  );
+  await back.click();
+  await expect(list.getByRole('status')).toHaveText(
+    'The passage is back in the text. Prepare the text again to hear it.'
+  );
+  expect(requests[1]).toEqual({
+    entry_ids: ['foreword'],
+    expected_clean_text_artifact_id: 'text-1',
+    expected_content_hash: 'hash-text-1'
+  });
+  await expect(list).toContainText('3 passages, 3 % of the text');
+  await expect(list.getByText('These letters lay')).toBeHidden();
+  await expect(list.getByText('Printed in Leeds.')).toBeVisible();
+
+  // Words inside a passage are only named.
+  await list.getByText('Notes', { exact: true }).click();
+  const part = list
+    .getByRole('listitem')
+    .filter({ hasText: 'words inside a passage' });
+  await expect(part).toContainText('Chapter 2, page 14');
+  await expect(part.getByRole('button')).toHaveCount(0);
+
+  await list.getByText('Put back by you', { exact: true }).click();
+  await page.screenshot({
+    path: test.info().outputPath('left-out.png'),
+    fullPage: true
+  });
+  await list.getByRole('button', { name: 'Leave out next time' }).click();
+  await expect(list.getByRole('status')).toContainText(
+    'The next cleaning will leave this passage out again.'
+  );
+  expect(requests[2]).toMatchObject({
+    entry_ids: ['foreword-key'],
+    take_back: true
+  });
 });

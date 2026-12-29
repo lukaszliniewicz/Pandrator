@@ -19,7 +19,6 @@
   }
 </script>
 
-<svelte:head><title>Collaboration — Pandrator</title></svelte:head>
 <div class="mx-auto max-w-3xl">
   <a class="muted text-sm underline" href="/settings">Application settings</a>
   <h1 class="mt-4 text-3xl font-semibold">Collaboration</h1>

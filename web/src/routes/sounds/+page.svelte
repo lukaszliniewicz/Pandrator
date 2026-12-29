@@ -33,7 +33,6 @@
   let saveItemId = $state<string | undefined>();
 </script>
 
-<svelte:head><title>Sounds & Music — Pandrator</title></svelte:head>
 <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
   <div>
     <h1 class="text-3xl font-semibold">Sounds & Music</h1>

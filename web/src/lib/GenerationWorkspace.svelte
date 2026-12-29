@@ -93,6 +93,8 @@
   import ChoiceDialog from './ChoiceDialog.svelte';
   import FailureText from './FailureText.svelte';
   import type { GenerationStartMode } from './generation-start';
+  import WorkNoticesButton from './WorkNoticesButton.svelte';
+  import { isPausing, isUnderWay } from './generation-run-state';
   import {
     sessionFlowAction,
     notifySessionFlowChange,
@@ -201,6 +203,32 @@
     }
     return numbers;
   });
+  /** The run shown, or else the last one, once it has ended. */
+  const endedRun = $derived.by(() => {
+    const shown =
+      run ??
+      generationStore.runs.find((item) => !item.early_repair_parent_run_id);
+    return shown && !isUnderWay(shown) ? shown : null;
+  });
+  /** Its passages that failed for good. */
+  const unspoken = $derived(
+    endedRun?.failed_count
+      ? {
+          count: endedRun.failed_count,
+          ids: endedRun.failed_segment_ids ?? []
+        }
+      : null
+  );
+  /** Its passages that were to be spoken anew and keep their old recording. */
+  const notRenewed = $derived(
+    endedRun?.kept_previous_count
+      ? {
+          count: endedRun.kept_previous_count,
+          ids: endedRun.kept_previous_segment_ids ?? [],
+          first: endedRun.kept_previous_ordinals?.[0]
+        }
+      : null
+  );
   const latestFailure = $derived.by(() => {
     const latest = generationStore.runs.find(
       (item) => !item.early_repair_parent_run_id
@@ -266,7 +294,13 @@
     return messages;
   });
   const assembly = $derived(generationStore.assembly);
-  let filter = $state<SegmentFilter>(preferences?.filter ?? 'all');
+  // The export page leads here with the passages that need a new take.
+  const addressFilter = untrack(() =>
+    page.url.searchParams.get('filter') === 'stale' ? 'stale' : undefined
+  );
+  let filter = $state<SegmentFilter>(
+    addressFilter ?? preferences?.filter ?? 'all'
+  );
   let error = $state('');
   let loading = $state(false);
   let generationStartDialog = $state<{ mode: GenerationStartMode } | null>(
@@ -3246,6 +3280,7 @@
                 : 'Preparing generation…')}</span
           >
         {/if}
+        <WorkNoticesButton />
       {/if}
       {#if headerAssembly && ['queued', 'running'].includes(headerAssembly.status)}
         <div
@@ -3655,22 +3690,22 @@
             title="Continue the paused run with its saved voice and settings"
             ><Play size={14} /> Resume previous run</button
           >
-        {:else if run && ['queued', 'running'].includes(run.status)}
-          <button
-            onclick={() => action('pause')}
-            disabled={runActionBusy}
-            class="action icon-action"
-            title="Stop safely after the current segment"
-            aria-label="Stop safely after the current segment"
-            ><Pause size={14} /></button
-          >
+        {:else if run && isUnderWay(run)}
+          {#if isPausing(run)}<span class="muted text-xs" role="status"
+              >Stopping after this passage</span
+            >{:else}<button
+              onclick={() => action('pause')}
+              disabled={runActionBusy}
+              class="action"
+              title="Stop after the passage that is being spoken; you can resume later"
+              ><Pause size={14} /> Pause</button
+            >{/if}
           <button
             onclick={() => action('cancel')}
             disabled={runActionBusy}
-            class="action icon-action text-[var(--danger)]"
-            title="Cancel generation run immediately"
-            aria-label="Cancel generation run immediately"
-            ><Square size={14} /></button
+            class="action text-[var(--danger)]"
+            title="End this run now; finished recordings are kept"
+            ><Square size={14} /> Cancel</button
           >
         {/if}
       </div>
@@ -4008,6 +4043,115 @@
         <FailureText
           text={`Assembly failed: ${selectedAssembly.error_message}`}
         />
+      </div>
+    {/if}
+
+    {#if filter === 'stale' && !selectedRunId && payload.total}
+      <div
+        class="flex flex-wrap items-center gap-3 border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-3 text-sm"
+        data-testid="generation-older-text"
+      >
+        <p class="min-w-0 flex-1 basis-60">
+          {payload.total === 1
+            ? 'This passage was changed after it was recorded.'
+            : `These ${payload.total} passages were changed after they were recorded.`}
+        </p>
+        <button
+          type="button"
+          class="action"
+          disabled={loading || topologyBusy || pendingSegmentUpdates > 0}
+          onclick={() => afterDraft(() => void regenerateAllStale())}
+          >{payload.total === 1 ? 'Make a new take' : 'Make new takes'}</button
+        >
+        <button
+          type="button"
+          class="action"
+          onclick={() =>
+            afterDraft(() => {
+              filter = 'all';
+            })}>Show every passage</button
+        >
+      </div>
+    {/if}
+
+    {#if unspoken}
+      <div
+        class="border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-3 text-sm"
+        data-testid="generation-unspoken"
+      >
+        <p>
+          {unspoken.count === 1
+            ? 'One passage could not be spoken.'
+            : `${unspoken.count} passages could not be spoken.`} The rest of the run
+          is done. The reason stands under each of them.
+        </p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          {#if unspoken.ids.length === unspoken.count}<button
+              type="button"
+              class="action"
+              disabled={loading || topologyBusy || pendingSegmentUpdates > 0}
+              onclick={() => void start('regenerate', unspoken.ids)}
+              >{unspoken.count === 1
+                ? 'Try it again'
+                : 'Try them again'}</button
+            >{:else}<button
+              type="button"
+              class="action"
+              disabled={loading || topologyBusy || pendingSegmentUpdates > 0}
+              onclick={() => openGenerationStart('continue')}
+              >Continue unfinished audio…</button
+            >{/if}
+          <button
+            type="button"
+            class="action"
+            aria-pressed={filter === 'failed'}
+            onclick={() =>
+              afterDraft(() => {
+                filter = filter === 'failed' ? 'all' : 'failed';
+              })}
+            >{filter === 'failed'
+              ? 'Show every passage'
+              : unspoken.count === 1
+                ? 'Show it'
+                : 'Show them'}</button
+          >
+        </div>
+      </div>
+    {/if}
+
+    {#if notRenewed}
+      <div
+        class="border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-3 text-sm"
+        data-testid="generation-not-renewed"
+      >
+        <p>
+          {notRenewed.count === 1
+            ? 'The new recording of one passage failed, so it keeps the one before. The reason stands under it.'
+            : `The new recordings of ${notRenewed.count} passages failed, so they keep the ones before. The reason stands under each of them.`}
+        </p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          {#if notRenewed.ids.length === notRenewed.count}<button
+              type="button"
+              class="action"
+              disabled={loading || topologyBusy || pendingSegmentUpdates > 0}
+              onclick={() => void start('regenerate', notRenewed.ids)}
+              >{notRenewed.count === 1
+                ? 'Try it again'
+                : 'Try them again'}</button
+            >{/if}
+          {#if notRenewed.first !== undefined}<button
+              type="button"
+              class="action"
+              onclick={() =>
+                afterDraft(() => {
+                  followPlayback = false;
+                  void readFrom(notRenewed.first!).then(
+                    (row) => row && (selectedRow = row.id)
+                  );
+                })}
+              >{notRenewed.count === 1 ? 'Show it' : 'Show the first'}</button
+            >{/if}
+        </div>
       </div>
     {/if}
 

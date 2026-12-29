@@ -881,7 +881,7 @@ def test_registered_member_job_can_execute_its_internal_derived_child(generation
             revision_id = revised["plan_revision_id"]
             snapshot = deepcopy(parent.settings_snapshot_json)
             snapshot["disposable_derived_acceptance"] = True
-            freeze_speech_snapshot(session, revision_id, snapshot, explicit=True)
+            freeze_speech_snapshot(session, revision_id, snapshot, preserve_words=True)
             snapshot["generation_audio_identities"] = plan_audio_identities(
                 session, revision_id, snapshot
             )

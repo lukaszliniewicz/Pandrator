@@ -12,12 +12,16 @@ from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
 from . import models as m
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
-from .plan_revision_operations import written_by_an_edit
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .source_management import assert_session_idle
 from .speech_plan_context import plan_signature, signature_matches
 from .speech_plan_source import prepared_text_copies
+from .speech_plan_state import (
+    changed_preparation_settings,
+    plan_has_edits,
+    prepare_text_settings,
+)
 from .speech_plan_workspace import preparation_guard, selected_text
 
 GUARD_KEY = "_automatic_narration_refresh"
@@ -48,9 +52,7 @@ def _preservation_reason(session, revision, source) -> str | None:
     if source is None or source.role != "prepared_text" or source.state == "deleted":
         return "This plan was prepared separately. Its existing block boundaries have been kept."
     segmentation = (source.metadata_json or {}).get("segmentation") or {}
-    if segmentation.get("policy_applied") is not True or written_by_an_edit(
-        revision.operation_json
-    ):
+    if segmentation.get("policy_applied") is not True or plan_has_edits(session, revision):
         return (
             "This plan contains annotations or boundary edits. Its existing blocks have been kept."
         )
@@ -60,8 +62,7 @@ def _preservation_reason(session, revision, source) -> str | None:
         )
     )
     if not rows or any(
-        row.revision > 1
-        or row.removed
+        row.removed
         or row.optimized_text
         or row.speaker
         or row.voice
@@ -223,7 +224,23 @@ def prepare_audiobook_generation(
         response["target_chars"] = budget["target_chars"]
         if isinstance(recorded, dict):
             response["previous_target_chars"] = recorded.get("target_chars")
-            if _budget_identity(recorded) == _budget_identity(budget):
+        changed = changed_preparation_settings(
+            session,
+            session_id,
+            prepare_text_settings(resolved),
+            source,
+            language=str(record.source_language or "auto"),
+            workflow_kind=record.workflow_kind,
+        )
+        if changed is None:
+            # Older plans without a recorded preparation settings identity are
+            # judged by their length budget alone.
+            if isinstance(recorded, dict) and _budget_identity(recorded) == _budget_identity(budget):
+                return response
+            changed = []
+        else:
+            response["changed_settings"] = changed
+            if not changed:
                 return response
         reason = _preservation_reason(session, revision, source)
         if reason or source is None or not isinstance(recorded, dict):

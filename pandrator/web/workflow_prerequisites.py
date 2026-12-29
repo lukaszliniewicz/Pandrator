@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -19,8 +17,6 @@ from .database import Database
 from .models import (
     Artifact,
     ArtifactEdge,
-    GenerationPlan,
-    GenerationPlanRevision,
     OutcomePlan,
     SessionRecord,
     SessionSetting,
@@ -30,6 +26,7 @@ from .models import (
 )
 from .settings_identity import settings_workspace_id
 from .source_resolution import resolve_primary_source
+from .speech_plan_state import preparation_settings_pair, settings_digest
 from .workflow_fingerprints import (
     _stage_settings_fingerprint,
     dispatch_result_stage,
@@ -37,6 +34,7 @@ from .workflow_fingerprints import (
 )
 from .workflow_inputs import workflow_transformations
 from .workflow_stages import _STAGE_SECTIONS, _stage_settings
+from .workspace_settings import WorkspaceSettingsService
 
 # Saved reviews of one stage form a chain; a longer one is not plausible.
 _REVISION_CHAIN_LIMIT = 50
@@ -44,15 +42,7 @@ _REVISION_CHAIN_LIMIT = 50
 
 def _settings_hash(settings: dict[str, Any]) -> str:
     """The hash an artifact registered with ``settings`` has."""
-    return hashlib.sha256(
-        json.dumps(
-            settings,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
+    return settings_digest(settings)
 
 
 def _derives_from(session: Session, source_id: str, artifact_id: str, role: str) -> bool:
@@ -604,78 +594,17 @@ class WorkflowPrerequisiteService:
         ``None`` when the text has no record and no plan revision to recover it
         from, or when today's settings cannot be run.
         """
-        from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
-
-        from .workflow_source import PREPARATION_SETTINGS_KEY, narration_preparation_settings
-        from .workspace_settings import WorkspaceSettingsService
-
-        record = self._session_record(session_id)
-        language = str(record.source_language or "auto")
-        try:
-            stored = (existing.metadata_json or {}).get(PREPARATION_SETTINGS_KEY)
-            if isinstance(stored, dict):
-                stored = {
-                    key: value
-                    for key, value in stored.items()
-                    if key not in {"enable_sentence_splitting", "disable_paragraph_detection"}
-                }
-            else:
-                run_settings = self._recovered_run_settings(session_id, existing)
-                if run_settings is None:
-                    return None
-                stored = narration_preparation_settings(
-                    run_settings,
-                    run_settings["_audiobook_tts_settings"],
-                    run_settings["_audiobook_chunk_budget"],
-                    language,
-                    record.workflow_kind,
-                )
-            captured_tts = settings.get("_audiobook_tts_settings")
-            if not isinstance(captured_tts, dict):
+        captured_tts = settings.get("_audiobook_tts_settings")
+        if not isinstance(captured_tts, dict):
+            try:
                 resolved, _ = WorkspaceSettingsService(self.database).resolve(session_id, ["tts"])
-                captured_tts = resolved["tts"]
-            # A run keeps the speech section apart from the text settings.
-            settings = {key: value for key, value in settings.items() if key not in captured_tts}
-            current = narration_preparation_settings(
-                settings,
-                captured_tts,
-                audiobook_chunk_budget(settings, captured_tts, language),
-                language,
-                record.workflow_kind,
-            )
-        except (ConnectionScopeDenied, KeyError, TypeError, ValueError):
-            return None
-        return stored, current
-
-    def _recovered_run_settings(
-        self, session_id: str, existing: Artifact
-    ) -> dict[str, Any] | None:
-        """The run settings of a text prepared before they were recorded.
-
-        The plan revision stored from the text has them. The text's own hash
-        proves that they are complete.
-        """
-        from .performance_plans import SPEAKER_PLAN_WAIVER_KEY
-
+            except (ConnectionScopeDenied, KeyError, TypeError, ValueError):
+                return None
+            captured_tts = resolved["tts"]
         with self.database.session() as session:
-            for candidate in session.scalars(
-                select(GenerationPlanRevision.settings_json)
-                .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-                .where(
-                    GenerationPlan.session_id == session_id,
-                    GenerationPlanRevision.settings_json["_source_artifact_id"].as_string()
-                    == existing.id,
-                )
-                .order_by(GenerationPlanRevision.revision_number)
-            ):
-                run_settings = {
-                    key: value
-                    for key, value in candidate.items()
-                    if key != SPEAKER_PLAN_WAIVER_KEY and not key.startswith("_source_")
-                }
-                if _settings_hash(run_settings) == existing.settings_hash:
-                    return run_settings
-        return None
+            return preparation_settings_pair(
+                session, session_id, settings, existing, captured_tts=captured_tts
+            )
 
     def _current_target_language(
         self, session_id: str, settings: dict[str, Any]

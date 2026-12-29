@@ -78,8 +78,6 @@
     bytes ? `${(bytes / 1024 ** 3).toFixed(2)} GiB download` : '';
 </script>
 
-<svelte:head><title>Audio model catalogue · Pandrator</title></svelte:head>
-
 <div class="mx-auto max-w-6xl space-y-6 pb-8">
   <header class="flex flex-wrap items-start justify-between gap-4">
     <div class="max-w-3xl">

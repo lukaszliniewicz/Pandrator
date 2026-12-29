@@ -551,3 +551,86 @@ def test_the_choice_is_not_a_setting_people_see(studio):
     with studio.database.session() as session:
         assert initial_personal_workspace(session)
         assert not session.scalars(select(m.WorkspaceSetting)).all()
+
+
+def _dub(studio, source="en", target="de"):
+    """A project with subtitles in one language that is to speak another."""
+    session_id = studio.post(
+        "/sessions",
+        {
+            "name": f"Dub {uuid4()}",
+            "workflow_kind": "voiceover",
+            "source_language": source,
+            "target_language": target,
+            "included_stages": ["translate", "generate_audio"],
+        },
+    ).get_json()["id"]
+    captions = b"1\n00:00:01,000 --> 00:00:03,000\nA short sentence.\n"
+    upload = studio.client.post(
+        "/api/v1/uploads",
+        data={"session_id": session_id, "file": (io.BytesIO(captions), "a.srt")},
+        headers=studio.headers,
+    )
+    assert upload.status_code == 201, upload.get_json()
+    return session_id
+
+
+def _defaults(studio, **tts):
+    with studio.database.immediate_session() as session:
+        workspace_id = initial_personal_workspace(session).id
+        session.merge(
+            m.WorkspaceSetting(
+                workspace_id=workspace_id, key="defaults.tts", value_json=tts, revision=1
+            )
+        )
+
+
+def test_a_dub_asks_about_a_voice_taken_over_from_the_defaults(studio):
+    route = {
+        "service": "vertex_ai",
+        "model": "gemini-2.5-flash-preview-tts",
+        "voice": "Algenib",
+    }
+    _defaults(studio, **route)
+    session_id = _dub(studio)
+    path = f"/sessions/{session_id}/stages/generate_audio/run"
+
+    asked = studio.post(path, {"ask_about_voice": True})
+    assert asked.status_code == 409, asked.get_json()
+    error = asked.get_json()["error"]
+    assert error["code"] == "speech_voice_not_confirmed"
+    assert error["details"]["language"] == "de"
+    assert error["details"]["route"]["voice"] == "Algenib"
+    assert studio.jobs() == 0
+
+    # Only the pages can put a question; an assistant reads a warning in its plan.
+    assert studio.post(path).status_code == 202
+
+    kept = _dub(studio)
+    studio.choose(kept, **route)
+    answer = studio.post(
+        f"/sessions/{kept}/stages/generate_audio/run", {"ask_about_voice": True}
+    )
+    assert answer.status_code == 202, answer.get_json()
+
+
+@pytest.mark.parametrize("dub", [{"target": "en"}, {"target": "en-GB"}])
+def test_a_narration_in_its_own_language_asks_nothing(studio, dub):
+    _defaults(
+        studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib"
+    )
+    session_id = studio.post(
+        "/sessions",
+        {"name": "Same", "workflow_kind": "voiceover", "source_language": "en", **{
+            "target_language": dub["target"]}},
+    ).get_json()["id"]
+    captions = b"1\n00:00:01,000 --> 00:00:03,000\nA short sentence.\n"
+    studio.client.post(
+        "/api/v1/uploads",
+        data={"session_id": session_id, "file": (io.BytesIO(captions), "a.srt")},
+        headers=studio.headers,
+    )
+    answer = studio.post(
+        f"/sessions/{session_id}/stages/generate_audio/run", {"ask_about_voice": True}
+    )
+    assert answer.get_json().get("error", {}).get("code") != "speech_voice_not_confirmed"

@@ -32,6 +32,7 @@
     refreshKey,
     compact = false,
     simpleMode = false,
+    leftOut = '',
     oninitialsource,
     onchanged
   }: {
@@ -39,6 +40,8 @@
     refreshKey: string;
     compact?: boolean;
     simpleMode?: boolean;
+    /** How much of the text a cleaning has left out, in words. */
+    leftOut?: string;
     oninitialsource: () => void;
     onchanged: (message: string) => Promise<unknown>;
   } = $props();
@@ -256,6 +259,13 @@
               ? ` · ${formatBytes(sourceInfo.primary.size_bytes)}`
               : ''}
           </p>
+          {#if leftOut}<p class="mt-1 text-sm">
+              Left out: {leftOut}.
+              <a
+                class="underline underline-offset-2"
+                href={`/sessions/${sessionId}/cleaning`}>See them</a
+              >
+            </p>{/if}
         </div>
         <div class="flex flex-wrap gap-2">
           <button

@@ -20,7 +20,9 @@ from .installed_speech_model import SpeechVoiceNotChosen
 from .models import Job
 from .schemas import StageSelectionUpdate
 from .sessions import SessionService
+from .speech_plan_state import PreparationSettingsChanged
 from .subtitle_selection import SubtitleSelectionUnavailable
+from .voice_confirmation import VoiceNotConfirmed
 from .workflow_handlers import WorkflowHandlers
 from .workflow_resolution import stage_requested_sections
 from .workflow_stage_types import stage_key_from_input
@@ -256,8 +258,12 @@ def register_workflow_session_routes(
             flat_sections=tuple(stage_requested_sections(stage_key)),
         ):
             return rejected
+        ask_about_voice = settings.pop("ask_about_voice", False) is True
         try:
-            job = workflows.run_stage_for_user(context.access_context(), session_id, stage_key, settings)
+            job = workflows.run_stage_for_user(
+                context.access_context(), session_id, stage_key, settings,
+                ask_about_voice=ask_about_voice,
+            )
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
         except SubtitleSelectionUnavailable as error:
@@ -267,6 +273,8 @@ def register_workflow_session_routes(
                 error.code, str(error), 409, {"job_id": error.job_id, "stage_key": error.stage_key},
             )
         except SpeechVoiceNotChosen as error:
+            return error_response(error.code, str(error), 409, error.details)
+        except (PreparationSettingsChanged, VoiceNotConfirmed) as error:
             return error_response(error.code, str(error), 409, error.details)
         except TranslationLanguageConflict as error:
             return error_response("validation_error", str(error), 422)

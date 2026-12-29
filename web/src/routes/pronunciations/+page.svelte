@@ -214,8 +214,6 @@
   });
 </script>
 
-<svelte:head><title>Pronunciations — Pandrator</title></svelte:head>
-
 <div class="mx-auto max-w-[92rem]">
   <header class="flex flex-wrap items-end justify-between gap-5">
     <div class="max-w-3xl">

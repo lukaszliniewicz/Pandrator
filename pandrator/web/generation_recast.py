@@ -589,7 +589,7 @@ def prepare_recast(
         if not blocked:
             try:
                 freeze_speech_snapshot(
-                    session, revision_id, snapshot, explicit=True, cast_segment_ids=[]
+                    session, revision_id, snapshot, preserve_words=True, cast_segment_ids=[]
                 )
                 current_settings = performance_runtime_settings(snapshot)
             except ValueError as error:

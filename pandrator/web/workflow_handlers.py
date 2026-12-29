@@ -1126,6 +1126,15 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     result = handler(handler_payload, stage_progress, cancel_event)
             if result:
                 produced.append({"stage": definition.key, **result})
+            if expected_speech_revision and definition.key == "prepare_text":
+                # Segment narration stores a new plan revision; later stages of
+                # this same continuation guard on the revision it stored.
+                with self.database.session() as session:
+                    plan = session.scalar(
+                        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+                    )
+                    if plan is not None and plan.active_revision_id:
+                        expected_speech_revision = plan.active_revision_id
             completed_weight += weights[index]
             if definition.key == "generate_audio" and str(
                 (result or {}).get("status") or ""

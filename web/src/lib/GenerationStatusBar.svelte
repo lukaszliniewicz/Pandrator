@@ -5,14 +5,15 @@
   import { appState } from './app-state.svelte';
   import { generationApi } from './domain-api';
   import { errorMessage } from './errors';
+  import { isPausing, isUnderWay } from './generation-run-state';
   import { useGenerationWorkspace } from './generation-workspace-state.svelte';
   import type { GenerationActivitySummary, JobRecord } from './api-models';
 
   const RUN_LABELS: Record<string, string> = {
     queued: 'Waiting',
     running: 'Generating',
-    pausing: 'Pausing',
-    pause_requested: 'Pausing',
+    pausing: 'Stopping after this passage',
+    pause_requested: 'Stopping after this passage',
     paused: 'Paused',
     cancel_requested: 'Stopping'
   };
@@ -181,18 +182,18 @@
         >Dismiss</button
       >
     {/if}
-    {#if run && ['queued', 'running'].includes(run.status)}
-      <button
-        class="btn btn-secondary"
-        disabled={busy}
-        onclick={() => action('pause')}
-        aria-label="Pause generation"><Pause size={15} /></button
-      >
+    {#if run && isUnderWay(run)}
+      {#if !isPausing(run)}<button
+          class="btn btn-secondary"
+          disabled={busy}
+          onclick={() => action('pause')}
+          aria-label="Pause generation"><Pause size={15} /> Pause</button
+        >{/if}
       <button
         class="btn btn-secondary"
         disabled={busy}
         onclick={() => action('cancel')}
-        aria-label="Cancel generation"><Square size={15} /></button
+        aria-label="Cancel generation"><Square size={15} /> Cancel</button
       >
     {:else if run?.status === 'paused'}
       <button

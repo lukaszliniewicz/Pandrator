@@ -239,7 +239,7 @@ def _record(
         snapshot, _digest = services.workspace_settings.resolve_in_session(session, session_id)
         if narrator is not None:
             snapshot["tts"]["voice"] = narrator
-        freeze_speech_snapshot(session, plan.revision_id, snapshot, explicit=True)
+        freeze_speech_snapshot(session, plan.revision_id, snapshot, preserve_words=True)
         if edit is not None:
             for segment_id in segment_ids:
                 edit(snapshot["generation_control_snapshot"], segment_id)

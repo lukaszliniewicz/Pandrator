@@ -17,6 +17,7 @@ from .installed_speech_model import ManagerInventory, keep_installed_model
 from .job_identity import job_ownership
 from .jobs import JobQueue
 from .models import Job
+from .voice_confirmation import refuse_unconfirmed_voice
 from .workflow_generation_preflight import validate_generation_language_payload_for_session
 from .workflow_resolution import (
     resolve_workflow_stage_in_session,
@@ -34,6 +35,7 @@ from .workflow_stages import (
     MEDIA_EDIT_STAGES,
     SUBTITLE_STAGES,
 )
+from .workspace_settings import WorkspaceSettingsService
 
 # A job in one of these states still holds or awaits its run.
 _ACTIVE_JOB_STATUSES = ("queued", "running", "cancel_requested")
@@ -115,8 +117,6 @@ class WorkflowService:
         """
         if self.manager_bridge is None or stage_key not in {"prepare_text", "generate_audio"}:
             return
-        from .workspace_settings import WorkspaceSettingsService
-
         keep_installed_model(
             WorkspaceSettingsService(self.database),
             self.manager_bridge,
@@ -219,8 +219,13 @@ class WorkflowService:
     def run_stage_for_user(
         self, context: AccessContext, session_id: str, stage_key: str,
         settings: dict[str, Any] | None = None,
+        *,
+        ask_about_voice: bool = False,
     ) -> Job:
-        """Resolve before the writer, then recheck current RUN at enqueue."""
+        """Resolve before the writer, then recheck current RUN at enqueue.
+
+        ``ask_about_voice`` is set by the pages, which can put the question.
+        """
         if type(context) is not AccessContext:
             raise TypeError("An access context is required.")
         with execution_actor_scope(context.actor):
@@ -228,6 +233,14 @@ class WorkflowService:
         resolved = self.resolve_stage(
             session_id, stage_key, settings, access_context=context,
         )
+        if ask_about_voice and stage_key == "generate_audio":
+            with self.database.session() as session:
+                refuse_unconfirmed_voice(
+                    session,
+                    WorkspaceSettingsService(self.database),
+                    session_id,
+                    resolved.payload,
+                )
         with self.database.immediate_session() as session:
             require_session_access(session, context, session_id, ProjectAction.RUN)
             with execution_actor_scope(context.actor):

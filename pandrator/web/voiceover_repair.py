@@ -1322,7 +1322,7 @@ def repair_early_blocks(
                         session,
                         proposal["plan_revision_id"],
                         child_snapshot,
-                        explicit=True,
+                        preserve_words=True,
                     )
                     # The parent run's semantic neighbours are keyed by its
                     # original block IDs. A split must rebind context to the

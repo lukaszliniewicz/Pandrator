@@ -31,6 +31,11 @@ class FrozenSession:
             return self.segments
         return [segment for segment in self.segments if segment.id in selected_ids]
 
+    def execute(self, _statement):
+        # The freeze records the revision's signature for every run, even when
+        # its wording is not frozen, so it guards against concurrent edits.
+        return []
+
 
 def make_revision():
     return SimpleNamespace(

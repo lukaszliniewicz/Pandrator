@@ -121,7 +121,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
 
     from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 
-    from .pronunciations import PronunciationLibrary, normalize_backend
+    from .pronunciations import PronunciationLibrary, ReviewedPronunciationCache, normalize_backend
     from .speech_structure_analysis import annotate_speech_units
     from .tts_optimization import (
         OptimizationUsage,
@@ -224,26 +224,27 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
         speech_plans = [{} for _ in source_texts]
         if operation is not None:
             operation.prepare_units(languages)
-        known_by_index = (
-            {
-                index: (
-                    pronunciation_library.resolve(
-                        text, session_id=session_id, language=languages[index], backend=backend,
-                    ) if operation is None else operation.reviewed(
+        known_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        if apply_reviewed:
+            if operation is None:
+                with context.database.session() as session:
+                    cache = ReviewedPronunciationCache(session, session_id=session_id)
+                    known_by_key = {
+                        (text, languages[index]): cache.resolve(
+                            text, language=languages[index], backend=backend
+                        )
+                        for index, text in enumerate(source_texts)
+                    }
+            else:
+                known_by_key = {
+                    (text, languages[index]): operation.reviewed(
                         pronunciation_library, text, languages[index], backend,
                     )
-                )
-                for index, text in enumerate(source_texts)
-            }
-            if apply_reviewed
-            else {}
-        )
+                    for index, text in enumerate(source_texts)
+                }
 
         def resolve_known(text: str, language: str) -> list[dict[str, Any]]:
-            for index, source_text in enumerate(source_texts):
-                if source_text == text and languages[index] == language:
-                    return deepcopy(known_by_index.get(index, []))
-            return []
+            return deepcopy(known_by_key.get((text, language), []))
 
         def keep_plans(items: list[tuple[int, str, dict[str, Any]]]) -> None:
             for index, _revised, plan in items:
@@ -787,6 +788,7 @@ def optimize_generation_texts(
     """Resolve reviewed or newly batched inline optimization for generation."""
     from .pronunciations import (
         PronunciationLibrary,
+        ReviewedPronunciationCache,
         apply_reviewed_pronunciations,
         normalize_backend,
     )
@@ -922,6 +924,7 @@ def optimize_generation_texts(
         entries_by_position: dict[int, list[dict[str, Any]]] = {}
         if apply_reviewed:
             with context.database.session() as session:
+                cache = ReviewedPronunciationCache(session, session_id=session_id)
                 for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
                     segment = load_block(session, segment_id)
                     language = (
@@ -929,9 +932,8 @@ def optimize_generation_texts(
                         or str((segment.language if segment is not None else None) or "").strip()
                         or default_language
                     )
-                    entries_by_position[position] = pronunciation_library.resolve(
+                    entries_by_position[position] = cache.resolve(
                         text,
-                        session_id=session_id,
                         language=language,
                         backend=pronunciation_backend,
                     )
@@ -1009,6 +1011,7 @@ def optimize_generation_texts(
     )
     if pronunciation_settings is not None:
         backend = pronunciation_backend
+
     pronunciation_library = PronunciationLibrary(context.database)
     output = list(texts)
     pending_texts: list[str] = []
@@ -1016,7 +1019,10 @@ def optimize_generation_texts(
     pending_languages: list[str] = []
     pending_voice_languages: list[str] = []
     segment_state: dict[str, dict[str, Any]] = {}
+    known_by_position: dict[int, list[dict[str, Any]]] = {}
+    replanned_fallbacks = 0
     with context.database.session() as session:
+        cache = ReviewedPronunciationCache(session, session_id=session_id)
         for segment_id in segment_ids:
             segment = load_block(session, segment_id)
             if segment is not None:
@@ -1029,90 +1035,90 @@ def optimize_generation_texts(
                     "speech_plan": deepcopy(segment.speech_plan_json or {}),
                     "language": str(segment.language or default_language),
                 }
-
-    known_by_position: dict[int, list[dict[str, Any]]] = {}
-    replanned_fallbacks = 0
-    for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
-        state = segment_state.get(segment_id, {})
-        language = pronunciation_language_override or str(state.get("language") or default_language)
-        known = (
-            pronunciation_library.resolve(
-                text,
-                session_id=session_id,
-                language=language,
-                backend=backend,
-            )
-            if apply_reviewed
-            else []
-        )
-        known_by_position[position] = known
-        source_hash = context._optimization_text_hash(text)
-        plan_source_hash = context._optimization_text_hash(clean_text(text))
-        plan = dict(state.get("speech_plan") or {})
-        current_known_signature = _spans_signature(reviewed_spans(text, known))
-        planned_known_signature = _spans_signature(plan.get("known_pronunciations"))
-        persisted_language = str(plan.get("language") or "").strip()
-        persisted_voice_language = str(plan.get("voice_language") or "").strip()
-        plan_context_matches = True
-        if (
-            pronunciation_language_override
-            or pronunciation_voice_language_override
-            or persisted_language
-            or persisted_voice_language
-        ):
-            # An explicitly selected alternate language changes the speech
-            # planning contract. Legacy plans without these fields must
-            # not silently cross that boundary. When persisted fields are
-            # present, ordinary reuse also requires them to match.
-            plan_context_matches = bool(
-                persisted_language
-                and persisted_voice_language
-                and persisted_language.casefold() == language.casefold()
-                and persisted_voice_language.casefold() == voice_language.casefold()
-            )
-        compiled_with_pronunciations = False
-        reusable = bool(
-            state
-            and state.get("optimized_text")
-            and state.get("optimization_source_hash") == source_hash
-            and state.get("optimization_status") in {"optimized", "reviewed"}
-        )
-        if reusable and state.get("optimization_status") != "reviewed":
-            legacy_rewritten = bool(
-                legacy_rewrites
-                and not _plan_with_current_block_end(plan, {})
-                and state.get("optimization_model") == model_name
-            )
-            compiled_with_pronunciations = not legacy_rewritten
-            reusable = legacy_rewritten or bool(
-                plan
-                and plan.get("status") != "safe_fallback"
-                and plan.get("source_hash") == plan_source_hash
-                and plan.get("mode_requested") == speech_mode
-                and plan.get("model") == model_name
-                and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
-                and planned_known_signature == current_known_signature
-                and plan_context_matches
-            )
-        if reusable:
-            revised = str(state["optimized_text"])
-            if apply_reviewed and legacy_rewrites and not compiled_with_pronunciations:
-                revised = apply_reviewed_pronunciations(
-                    revised,
-                    known_by_position.get(position, []),
+        for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
+            state = segment_state.get(segment_id, {})
+            language = pronunciation_language_override or str(state.get("language") or default_language)
+            known = (
+                cache.resolve(
+                    text,
+                    language=language,
+                    backend=backend,
                 )
-            output[position] = revised
-            continue
-        if (
-            plan.get("status") == "safe_fallback"
-            and state.get("optimization_status") in {"optimized", "reviewed"}
-        ):
-            replanned_fallbacks += 1
-        pending_positions.append(position)
-        pending_texts.append(text)
-        pending_languages.append(language)
-        pending_voice_languages.append(voice_language)
+                if apply_reviewed
+                else []
+            )
+            known_by_position[position] = known
+            source_hash = context._optimization_text_hash(text)
+            plan_source_hash = context._optimization_text_hash(clean_text(text))
+            plan = dict(state.get("speech_plan") or {})
+            current_known_signature = _spans_signature(reviewed_spans(text, known))
+            planned_known_signature = _spans_signature(plan.get("known_pronunciations"))
+            persisted_language = str(plan.get("language") or "").strip()
+            persisted_voice_language = str(plan.get("voice_language") or "").strip()
+            plan_context_matches = True
+            if (
+                pronunciation_language_override
+                or pronunciation_voice_language_override
+                or persisted_language
+                or persisted_voice_language
+            ):
+                # An explicitly selected alternate language changes the speech
+                # planning contract. Legacy plans without these fields must
+                # not silently cross that boundary. When persisted fields are
+                # present, ordinary reuse also requires them to match.
+                plan_context_matches = bool(
+                    persisted_language
+                    and persisted_voice_language
+                    and persisted_language.casefold() == language.casefold()
+                    and persisted_voice_language.casefold() == voice_language.casefold()
+                )
+            compiled_with_pronunciations = False
+            reusable = bool(
+                state
+                and state.get("optimized_text")
+                and state.get("optimization_source_hash") == source_hash
+                and state.get("optimization_status") in {"optimized", "reviewed"}
+            )
+            if reusable and state.get("optimization_status") != "reviewed":
+                legacy_rewritten = bool(
+                    legacy_rewrites
+                    and not _plan_with_current_block_end(plan, {})
+                    and state.get("optimization_model") == model_name
+                )
+                compiled_with_pronunciations = not legacy_rewritten
+                reusable = legacy_rewritten or bool(
+                    plan
+                    and plan.get("status") != "safe_fallback"
+                    and plan.get("source_hash") == plan_source_hash
+                    and plan.get("mode_requested") == speech_mode
+                    and plan.get("model") == model_name
+                    and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
+                    and planned_known_signature == current_known_signature
+                    and plan_context_matches
+                )
+            if reusable:
+                revised = str(state["optimized_text"])
+                if apply_reviewed and legacy_rewrites and not compiled_with_pronunciations:
+                    revised = apply_reviewed_pronunciations(
+                        revised,
+                        known_by_position.get(position, []),
+                    )
+                output[position] = revised
+                continue
+            if (
+                plan.get("status") == "safe_fallback"
+                and state.get("optimization_status") in {"optimized", "reviewed"}
+            ):
+                replanned_fallbacks += 1
+            pending_positions.append(position)
+            pending_texts.append(text)
+            pending_languages.append(language)
+            pending_voice_languages.append(voice_language)
 
+    known_by_key = {
+        (pending_texts[local_index], pending_languages[local_index]): known_by_position[position]
+        for local_index, position in enumerate(pending_positions)
+    }
     if cancel_event.is_set():
         return output, model_name
 
@@ -1144,10 +1150,7 @@ def optimize_generation_texts(
     ) -> list[dict[str, Any]]:
         # Structured optimization calls this from worker threads. Resolution
         # was performed before dispatch so workers never share ORM sessions.
-        for local_index, position in enumerate(pending_positions):
-            if pending_texts[local_index] == _text and pending_languages[local_index] == _language:
-                return deepcopy(known_by_position.get(position, []))
-        return []
+        return deepcopy(known_by_key.get((_text, _language), []))
 
     def persist_plan_batch(
         items: list[tuple[int, str, dict[str, Any]]],

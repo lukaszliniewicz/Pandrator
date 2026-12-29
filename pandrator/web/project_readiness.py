@@ -645,6 +645,8 @@ def enrich_project_payload(
                     language_support=route_decision,
                     language=route_language or "",
                 )
+                # The page asks about such a voice: choose one, or keep this one.
+                tts_route["to_confirm"] = bool(route_warning)
                 model_warning = lifecycle_warning(
                     selected_tts_model_lifecycle(resolved["tts"], {})
                 )

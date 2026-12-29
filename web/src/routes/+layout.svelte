@@ -37,6 +37,7 @@
   import ManagerOperationBanner from '$lib/ManagerOperationBanner.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { stylesheetsSettled } from '$lib/stylesheets';
+  import WorkWatcher from '$lib/WorkWatcher.svelte';
 
   let { children }: { children: Snippet } = $props();
   let password = $state('');
@@ -103,6 +104,30 @@
       ? page.url.pathname === '/'
       : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
   }
+
+  const SETTINGS_PAGES: Record<string, string> = {
+    '/settings/users': 'Users',
+    '/settings/workspaces': 'Workspaces & invitations',
+    '/settings/collaboration': 'Collaboration'
+  };
+  /** What the tab says; null for the few pages that name themselves. */
+  const pageName = $derived.by(() => {
+    const path = page.url.pathname;
+    if (path === '/password-reset' || /^\/shared?\/./.test(path)) return null;
+    if (!appState.authenticated || path === '/') return '';
+    if (path.startsWith('/sessions/')) {
+      const section = mobileSession?.items.find(
+        (item) => item.href.split('?')[0] === path
+      )?.label;
+      return [section, mobileSession?.title].filter(Boolean).join(' · ');
+    }
+    return (
+      SETTINGS_PAGES[path] ??
+      navigation.find((item) => item.href !== '/' && active(item.href))
+        ?.label ??
+      ''
+    );
+  });
 
   async function login() {
     loginError = '';
@@ -225,10 +250,7 @@
   });
 </script>
 
-<svelte:head
-  ><title>Pandrator — voice, subtitle, and audiobook workspace</title
-  ></svelte:head
->
+<WorkWatcher name={pageName} />
 
 <FailedActionBar />
 

@@ -265,3 +265,54 @@ test('speech for a language is generated where it is missing, or again as asked'
   ).toBeVisible();
   expect(asked.map((body) => body.mode)).toEqual(['missing', 'all']);
 });
+
+test('a voice taken over for another language is asked about once', async ({
+  page
+}) => {
+  const { session, branch } = await openLanguages(page);
+  const state = { status: 'ready' };
+  const route = {
+    service: 'kokoro',
+    model: 'kokoro-82m',
+    voice: 'af_heart',
+    to_confirm: true
+  };
+  Object.assign(branch, {
+    workflow_kind: 'voiceover',
+    readiness: {
+      translation: state,
+      review: state,
+      voice: { ...state, coverage_unverified: true },
+      speech_plan: state,
+      generation: state,
+      exports: { configured: state, subtitles: state },
+      tts_route: route
+    }
+  });
+  let kept: unknown = null;
+  await page.route(
+    `**/api/v1/sessions/${branch.session_id}/settings/tts`,
+    async (request) => {
+      if (request.request().method() === 'PATCH') {
+        kept = request.request().postDataJSON();
+        route.to_confirm = false;
+      }
+      await request.fulfill({
+        json: { section: 'tts', revision: 3, value: {}, effective: {} }
+      });
+    }
+  );
+  await page.goto(`/sessions/${session.id}/languages`);
+  const question = page.getByRole('group', { name: 'Voice for German' });
+  await expect(question).toContainText(
+    'The voice af_heart was taken over from your defaults. Pandrator does not know whether it speaks German.'
+  );
+  await expect(
+    question.getByRole('link', { name: 'Choose a voice' })
+  ).toHaveAttribute('href', /branch-session-1\/voice/);
+  await question.getByRole('button', { name: 'Keep this one' }).click();
+  await expect(question).toHaveCount(0);
+  expect(kept).toEqual({
+    value: { service: 'kokoro', model: 'kokoro-82m', voice: 'af_heart' }
+  });
+});
