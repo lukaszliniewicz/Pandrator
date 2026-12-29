@@ -29,3 +29,10 @@ def _approximate_size(value: int) -> str:
         f"{amount:.0f}" if amount >= 10 or index == 0 else f"{amount:.1f}"
     )
     return f"{formatted} {units[index]}"
+
+
+def _arrived_size(arrived: int, whole: int | None) -> str:
+    """How far a download is: "12 MB of 34 MB", or "12 MB" of an unknown size."""
+
+    part = _approximate_size(arrived) if arrived else "0 B"
+    return f"{part} of {_approximate_size(whole)}" if whole else part

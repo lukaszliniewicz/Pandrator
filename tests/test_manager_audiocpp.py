@@ -50,8 +50,8 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
-from pandrator_manager.planning import _approximate_size
 from pandrator_manager.preflight import long_for_windows
+from pandrator_manager.sizes import _approximate_size, _arrived_size
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.tls import select_ca_bundle
 
@@ -1983,6 +1983,8 @@ class FirstSentenceTests(unittest.TestCase):
 class ManagerPlanSizeFormattingTests(unittest.TestCase):
     def test_approximate_size_matches_the_manager_page_format(self):
         self.assertEqual("an unknown amount", _approximate_size(0))
+        self.assertEqual("0 B of 539 MB", _arrived_size(0, 565_385_439))
+        self.assertEqual("6.0 MB", _arrived_size(6 * 1024 * 1024, None))
         self.assertEqual("512 B", _approximate_size(512))
         self.assertEqual("1.5 KB", _approximate_size(1536))
         self.assertEqual("28 GB", _approximate_size(30_448_413_556))

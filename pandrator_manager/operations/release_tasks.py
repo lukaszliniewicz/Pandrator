@@ -38,7 +38,7 @@ from ..runtime_specs import (
     PANDRATOR_WORKER_SERVICES,
     pandrator_runtime_specs,
 )
-from ..sizes import _approximate_size
+from ..sizes import _arrived_size
 from .contracts import OperationTaskContext, UnsupportedTask
 
 # An upgrade that stops reporting progress for this long has failed.
@@ -342,8 +342,7 @@ class ReleaseTasks:
             fraction = min(written / whole, 1.0) if whole else None
             execution.report_progress(
                 fraction,
-                f"{task.label}: {_approximate_size(written)} of "
-                f"{_approximate_size(whole or 0)}",
+                f"{task.label}: {_arrived_size(written, whole)}",
             )
 
         selected = ArtifactDownloader(

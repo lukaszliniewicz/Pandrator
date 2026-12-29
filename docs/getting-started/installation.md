@@ -111,7 +111,8 @@ The same folder chooser and workspace rules apply as on Windows. Setup adds
 a **Pandrator** entry to the application menu for the current user, with the
 Pandrator icon. Opening it takes you straight to Pandrator; if Pandrator is
 not installed yet, the Manager page opens instead. Uninstalling removes the
-entry and its icon.
+entry and its icon, and ends the connection of an assistant such as Claude
+Desktop; remove Pandrator from the assistant's own settings afterwards.
 
 Pandrator does not start when you log in unless you ask for it. A new
 installation starts with it off; installations made by older versions keep

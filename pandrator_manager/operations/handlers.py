@@ -19,7 +19,7 @@ from ..legacy_data import (
 from ..models import TaskSpec
 from ..preflight import HostPreflight
 from ..processes import CommandRunner
-from ..sizes import _approximate_size
+from ..sizes import _arrived_size
 from .activation_tasks import ComponentActivationTasks
 from .contracts import OperationTaskContext, UnsupportedTask
 from .release_tasks import ReleaseTasks
@@ -121,8 +121,7 @@ class FilesystemTaskHandler(
             fraction = min(written / whole, 1.0) if whole else None
             execution.report_progress(
                 fraction,
-                f"Downloading Pixi: {_approximate_size(written)} of "
-                f"{_approximate_size(whole or 0)}",
+                f"Downloading Pixi: {_arrived_size(written, whole)}",
             )
 
         going_on_shown = False

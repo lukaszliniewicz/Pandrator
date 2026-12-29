@@ -777,7 +777,6 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
 def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
     server, environment = https
     server.support_range = True
-    server.behave = lambda _path: "silent"
     spec = ArtifactSpec(
         url=f"{server.url}/program",
         sha256=hashlib.sha256(server.payload).hexdigest(),
@@ -785,9 +784,20 @@ def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
         filename="program",
     )
     token = CancellationToken()
-    timer = threading.Timer(0.3, token.request)
-    started = time.monotonic()
-    timer.start()
+    cancelled: list[float] = []
+
+    def cancel() -> None:
+        cancelled.append(time.monotonic())
+        token.request()
+
+    timer = threading.Timer(0.5, cancel)
+
+    def fall_silent(_path: str) -> str:
+        # Reaching the server can take a while on a busy computer.
+        timer.start()
+        return "silent"
+
+    server.behave = fall_silent
     try:
         with mock.patch(
             "pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 30
@@ -799,7 +809,7 @@ def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
             ).download(spec, tmp_path / "program")
     finally:
         timer.cancel()
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - cancelled[0] < 1.0
     assert _part_for(tmp_path / "program", spec).stat().st_size == 100
 
 

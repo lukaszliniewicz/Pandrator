@@ -56,10 +56,10 @@ from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested
 from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
-from ..planning import _approximate_size
 from ..processes.runner import CommandRunner, CommandSpec
 from ..processes.written_bytes import WrittenBytes
 from ..runtime_specs import application_pixi_environment, python_command
+from ..sizes import _approximate_size, _arrived_size
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
@@ -91,7 +91,7 @@ def _going_on_progress(
     )
     execution.report_progress(
         fraction,
-        f"Going on at {_approximate_size(saved)} of {_approximate_size(whole or 0)}",
+        f"Going on at {_arrived_size(saved, whole)}",
     )
 
 
@@ -245,8 +245,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             fraction = min(written / whole, 1.0) if whole else None
             execution.report_progress(
                 fraction,
-                f"Downloading {definition.label}: "
-                f"{_approximate_size(written)} of {_approximate_size(whole or 0)}",
+                f"Downloading {definition.label}: {_arrived_size(written, whole)}",
             )
 
         going_on_shown = False
@@ -539,8 +538,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 execution.report_progress(
                     fraction,
                     "Downloading the model that finds sentences: "
-                    f"{_approximate_size(arrived)} of "
-                    f"{_approximate_size(SENTENCE_MODEL_DOWNLOAD_BYTES)}",
+                    f"{_arrived_size(arrived, SENTENCE_MODEL_DOWNLOAD_BYTES)}",
                 )
                 return arrived
 
@@ -804,8 +802,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 execution.report_progress(
                     (before + size * min(written / whole, 1.0)) / total_bytes,
                     f"Downloading the speech program, file {number} of "
-                    f"{len(specifications)}: {_approximate_size(written)} of "
-                    f"{_approximate_size(whole)}",
+                    f"{len(specifications)}: {_arrived_size(written, whole)}",
                 )
 
             going_on_shown = False
@@ -1016,8 +1013,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 arrived = min(finished + written, size)
                 execution.report_progress(
                     (before + arrived) / total_bytes,
-                    f"Downloading {name}: {_approximate_size(arrived)} of "
-                    f"{_approximate_size(size)}",
+                    f"Downloading {name}: {_arrived_size(arrived, size)}",
                 )
 
             return ArtifactDownloader(

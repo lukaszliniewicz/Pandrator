@@ -768,6 +768,24 @@ class ManagerUninstallTests(unittest.TestCase):
         )
         self.assertEqual(result["conflicts"], [])
 
+    @unittest.skipIf(os.name == "nt", "Windows has no links that lead to themselves")
+    def test_a_link_that_leads_to_itself_does_not_stop_the_inventory(self) -> None:
+        models = self.layout.root / "Pandrator" / "models"
+        models.mkdir(parents=True)
+        (models / "voice.bin").write_bytes(b"voice")
+        (models / "broken").symlink_to("broken")
+        outputs = self.layout.root / "Pandrator" / "Outputs"
+        outputs.symlink_to("Outputs")
+
+        inventory = legacy_data_inventory(self.layout)
+
+        self.assertIn(str(models / "broken"), inventory.links)
+        self.assertIn(str(outputs), inventory.links)
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.bin").read_bytes(), b"voice"
+        )
+
     @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
     def test_links_inside_an_item_do_not_loop_and_file_links_are_copied(self):
         models = self.layout.root / "models"

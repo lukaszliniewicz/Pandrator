@@ -140,7 +140,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id=component_id,
             label="Fixture service",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(active),
             startup_timeout_seconds=3,
             shutdown_timeout_seconds=1,
@@ -304,7 +304,7 @@ class ServiceRecoveryTests(unittest.TestCase):
                 component_id="fixture",
                 label="Fixture service",
                 executable=sys.executable,
-                arguments=("-c", "import time; time.sleep(60)"),
+                arguments=("-c", "import time; time.sleep(600)"),
                 cwd=str(self.base),
                 ports=(port,),
                 startup_timeout_seconds=3,
@@ -325,7 +325,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label="Slow engine",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
@@ -389,7 +389,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label=service_id,
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=readiness or HealthProbeSpec(kind="none"),
             startup_timeout_seconds=30,
@@ -885,7 +885,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label="Slow restart",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
@@ -924,7 +924,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label="Slow restart",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2

@@ -148,6 +148,15 @@ class _LegacyFile:
     skipped_link: bool = False
 
 
+def _resolved(path: Path) -> Path:
+    """Where a path leads; a link that only leads back to itself stays as it is."""
+
+    try:
+        return path.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
 def _real_folders(root: Path) -> set[Path]:
     """Resolved real folders under ``root``, without descending into links."""
 
@@ -188,12 +197,12 @@ def _iter_item_files(
         )
 
     source = item.source
-    item_root = source.resolve(strict=False)
+    item_root = _resolved(source)
     if is_link_or_junction(source):
         if links is not None:
             links.append(str(source))
-        target = source.resolve(strict=False)
-        if not followable(target, source.parent.resolve(strict=False)):
+        target = _resolved(source)
+        if not followable(target, _resolved(source.parent)):
             fingerprint, size = _link_fingerprint(source, "")
             yield _LegacyFile(source, Path(), fingerprint, size, True)
             return
@@ -242,7 +251,7 @@ def _iter_item_files(
                     links.append(str(path))
                 if is_item_root and name in excluded:
                     continue
-                link_target = path.resolve(strict=False)
+                link_target = _resolved(path)
                 if (
                     not followable(link_target, root)
                     or layout.contains(link_target, item_root)
@@ -265,7 +274,7 @@ def _iter_item_files(
             if path.is_dir():
                 if is_item_root and name in excluded:
                     continue
-                resolved = path.resolve(strict=False)
+                resolved = _resolved(path)
                 if layout.contains(layout.data, resolved) or resolved in seen_folders:
                     continue
                 seen_folders.add(resolved)
@@ -292,7 +301,7 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
             source = source_root / source_name
             if not os.path.lexists(source):
                 continue
-            resolved = source.resolve(strict=False)
+            resolved = _resolved(source)
             linked = is_link_or_junction(source)
             if not linked and not layout.contains(layout.root, resolved):
                 # The folder it lies in is a link that leads out of here.
