@@ -21,6 +21,7 @@ from .export_contract import (
     build_export_contract,
     export_requires_generation_assembly,
     export_target_audio_format,
+    exports_current_recordings,
     normalize_export_mode,
 )
 from .generation_subtitles import capture_display_subtitle_snapshot
@@ -35,7 +36,7 @@ from .models import (
     OutcomePlan,
     SessionRecord,
 )
-from .outcome_plans import resolve_workflow_inputs
+from .outcome_plans import outcome_includes, resolve_workflow_inputs
 from .source_resolution import resolve_media_source
 from .speech_plan_state import (
     plan_has_edits,
@@ -184,6 +185,52 @@ def stage_requested_sections(stage_key: str) -> list[str]:
             }
         )
     return list(STAGE_SETTING_SECTIONS.get(stage_key, ()))
+
+
+def _language_model_ahead(
+    session_id: str,
+    record: SessionRecord,
+    target_stage: str,
+    artifacts: list[Artifact],
+    inputs: dict[str, Any],
+    transformations: dict[str, Any],
+    settings: dict[str, dict[str, Any]],
+    *,
+    reuse_stages: list[str],
+    rerun_stages: list[str],
+) -> bool:
+    """Whether a run up to this stage still has work for a language model.
+
+    The run then holds the model as a single translation does, so that two jobs do not
+    ask one model on this computer at the same time.
+    """
+    from .workflow_prerequisites import WorkflowPrerequisiteService as Prerequisites
+
+    if target_stage == "generate_audio" and transformations.get("llm_tts_optimization"):
+        return True
+    stages = definitions(record, artifacts)
+    ahead = Prerequisites._continuation_stage_keys(
+        record.included_stages_json or [],
+        Prerequisites._continuation_required_stages(
+            record.workflow_kind,
+            target_stage,
+            all(item.key != "transcribe" for item in stages),
+            inputs,
+            transformations,
+        ),
+    )
+    made = {item.role for item in artifacts if item.state == "current"}
+    for stage in stages:
+        if stage.key == target_stage:
+            return False
+        if (
+            stage.key in ahead
+            and stage.key not in reuse_stages
+            and (stage.key in rerun_stages or stage.output_role not in made)
+            and "service:llm" in resource_keys(session_id, stage.key, settings.get(stage.key) or {})
+        ):
+            return True
+    return False
 
 
 def resolve_workflow_stage_in_session(
@@ -526,7 +573,25 @@ def resolve_workflow_stage_in_session(
             workflow_kind=record.workflow_kind,
             settings=flattened,
         )
-        if deferred_export_assembly:
+        if deferred_export_assembly and exports_current_recordings(flattened):
+            from .export_audio_version import require_current_recordings
+            from .workspace import find_current_recordings_assembly
+
+            require_current_recordings(session, session_id)
+            matching_assembly = find_current_recordings_assembly(
+                session,
+                session_id=session_id,
+                resolved_settings_snapshot=resolved,
+                tts_settings=WorkspaceSettingsService(database).resolve_in_session(
+                    session, session_id, ["tts"]
+                )[0]["tts"],
+            )[0]
+            source = (
+                session.get(Artifact, matching_assembly.artifact_id)
+                if matching_assembly is not None
+                else None
+            )
+        elif deferred_export_assembly:
             export_generation_run_id = str(
                 flattened.get("generation_run_id") or ""
             ).strip()
@@ -633,7 +698,8 @@ def resolve_workflow_stage_in_session(
         )
         from .export_contract import export_uses_generated_audio
 
-        if export_uses_generated_audio(
+        # The current recordings are bound by the export job, once it has assembled them.
+        if not exports_current_recordings(flattened) and export_uses_generated_audio(
             workflow_kind=record.workflow_kind, settings=flattened
         ):
             # The worker resolves the current assembly for an export that names
@@ -763,7 +829,7 @@ def resolve_workflow_stage_in_session(
     if stage_key == "generate_audio" or continuation:
         translation_wanted = (
             "translate" in (record.included_stages_json or [])
-            or bool(transformations.get("translation"))
+            or outcome_includes(transformations, "translate")
             or str(inputs.get("generation") or "") == "translation"
         )
         if (
@@ -804,16 +870,6 @@ def resolve_workflow_stage_in_session(
                 rerun_stages=rerun_stages,
             )
         stage_resource_keys = resource_keys(session_id, stage_key, flattened)
-        if any(
-            bool(transformations.get(key))
-            for key in (
-                "correction",
-                "translation",
-                "llm_tts_optimization",
-                "llm_tts_document_optimization",
-            )
-        ):
-            stage_resource_keys.append("service:llm")
         upload = next(iter(attached_sources), None) or next(
             (
                 artifact
@@ -834,6 +890,18 @@ def resolve_workflow_stage_in_session(
                 from .stt_resources import stt_resource_keys
 
                 stage_resource_keys.extend(stt_resource_keys(flattened))
+        if _language_model_ahead(
+            session_id,
+            record,
+            stage_key,
+            all_artifacts,
+            inputs,
+            transformations,
+            resolved_stage_settings,
+            reuse_stages=reuse_stages,
+            rerun_stages=rerun_stages,
+        ):
+            stage_resource_keys.append("service:llm")
         if stage_key == "generate_audio":
             validate_generation_language_payload_for_session(session, payload)
         return ResolvedWorkflowStage(

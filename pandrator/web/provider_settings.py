@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -317,6 +318,23 @@ def _build_scoped_settings(
         ),
         resolved_model,
     )
+
+
+# The setting names that hold a step's own choice of a language model, in their order.
+LLM_MODEL_SETTINGS = {
+    "source_cleaning": ("model_name", "default_model"),
+    "correction": ("model_name", "correction_model", "correct_model"),
+    "translation": ("model_name", "translation_model", "translate_model"),
+    "tts_optimization": ("model_name", "tts_optimization_model", "llm_model"),
+}
+
+
+def requested_llm_model(settings: Mapping[str, Any], purpose: str) -> str:
+    """The model a step's settings ask for; empty for the workspace's default."""
+    for name in LLM_MODEL_SETTINGS[purpose]:
+        if value := str(settings.get(name) or "").strip():
+            return "" if value == "default" else value
+    return ""
 
 
 def build_llm_settings(

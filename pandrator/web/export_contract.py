@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -78,13 +79,24 @@ def export_uses_generated_audio(
     return audio_mode in {"mixed", "dubbing_only"}
 
 
+def exports_current_recordings(settings: Mapping[str, Any]) -> bool:
+    """Whether the export asks for the recordings chosen now, whichever run made them."""
+
+    return (
+        settings.get("current_recordings") is True
+        and not str(settings.get("generation_run_id") or "").strip()
+    )
+
+
 def export_requires_generation_assembly(
     *, workflow_kind: str, settings: dict[str, Any]
 ) -> bool:
-    """Return whether a selected generation run must be assembled for export."""
+    """Return whether the chosen recordings must be assembled for this export."""
 
-    generation_run_id = str(settings.get("generation_run_id") or "").strip()
-    return bool(generation_run_id) and export_uses_generated_audio(
+    chosen = bool(
+        str(settings.get("generation_run_id") or "").strip()
+    ) or exports_current_recordings(settings)
+    return chosen and export_uses_generated_audio(
         workflow_kind=workflow_kind,
         settings=settings,
     )

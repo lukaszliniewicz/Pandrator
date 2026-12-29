@@ -411,7 +411,8 @@ exact tool contracts. Do not put native provider tags in the saved transcript.
   and selected audio are preserved. Historical runs pin their earlier display
   revision: inspect the export's text snapshot rather than assuming a current
   display edit changes a historical-run export.
-- For existing audio, prefer `plan_export_variant` with the exact run ID and
+- For existing audio, prefer `plan_export_variant` with the exact run ID (or
+  `current_recordings=true`: the recording chosen now for every passage) and
   `response_mode="structured"` when the host reads `structuredContent`
   (otherwise use `standard`). It creates an immutable export-only snapshot
   without language/synthesis prerequisites. `plan_workflow(continuation=false)`

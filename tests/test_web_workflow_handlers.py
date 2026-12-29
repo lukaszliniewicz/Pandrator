@@ -849,6 +849,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 "synthesize",
                 side_effect=synthesize,
             ),
+            mock.patch("pandrator.logic.rvc_handler.require_rvc"),
             mock.patch(
                 "pandrator.logic.rvc_handler.process_with_rvc",
                 side_effect=apply_rvc,

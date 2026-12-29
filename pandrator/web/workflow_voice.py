@@ -1528,9 +1528,7 @@ def convert_with_rvc(
             artifact_ids=[source_artifact.id], session_id=session_id,
             expected_workspace_id=workspace_id,
         )
-    converted = rvc_handler.process_with_rvc(
-        audio, {**settings, "raise_on_error": True}
-    )
+    converted = rvc_handler.process_with_rvc(audio, settings)
     with context.database.session() as session:
         _local_tool_worker_workspace(
             session, payload, LocalToolOperation.RVC_CONVERT,

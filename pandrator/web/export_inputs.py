@@ -19,6 +19,7 @@ from .export_contract import (
     assembled_format_refusal,
     export_target_audio_format,
     export_uses_generated_audio,
+    exports_current_recordings,
     resolve_export_audio_mode,
 )
 from .export_subtitle_selection import (
@@ -335,7 +336,7 @@ def resolve_export_inputs(
                     and bool(refresh_pin.get("branch_id"))
                     and bool(refresh_pin.get("translation_artifact_id"))
                 )
-                if refresh_child:
+                if refresh_child or exports_current_recordings(settings):
                     matching = [
                         item
                         for item in assembled_audio_candidates

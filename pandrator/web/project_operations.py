@@ -506,13 +506,6 @@ class TranslationProjectOperationService:
                     output_settings = self.services.workspace_settings.get_in_session(
                         settings_db, guard["session_id"], "output"
                     )["effective"]
-                record = db.get(m.SessionRecord, guard["session_id"])
-                outcome = db.get(m.OutcomePlan, guard["session_id"])
-                stage_context = {
-                    "session_revision": record.revision if record else 0,
-                    "workflow_kind": record.workflow_kind if record else "",
-                    "outcome_revision": outcome.revision if outcome else 0,
-                }
                 try:
                     configured_audio_mode = normalize_audio_mode(
                         output_settings.get("audio_mode")
@@ -554,29 +547,13 @@ class TranslationProjectOperationService:
                     details=tail_state,
                 )
             from .generation_scheduling import generation_resource_keys
-            from .workflow_plans import WorkflowExecutionPlanService
-            from .workflows import ResolvedWorkflowStage
+            from .plan_disclosures import is_external, speech_service
 
             resource_locks = generation_resource_keys(
                 guard["session_id"], resolved_settings
             )
-            selected_providers = (
-                WorkflowExecutionPlanService._provider_disclosures(
-                    ResolvedWorkflowStage(
-                        job_kind="generation.run",
-                        payload={"resolved_settings_snapshot": resolved_settings},
-                        resource_keys=tuple(resource_locks),
-                        source_artifact_id=selected_id,
-                        source_content_hash=selected_hash,
-                        **stage_context,
-                    )
-                )
-            )
-            external_services = [
-                item
-                for item in selected_providers
-                if WorkflowExecutionPlanService._is_external(item)
-            ]
+            selected_providers = [speech_service(resolved_settings.get("tts") or {})]
+            external_services = [item for item in selected_providers if is_external(item)]
             required_confirmations = (
                 ["external_provider", "estimated_cost_unknown"]
                 if blocks_to_generate > 0 and external_services
@@ -655,13 +632,6 @@ class TranslationProjectOperationService:
                         "Resume the existing translation dispatch authority.",
                         details={"dispatch_run_id": dispatch.id, "manual_resume_required": True},
                     )
-                record = db.get(m.SessionRecord, guard["session_id"])
-                outcome = db.get(m.OutcomePlan, guard["session_id"])
-                stage_context = {
-                    "session_revision": record.revision,
-                    "workflow_kind": record.workflow_kind,
-                    "outcome_revision": outcome.revision if outcome else 0,
-                }
             capture = {"guard": guard}
             if action == "generate":
                 prepared, generation_guard = self._generation_capture(
@@ -684,24 +654,10 @@ class TranslationProjectOperationService:
                     return capture
                 snapshot = prepared["frozen_snapshot"]
                 public["language_preflight"] = snapshot.get("tts_language_snapshot", {})
-                from .workflow_plans import WorkflowExecutionPlanService
-                from .workflows import ResolvedWorkflowStage
+                from .plan_disclosures import is_external, speech_service
 
-                # Use the existing provider disclosure classifier for the selected TTS
-                # snapshot, without creating a generation workflow or preparing text.
-                disclosures = WorkflowExecutionPlanService._provider_disclosures(
-                    ResolvedWorkflowStage(
-                        job_kind="generation.run",
-                        payload={"resolved_settings_snapshot": snapshot},
-                        resource_keys=tuple(generation_resource_keys(guard["session_id"], snapshot)),
-                        source_artifact_id=generation_guard["current_input"]["artifact_id"],
-                        source_content_hash=generation_guard["current_input"]["content_hash"],
-                        **stage_context,
-                    )
-                )
-                external = [
-                    item for item in disclosures if WorkflowExecutionPlanService._is_external(item)
-                ]
+                disclosures = [speech_service(snapshot.get("tts") or {})]
+                external = [item for item in disclosures if is_external(item)]
                 public.update(
                     selected_providers=disclosures,
                     external_services=external,

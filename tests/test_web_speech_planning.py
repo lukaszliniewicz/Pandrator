@@ -37,6 +37,47 @@ def _decision_for(candidate):
 
 
 class SpeechPlanningTests(unittest.TestCase):
+    def test_an_answer_that_still_lists_pauses_is_accepted(self):
+        def complete(*, messages, **_kwargs):
+            case = json.loads(messages[-1]["content"].split("\n", 1)[1])
+            return json.dumps(
+                {
+                    "case_id": case["case_id"],
+                    "decisions": [_decision_for(item) for item in case["unresolved_candidates"]],
+                    "discoveries": [],
+                    "prosody": [{"after_token_id": "T999", "kind": "whisper"}] * 3,
+                }
+            )
+
+        result = plan_speech_text(
+            "He paid 20,000 today.",
+            language="en",
+            voice_language="en",
+            mode="guarded",
+            model_name="local/test",
+            llm_settings=SimpleNamespace(),
+            completion_func=complete,
+        )
+        self.assertEqual("valid", result.plan["status"], result.plan["validation"])
+        self.assertNotIn("prosody", result.plan)
+
+    def test_only_a_well_formed_numeral_has_to_be_read_as_a_number(self):
+        candidates, _known = detect_candidates(
+            "Louis XIV sent his CV on CD and DVD in MCMXC with a MIX.",
+            language="en",
+            known_pronunciations=[],
+        )
+        policy = {
+            item["text"]: (item["resolution_policy"], "roman_numeral" in item["signals"])
+            for item in candidates
+        }
+        self.assertEqual(("required", True), policy["XIV"])
+        self.assertEqual(("required", True), policy["MCMXC"])
+        self.assertEqual(("review", True), policy["CV"])
+        self.assertEqual(("review", True), policy["CD"])
+        self.assertEqual(("review", True), policy["MIX"])
+        self.assertEqual(("review", False), policy["DVD"])
+
     def test_batch_planning_keeps_valid_siblings_and_retries_duplicate_item(self):
         calls = []
 
@@ -52,7 +93,6 @@ class SpeechPlanningTests(unittest.TestCase):
                         "case_id": item["case"]["case_id"],
                         "decisions": [],
                         "discoveries": [],
-                        "prosody": [],
                     }
 
                 return json.dumps(
@@ -81,7 +121,6 @@ class SpeechPlanningTests(unittest.TestCase):
                     "case_id": payload["case_id"],
                     "decisions": [],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -118,7 +157,6 @@ class SpeechPlanningTests(unittest.TestCase):
                                     "case_id": item["case"]["case_id"],
                                     "decisions": [],
                                     "discoveries": [],
-                                    "prosody": [],
                                 },
                             }
                         ]
@@ -162,7 +200,6 @@ class SpeechPlanningTests(unittest.TestCase):
                     "case_id": payload["case_id"],
                     "decisions": [],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -207,7 +244,6 @@ class SpeechPlanningTests(unittest.TestCase):
                     "case_id": payload["case_id"],
                     "decisions": [],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -256,7 +292,6 @@ class SpeechPlanningTests(unittest.TestCase):
                         _decision_for(item) for item in payload["unresolved_candidates"]
                     ],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -299,7 +334,6 @@ class SpeechPlanningTests(unittest.TestCase):
                     _decision_for(item) for item in payload["unresolved_candidates"]
                 ],
                 "discoveries": [],
-                "prosody": [],
             }
             if flexible:
                 response["speech_template"] = "The model removed every placeholder."
@@ -340,7 +374,6 @@ class SpeechPlanningTests(unittest.TestCase):
                         _decision_for(item) for item in payload["unresolved_candidates"]
                     ],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -374,7 +407,6 @@ class SpeechPlanningTests(unittest.TestCase):
                     "case_id": payload["case_id"],
                     "decisions": [],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -435,7 +467,6 @@ class SpeechPlanningTests(unittest.TestCase):
                     "case_id": payload["case_id"],
                     "decisions": decisions,
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 
@@ -473,7 +504,6 @@ class SpeechPlanningTests(unittest.TestCase):
                             "confidence": "high",
                         }
                     ],
-                    "prosody": [],
                 }
             )
 
@@ -512,7 +542,6 @@ class SpeechPlanningTests(unittest.TestCase):
                         for item in payload["unresolved_candidates"]
                     ],
                     "discoveries": [],
-                    "prosody": [],
                 }
             )
 

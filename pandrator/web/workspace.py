@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from functools import cache
 from pathlib import Path
@@ -568,6 +568,61 @@ def find_matching_output_assembly(
         None,
     )
     return match, expected_snapshot, expected_settings_hash
+
+
+def find_current_recordings_assembly(
+    session: Session,
+    *,
+    session_id: str,
+    resolved_settings_snapshot: dict[str, Any],
+    tts_settings: Mapping[str, Any],
+) -> tuple[OutputAssembly | None, dict[str, Any], str, str]:
+    """Find the current assembly of the recordings chosen now, whichever runs made them.
+
+    With it come the settings, their hash and the speech plan revision that a new one
+    is made from. Choosing another recording marks such an assembly outdated, so one
+    that is current holds the present choice.
+    """
+
+    from .speech_boundaries import freeze_current_boundaries
+
+    revision_id = session.scalar(
+        select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
+    )
+    if not revision_id:
+        raise ValueError("There are no recordings yet. Generate speech before exporting.")
+    project = session.get(SessionRecord, session_id)
+    snapshot = output_assembly_settings_snapshot(
+        resolved_settings_snapshot,
+        session_name=str(project.name or "") if project is not None else None,
+    )
+    snapshot["speech_boundaries"] = freeze_current_boundaries(
+        session, revision_id, snapshot.get("audio") or {}, tts_settings
+    )
+    settings_hash = output_assembly_settings_hash(snapshot)
+    rows = session.execute(
+        select(OutputAssembly, Artifact)
+        .join(Artifact, Artifact.id == OutputAssembly.artifact_id)
+        .where(
+            OutputAssembly.session_id == session_id,
+            OutputAssembly.generation_run_id.is_(None),
+            OutputAssembly.status == "completed",
+            Artifact.state == "current",
+        )
+        .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
+    ).all()
+    for assembly, artifact in rows:
+        written = (artifact.metadata_json or {}).get("metadata")
+        title = written.get("title") if isinstance(written, dict) else None
+        if output_assembly_matches(
+            assembly,
+            expected_snapshot=snapshot,
+            expected_settings_hash=settings_hash,
+            expected_plan_revision_id=revision_id,
+            file_title=title if isinstance(title, str) else None,
+        ):
+            return assembly, snapshot, settings_hash, revision_id
+    return None, snapshot, settings_hash, revision_id
 
 
 class GenerationService(GenerationHistoryReader):

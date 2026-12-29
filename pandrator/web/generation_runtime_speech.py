@@ -12,7 +12,10 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic import tts_handler
 from pandrator.logic.frozen import SharingMemo, copy_sharing_frozen
-from pandrator.logic.tts_service_identity import normalize_service_id
+from pandrator.logic.tts_service_identity import (
+    SERVICE_ADDRESS_SETTINGS,
+    normalize_service_id,
+)
 from pandrator.runtime import DataPaths
 
 from .access.generation_execution_policy import GenerationExecutionProof
@@ -28,18 +31,6 @@ from .tts_catalogue_service import TtsCatalogueService
 from .tts_providers import TtsProviderRegistry
 from .workflow_generation_protocols import HydrateTtsSettingsProtocol
 
-_URL_KEYS = {
-    "audio_cpp": "audio_cpp_base_url",
-    "xtts": "xtts_base_url",
-    "voxcpm": "voxcpm_base_url",
-    "fishs2": "fishs2_base_url",
-    "voxtral": "voxtral_base_url",
-    "kokoro": "kokoro_base_url",
-    "silero": "silero_base_url",
-    "chatterbox": "chatterbox_base_url",
-    "kobold_qwen": "kobold_qwen_base_url",
-    "magpie": "magpie_base_url",
-}
 _CHOOSE = "Choose a speech connection configured for this workspace."
 _CHANGED = (
     "The speech connection or credential changed. "
@@ -181,7 +172,7 @@ class GenerationSpeechRuntime:
         )
         if route == "audio_cpp_experimental":
             route = "audio_cpp"
-        url_key = _URL_KEYS.get(route)
+        url_key = SERVICE_ADDRESS_SETTINGS.get(route)
         if url_key:
             base = str(canonical_profile.get("api_base") or "").strip()
             if not base:

@@ -273,6 +273,17 @@ def _resolve_tts_language_support(
     )
 
 
+def selected_speech_route(settings: Mapping[str, Any]) -> tuple[str, str, str]:
+    """The service, the model and the address that a run with these settings uses."""
+    endpoint, selector = _selected_endpoint(settings, None, None)
+    identity, _route = _provider_identity(endpoint, selector)
+    return (
+        selector,
+        _selected_model(settings, endpoint, identity),
+        request_address(identity, endpoint),
+    )
+
+
 def selected_tts_model_lifecycle(
     settings: Mapping[str, Any],
     _service_config_cache: dict | None = None,

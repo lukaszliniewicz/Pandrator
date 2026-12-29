@@ -29354,6 +29354,23 @@
                       },
                       "type": "array"
                     },
+                    "current_recordings": {
+                      "additionalProperties": false,
+                      "description": "Passages of the active speech plan, and how many of them have no recording chosen.",
+                      "properties": {
+                        "passages": {
+                          "type": "integer"
+                        },
+                        "without_recording": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "passages",
+                        "without_recording"
+                      ],
+                      "type": "object"
+                    },
                     "status": {
                       "enum": [
                         "named",
@@ -29458,7 +29475,8 @@
                   "required": [
                     "status",
                     "version",
-                    "candidates"
+                    "candidates",
+                    "current_recordings"
                   ],
                   "type": "object"
                 }

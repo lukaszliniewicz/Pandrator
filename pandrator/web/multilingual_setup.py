@@ -15,7 +15,7 @@ from .models import SessionSetting
 
 _LANGUAGE = re.compile(r"^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$")
 SECTION = "multilingual_setup"
-_DEFERRED_STAGES = frozenset({"translate", "generate_audio", "apply_rvc"})
+_DEFERRED_STAGES = frozenset({"translate", "generate_audio"})
 
 
 def canonical_language(value: str) -> str:

@@ -35,6 +35,7 @@ from .models import (
     Segment,
     utcnow,
 )
+from .output_assembly_lifecycle import SELECTION_CHANGED
 from .output_settings_snapshot import build_output_settings_snapshot
 from .output_storage import estimated_assembly_bytes, reserve_output_space, storage_wait_detail
 from .settings_policy import RevisionConflict
@@ -678,6 +679,8 @@ def assemble_generation_output(
             assembly.updated_at = utcnow()
             return {}
         assembly.status = "running"
+        if settings_container.pop(SELECTION_CHANGED, None):
+            assembly.settings_json = dict(settings_container)
         assembly.error_message = None
         assembly.updated_at = utcnow()
         resolved = settings_container.get("resolved")
@@ -1315,6 +1318,7 @@ def assemble_generation_output(
             return invalidated, pin_error
 
         artifact = None
+        outdated = False
         with context.database.immediate_session() as session:
             prove(session)
             assembly = session.get(OutputAssembly, assembly_id)
@@ -1377,7 +1381,12 @@ def assemble_generation_output(
                 assembly.status = "failed" if pin_error else "canceled"
                 assembly.error_message = str(pin_error) if pin_error else None
             else:
-                assembly.status = "completed"
+                # Another recording was chosen meanwhile: the finished file is kept,
+                # and marked as it would be by a change made a moment later.
+                outdated = bool((assembly.settings_json or {}).get(SELECTION_CHANGED))
+                assembly.status = "stale" if outdated else "completed"
+                if outdated and artifact is not None:
+                    artifact.state = "stale"
                 assembly.error_message = None
                 assembly.settings_json = {
                     **dict(assembly.settings_json or {}),
@@ -1394,9 +1403,15 @@ def assemble_generation_output(
         if invalidated:
             return {}
         assert artifact is not None
-        progress(1.0, "Output assembly ready")
+        progress(
+            1.0,
+            "Ready, but outdated: the recordings were changed meanwhile"
+            if outdated
+            else "Output assembly ready",
+        )
         return {
             "output_assembly_id": assembly_id,
+            **({"outdated": True} if outdated else {}),
             "artifact_id": artifact.id,
             "duration_ms": assembly_result.duration_ms,
             "segment_count": len(selected),

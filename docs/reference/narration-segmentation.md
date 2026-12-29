@@ -138,9 +138,9 @@ block's pause, taken from the whole book, so the blocks it kept keep theirs.
 
 Unmarked historical takes may already contain voice-change padding; they retain
 that audio and are not padded internally again. Existing frozen generation runs
-retain their pause settings. For a new audiobook take with several render parts, RVC must
-preserve its exact PCM duration so the internal boundaries remain valid; a
-duration-changing conversion is rejected before publication.
+retain their pause settings. RVC returns an audiobook take about 20 ms shorter, at its end, which
+leaves the places where the voice changes as they are. A take with several voices
+whose length changes by more than 50 ms and 1 % is refused.
 
 Voiceover uses its own cue placement, slowdown, catch-up and synchronization gap
 rules. Audiobook paragraph and dialogue pauses are not applied to that workflow.

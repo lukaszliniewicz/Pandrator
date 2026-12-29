@@ -367,8 +367,8 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         status = speech_plan_status(self.services, session_id)
         self.assertEqual(
             status["warning"],
-            f"A speech block has {expected} characters, exceeding the "
-            "configured 220-character limit. Review or rebuild the plan.",
+            f"Passage 5 has {expected} characters, more than the 220 set for this "
+            "project. It can be spoken as it is, or split on the Audio page.",
         )
 
     def test_speech_plan_longest_text_counts_past_a_nul_character(self) -> None:
@@ -399,6 +399,6 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         status = speech_plan_status(self.services, session_id)
         self.assertEqual(
             status["warning"],
-            f"A speech block has {len(with_nul)} characters, exceeding the "
-            "configured 220-character limit. Review or rebuild the plan.",
+            f"A passage has {len(with_nul)} characters, more than the 220 set for this "
+            "project. It can be spoken as it is, or split on the Audio page.",
         )

@@ -24,6 +24,7 @@ from .models import (
     SourceAsset,
     WorkspaceSetting,
 )
+from .outcome_plans import outcome_includes
 from .settings_identity import settings_workspace_id
 from .source_resolution import resolve_primary_source
 from .speech_plan_state import preparation_settings_pair, settings_digest
@@ -229,10 +230,11 @@ class WorkflowPrerequisiteService:
             translation_parent = str(input_choices.get("translation") or "source")
             generation_parent = str(input_choices.get("generation") or "source")
             translation_required = (
-                bool(transformations.get("translation")) or generation_parent == "translation"
+                outcome_includes(transformations, "translate")
+                or generation_parent == "translation"
             )
             if (
-                bool(transformations.get("correction"))
+                outcome_includes(transformations, "correct")
                 or generation_parent == "correction"
                 or (translation_required and translation_parent == "correction")
             ):
@@ -780,18 +782,13 @@ class WorkflowPrerequisiteService:
         *,
         session_id: str | None = None,
     ) -> dict[str, Any]:
-        from .provider_settings import build_llm_settings
+        from .provider_settings import (
+            LLM_MODEL_SETTINGS,
+            build_llm_settings,
+            requested_llm_model,
+        )
 
-        aliases = {
-            "correction": ("correction_model", "correct_model"),
-            "translation": ("translation_model", "translate_model"),
-            "tts_optimization": ("tts_optimization_model", "llm_model"),
-        }
-        requested = str(settings.get("model_name") or "").strip()
-        for key in aliases[stage]:
-            requested = requested or str(settings.get(key) or "").strip()
-        if requested == "default":
-            requested = ""
+        requested = requested_llm_model(settings, stage)
         llm_settings, resolved_model = build_llm_settings(
             self.database,
             self.paths,
@@ -806,7 +803,7 @@ class WorkflowPrerequisiteService:
             "request_timeout_seconds": llm_settings.request_timeout_seconds,
         }
         provider_binding_id = str(getattr(llm_settings, "provider_binding_id", "") or "").strip()
-        hydrated[aliases[stage][0]] = (
+        hydrated[LLM_MODEL_SETTINGS[stage][1]] = (
             resolved_model if provider_binding_id else requested or resolved_model
         )
         return hydrated

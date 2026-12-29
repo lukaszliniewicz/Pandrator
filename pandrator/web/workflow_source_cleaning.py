@@ -460,7 +460,7 @@ def clean_source(
     validation_errors: list[str] = []
     # Without any text there is nothing for a model to clean.
     if baseline_text.strip() and bool(settings.get("agentic", False)):
-        from .provider_settings import build_llm_settings
+        from .provider_settings import build_llm_settings, requested_llm_model
 
         progress(0.4, "Building source-cleaning index")
         if extension == ".epub":
@@ -512,7 +512,7 @@ def clean_source(
         llm_settings, model_name = build_llm_settings(
             context.database,
             context.paths,
-            requested_model=str(settings.get("model_name") or settings.get("default_model") or ""),
+            requested_model=requested_llm_model(settings, "source_cleaning"),
             request_timeout_seconds=int(settings.get("request_timeout_seconds") or 600),
             session_id=session_id,
         )
