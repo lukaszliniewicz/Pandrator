@@ -298,8 +298,8 @@ class AgenticCleaningTests(unittest.TestCase):
                 pipeline = PipelineResult()
                 with (
                     mock.patch(
-                        "pandrator.logic.file_handler.extract_text_from_epub",
-                        return_value=cleaned,
+                        "pandrator.logic.file_handler.extract_text_from_epub_with_left_out",
+                        return_value=(cleaned, []),
                     ),
                     mock.patch(
                         "pandrator.logic.source_cleaning.build_cleaned_epub_source_document",
@@ -367,7 +367,7 @@ class AgenticCleaningTests(unittest.TestCase):
 
                 with (
                     mock.patch(
-                        "pandrator.logic.file_handler.extract_text_from_epub",
+                        "pandrator.logic.file_handler.extract_text_from_epub_with_left_out",
                         side_effect=failure,
                     ),
                     self.assertRaises(EpubExtractionError) as raised,
@@ -412,8 +412,8 @@ class AgenticCleaningTests(unittest.TestCase):
                     session_id=session_record.id,
                 )
                 with mock.patch(
-                    "pandrator.logic.file_handler.extract_text_from_epub",
-                    return_value="Narration text.",
+                    "pandrator.logic.file_handler.extract_text_from_epub_with_left_out",
+                    return_value=("Narration text.", []),
                 ) as extract:
                     WorkflowHandlers(database, paths).clean_source(
                         {

@@ -9,6 +9,53 @@ from .application_requests import ApplicationRequests
 
 
 class ApplicationSourceMethods(ApplicationRequests):
+    def list_left_out(
+        self,
+        session_id: str,
+        artifact_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 100,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        parameters: dict[str, Any] = {"offset": offset, "limit": limit}
+        if reason:
+            parameters["reason"] = reason
+        return self._request_json(
+            f"/api/v1/sessions/{quote(session_id, safe='')}/sources/"
+            f"{quote(artifact_id, safe='')}/left-out",
+            parameters=parameters,
+        )
+
+    def put_back_left_out(
+        self,
+        session_id: str,
+        artifact_id: str,
+        *,
+        entry_ids: list[str] | None = None,
+        reason: str | None = None,
+        expected_clean_text_artifact_id: str | None = None,
+        expected_content_hash: str | None = None,
+        take_back: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"take_back": take_back}
+        if entry_ids:
+            body["entry_ids"] = entry_ids
+        if reason:
+            body["reason"] = reason
+        if expected_clean_text_artifact_id:
+            body["expected_clean_text_artifact_id"] = expected_clean_text_artifact_id
+        if expected_content_hash:
+            body["expected_content_hash"] = expected_content_hash
+        return self._request_json(
+            f"/api/v1/sessions/{quote(session_id, safe='')}/sources/"
+            f"{quote(artifact_id, safe='')}/left-out/restore",
+            method="POST",
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+
     def delete_output(
         self,
         session_id: str,

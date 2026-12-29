@@ -512,6 +512,13 @@ ACTION_CATALOG = ActionCatalog(
             True,
         ),
         ActionSpec(
+            "pandrator_source_left_out", "List left-out passages or put one back",
+            "SourceLeftOutInput", RiskClass.WRITE, "app.write",
+            "putBackSourceLeftOut", "POST",
+            "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out/restore", True,
+            requires_idempotency=False,
+        ),
+        ActionSpec(
             "pandrator_preview_subtitle_passages", "Inspect logical subtitle passages",
             "PreviewSubtitlePassagesInput", RiskClass.READ, "app.read",
             "getExactSubtitleReview", "GET", "/api/v1/sessions/{sessionId}/subtitles/review", True,

@@ -39,6 +39,7 @@ from .registrations.sessions import (
     register_session_setup_tools,
 )
 from .registrations.source_cleaning_dispatch import register_source_cleaning_dispatch_tools
+from .registrations.source_left_out import register_source_left_out_tools
 from .registrations.speech_optimization_dispatch import register_speech_optimization_dispatch_tools
 from .registrations.subtitle_passages import register_subtitle_passage_tools
 from .registrations.transcription import register_transcription_tools
@@ -689,6 +690,10 @@ def build_server(runtime: McpRuntime):
     )
 
     register_subtitle_passage_tools(
+        server, runtime, _call_with_validated_input,
+        read_only=read_only, write_action=write_action,
+    )
+    register_source_left_out_tools(
         server, runtime, _call_with_validated_input,
         read_only=read_only, write_action=write_action,
     )

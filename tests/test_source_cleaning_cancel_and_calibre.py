@@ -188,7 +188,9 @@ def test_agentic_cleaning_stores_a_pipeline_summary_not_tool_observations(librar
         )
     with f.case.database.snapshot_session() as unit:
         artifact = unit.get_one(m.Artifact, result["artifact_id"])
-        report = artifact.metadata_json["report"]
+        assert "report" not in artifact.metadata_json
+        assert "left_out_counts" in artifact.metadata_json
+    report = result["report"]
     encoded = json.dumps(report)
     assert "PRIVATE BOOK TEXT" not in encoded
     assert report["pipeline"]["llm_usage"]["prompt_tokens"] == 10

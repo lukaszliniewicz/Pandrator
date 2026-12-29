@@ -72,6 +72,7 @@ def csrf_valid(context: ProjectLinkContext, supplied: object) -> bool:
 # The routes of other resources, with the methods a link may use, are ITEM_RULES.
 _SESSION_RULES: dict[str, frozenset[str]] = {
     "": frozenset({"GET", "PATCH", "DELETE"}),
+    "/sources/<artifact_id>/left-out": frozenset({"GET"}),
     "/generation-plan": frozenset({"POST"}),
     "/generation-plan/topology": frozenset({"POST"}),
     "/generation-plan/topology/batch": frozenset({"POST"}),

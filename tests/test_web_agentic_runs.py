@@ -7,7 +7,7 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.agentic_runs import AgenticRunStore, stable_payload_hash
 from pandrator.web.context_budget import ContextBudgetService
 from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
+from pandrator.web.jobs import JobQueue, Worker
 from pandrator.web.knowledge import KnowledgeLedgerStore, KnowledgeValidationError
 from pandrator.web.models import (
     AgentRun,
@@ -178,6 +178,43 @@ class AgenticRunStoreTests(unittest.TestCase):
             assert run is not None
             self.assertEqual("failed", run.status)
             self.assertEqual("worker disappeared", run.error_message)
+
+    def test_a_run_whose_job_fails_says_why(self):
+        queue = JobQueue(self.database)
+        store = AgenticRunStore(self.database)
+        reasons = {}
+
+        def handler(payload, _progress, _cancel):
+            started = store.start(
+                kind="source_cleaning",
+                session_id=self.session_id,
+                source_artifact=self._artifact(),
+                settings_hash=payload["reason"],
+                settings={},
+                job_id=payload["_job_id"],
+            )
+            reasons[started.id] = payload["reason"]
+            if payload["reason"] == "The model's own words.":
+                store.fail(started.id, payload["reason"])
+                with self.database.immediate_session() as session:
+                    session.get_one(AgentRun, started.id).status = "running"
+            raise ValueError("Choose a language model first.")
+
+        worker = Worker(queue, "worker", {"source.clean": handler})
+        for reason in ("Choose a language model first.", "The model's own words."):
+            queue.enqueue(
+                "source.clean",
+                {"session_id": self.session_id, "reason": reason},
+                session_id=self.session_id,
+                max_attempts=1,
+            )
+            self.assertTrue(worker.run_once())
+
+        with self.database.session() as session:
+            for run_id, reason in reasons.items():
+                run = session.get_one(AgentRun, run_id)
+                self.assertEqual("failed", run.status)
+                self.assertEqual(reason, run.error_message)
 
     def test_locked_manual_glossary_wins_over_research(self):
         store = KnowledgeLedgerStore(self.database)

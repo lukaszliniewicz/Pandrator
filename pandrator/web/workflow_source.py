@@ -801,7 +801,9 @@ def prepare_text(
         source_artifact_id,
         require_metadata=requires_source_metadata,
     )
-    text = source_path.read_text(encoding="utf-8-sig")
+    from pandrator.logic.text_reading import read_text_file
+
+    text = read_text_file(source_path).text
     _check_text_preparation_access(
         context,
         session_id,

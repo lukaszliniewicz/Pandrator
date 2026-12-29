@@ -3,10 +3,10 @@ from __future__ import annotations
 import pytest
 from ebooklib import epub
 
-from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
 from pandrator.logic.source_cleaning.deterministic.footnotes import _resolve_fragment_index
 from pandrator.logic.source_cleaning.deterministic.note_content import get_footnote_text_multi_block
 from pandrator.logic.source_cleaning.deterministic.parser import EPUBHTMLParser
+from tests.epub_text import extract_clean_epub
 
 
 def parse(markup):

@@ -115,7 +115,7 @@
 </script>
 
 {#if error}<p role="alert" class="text-sm text-[var(--danger)]">{error}</p>{/if}
-<p role="status" class="text-sm" class:sr-only={!message}>{message}</p>
+<p role="status" class="mb-3 text-sm" class:sr-only={!message}>{message}</p>
 {#if overview}
   {#if overview.total || overview.kept.length}
     <div class="divide-y divide-[var(--line)] border-y border-[var(--line)]">

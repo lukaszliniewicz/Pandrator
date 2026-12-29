@@ -15,20 +15,21 @@ CONVERSION_TIMEOUT_SECONDS = 1800.0
 _PATH_TOKEN = re.compile(r"(?:[A-Za-z]:[\\/]|[/\\~])[^\s'\"]+")
 
 
-def extract_text_from_epub(
+def extract_text_from_epub_with_left_out(
     epub_path: str, remove_footnotes: bool = False, filter_citations: bool = True, *,
     epub_table_mode: str = "headers", epub_image_mode: str = "descriptions",
-) -> str:
-    """Extracts and combines text from all documents in an EPUB file using robust heuristics."""
+) -> tuple[str, list]:
+    """Extract EPUB text together with the list of passages left out."""
     from .source_cleaning.deterministic import extract_epub_with_diagnostics
 
-    return extract_epub_with_diagnostics(
+    result = extract_epub_with_diagnostics(
         epub_path,
         remove_footnotes=remove_footnotes,
         filter_citations=filter_citations,
         epub_table_mode=epub_table_mode,
         epub_image_mode=epub_image_mode,
-    ).require_text()
+    )
+    return result.require_text(), list(result.left_out)
 
 
 def _converter_detail(text: str | None) -> str:

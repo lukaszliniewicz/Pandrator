@@ -480,6 +480,7 @@ class ChunkUploadService:
             destination = self.paths.uploads / f"{uuid.uuid4()}-{safe_name}"
             digest = hashlib.sha256()
             size = 0
+            cover_path = None
             try:
                 with assembled.open("xb") as output:
                     for index in range(record.chunk_count):
@@ -494,6 +495,17 @@ class ChunkUploadService:
                     raise ValueError("Assembled upload size does not match the declared size.")
                 if record.expected_hash and record.expected_hash != actual_hash:
                     raise ValueError("Assembled upload SHA-256 mismatch.")
+                from pandrator.logic.text_reading import validate_text_source
+
+                text_read = validate_text_source(assembled)
+                epub_metadata = {}
+                cover_path = None
+                if safe_name.lower().endswith(".epub"):
+                    from .epub_source_metadata import prepare_epub_book_metadata
+
+                    epub_metadata, cover_path = prepare_epub_book_metadata(
+                        assembled, self.paths
+                    )
                 prepared = replace(
                     self.artifacts.prepare_registration(assembled, calculate_hash=False),
                     relative_path=destination.relative_to(self.paths.root).as_posix(),
@@ -512,10 +524,20 @@ class ChunkUploadService:
                         project_id=current.project_id,
                         session_id=current.session_id,
                         calculate_hash=False,
-                        metadata={"original_filename": current.filename, "upload_id": current.id},
+                        metadata={
+                            "original_filename": current.filename,
+                            "upload_id": current.id,
+                            **text_read.report,
+                        },
                         _prepared=prepared,
                     )
                     artifact.content_hash = actual_hash
+                    if epub_metadata:
+                        from .epub_source_metadata import attach_prepared_epub_metadata
+
+                        attach_prepared_epub_metadata(
+                            session, self.artifacts, artifact, epub_metadata, cover_path
+                        )
                     asset = self.sources.ensure_for_artifact_in_session(
                         session, artifact.id, display_name=current.filename,
                         kind=Path(safe_name).suffix.lower().lstrip(".") or "file",
@@ -535,6 +557,8 @@ class ChunkUploadService:
                     current.updated_at = utcnow()
             except Exception:
                 # Both candidates belong to this attempt; original chunks survive.
+                if cover_path is not None:
+                    cover_path.unlink(missing_ok=True)
                 assembled.unlink(missing_ok=True)
                 destination.unlink(missing_ok=True)
                 raise

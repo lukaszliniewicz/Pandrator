@@ -128,7 +128,9 @@ def transcribe_media_edit_with_ctc(
             if key in isolation_provenance:
                 isolation_record[key] = deepcopy(isolation_provenance[key])
     _caption_record, caption_path = context.artifacts.resolve(caption_artifact.id)
-    cues = parse_caption_text(caption_path.read_text(encoding="utf-8-sig"))
+    from pandrator.logic.dubbing.srt_utils import read_caption_text
+
+    cues = parse_caption_text(read_caption_text(caption_path))
     # Caption alignment owns its VAD policy.  It must remain enabled (or
     # disabled) according to the CrispASR VAD setting even when the
     # configured whole-recording STT engine is cloud/MOSS/etc.
@@ -694,7 +696,9 @@ def transcribe_media_edit_with_caption(
 
     _caption_record, caption_path = context.artifacts.resolve(caption_artifact.id)
     try:
-        cues = parse_caption_text(caption_path.read_text(encoding="utf-8-sig"))
+        from pandrator.logic.dubbing.srt_utils import read_caption_text
+
+        cues = parse_caption_text(read_caption_text(caption_path))
         transcript = load_transcript(raw_words_path)
         asr_words = tuple(
             MediaWord(

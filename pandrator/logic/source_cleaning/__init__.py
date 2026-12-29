@@ -8,6 +8,14 @@ from .indexer import (
     build_source_document,
     propose_embedded_chapter_operations,
 )
+from .left_out import (
+    LEFT_OUT_REASONS,
+    LeftOut,
+    counts_by_reason,
+    read_left_out,
+    word_share_left_out,
+    write_left_out,
+)
 from .models import (
     CleaningResult,
     PhaseResult,
@@ -44,6 +52,8 @@ __all__ = [
     "PHASE_HELP_TEXT",
     "PHASE_ORDER",
     "CleaningResult",
+    "LEFT_OUT_REASONS",
+    "LeftOut",
     "PDFIngestionConfig",
     "PhaseResult",
     "PipelineResult",
@@ -56,7 +66,11 @@ __all__ = [
     "SourceCleaningValidationReport",
     "SourceDocument",
     "apply_cleaning_operations",
+    "counts_by_reason",
     "oversized_deletions",
+    "read_left_out",
+    "word_share_left_out",
+    "write_left_out",
     "build_cleaned_epub_source_document",
     "build_source_document",
     "propose_deterministic_operations",

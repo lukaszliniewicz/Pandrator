@@ -35,7 +35,6 @@ ProgressCallback = Callable[[str], None]
 # ---------------------------------------------------------------------------
 
 PHASE_ORDER = [
-    "metadata",
     "navigation",
     "boilerplate",
     "repeated_elements",
@@ -89,16 +88,14 @@ _PHASE_OVERVIEW_COMPONENTS: dict[str, frozenset[str]] = {
 
 # Fraction of total budget allocated to each phase
 _PHASE_BUDGET_WEIGHTS = {
-    "metadata": 0.08,
-    "navigation": 0.22,
-    "boilerplate": 0.22,
-    "repeated_elements": 0.16,
-    "chapter_marking": 0.32,
+    "navigation": 0.24,
+    "boilerplate": 0.24,
+    "repeated_elements": 0.18,
+    "chapter_marking": 0.34,
 }
 
 # Hard minimum iterations per phase (ensures even tiny budgets are useful)
 _PHASE_MIN_ITERATIONS = {
-    "metadata": 3,
     "navigation": 4,
     "boilerplate": 4,
     "repeated_elements": 3,

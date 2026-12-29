@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .headings import is_numbered_heading
 from .models import CleaningResult, SourceBlock, SourceDocument
 from .tools import SourceCleaningTools
 
@@ -390,13 +391,7 @@ def _looks_like_toc_entry(line: str) -> bool:
 
 
 def _looks_like_chapter_heading(line: str) -> bool:
-    return bool(
-        re.match(
-            r"^((chapter|part|book|section)\s+)?([ivxlcdm]+|\d+)([\.:)\- ]|$)",
-            line.strip(),
-            flags=re.IGNORECASE,
-        )
-    )
+    return is_numbered_heading(line)
 
 
 def _contains_boilerplate_like_section(text: str) -> bool:

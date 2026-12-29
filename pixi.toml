@@ -20,6 +20,7 @@ pynini = "==2.1.6.post1"
 pandrator = { path = ".", editable = true, extras = ["text-normalization"] }
 pandrator-manager = { path = "./pandrator_manager", editable = true }
 pandrator-mcp = { path = "./pandrator_mcp", editable = true }
+charset-normalizer = ">=3.4, <4"
 keyring = ">=25, <26"
 # Finds the editable package above (dev-mode-exact in pyproject.toml).
 editables = ">=0.5,<1"

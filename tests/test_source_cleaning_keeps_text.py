@@ -79,6 +79,34 @@ def cleaner(tmp_path_factory):
             lambda *_args: None,
             threading.Event(),
         )
+        from sqlalchemy import select
+
+        from pandrator.logic.source_cleaning.deterministic.parser import unpack_epub_structure
+        from pandrator.logic.source_cleaning.left_out import read_left_out
+        from pandrator.web.models import Artifact
+        from tests.left_out_assertions import (
+            assert_before_matches_cleaned_text,
+            assert_words_accounted_for,
+        )
+
+        cleaned_text = paths.managed_path(result["path"]).read_text(encoding="utf-8")
+        structure = unpack_epub_structure(str(path))
+        source_text = "\n\n".join(
+            block["text"]
+            for doc in structure["parsed_documents"].values()
+            for block in doc["blocks"]
+        )
+        with database.snapshot_session() as unit:
+            list_artifact = unit.scalar(
+                select(Artifact).where(
+                    Artifact.session_id == project.id,
+                    Artifact.role == "left_out_list",
+                )
+            )
+            assert list_artifact is not None
+            left_out = read_left_out(paths.managed_path(list_artifact.relative_path))
+        assert_words_accounted_for(source_text, cleaned_text, left_out)
+        assert_before_matches_cleaned_text(cleaned_text, left_out)
         if prepare:
             # The blocks as the narrator gets them.
             result = handlers.prepare_text(

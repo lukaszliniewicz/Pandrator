@@ -1081,7 +1081,8 @@ class SourceCleaningDispatchRunService:
                     or 0
                 )
                 if existing_count:
-                    if existing_count != len(_DISPATCH_PHASE_ORDER):
+                    # Its own number: an earlier version prepared one batch more.
+                    if existing_count != run.batch_count:
                         raise DispatchError(
                             "preparation_conflict",
                             "Prepared batches no longer match this run.",
@@ -2166,6 +2167,11 @@ class SourceCleaningDispatchRunService:
             max_replacement_chars=50_000,
             trusted_operations=len(operations),
         )
+        from .source_left_out import apply_kept_choices, get_choices
+
+        result.cleaned_text, result.left_out = apply_kept_choices(
+            get_choices(session, run.session_id), result.cleaned_text, result.left_out
+        )
         validation = source_cleaning.validate_cleaning_result(
             document,
             result,
@@ -2190,9 +2196,11 @@ class SourceCleaningDispatchRunService:
             document, operations, result, str(output_dir)
         )
         cleaned_path = Path(paths["cleaned_text"])
+        left_out_path = Path(paths["left_out"])
         prepared = self.artifacts.prepare_registration(
             cleaned_path, settings=dict(run.settings_json or {})
         )
+        left_out_prepared = self.artifacts.prepare_registration(left_out_path)
         parent_ids = [source.id]
         if run.baseline_artifact_id:
             parent_ids.append(run.baseline_artifact_id)
@@ -2206,30 +2214,37 @@ class SourceCleaningDispatchRunService:
             settings=dict(run.settings_json or {}),
             metadata={
                 "extraction": "passive_dispatch",
+                "left_out_counts": source_cleaning.counts_by_reason(result.left_out),
+                "left_out_word_share": source_cleaning.word_share_left_out(
+                    document.plain_text(), result.left_out
+                ),
+                "left_out_source_words": len(document.plain_text().split()),
+                "left_out_reasons": source_cleaning.LEFT_OUT_REASONS,
                 "source_cleaning_dispatch_run_id": run.id,
                 "source_artifact_id": source.id,
                 "baseline_artifact_id": run.baseline_artifact_id,
                 "index_artifact_id": run.index_artifact_id,
                 "accepted_operation_count": len(operations),
                 "rejected_proposal_count": rejected,
-                "report": {
-                    **result.report,
-                    "validation": validation.to_dict(),
-                    "phase_summaries": [
-                        {
-                            "phase": batch.phase,
-                            "summary": dict(batch.normalized_output_json or {}).get(
-                                "summary", ""
-                            ),
-                            "confidence": dict(batch.normalized_output_json or {}).get(
-                                "confidence", 0.0
-                            ),
-                        }
-                        for batch in batches
-                    ],
-                },
             },
             _prepared=prepared,
+        )
+        self.artifacts.register_in_session(
+            session,
+            left_out_path,
+            kind="json",
+            role="left_out_list",
+            session_id=run.session_id,
+            parent_ids=[artifact.id],
+            metadata={
+                "clean_text_artifact_id": artifact.id,
+                "reasons": source_cleaning.LEFT_OUT_REASONS,
+                "counts": source_cleaning.counts_by_reason(result.left_out),
+                "word_share": source_cleaning.word_share_left_out(
+                    document.plain_text(), result.left_out
+                ),
+            },
+            _prepared=left_out_prepared,
         )
         run.result_artifact_id = artifact.id
         run.accepted_operation_count = len(operations)

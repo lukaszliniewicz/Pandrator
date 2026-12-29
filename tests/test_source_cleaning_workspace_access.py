@@ -171,7 +171,8 @@ def test_trusted_none_keeps_original_callbacks_and_omits_completion_adapter(libr
             cancel,
         )
     assert unit.mock_calls == []
-    snapshots.assert_not_called()
+    # One read, of the passages a person has put back; none to ask for access.
+    snapshots.assert_called_once_with()
     resolver.assert_called_once_with(source.id)
     assert [call.args for call in fraction.call_args_list] == [
         (progress, 0.05, 0.35),

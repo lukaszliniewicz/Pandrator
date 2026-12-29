@@ -38,6 +38,7 @@ async function openCleaning(page: Page) {
     status: '',
     steps: [] as unknown[],
     reads: 0,
+    error: null as string | null,
     refuseAccept: false
   };
   const run = () => ({
@@ -46,6 +47,7 @@ async function openCleaning(page: Page) {
     kind: 'source_cleaning',
     session_id: id,
     status: server.status,
+    error_message: server.error,
     created_at: new Date().toISOString()
   });
   await page.route(`**/api/v1/sessions/${id}/agent-runs**`, async (route) => {
@@ -85,7 +87,7 @@ test('a cleaning run shows its steps and its result without touching the page', 
   page
 }) => {
   const server = await openCleaning(page);
-  await page.getByRole('button', { name: 'Run cleaning' }).click();
+  await page.getByRole('button', { name: 'Try a language model' }).click();
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
   server.status = 'running';
   server.steps = [
@@ -114,6 +116,66 @@ test('a cleaning run shows its steps and its result without touching the page', 
   await accept.click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('Accepted', { exact: true })).toBeVisible();
+});
+
+test('the text is cleaned by the settings, and again only after a question', async ({
+  page
+}) => {
+  await openCleaning(page);
+  await expect(page).toHaveTitle(/^Text cleaning · Cleaning .* · Pandrator$/);
+  const started: string[] = [];
+  let job = { id: 'clean-1', status: 'failed', error_message: 'No text.' };
+  await page.route('**/stages/clean_source/run', (route) => {
+    started.push(route.request().postData() ?? '');
+    return route.fulfill({ status: 202, json: { ...job, status: 'queued' } });
+  });
+  await page.route('**/api/v1/jobs/clean-*', (route) =>
+    route.fulfill({ json: job })
+  );
+  const clean = page.getByRole('button', { name: 'Clean the text' });
+  await clean.click();
+  await expect(page.getByRole('alert')).toHaveText('No text.');
+
+  // The cleaned text of the second try is there: the next one asks first.
+  job = { id: 'clean-2', status: 'succeeded', error_message: '' };
+  await page.route('**/api/v1/sessions/*/workflow', async (route) => {
+    const response = await route.fetch();
+    const workflow = await response.json();
+    const stage = workflow.stages.find(
+      (item: { key: string }) => item.key === 'clean_source'
+    );
+    stage.artifact = { id: 'text-1', role: 'clean_text', metadata_json: {} };
+    await route.fulfill({ response, json: workflow });
+  });
+  await page.route('**/artifacts/text-1/left-out*', (route) =>
+    route.fulfill({ json: { entries: [], groups: [], kept: [] } })
+  );
+  await clean.click();
+  const again = page.getByRole('button', { name: 'Clean the text again' });
+  await expect(again).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await again.click();
+  const question = page.getByRole('alertdialog');
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  expect(started).toEqual(['{}', '{}']);
+  await again.click();
+  await question.getByRole('button', { name: 'Clean again' }).click();
+  await expect.poll(() => started.length).toBe(3);
+});
+
+test('a cleaning with a language model that fails says why', async ({
+  page
+}) => {
+  const server = await openCleaning(page);
+  server.error =
+    'Configure an enabled LLM provider and select a default model before running this stage.';
+  server.status = 'failed';
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('select a default model');
+  await expect(
+    alert.getByRole('link', { name: 'Open Providers & services' })
+  ).toHaveAttribute('href', '/providers');
 });
 
 test('a cleaning page that cannot be loaded says so and tries again', async ({

@@ -13,6 +13,7 @@ from pandrator.logic.speaker_labels import (
     normalize_speaker_label,
     speaker_label_candidate,
 )
+from pandrator.logic.text_reading import read_text_file
 
 from .languages import normalize_language_code
 from .models import SubtitleSegment
@@ -49,26 +50,12 @@ _VTT_ALLOWED_TAG_RE = re.compile(
 
 
 def read_caption_text(path: str | Path) -> str:
-    """Read a caption file as UTF-8, accepting UTF-16 only with its byte order mark.
+    """Read a caption file in whatever encoding it was saved in.
 
-    Newlines are returned as they are in the file. An unsupported encoding gets
-    a sentence that says what to do instead of a codec traceback.
+    Newlines are returned as they are in the file. A file that cannot be read
+    gets a sentence that says what to do instead of a codec traceback.
     """
-
-    source = Path(path)
-    raw = source.read_bytes()
-    try:
-        if raw.startswith(b"\xef\xbb\xbf"):
-            return raw.decode("utf-8-sig")
-        if raw.startswith((b"\xff\xfe", b"\xfe\xff")) and not raw.startswith(
-            (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
-        ):
-            return raw.decode("utf-16")
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ValueError(
-            f"{source.name} is not UTF-8 text. Save it as UTF-8 and try again."
-        ) from None
+    return read_text_file(path).text
 
 
 def clean_caption_markup(payload: str) -> tuple[str | None, str]:

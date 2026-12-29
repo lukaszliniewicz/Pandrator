@@ -110,15 +110,25 @@
     '/settings/workspaces': 'Workspaces & invitations',
     '/settings/collaboration': 'Collaboration'
   };
+  /** Pages of a project that its navigation does not show. */
+  const PROJECT_PAGES: Record<string, string> = {
+    cleaning: 'Text cleaning',
+    edit: 'Edit the recording',
+    languages: 'Languages',
+    sources: 'Sources',
+    speech: 'Speech text',
+    text: 'Text and subtitles',
+    voice: 'Voice and audio'
+  };
   /** What the tab says; null for the few pages that name themselves. */
   const pageName = $derived.by(() => {
     const path = page.url.pathname;
     if (path === '/password-reset' || /^\/shared?\/./.test(path)) return null;
     if (!appState.authenticated || path === '/') return '';
     if (path.startsWith('/sessions/')) {
-      const section = mobileSession?.items.find(
-        (item) => item.href.split('?')[0] === path
-      )?.label;
+      const section =
+        mobileSession?.items.find((item) => item.href.split('?')[0] === path)
+          ?.label ?? PROJECT_PAGES[path.split('/')[3] ?? ''];
       return [section, mobileSession?.title].filter(Boolean).join(' · ');
     }
     return (

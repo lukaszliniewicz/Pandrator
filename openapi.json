@@ -5852,6 +5852,65 @@
         "title": "KnowledgeUpdateResponse",
         "type": "object"
       },
+      "LeftOutPutBackRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Entry Ids",
+            "type": "array"
+          },
+          "expected_clean_text_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Clean Text Artifact Id"
+          },
+          "expected_content_hash": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Content Hash"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "take_back": {
+            "default": false,
+            "title": "Take Back",
+            "type": "boolean"
+          }
+        },
+        "title": "LeftOutPutBackRequest",
+        "type": "object"
+      },
       "LinkSubmissionDetailResponse": {
         "properties": {
           "changes": {
