@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from flask import g, jsonify, request
+from flask import current_app, g, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -142,7 +142,7 @@ def register_session_lifecycle_routes(
         if payload.overwrite_session_id is not None and payload.overwrite_revision is None:
             return error_response(
                 "precondition_required",
-                "The current overwrite_revision is required to replace a session.",
+                "Reload the page and try replacing the project again.",
                 428,
             )
         idempotency_key, idempotency_error = mutation_idempotency_key()
@@ -251,7 +251,7 @@ def register_session_lifecycle_routes(
                         abandon_idempotency(db_session, reservation)
                     return error_response(
                         "duplicate_session",
-                        f'A session named "{existing.name}" already exists.',
+                        f'A project named "{existing.name}" already exists.',
                         409,
                         {"existing_session": _session_payload(existing)},
                     )
@@ -262,7 +262,7 @@ def register_session_lifecycle_routes(
                             abandon_idempotency(db_session, reservation)
                         return error_response(
                             "overwrite_conflict",
-                            "The session selected for replacement no longer matches this name.",
+                            "The project selected for replacement no longer matches this name. Reload the page and try again.",
                             409,
                         )
                     if existing.revision != payload.overwrite_revision:
@@ -287,7 +287,7 @@ def register_session_lifecycle_routes(
                             abandon_idempotency(db_session, reservation)
                         return error_response(
                             "session_busy",
-                            "Stop or cancel active work before replacing this session.",
+                            "Stop or cancel active work before replacing this project.",
                             409,
                         )
                     sessions.trash(
@@ -365,14 +365,14 @@ def register_session_lifecycle_routes(
                     created_directory.rmdir()
                 except OSError:
                     pass
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except FolderNotFound:
             if created_directory is not None and created_directory.is_dir():
                 try:
                     created_directory.rmdir()
                 except OSError:
                     pass
-            return error_response("not_found", "Folder or session not found.", 404)
+            return error_response("not_found", "Folder or project not found.", 404)
         except FolderRevisionConflict as error:
             if created_directory is not None and created_directory.is_dir():
                 try:
@@ -403,7 +403,7 @@ def register_session_lifecycle_routes(
                 ).get(session_id)
                 revision = record.revision
         except SessionNotFound:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         response = jsonify(payload)
         response.headers["ETag"] = f'"{revision}"'
         return response
@@ -481,7 +481,7 @@ def register_session_lifecycle_routes(
         except KeyError:
             return error_response(
                 "not_found",
-                "The session or selected checkpoint was not found.",
+                "The project or selected checkpoint was not found.",
                 404,
             )
         except RevisionConflict as error:
@@ -491,9 +491,10 @@ def register_session_lifecycle_routes(
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         except OSError as error:
+            current_app.logger.error("Project copy failed: %s", error, exc_info=True)
             return error_response(
                 "fork_failed",
-                f"The session fork could not be created: {error}",
+                "The project copy could not be created. Reload the page and try again.",
                 409,
             )
         except Exception:
@@ -565,7 +566,7 @@ def register_session_lifecycle_routes(
                         )
                         return error_response(
                             "not_found",
-                            "Session not found.",
+                            "Project not found.",
                             404,
                         )
                     if current.revision != revision:
@@ -610,7 +611,7 @@ def register_session_lifecycle_routes(
                     )
                 return idempotency_failure(error)
             except KeyError:
-                return error_response("not_found", "Session not found.", 404)
+                return error_response("not_found", "Project not found.", 404)
             response = jsonify(result)
             response.headers["ETag"] = f'"{result["revision"]}"'
             return response
@@ -631,7 +632,7 @@ def register_session_lifecycle_routes(
                 )
                 result = _session_payload(record)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -649,7 +650,7 @@ def register_session_lifecycle_routes(
         except ValueError:
             return error_response(
                 "precondition_required",
-                "If-Match must contain the current session revision.",
+                "The project changed in another client. Reload the page and try again.",
                 428,
             )
         try:
@@ -670,13 +671,13 @@ def register_session_lifecycle_routes(
                 if active is not None:
                     return error_response(
                         "session_busy",
-                        "Stop or cancel active work before moving this session to trash.",
+                        "Stop or cancel active work before moving this project to trash.",
                         409,
                     )
                 record = sessions.trash(session_id, revision, db_session=db_session)
                 result = _session_payload(record)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -694,7 +695,7 @@ def register_session_lifecycle_routes(
         except ValueError:
             return error_response(
                 "precondition_required",
-                "If-Match must contain the current session revision.",
+                "The project changed in another client. Reload the page and try again.",
                 428,
             )
         try:
@@ -713,7 +714,7 @@ def register_session_lifecycle_routes(
                 )
                 result = _session_payload(record)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -728,7 +729,7 @@ def register_session_lifecycle_routes(
         try:
             sessions.get(session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         # The reply does not say where files are on the server.
         reports = [
             {key: value for key, value in report.items() if key not in {"path", "detail"}}

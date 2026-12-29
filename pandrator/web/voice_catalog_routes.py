@@ -17,6 +17,7 @@ from .accounts.installation_mode import installation_mode_in_session
 from .credential_identity import credential_namespace
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import VoiceCollection
+from .request_errors import error_message, not_found_response
 from .settings_policy import RevisionConflict
 from .speech_catalogue_access import require_speech_access, scope_identifier, tts_revision_headers
 from .voice_catalog import (
@@ -47,12 +48,14 @@ def register_voice_catalog_routes(app, context):
 
     def failure(error):
         if isinstance(error, (KeyError, WorkspaceNotFound, SessionNotFound, ProjectNotFound)):
-            return guards.error_response("not_found", "Voice or collection not found.", 404)
+            return not_found_response(
+                error, "Voice or collection not found.", guards.error_response
+            )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
             return guards.error_response(error.code, str(error), 409)
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     def errors(function):
         @wraps(function)

@@ -26,6 +26,7 @@ from .http_idempotency import MutationIdempotency
 from .http_serialization import job_payload as _job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import Job, Voice
+from .request_errors import validation_error_message
 from .route_context import RouteContext
 from .speech_catalogue_access import CatalogueChanged, SpeechScopeInvalid, scope_identifier
 from .voice_provider_settings import capture_voice_provider_settings, check_voice_provider_settings
@@ -89,7 +90,9 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
         try:
             workspace_hint = scope_identifier(request.args.get("workspace_id"))
             payload = GoogleVoiceDesignCreate.model_validate(request.get_json(silent=True) or {})
-        except (ValidationError, SpeechScopeInvalid):
+        except ValidationError as error:
+            return error_response("validation_error", validation_error_message(error), 422)
+        except SpeechScopeInvalid:
             return error_response("validation_error", "Invalid Google voice design request.", 422)
         request_body = payload.model_dump(mode="json")
         inline_secret_error = context.guards.inline_credential_error(request_body)

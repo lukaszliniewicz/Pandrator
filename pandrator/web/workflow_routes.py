@@ -104,7 +104,7 @@ def register_workflow_session_routes(
             snapshot = workflows.snapshot(session_id, access_context=context.access_context())
             return context.jsonify(workflow_summary(snapshot) if view == "summary" else snapshot)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
 
     @app.get("/api/v1/sessions/<session_id>/stages/<stage_key>/artifacts")
     @require_auth
@@ -126,7 +126,7 @@ def register_workflow_session_routes(
                     )
                 )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
 
@@ -152,7 +152,7 @@ def register_workflow_session_routes(
                     )
                 )
         except KeyError:
-            return error_response("not_found", "Session or artifact not found.", 404)
+            return error_response("not_found", "Project or artifact not found.", 404)
         except ValueError as error:
             return error_response("artifact_in_use", str(error), 409)
 
@@ -168,7 +168,7 @@ def register_workflow_session_routes(
                 require_session_access(db_session, context.access_context(), session_id, action)
                 impact = context.rerun_impact(db_session, session_id, stage_key)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
         if count_audio:
@@ -190,7 +190,7 @@ def register_workflow_session_routes(
                     {"mismatches": workflow_handlers.settings_mismatches(session_id, stage_key)}
                 )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
 
     @app.put("/api/v1/sessions/<session_id>/stages/<stage_key>/selection")
     @require_auth
@@ -226,7 +226,7 @@ def register_workflow_session_routes(
                     result = context.clear_selection(db_session, session_id, stage_key)
             return context.jsonify(result)
         except KeyError:
-            return error_response("not_found", "Session or artifact not found.", 404)
+            return error_response("not_found", "Project or artifact not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
 
@@ -240,7 +240,7 @@ def register_workflow_session_routes(
                     db_session, context.access_context(), session_id, ProjectAction.RUN
                 )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         settings = context.request().get_json(silent=True) or {}
         if not isinstance(settings, dict):
             return error_response(
@@ -259,7 +259,7 @@ def register_workflow_session_routes(
         try:
             job = workflows.run_stage_for_user(context.access_context(), session_id, stage_key, settings)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except SubtitleSelectionUnavailable as error:
             return error_response(error.code, str(error), 409)
         except StageAlreadyRunning as error:

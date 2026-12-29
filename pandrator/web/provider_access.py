@@ -14,7 +14,7 @@ from .models import Provider, ProviderModel
 
 class ProviderScopeInvalid(ValueError):
     def __init__(self):
-        super().__init__("Choose a valid provider workspace or session scope.")
+        super().__init__("Choose a valid provider workspace or project scope.")
 
 
 def _identifier(value: str | None) -> str | None:

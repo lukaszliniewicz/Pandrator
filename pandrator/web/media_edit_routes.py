@@ -20,6 +20,7 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress, Idempotency
 from .media_edit import MediaEditInputsChanged, MediaEditRevisionConflict
 from .media_process import MediaProcessError
 from .models import Job
+from .request_errors import error_message, not_found_response
 from .route_context import RouteContext
 from .schemas import (
     MediaEditBoundaryRequest,
@@ -89,7 +90,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                 409,
                 {"retryable": error.retryable},
             )
-        return error_response("validation_error", str(error), 422)
+        return error_response("validation_error", error_message(error), 422)
 
     def _replay_response(reservation):
         replay = reservation.response
@@ -235,7 +236,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
 
     def service_error(error: Exception):
         if isinstance(error, KeyError):
-            return error_response("not_found", "Session not found.", 404)
+            return not_found_response(error, "Project not found.", error_response)
         if isinstance(error, MediaEditRevisionConflict):
             return error_response(
                 "revision_conflict",

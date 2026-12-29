@@ -118,7 +118,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
         @wraps(function)
         def wrapped(*args, **kwargs):
             if "session_id" in request.args:
-                return error_response("validation_error", "Session scope is not available for voice records.", 422)
+                return error_response("validation_error", "Project scope is not available for voice records.", 422)
             try:
                 workspace_id = scope_identifier(request.args.get("workspace_id"))
                 return function(*args, workspace_id=workspace_id, **kwargs)
@@ -140,7 +140,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
         ):
             return error_response(
                 "validation_error",
-                "Choose a valid voice workspace or session scope.",
+                "Choose a valid voice workspace or project scope.",
                 422,
             )
 

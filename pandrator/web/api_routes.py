@@ -834,7 +834,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             result = outcome_plans.get(session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         response = jsonify(result)
         response.headers["ETag"] = f'"{result["revision"]}"'
         return response
@@ -855,7 +855,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             result = outcome_plans.update(session_id, expected, payload.value)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         response = jsonify(result)
@@ -981,7 +981,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             result = services.agent_runs.create(session_id, payload.source_artifact_id, payload.settings)
         except KeyError:
-            return error_response("not_found", "Session or source artifact not found.", 404)
+            return error_response("not_found", "Project or source artifact not found.", 404)
         except AgentRunAdmissionError as error:
             return error_response(error.code, str(error), error.status)
         return jsonify(result), 202
@@ -1123,7 +1123,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         resource_kind="job", resource_id=job.id,
                     )
         except KeyError:
-            return error_response("not_found", "Session or bundle job not found.", 404)
+            return error_response("not_found", "Project or bundle job not found.", 404)
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return idempotency_failure(error)
         except ValueError as error:
@@ -1198,7 +1198,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 body.setdefault("session_id", payload.session_id)
             command = BundleExportJobPayload.model_validate(body)
             if payload.session_id is not None and payload.session_id.strip() != command.session_id:
-                return error_response("validation_error", "The job session and payload session disagree.", 422)
+                return error_response("validation_error", "This request does not belong to this project. Reload the page and try again.", 422)
             return bundle_export_response(
                 command, max_attempts=payload.max_attempts, raw_submission=True,
             )
@@ -1219,7 +1219,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 )
                 result = _job_payload(job)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValidationError:
             raise
         except ValueError as error:
@@ -1462,7 +1462,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return jsonify(subtitle_review.documents(session_id))
         except KeyError:
             return error_response(
-                "not_found", "Session or subtitle document not found.", 404
+                "not_found", "Project or subtitle document not found.", 404
             )
 
     @app.get("/api/v1/sessions/<session_id>/subtitles/catalog")
@@ -1472,7 +1472,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             sessions.get(session_id)
             return jsonify(subtitle_review.catalog(session_id))
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
 
     @app.get("/api/v1/sessions/<session_id>/subtitles/review")
     @require_auth
@@ -1483,7 +1483,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return jsonify(subtitle_review.review(session_id, artifact_ids))
         except KeyError:
             return error_response(
-                "not_found", "Subtitle artifact not found in this session.", 404
+                "not_found", "Subtitle artifact not found in this project.", 404
             )
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
@@ -1583,7 +1583,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     )
         except KeyError:
             return error_response(
-                "not_found", "Session or subtitle artifact not found.", 404
+                "not_found", "Project or subtitle artifact not found.", 404
             )
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return idempotency_failure(error)
@@ -1610,7 +1610,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     include_referenced=include_referenced == "true",
                 ))
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
 
@@ -1882,10 +1882,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
         if purpose == "cover" and not requested_session_id:
             return error_response(
-                "validation_error", "Cover artwork must belong to a session.", 422
+                "validation_error", "Cover artwork must belong to a project.", 422
             )
         if not attach_to_session and (not requested_session_id or purpose != "source"):
-            return error_response("validation_error", "Staged source uploads require an explicit session.", 422)
+            return error_response("validation_error", "Staged source uploads require an explicit project.", 422)
         try:
             with database.snapshot_session() as unit:
                 require_upload_creation_access(
@@ -1936,7 +1936,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
             return jsonify(result), 201
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         finally:
@@ -2013,7 +2013,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 return jsonify(result), 201
             except KeyError:
                 cleanup_initialized_directories(created_directories)
-                return error_response("not_found", "Session not found.", 404)
+                return error_response("not_found", "Project not found.", 404)
             except (
                 IdempotencyConflict,
                 IdempotencyInProgress,
@@ -2037,7 +2037,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 max_size=DEFAULT_MAX_UPLOAD_SIZE,
             )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         return jsonify(result), 201
@@ -2219,7 +2219,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             created = pronunciations.create(values, workspace_id=access.id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         response = jsonify(created)
@@ -2412,7 +2412,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         except KeyError:
             return error_response(
                 "not_found",
-                "The requested session or source artifact was not found.",
+                "The requested project or source artifact was not found.",
                 404,
             )
         with database.immediate_session() as db_session:

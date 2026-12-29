@@ -101,7 +101,7 @@ class SessionService:
     ) -> SessionRecord:
         normalized_name = str(name or "").strip()
         if not normalized_name:
-            raise ValueError("Session name is required.")
+            raise ValueError("Project name is required.")
         if interface_mode not in ("simple", "advanced"):
             raise ValueError("Interface mode must be 'simple' or 'advanced'.")
         setup = MultilingualSetup.model_validate(multilingual_setup) if multilingual_setup is not None else None
@@ -211,9 +211,9 @@ class SessionService:
                 f"Expected revision {revision}, found {record.revision}."
             )
         if record.status == "purging":
-            raise ValueError("Session purge has already started.")
+            raise ValueError("Project deletion has already started.")
         if changes.get("status") == "purging":
-            raise ValueError("Purging is a reserved session lifecycle state.")
+            raise ValueError("Purging is a reserved project state.")
         current_setup = read_setup(session, record.id)
         setup_changed = "multilingual_setup" in changes
         workflow_change_requested = (
@@ -250,7 +250,7 @@ class SessionService:
             if key in allowed:
                 setattr(record, key, value)
         if not str(record.name or "").strip():
-            raise ValueError("Session name is required.")
+            raise ValueError("Project name is required.")
         if "name" in changes:
             sync_project_name(session, record.id)
         if setup is not None and (
@@ -306,7 +306,7 @@ class SessionService:
                 f"Expected revision {revision}, found {record.revision}."
             )
         if record.status == "purging":
-            raise ValueError("Session purge has already started.")
+            raise ValueError("Project deletion has already started.")
         trashed_at = utcnow()
         record.trashed_at = trashed_at
         policy = session.get(AppSetting, "session.trash_policy")
@@ -357,7 +357,7 @@ class SessionService:
         if record.revision != revision:
             raise RevisionConflict(f"Expected revision {revision}, found {record.revision}.")
         if record.status == "purging":
-            raise ValueError("Session purge has already started.")
+            raise ValueError("Project deletion has already started.")
         record.trashed_at = None
         record.purge_after = None
         record.status = "idle"

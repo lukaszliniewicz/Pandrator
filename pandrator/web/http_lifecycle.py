@@ -45,6 +45,11 @@ from .credentials import contains_inline_secret
 from .database import current_write_scope, database_problem, is_sqlite_busy
 from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
+from .request_errors import (
+    IMPOSSIBLE_RESPONSE_MESSAGE,
+    not_found_response,
+    validation_error_message,
+)
 from .review_holds import ReviewHoldActive
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
@@ -622,7 +627,11 @@ class ApiGuards:
             with self.services.database.snapshot_session() as db_session:
                 require_route_access(db_session, self.access_context(), rule, arguments, scopes)
         except KeyError as error:
-            return self.error_response("not_found", str(error.args[0]), 404)
+            return not_found_response(
+                error,
+                str(error.args[0]) if error.args else "Resource not found.",
+                self.error_response,
+            )
         return None
 
     def _private_job_access(self, principal: Principal, arguments: dict):
@@ -868,7 +877,7 @@ class ApiGuards:
         def _validation_error(error):
             return self.error_response(
                 "validation_error",
-                "The request payload is invalid.",
+                validation_error_message(error),
                 422,
                 error.errors(include_input=False, include_context=False),
             )
@@ -973,6 +982,6 @@ class ApiGuards:
             )
             return self.error_response(
                 "internal_error",
-                "An unexpected error occurred.",
+                IMPOSSIBLE_RESPONSE_MESSAGE,
                 500,
             )

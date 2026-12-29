@@ -17,6 +17,7 @@ from .quick_transcription_schemas import (
     TranscriptionCreate,
     TranscriptionWait,
 )
+from .request_errors import error_message
 from .route_context import RouteContext
 
 
@@ -39,7 +40,7 @@ def register_quick_transcription_routes(app, context: RouteContext):
             return guards.error_response(error.code, str(error), error.status)
         if isinstance(error, IdempotencyError):
             return guards.error_response(error.code, str(error), 409)
-        return guards.error_response("validation_error", str(error), 400)
+        return guards.error_response("validation_error", error_message(error), 400)
 
     @app.post("/api/v1/transcriptions")
     @guards.require_scope("app.run")

@@ -613,7 +613,7 @@ class DispatchRunService:
             ):
                 raise DispatchError(
                     "replacement_run_conflict",
-                    "Replacement must be another usable run for the same session, kind, and source revision.",
+                    "Replacement must be another usable run of the same project, kind and source.",
                     409,
                     details={"replacement_run_id": replacement_run_id},
                 )
@@ -690,7 +690,7 @@ class DispatchRunService:
             if artifact.session_id != session_id:
                 raise DispatchError(
                     "source_session_mismatch",
-                    "Source artifact belongs to a different session.",
+                    "Source artifact belongs to a different project.",
                     409,
                 )
             if artifact.role not in allowed_roles:
@@ -753,7 +753,7 @@ class DispatchRunService:
         if document is None or document.session_id != session_id:
             raise DispatchError(
                 "source_revision_mismatch",
-                "Source revision belongs to a different session.",
+                "The source belongs to a different project.",
                 409,
             )
         if document.stage != artifact.role:
@@ -880,7 +880,7 @@ class DispatchRunService:
         kind = self._validate_kind(kind)
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
-            raise DispatchError("not_found", "Session not found.", 404)
+            raise DispatchError("not_found", "Project not found.", 404)
         require_no_live_review_holds(session, session_id)
         source, revision, segments, _path = self._load_source(
             session,
@@ -2438,7 +2438,7 @@ class DispatchRunService:
         if (current_head.id if current_head else None) != run.output_head_artifact_id:
             raise DispatchError(
                 "finalization_conflict",
-                "A newer subtitle result already exists for this session.",
+                "A newer subtitle result already exists for this project.",
                 409,
                 details={
                     "current_output_head_artifact_id": current_head.id if current_head else None

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from . import models as m
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .request_errors import error_message, not_found_response
 from .speech_selection_batch import (
     apply_speech_selection_batch,
     preview_speech_selection_batch,
@@ -33,8 +34,8 @@ def register_speech_selection_routes(app, context) -> None:
 
     def failure(error):
         if isinstance(error, KeyError):
-            return guards.error_response(
-                "not_found", "Session, speech plan or segment not found.", 404
+            return not_found_response(
+                error, "Project, speech plan or segment not found.", guards.error_response
             )
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
             return guards.error_response(
@@ -44,7 +45,7 @@ def register_speech_selection_routes(app, context) -> None:
 
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     @app.post(base + "/selection-preview", endpoint="preview_speech_selection")
     @guards.require_scope("app.read")

@@ -594,7 +594,7 @@ def test_direct_reads_return_attached_granted_rows_and_hide_absence(
             with pytest.raises(SessionNotFound) as error:
                 get_session_record(session, protected_case.context, resource_id)
             outcomes.append(error.value.args)
-        assert outcomes == [("Session not found.",), ("Session not found.",)]
+        assert outcomes == [("Project not found.",), ("Project not found.",)]
 
 
 def test_revoked_project_membership_denies_old_context_in_next_unit(

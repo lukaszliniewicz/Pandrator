@@ -9,6 +9,7 @@ from .repair_batches import (
     repair_batch_detail,
     undo_repair_batch_in_session,
 )
+from .request_errors import error_message
 from .settings_policy import RevisionConflict
 
 
@@ -39,9 +40,9 @@ def register_repair_batch_routes(app, context) -> None:
                 include_audio_reuse=not summary, include_undo_eligibility=not summary,
             ))
         except KeyError:
-            return guards.error_response("not_found", "Session not found.", 404)
+            return guards.error_response("not_found", "Project not found.", 404)
         except ValueError as error:
-            return guards.error_response("validation_error", str(error), 422)
+            return guards.error_response("validation_error", error_message(error), 422)
 
     @app.get(f"{base}/repair-batches/<batch_id>", endpoint="generation.repair_batch_detail")
     @guards.require_scope("app.read")
@@ -51,9 +52,9 @@ def register_repair_batch_routes(app, context) -> None:
             paging_args.pop("summary_flags", None)  # Detail is always authoritative full.
             return jsonify(repair_batch_detail(services.database, session_id, batch_id, **paging_args))
         except KeyError:
-            return guards.error_response("not_found", "Session or repair batch not found.", 404)
+            return guards.error_response("not_found", "Project or repair batch not found.", 404)
         except ValueError as error:
-            return guards.error_response("validation_error", str(error), 422)
+            return guards.error_response("validation_error", error_message(error), 422)
 
     @app.post(f"{base}/repair-batches/<batch_id>/undo", endpoint="generation.undo_repair_batch")
     @guards.require_scope("app.write")
@@ -61,7 +62,7 @@ def register_repair_batch_routes(app, context) -> None:
         try:
             payload = RepairBatchUndoRequest.model_validate(request.get_json(silent=True) or {})
         except ValueError as error:
-            return guards.error_response("validation_error", str(error), 422)
+            return guards.error_response("validation_error", error_message(error), 422)
         key = request.headers.get("Idempotency-Key", "")
         try:
             services.idempotency.validate_key(key)
@@ -89,10 +90,10 @@ def register_repair_batch_routes(app, context) -> None:
                 )
             return jsonify(result), 201
         except KeyError:
-            return guards.error_response("not_found", "Session or repair batch not found.", 404)
+            return guards.error_response("not_found", "Project or repair batch not found.", 404)
         except RevisionConflict as error:
             return guards.error_response("revision_conflict", str(error), 409)
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return guards.error_response(error.code, str(error), 409, {"retryable": error.retryable})
         except ValueError as error:
-            return guards.error_response("validation_error", str(error), 422)
+            return guards.error_response("validation_error", error_message(error), 422)

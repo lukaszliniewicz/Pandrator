@@ -68,7 +68,7 @@ from .uploads import managed_upload_directory
 class PurgeBlocked(ValueError):
     def __init__(self, blockers: list[str]):
         self.blockers = blockers
-        super().__init__("Session cannot be purged: " + ", ".join(blockers))
+        super().__init__("Project cannot be deleted: " + ", ".join(blockers))
 
 
 _TERMINAL = {"complete", "completed", "succeeded", "success", "cancelled", "canceled", "failed", "error", "partial", "interrupted"}

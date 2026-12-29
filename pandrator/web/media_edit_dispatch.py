@@ -246,12 +246,12 @@ class MediaEditDispatchRunService:
     ) -> dict[str, Any]:
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
-            raise DispatchError("not_found", "Session not found.", 404)
+            raise DispatchError("not_found", "Project not found.", 404)
         require_no_live_review_holds(session, session_id)
         if record.workflow_kind != "media_edit":
             raise DispatchError(
                 "ineligible_session",
-                "Media-edit dispatch requires a media_edit workflow session.",
+                "Media-edit dispatch requires a media-editing project.",
                 422,
             )
         plan = session.scalar(

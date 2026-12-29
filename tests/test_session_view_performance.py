@@ -774,12 +774,29 @@ class SessionViewPerformanceTests(unittest.TestCase):
         reader = GenerationHistoryReader(self.database)
         for include_repairs in (True, False):
             all_items = reader.list_runs(session_id, include_repairs=include_repairs)
+            by_id = {item["id"]: item for item in all_items}
+
+            def root_id(item, by_id=by_id):
+                parent = item.get("output_generation_run_id")
+                if parent and parent in by_id:
+                    return parent
+                early = item.get("early_repair_parent_run_id")
+                if early and early in by_id:
+                    return early
+                return item["id"]
+
+            roots = [item for item in all_items if root_id(item) == item["id"]]
             for limit in (0, 1, 3, 13, 30):
                 with self.subTest(include_repairs=include_repairs, limit=limit):
+                    chosen = {item["id"] for item in roots[:limit]}
+                    expected = [item for item in all_items if root_id(item) in chosen]
                     self.assertEqual(
-                        all_items[:limit],
+                        expected,
                         reader.list_runs(session_id, include_repairs=include_repairs, limit=limit),
                     )
+                    self.assertEqual(min(limit, len(roots)), sum(
+                        1 for item in expected if root_id(item) == item["id"]
+                    ))
         full = reader.list_runs(session_id)
         root_payload = next(item for item in full if item["id"] == run_ids[0])
         self.assertEqual(run_ids[2], root_payload["result_generation_run_id"])
@@ -1022,6 +1039,90 @@ class SessionViewPerformanceTests(unittest.TestCase):
     def test_unknown_run_list_view_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown run list view"):
             self.generation.list_runs("no-such-session", view="compact ")
+
+    def test_run_window_limits_roots_and_keeps_their_children(self):
+        """The 25-run window holds visible runs, not hidden regeneration children."""
+        session_id, run_ids = self._run_history_fixture(
+            27, run_status="completed", job_status="succeeded"
+        )
+        with self.database.session() as session:
+            root = session.get(GenerationRun, run_ids[0])
+            for number, run_id in enumerate(run_ids, start=1):
+                run = session.get(GenerationRun, run_id)
+                run.sequence_number = number
+                if run is not root:
+                    run.operation = "regenerate"
+                    run.plan_revision_id = root.plan_revision_id
+                    run.source_generation_run_id = root.id
+                    run.output_generation_run_id = root.id
+        items = self.generation.list_runs(session_id, limit=25, view="compact")
+        self.assertEqual(27, len(items))
+        self.assertEqual(1, sum(1 for item in items if not item.get("output_generation_run_id")))
+        self.assertIn(run_ids[0], {item["id"] for item in items})
+        self.assertEqual(
+            self.generation.list_runs(session_id, view="compact"),
+            items,
+        )
+
+    def test_run_window_pages_follow_root_ordinals_without_overlap(self):
+        session_id, run_ids = self._run_history_fixture(
+            60, run_status="completed", job_status="succeeded"
+        )
+        with self.database.session() as session:
+            ordered = sorted(
+                (session.get(GenerationRun, run_id) for run_id in run_ids),
+                key=lambda run: run.sequence_number,
+            )
+            # The 30 newer runs are roots; each older run is one root's
+            # hidden regeneration child.
+            for index, run in enumerate(ordered[:30]):
+                run.output_generation_run_id = ordered[30 + index].id
+                run.operation = "regenerate"
+        first = self.generation.list_runs(session_id, limit=25, view="compact")
+        roots = [item for item in first if not item.get("output_generation_run_id")]
+        children = [item for item in first if item.get("output_generation_run_id")]
+        self.assertEqual(25, len(roots))
+        self.assertEqual(25, len(children))
+        self.assertEqual({item["output_generation_run_id"] for item in children},
+                         {item["id"] for item in roots})
+        older_roots = [
+            item for item in self.generation.list_runs(session_id, view="compact")
+            if not item.get("output_generation_run_id")
+            and item["id"] not in {root["id"] for root in roots}
+        ]
+        self.assertEqual(5, len(older_roots))
+        self.assertFalse({item["id"] for item in older_roots} & {item["id"] for item in first})
+
+    def test_early_repair_children_stay_in_the_window(self):
+        repair_session_id = self._compact_history_fixture()
+        repair_items = self.generation.list_runs(repair_session_id, limit=5, view="compact")
+        repair_children = [
+            item for item in repair_items if item.get("early_repair_parent_run_id")
+        ]
+        self.assertEqual(9, len(repair_items))
+        self.assertEqual(4, len(repair_children))
+        self.assertEqual(1, len({item["early_repair_parent_run_id"] for item in repair_children}))
+
+    def test_compact_run_keeps_three_tts_labels(self):
+        payload = {
+            "id": "run-1",
+            "settings_snapshot": {
+                "tts": {
+                    "service": "openai",
+                    "model": "gpt-4o-mini-tts",
+                    "voice": "coral",
+                    "speed": 1.2,
+                    "api_key": "sk-secret",
+                },
+                "rvc": {"model": "hidden"},
+            },
+        }
+        compact = project_generation_run(payload, view="compact")
+        self.assertNotIn("settings_snapshot", compact)
+        self.assertEqual(
+            {"service": "openai", "model": "gpt-4o-mini-tts", "voice": "coral"},
+            compact["speech_settings"],
+        )
 
     # A whole settings column as a select-list item. Key extracts and JSON
     # probes pass the column as a function argument, after "(" instead.

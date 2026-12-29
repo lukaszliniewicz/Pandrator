@@ -44,7 +44,7 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
         try:
             return jsonify(get_workflow_inputs(services, session_id))
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
 
     @app.put("/api/v1/sessions/<session_id>/workflow-inputs")
     @require_scope("app.write")
@@ -74,7 +74,7 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return error_response(error.code, str(error), 409, {"retryable": error.retryable})
         except KeyError:
-            return error_response("not_found", "Session or input artifact not found.", 404)
+            return error_response("not_found", "Project or input artifact not found.", 404)
         except (RevisionConflict, RuntimeError) as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -112,7 +112,7 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return error_response(error.code, str(error), 409, {"retryable": error.retryable})
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -127,7 +127,7 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
             return error_response("validation_error", "Language must be at most 40 characters.", 422)
         session_id = request.args.get("session_id")
         if session_id is not None and not 1 <= len(session_id) <= 80:
-            return error_response("validation_error", "Session ID must be between 1 and 80 characters.", 422)
+            return error_response("validation_error", "Project ID must be between 1 and 80 characters.", 422)
         try:
             return jsonify(evidence_choices(
                 services.database, services.paths, context.guards.access_context(),
@@ -135,7 +135,7 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
                 include_languages=request.args.get("include_languages") == "true",
             ))
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
 
     @app.post("/api/v1/sessions/<session_id>/subtitles/split-boundaries")
     @require_scope("app.read")

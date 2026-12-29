@@ -168,7 +168,7 @@ def test_source_and_languages_share_visibility_before_pagination(case: Case) -> 
                     resource_id,
                     expected_project_id=expected_parent,
                 )
-            assert error.value.args == ("Session not found.",)
+            assert error.value.args == ("Project not found.",)
         assert (
             require_session_access(
                 session,
