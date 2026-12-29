@@ -257,43 +257,36 @@ def _qwen_settings(voice="shared"):
     return {"service": "Qwen3 TTS", "model": "Voice Cloning", "speaker": voice}
 
 
-def test_qwen_shared_alias_restores_selected_owner_and_namespaces_cache(case, monkeypatch):
+def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspace(case, monkeypatch):
     catalogue = Mock(return_value=[])
     monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", catalogue)
     publish = Mock()
     monkeypatch.setattr(case.handlers, "publish_voice", publish)
     verified = set()
-    for index in (0, 1, 2):
-        kwargs = {} if index == 2 else {"workspace_id": case.owners[index]}
+
+    def check(**kwargs):
         case.handlers._ensure_qwen_cloned_voice(
-            _qwen_settings(),
-            base_url="fake://qwen",
-            verified=verified,
-            cancel_event=threading.Event(),
-            **kwargs,
+            _qwen_settings(), base_url="fake://qwen", verified=verified, **kwargs
         )
-        assert publish.call_args.args[0]["voice_id"] == case.voices[index]
-        assert publish.call_args.args[0]["workspace_id"] == case.owners[index]
-    assert catalogue.call_count == 3 and publish.call_count == 3
-    case.handlers._ensure_qwen_cloned_voice(
-        _qwen_settings(),
-        base_url="fake://qwen",
-        verified=verified,
-        cancel_event=threading.Event(),
-        workspace_id=case.owners[0],
-    )
+
+    owners = ({"workspace_id": case.owners[0]}, {"workspace_id": case.owners[1]}, {})
+    for owner in owners:
+        with pytest.raises(ValueError, match="no longer has the Qwen voice 'shared'.*Voice Library"):
+            check(**owner)
+    # A job uses a voice; sending its sample again is for a person to start.
+    publish.assert_not_called()
+    assert not verified
+    catalogue.return_value = [{"id": "shared", "type": "cloned"}]
+    catalogue.reset_mock()
+    for owner in owners:
+        check(**owner)
+    assert catalogue.call_count == 3 and len(verified) == 3
+    check(**owners[0])
     assert catalogue.call_count == 3
-    assert len(verified) == 3
     with case.database.session() as session:
         session.get(Workspace, case.owners[0]).state = "archived"
     with pytest.raises(ValueError, match="inactive"):
-        case.handlers._ensure_qwen_cloned_voice(
-            _qwen_settings(),
-            base_url="fake://qwen",
-            verified=verified,
-            cancel_event=threading.Event(),
-            workspace_id=case.owners[0],
-        )
+        check(**owners[0])
 
 
 def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkeypatch):
@@ -313,7 +306,6 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
                 _qwen_settings("foreign-only"),
                 base_url="fake://qwen",
                 verified=verified,
-                cancel_event=threading.Event(),
                 workspace_id=case.owners[0],
             )
     catalogue.assert_not_called()
@@ -324,7 +316,6 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
         _qwen_settings("external"),
         base_url="fake://qwen",
         verified=set(),
-        cancel_event=threading.Event(),
         workspace_id=case.owners[0],
     )
     catalogue.assert_called_once()

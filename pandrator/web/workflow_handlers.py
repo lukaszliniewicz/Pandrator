@@ -8,7 +8,6 @@ import json
 import logging
 import os as os  # Preserve the shared module seam for preview monkeypatches.
 import re
-import subprocess as subprocess
 import threading
 import time
 import unicodedata
@@ -668,7 +667,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     before_io()
                     self._ensure_qwen_cloned_voice(
                         settings, base_url=urls["kobold_qwen_base_url"], verified=set(),
-                        cancel_event=cancel_event, workspace_id=workspace_id,
+                        workspace_id=workspace_id,
                     )
                     before_io()
                     audio = self.tts_providers.synthesize(
@@ -2783,10 +2782,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         *,
         base_url: str,
         verified: set[str],
-        cancel_event,
         workspace_id: str | None = None,
     ) -> None:
-        """Restore a stale managed Qwen voice once, without silent fallback."""
+        """Refuse a cloned Qwen voice that the speech server does not have.
+
+        A job may only use a voice. Sending its sample to the server again is a job of its
+        own, which a person starts in the Voice Library.
+        """
         from pandrator.logic import tts_handler
 
         from .voice_identity import voice_creation_workspace
@@ -2813,8 +2815,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             return
         # A remote catalogue entry or a verified-cache hit cannot authorize a
         # managed reference registered only in another workspace.
-        managed_voice_id = ""
-        metadata_service_id = "kobold_qwen"
+        managed = False
         foreign_match = False
 
         def matching_provider(name, metadata):
@@ -2830,19 +2831,17 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     str(record.get("voice_id") or name).removesuffix(".wav").lower()
                 )
                 if provider_voice == voice_key:
-                    return str(provider_id)
-            return None
+                    return True
+            return False
 
         with self.database.session() as session:
-            for managed_voice in voices_in_workspace(session, workspace_id=workspace_id):
-                provider_id = matching_provider(managed_voice.name, managed_voice.metadata_json)
-                if provider_id is not None:
-                    managed_voice_id = managed_voice.id
-                    metadata_service_id = provider_id
-                    break
-            if not managed_voice_id:
+            managed = any(
+                matching_provider(voice.name, voice.metadata_json)
+                for voice in voices_in_workspace(session, workspace_id=workspace_id)
+            )
+            if not managed:
                 foreign_match = any(
-                    matching_provider(name, metadata) is not None
+                    matching_provider(name, metadata)
                     for name, metadata in session.execute(
                         select(Voice.name, Voice.metadata_json).where(
                             Voice.workspace_id != workspace_id
@@ -2872,34 +2871,14 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             verified.add(verified_key)
             return
 
-        if not managed_voice_id:
-            raise ValueError(
-                f"Qwen voice reference '{requested_voice}' is not installed and "
-                "has no managed sample to restore. Publish it from the Voice Library."
+        raise ValueError(
+            f"The speech server no longer has the Qwen voice '{requested_voice}'. "
+            + (
+                "Prepare it again in the Voice Library, then try again."
+                if managed
+                else "Add a voice with a recording in the Voice Library and prepare it for Qwen."
             )
-        if cancel_event is not None and cancel_event.is_set():
-            return
-        if current_tts_io_policy() is not None:
-            raise ValueError(
-                "The selected Qwen reference is no longer installed. Prepare it in the Voice Library before auditioning."
-            )
-        logger.info(
-            "Qwen voice '%s' is absent from the live catalogue; republishing managed voice %s.",
-            requested_voice,
-            managed_voice_id,
         )
-        self.publish_voice(
-            {
-                "voice_id": managed_voice_id,
-                "workspace_id": workspace_id,
-                "service_id": metadata_service_id,
-                "service": "Qwen3 TTS",
-                "base_url": base_url,
-            },
-            lambda _value, detail=None: logger.info("%s", detail) if detail else None,
-            cancel_event,
-        )
-        verified.add(verified_key)
 
     @staticmethod
     def _optimization_text_hash(text: str) -> str:

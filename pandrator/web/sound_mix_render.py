@@ -18,6 +18,7 @@ from .audio_assembly import (
     build_audio_assembly_plan,
 )
 from .media_process import MediaProcessCancelled
+from .sound_mix_limiter import PeakLimiter
 
 MAX_RENDER_BLOCK_FRAMES = 64 * 1024
 PCM_SAMPLE_WIDTH_BYTES = 2
@@ -153,7 +154,7 @@ def render_sound_mix(
     clips = sorted(mix["clips"], key=lambda item: (item["start_frame"], item["_order"]))
     active_readers: dict[str, wave.Wave_read] = {}
     output_identity: tuple[int, int] | None = None
-    clipped_samples = 0
+    limiter = PeakLimiter(mix["rate"])
     succeeded = False
 
     try:
@@ -260,11 +261,7 @@ def render_sound_mix(
                                 source_samples * envelope[:, np.newaxis]
                             )
 
-                        clipped_samples += int(
-                            np.count_nonzero((samples < -32768) | (samples > 32767))
-                        )
-                        pcm = np.rint(np.clip(samples, -32768, 32767)).astype("<i2")
-                        writer.writeframesraw(pcm.tobytes(order="C"))
+                        writer.writeframesraw(limiter.push(samples))
                         output_start = output_end
                         if progress is not None:
                             progress(
@@ -272,6 +269,7 @@ def render_sound_mix(
                                 f"Rendered {output_end} of {mix['total_frames']} sound-mix frames",
                             )
 
+                    writer.writeframesraw(limiter.finish())
                     if cancel_event.is_set():
                         raise MediaProcessCancelled("Sound-mix rendering was canceled.")
                 finally:
@@ -311,7 +309,7 @@ def render_sound_mix(
         "sample_rate": mix["rate"],
         "channels": mix["channels"],
         "duration_seconds": mix["total_frames"] / mix["rate"],
-        "clipped_samples": clipped_samples,
+        "limited_samples": limiter.limited_samples,
         "mix_signature": mix["mix_signature"],
     }
 

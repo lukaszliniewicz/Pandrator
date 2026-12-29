@@ -2,7 +2,7 @@
   import { X, Search } from '@lucide/svelte';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { modalFocus } from './modal-focus';
-  import { ApiMutationAttempt } from './api';
+  import { ApiError, ApiMutationAttempt } from './api';
   import { errorMessage } from './errors';
   import {
     soundDetail,
@@ -29,6 +29,7 @@
     workspaceId,
     anchor,
     cue,
+    moved = !cue,
     itemId,
     onclose,
     onchanged
@@ -38,6 +39,8 @@
     workspaceId?: string;
     anchor: SoundAnchor;
     cue?: ProjectSoundCue;
+    /** The place was chosen just now and is not the saved one of the sound. */
+    moved?: boolean;
     itemId?: string;
     onclose: () => void;
     onchanged: () => void;
@@ -48,6 +51,7 @@
     busy = $state(false),
     loading = $state(true);
   let items = $state<SoundItem[]>([]),
+    moreItems = $state<string | null>(null),
     detail = $state<SoundDetail | null>(null);
   let selected = $state<SoundCandidate | null>(
     untrack(() =>
@@ -70,7 +74,16 @@
   let revision = $state(0),
     planLoading = $state(true),
     included = $state(untrack(() => cue?.included ?? true));
-  let position = $state<SoundAnchor>(untrack(() => ({ ...anchor })));
+  const byWord = (kind: SoundAnchor['kind']) =>
+    kind === 'after_word' || kind === 'next_pause';
+  let position = $state<SoundAnchor>(
+    untrack(() =>
+      // Words are found in the recordings of an audiobook only.
+      moved && workflowKind !== 'audiobook' && byWord(anchor.kind)
+        ? { kind: 'after_segment', segment_id: anchor.segment_id }
+        : { ...anchor }
+    )
+  );
   let playback = $state<SoundPlayback>(
     untrack(() =>
       cue
@@ -99,16 +112,23 @@
   const attempt = new ApiMutationAttempt();
   function selectVariant(variant: SoundCandidate | null) {
     selected = variant;
-    if (!cue && variant?.provenance.kind === 'music') playback.mode = 'overlay';
+    if (!cue && variant?.provenance.kind === 'music') {
+      playback.mode = 'overlay';
+      // Quiet enough for the speech over it, until somebody chooses otherwise.
+      if (playback.gain_db === 0) playback.gain_db = -12;
+    }
   }
-  async function search() {
+  let searched = $state('');
+  async function search(cursor?: string) {
     const request = ++serial;
     loading = true;
     error = '';
+    if (!cursor) searched = query;
     try {
-      const result = await soundList(query, undefined, false, workspaceId);
+      const result = await soundList(searched, cursor, false, workspaceId);
       if (alive && request === serial) {
-        items = result.items;
+        items = cursor ? [...items, ...result.items] : result.items;
+        moreItems = result.next_cursor;
         detail = null;
       }
     } catch (failure) {
@@ -151,21 +171,31 @@
       }
     } catch (failure) {
       if (alive) error = errorMessage(failure);
+      // Somebody else changed the sounds. The choices here stay, and the next
+      // press saves them on top of the new list.
+      if (failure instanceof ApiError && failure.status === 409)
+        await loadRevision(true);
     } finally {
       if (alive) busy = false;
     }
   }
+  async function loadRevision(changed = false) {
+    try {
+      const plan = await projectSounds(sessionId);
+      if (!alive) return;
+      revision = plan.revision;
+      planLoading = false;
+      if (changed) {
+        error =
+          'The sounds of this project were changed elsewhere in the meantime. Your choices are kept. Save them again.';
+        onchanged();
+      }
+    } catch (failure) {
+      if (alive && !changed) error = errorMessage(failure);
+    }
+  }
   onMount(() => {
-    void projectSounds(sessionId)
-      .then((plan) => {
-        if (alive) {
-          revision = plan.revision;
-          planLoading = false;
-        }
-      })
-      .catch((failure) => {
-        if (alive) error = errorMessage(failure);
-      });
+    void loadRevision();
     if (itemId) void choose(itemId);
     else void search();
   });
@@ -272,9 +302,15 @@
             ></button
           >{/each}
         {#if !loading && !items.length}<p class="muted p-3 text-sm">
-            Nothing is saved in the library yet. Something you made or imported
-            is offered here once you have saved it.
+            {searched
+              ? 'No saved sound has this name.'
+              : 'Nothing is saved in the library yet. Something you made or imported is offered here once you have saved it.'}
           </p>{/if}
+        {#if moreItems}<button
+            class="block w-full px-3 py-2 text-left text-sm font-semibold text-[var(--accent)]"
+            disabled={loading}
+            onclick={() => void search(moreItems!)}>More sounds</button
+          >{/if}
       </div>{/if}
     {#if selected}<SoundPreview candidate={selected} />{/if}
     <a
@@ -293,8 +329,8 @@
           {#if position.segment_id}<option value="before_segment"
               >Before segment</option
             ><option value="after_segment">After segment</option>{/if}
-          {#if position.quote}<option value="after_word"
-              >After “{position.quote}”</option
+          {#if position.quote && (!timed || byWord(position.kind))}<option
+              value="after_word">After “{position.quote}”</option
             ><option value="next_pause">Next pause after these words</option
             >{/if}
           {#if timed}<option value="source_time">At a time in the source</option
@@ -312,9 +348,12 @@
               (position.time_seconds = Number(event.currentTarget.value))}
           /></label
         >{/if}
-      {#if position.kind === 'after_word' || position.kind === 'next_pause'}<p
-          class="muted text-xs"
+      {#if timed && byWord(position.kind)}<p
+          class="text-sm text-[var(--danger)]"
         >
+          Sounds are placed after a word in audiobooks only. Choose another
+          placement here.
+        </p>{:else if byWord(position.kind)}<p class="muted text-xs">
           Insertion needs alignment and a quiet gap in the selected take.
           Uncertain positions stay pending. Overlay uses the aligned word
           boundary.
@@ -322,8 +361,8 @@
       <SoundPlaybackFields bind:value={playback} {timed} disabled={busy} />
       {#if selected?.provenance.kind === 'music'}
         <p class="muted text-xs">
-          For background music, use Overlay and lower the gain. Trim the track
-          to fit the project audio.
+          Music starts 12 dB lower, so that the speech over it stays clear. If
+          it is longer than the recording, it fades out at the end.
         </p>
       {/if}
       <label class="flex items-center gap-2 text-sm"

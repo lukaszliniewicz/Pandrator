@@ -130,6 +130,9 @@ def _safe_project_job_receipt(value: Any) -> dict[str, Any]:
     mix_status = nested_mix.get("status")
     if "status" not in result and isinstance(mix_status, str):
         result["status"] = mix_status[:80]
+    error = raw.get("error")
+    if isinstance(error, str) and error:
+        result["error"] = error[:1000]
     fingerprint = raw.get("request_fingerprint")
     if isinstance(fingerprint, str):
         result["request_fingerprint"] = fingerprint[:128]

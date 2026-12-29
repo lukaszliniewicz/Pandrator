@@ -189,7 +189,7 @@ def test_normalization_rejects_missing_archived_and_mismatched_owners_before_ffm
     )
     calls: list[object] = []
     monkeypatch.setattr(
-        "pandrator.web.workflow_voice.subprocess.run",
+        "pandrator.web.workflow_voice.run_media_process",
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
 
@@ -237,7 +237,7 @@ def test_normalization_and_unbound_transcription_publish_explicit_owner(
         Path(command[-1]).write_bytes(_wav_bytes())
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("pandrator.web.workflow_voice.subprocess.run", fake_ffmpeg)
+    monkeypatch.setattr("pandrator.web.workflow_voice.run_media_process", fake_ffmpeg)
     normalized = case.handlers.normalize_voice_recording(
         normalize_payload, lambda *_args: None, threading.Event()
     )
@@ -338,7 +338,7 @@ def test_tampering_during_normalization_prevents_publication_and_preserves_sourc
             session.get(Workspace, alpha).state = "archived"
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("pandrator.web.workflow_voice.subprocess.run", archive_after_processing)
+    monkeypatch.setattr("pandrator.web.workflow_voice.run_media_process", archive_after_processing)
     with pytest.raises(ValueError, match="workspace"):
         case.handlers.normalize_voice_recording(
             {

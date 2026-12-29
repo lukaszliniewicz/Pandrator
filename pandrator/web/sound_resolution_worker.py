@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import tempfile
 import threading
 from pathlib import Path
@@ -35,6 +36,8 @@ from .sound_resolution_snapshot import (
     capture,
     digest,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SoundResolutionLeaseLost(RuntimeError):
@@ -107,6 +110,16 @@ def _verify_take(item: WorkItem, *, before_io: Callable[[], None] | None = None)
             valid = False
     if not valid:
         raise RuntimeError("Selected audio take content changed; submit sound resolution again.")
+
+
+def _log_cause(
+    service: Any, item: WorkItem, step: str, error: BaseException
+) -> None:
+    """The job shows a general sentence, so what really happened goes to the log."""
+    logger.warning(
+        "Placing sound %s failed at %s: %s: %s", item.cue_id, step, type(error).__name__,
+        service.jobs.secret_redactor.redact(error),
+    )
 
 
 def _pending(item: WorkItem, reason: str, evidence: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -206,9 +219,10 @@ def run_resolution(
                     SoundResolutionLeaseLost, RevisionConflict,
                 ):
                     raise
-                except Exception:
+                except Exception as error:
                     if cancel_event.is_set():
                         raise RuntimeError("Sound resolution was canceled.") from None
+                    _log_cause(service, item, "alignment", error)
                     raise RuntimeError(
                         "Forced alignment failed; check the configured STT aligner and model, then retry."
                     ) from None
@@ -233,9 +247,10 @@ def run_resolution(
                     SoundResolutionLeaseLost, RevisionConflict,
                 ):
                     raise
-                except Exception:
+                except Exception as error:
                     if cancel_event.is_set():
                         raise RuntimeError("Sound resolution was canceled.") from None
+                    _log_cause(service, item, "audio normalization", error)
                     raise RuntimeError(
                         "Audio normalization failed; check the selected take and FFmpeg runtime."
                     ) from None
@@ -249,9 +264,10 @@ def run_resolution(
                 SoundResolutionLeaseLost, RevisionConflict,
             ):
                 raise
-            except Exception:
+            except Exception as error:
                 if cancel_event.is_set():
                     raise RuntimeError("Sound resolution was canceled.") from None
+                _log_cause(service, item, "boundary analysis", error)
                 raise RuntimeError(
                     "Boundary analysis failed; check the CrispASR VAD runtime and selected audio take."
                 ) from None

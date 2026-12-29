@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { Copy, X } from '@lucide/svelte';
   import { ApiError, ApiMutationAttempt } from './api';
+  import { formatBytes } from './artifact-display';
   import { appState } from './app-state.svelte';
   import { jobApi } from './domain-api';
   import { errorMessage } from './errors';
@@ -142,8 +143,8 @@
         'Update the sound cues to match the current speech plan before copying.',
       performance_plans:
         'Finish active annotation analysis, and have any MCP client submit or release its claimed annotation batch, before copying.',
-      pronunciation_entries:
-        'Copying saved pronunciations is not available yet.',
+      converted_takes:
+        'Recordings made with voice conversion (RVC) cannot be copied yet.',
       subtitle_evidence:
         'Copying saved subtitle evidence is not available yet.',
       active_evidence:
@@ -413,12 +414,19 @@
                 : ''}{preview.counts.media_edit_plan_revisions
                 ? ', saved video edits'
                 : ''}, settings, and {preview.file_count}
-              file{preview.file_count === 1 ? '' : 's'}.
+              file{preview.file_count === 1 ? '' : 's'}{preview.known_bytes
+                ? ` (${formatBytes(preview.known_bytes)})`
+                : ''}.
             </p>
             <p class="muted mt-2 text-xs">
               The copy starts unfiled in {destinationName}. Private connection
               details stay in the original workspace.
             </p>
+            {#if preview.counts.pronunciation_suggestions_left}<p
+                class="muted mt-2 text-xs"
+              >
+                Suggested pronunciations that nobody has reviewed stay behind.
+              </p>{/if}
             {#if preview.counts.saved_speech_outputs}<p
                 class="muted mt-2 text-xs"
               >
@@ -541,7 +549,9 @@
             <p class="font-semibold">
               {canceling || observed?.status === 'cancel_requested'
                 ? 'Canceling copy…'
-                : 'Copying project…'}
+                : status.detail === 'Waiting for free disk space'
+                  ? 'Waiting for free disk space…'
+                  : 'Copying project…'}
             </p>
             <progress
               class="mt-3 w-full"

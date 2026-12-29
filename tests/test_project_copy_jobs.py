@@ -7,6 +7,7 @@ import hashlib
 import json
 import socket
 import threading
+import wave
 import zlib
 from contextlib import contextmanager
 from dataclasses import replace
@@ -43,6 +44,8 @@ from pandrator.web.projects import copy_jobs as domain
 from pandrator.web.projects.copy_contracts import PROJECT_COPY_JOB_KIND, ProjectCopyError
 from pandrator.web.projects.copy_jobs import ProjectCopyService, ProjectCopyWorker
 from pandrator.web.projects.copy_publication import copy_identity
+from pandrator.web.pronunciations import PronunciationLibrary
+from pandrator.web.storage_admission import StoragePressure
 from tests.project_copy_test_support import (
     cached_destination_connections,
     capture_with_connections,
@@ -843,8 +846,152 @@ def test_cancel_before_publish_removes_attempt_but_cannot_reverse_sealed_success
         assert session.get(m.Project, done.result_json["project_id"]) is not None
 
 
+def _recording(case, name):
+    path = case.services.paths.uploads / name
+    with wave.open(str(path), "wb") as recording:
+        recording.setnchannels(1)
+        recording.setsampwidth(2)
+        recording.setframerate(8000)
+        recording.writeframes(name.encode().ljust(16000, b"\0"))
+    artifact = case.services.artifacts.register(
+        path, kind="wav", role="upload", workspace_id=case.source_workspace
+    )
+    with case.database.immediate_session() as session:
+        asset = m.SourceAsset(
+            workspace_id=case.source_workspace,
+            artifact_id=artifact.id,
+            display_name=name,
+            kind="audio",
+            mime_type="audio/wav",
+            content_hash=artifact.content_hash,
+            size_bytes=artifact.size_bytes,
+        )
+        session.add(asset)
+        session.flush()
+        asset_id = asset.id
+    case.services.source_library.attach(case.source.id, asset_id, role="media")
+    return artifact.id
+
+
+def _timing_review(case, session_id):
+    with case.database.snapshot_session() as session:
+        row = session.get(m.SessionSetting, (session_id, "_recording_timing_review"))
+        return None if row is None else dict(row.value_json)
+
+
+def test_a_changed_recording_still_asks_for_its_timing_in_the_copy(job_case):
+    case = job_case
+    _recording(case, "first.wav")
+    # Attached for the first time: nothing is to be checked, and nothing is carried.
+    assert _timing_review(case, case.source.id)["required"] is False
+    first, _ = _admit(case)
+    _worker(case)
+    assert _job(case, first["id"]).status == "succeeded"
+    assert _timing_review(case, copy_identity(first["id"], "sessions", case.source.id)) is None
+
+    second_id = _recording(case, "second.wav")
+    assert _timing_review(case, case.source.id)["required"] is True
+    copied, _ = _admit(case, key="copy-job-request-2")
+    _worker(case)
+    assert _job(case, copied["id"]).status == "succeeded"
+    assert _timing_review(case, copy_identity(copied["id"], "sessions", case.source.id)) == {
+        "required": True,
+        "media_artifact_id": copy_identity(copied["id"], "artifacts", second_id),
+    }
+
+
+def test_an_export_can_be_copied_without_the_audio_it_was_made_from(job_case):
+    case = job_case
+    sid = case.source.id
+    folder = case.services.paths.sessions / case.source.storage_key
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "narration.wav").write_bytes(b"RIFF....narration")
+    (folder / "export.mp4").write_bytes(b"....export")
+    narration = case.services.artifacts.register(
+        folder / "narration.wav", kind="audio", role="dubbing_audio", session_id=sid
+    )
+    export = case.services.artifacts.register(
+        folder / "export.mp4",
+        kind="export",
+        role="export",
+        session_id=sid,
+        parent_ids=[narration.id],
+        metadata={"generated_audio_artifact_id": narration.id, "container": "mp4"},
+    )
+    case.services.artifacts.remove_output(sid, narration.id)
+    admitted, _ = _admit(case)
+    _worker(case)
+    assert _job(case, admitted["id"]).status == "succeeded"
+    with case.database.snapshot_session() as session:
+        copied = session.get(m.Artifact, copy_identity(admitted["id"], "artifacts", export.id))
+        assert copied.metadata_json["container"] == "mp4"
+        assert "generated_audio_artifact_id" not in copied.metadata_json
+        assert not list(
+            session.scalars(
+                select(m.ArtifactEdge).where(m.ArtifactEdge.child_artifact_id == copied.id)
+            )
+        )
+
+
+def test_reviewed_pronunciations_travel_and_suggestions_stay_behind(job_case):
+    case = job_case
+    library = PronunciationLibrary(case.database)
+    common = {"scope": "session", "session_id": case.source.id, "language": "en"}
+    reviewed = library.create(
+        {**common, "source_form": "Nguyen", "phonetic": "win", "metadata": {"plan_id": new_id()}},
+        workspace_id=case.source_workspace,
+    )
+    library.propose(
+        session_id=case.source.id, source_form="Siobhan", phonetic="shi-vawn",
+        language="en", workspace_id=case.source_workspace,
+    )
+    preview = preview_with_connections(
+        case, _context(case.principal), case.source.project_id, case.destination
+    )
+    assert preview["ready"], preview["blockers"]
+    assert preview["counts"]["pronunciation_entries"] == 1
+    assert preview["counts"]["pronunciation_suggestions_left"] == 1
+    admitted, _ = _admit(case)
+    _worker(case)
+    assert _job(case, admitted["id"]).status == "succeeded"
+    with case.database.snapshot_session() as session:
+        (entry,) = session.scalars(
+            select(m.PronunciationEntry).where(
+                m.PronunciationEntry.workspace_id == case.destination
+            )
+        )
+        assert entry.id == copy_identity(admitted["id"], "pronunciation_entries", reviewed["id"])
+        assert (entry.source_form, entry.phonetic, entry.status) == ("Nguyen", "win", "reviewed")
+        assert entry.session_id == copy_identity(admitted["id"], "sessions", case.source.id)
+        assert entry.project_id == copy_identity(
+            admitted["id"], "projects", case.source.project_id
+        )
+
+
+def test_a_copy_waits_for_space_before_its_first_file(job_case, monkeypatch):
+    case = job_case
+    admitted, _ = _admit(case)
+    asked = []
+
+    def full(_database, path, size, *, label):
+        asked.append((path, size, label))
+        raise StoragePressure(
+            label=label, estimated_bytes=size, free_bytes=1, reserved_bytes=0, headroom_bytes=0
+        )
+
+    monkeypatch.setattr(domain, "reserve_output_space", full)
+    _worker(case)
+    job = _job(case, admitted["id"])
+    assert job.status == "queued"
+    status = case.copies.get(case.owner_context, admitted["id"])
+    assert status["error"] is None and status["detail"] == "Waiting for free disk space"
+    ((path, size, label),) = asked
+    assert path == case.services.paths.artifacts and size > 0 and label == "project copy"
+    _none_published(case, admitted["id"])
+
+
 def test_audit_failure_rolls_back_graph_audit_and_success_without_private_logs(
-    job_case, monkeypatch
+    job_case, monkeypatch, caplog
 ):
     case = job_case
     admitted, _ = _admit(case)
@@ -856,7 +1003,14 @@ def test_audit_failure_rolls_back_graph_audit_and_success_without_private_logs(
         raise RuntimeError(PRIVATE_NAME + PRIVATE_TEXT + private_path)
 
     monkeypatch.setattr(case.services.audit, "record_command_in_session", fail_after_real_audit)
-    _worker(case)
+    with caplog.at_level("WARNING", logger=domain.logger.name):
+        _worker(case)
+    (cause,) = [
+        record.getMessage() for record in caplog.records if record.name == domain.logger.name
+    ]
+    assert admitted["id"] in cause
+    assert "RuntimeError at test_project_copy_jobs.py:" in cause
+    assert not any(private in cause for private in (PRIVATE_NAME, PRIVATE_TEXT, private_path))
     _none_published(case, admitted["id"])
     with case.database.snapshot_session() as session:
         assert (

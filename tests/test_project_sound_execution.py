@@ -35,6 +35,8 @@ def scene(f, *, words=False):
     base = _base(f, record["id"])
     if words:
         with f.case.database.immediate_session() as unit:
+            # Words are found in the recordings of audiobooks only.
+            unit.get_one(m.SessionRecord, record["id"]).workflow_kind = "audiobook"
             plan = m.GenerationPlan(session_id=record["id"])
             unit.add(plan)
             unit.flush()

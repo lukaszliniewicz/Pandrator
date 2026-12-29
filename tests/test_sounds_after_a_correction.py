@@ -254,7 +254,7 @@ def test_only_the_word_in_the_corrected_passage_asks_for_a_new_place(book):
         book.export()
     assert str(refusal.value) == result["sound_mix_error"] == (
         'The sound "Station bell" after "Two" in passage 2 ("Two, corrected") needs a '
-        "place. Choose Resolve word placements in Sounds & Music, or place it again."
+        "place. Press Find the words in the recordings in Project sounds & music, or place it again."
     )
 
 

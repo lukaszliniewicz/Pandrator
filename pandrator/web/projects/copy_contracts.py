@@ -11,7 +11,13 @@ from sqlalchemy.orm import Session
 from .copy_outputs import SAVED_SPEECH_ROLE
 
 PROJECT_COPY_JOB_KIND = "project.copy.current"
-COPY_STATE_VERSION = 16
+COPY_STATE_VERSION = 17
+RECORDING_TIMING_REVIEW = "_recording_timing_review"
+COPYABLE_WORKFLOWS = frozenset({"subtitles", "media_edit", "voiceover"})
+PRONUNCIATION_FIELDS = (
+    "id", "session_id", "scope", "source_form", "normalized_form", "language",
+    "phonetic", "alphabet", "backend", "status", "source", "notes",
+)
 
 _MESSAGES = {
     "copy_connection_unavailable": "A selected destination model is unavailable. Choose an enabled model in that workspace.",
@@ -72,6 +78,8 @@ class ProjectCopySnapshot:
     blockers: tuple[tuple[str, str], ...]
     active_job_count: int
     destination_connection_options_json: str = "[]"
+    # Suggested pronunciations that nobody reviewed; they stay with the source.
+    suggestions_left: int = 0
 
     @property
     def ready(self) -> bool:
@@ -104,6 +112,8 @@ class ProjectCopySnapshot:
             for row in state["rows"].get("project_sound_cues", []))
         if placement:
             counts["sound_needs_placement"] = placement
+        if self.suggestions_left:
+            counts["pronunciation_suggestions_left"] = self.suggestions_left
         return {
             "connection_requirements": requirements,
             "connection_options": json.loads(self.destination_connection_options_json),

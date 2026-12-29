@@ -18,7 +18,7 @@
 <p class="muted text-xs">
   {value.mode === 'insert'
     ? 'Speech, chapters and generated captions move together. The sound does not replace speech.'
-    : 'The sound plays over the existing audio. It must fit within its duration.'}
+    : 'The sound plays over the existing audio. One that is longer fades out where the recording ends.'}
 </p>
 <details class="text-sm">
   <summary class="cursor-pointer">Gain, trim and fades</summary>

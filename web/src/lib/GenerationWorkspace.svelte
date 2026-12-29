@@ -20,7 +20,7 @@
   import SpeechInspector from './SpeechInspector.svelte';
   import SpeechSelectionToolbar from './SpeechSelectionToolbar.svelte';
   import ProjectSoundControls from './ProjectSoundControls.svelte';
-  import type { SoundAnchor } from './project-sounds-api';
+  import { soundMixText, type SoundAnchor } from './project-sounds-api';
   import {
     inspectorTargetKey,
     type SpeechInspectorTarget,
@@ -372,6 +372,7 @@
   let inspector = $state<SpeechInspectorController>();
   let soundControls = $state<ProjectSoundControls>();
   let mixedAssemblyArtifactId = $state<string | null>(null);
+  let soundMixProblem = $state('');
   const returningSound = untrack(() => {
     const itemId = page.url.searchParams.get('sound_item');
     try {
@@ -3384,6 +3385,10 @@
             mix.base_artifact_id === selectedAssembly?.artifact_id
               ? mix.artifact_id
               : null;
+          soundMixProblem =
+            mix && (mix.error || mix.status === 'stale')
+              ? soundMixText(mix)
+              : '';
         }}
       />
       <button
@@ -4028,6 +4033,12 @@
             `/api/v1/artifacts/${mixedAssemblyArtifactId ?? selectedAssembly.artifact_id}/content`
           )}><Download size={14} /> Download</a
         >
+        {#if soundMixProblem}<p
+            class="w-full text-xs text-[var(--warning)]"
+            role="status"
+          >
+            {soundMixProblem}
+          </p>{/if}
       </div>
     {:else if selectedAssembly?.status === 'stale'}
       <div

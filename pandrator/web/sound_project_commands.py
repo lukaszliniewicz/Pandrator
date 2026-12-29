@@ -20,7 +20,12 @@ from .settings_policy import RevisionConflict
 from .sound_identity import sound_variant_workspace
 from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .sound_project_queries import MAX_CUES
-from .sound_project_schemas import SoundAnchor, SoundPlayback
+from .sound_project_schemas import (
+    WORD_ANCHORS,
+    WORDS_NEED_AN_AUDIOBOOK,
+    SoundAnchor,
+    SoundPlayback,
+)
 
 
 def assert_revision(plan: ProjectSoundPlan | None, expected: int) -> None:
@@ -94,6 +99,8 @@ def normalize_placement(
     playback: SoundPlayback,
     workflow_kind: str,
     speech_revision_id: str | None,
+    *,
+    included: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     mode = playback.mode or ("insert" if workflow_kind == "audiobook" else "overlay")
     if workflow_kind in {"voiceover", "subtitles"} and mode == "insert":
@@ -103,6 +110,9 @@ def normalize_placement(
             raise ValueError("Source-time anchors require a timed workflow.")
         if mode != "overlay":
             raise ValueError("Source-time anchors require overlay mode.")
+    # One from an earlier version may still be left out of the mix.
+    if included and anchor.kind in WORD_ANCHORS and workflow_kind != "audiobook":
+        raise ValueError(WORDS_NEED_AN_AUDIOBOOK)
     if mode == "insert" and playback.offset_ms < 0:
         raise ValueError("Insert offset must be nonnegative.")
     if anchor.segment_id is not None:
@@ -114,12 +124,18 @@ def normalize_placement(
         )
         if segment is None:
             raise ValueError("Anchor segment does not belong to the active speech plan revision.")
-    status = "needs_placement" if anchor.kind in {"after_word", "next_pause"} else "ready"
+    status = "needs_placement" if anchor.kind in WORD_ANCHORS else "ready"
     return (
         anchor.model_dump(exclude_none=True),
         {**playback.model_dump(exclude_none=True), "mode": mode},
         status,
     )
+
+
+def lower_music(variant: SoundVariant, playback: dict[str, Any]) -> None:
+    """Quiet music under speech, where nobody said how loud it should be."""
+    if playback["mode"] == "overlay" and (variant.provenance_json or {}).get("kind") == "music":
+        playback["gain_db"] = -12.0
 
 
 def cue_data(cue: ProjectSoundCue) -> dict[str, Any]:

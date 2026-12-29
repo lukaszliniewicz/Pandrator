@@ -17,6 +17,7 @@ from .models import GenerationSegment
 from .sound_project_commands import (
     assert_revision,
     latest_cues,
+    lower_music,
     new_cue,
     normalize_placement,
     require_variant,
@@ -89,10 +90,12 @@ class ProjectSoundService:
         record, old, active, cues = self._editable(
             session, session_id, request.expected_revision
         )
-        require_variant(session, request.variant_id, session_id=session_id)
+        variant = require_variant(session, request.variant_id, session_id=session_id)
         anchor, playback, status = normalize_placement(
             session, request.anchor, request.playback, record.workflow_kind, active
         )
+        if "gain_db" not in request.playback.model_fields_set:
+            lower_music(variant, playback)
         cue = new_cue(request.variant_id, anchor, playback, request.included, status)
         cues.append(cue)
         plan = write_version(session, session_id, old, active, cues)
@@ -121,12 +124,15 @@ class ProjectSoundService:
         if request.anchor is not None or request.playback is not None:
             original_anchor = deepcopy(cue["anchor_json"])
             original_status = cue["placement_status"]
-            anchor_input = request.anchor or self._public_anchor(cue["anchor_json"])
+            stored_anchor = self._public_anchor(cue["anchor_json"])
+            anchor_input = request.anchor or stored_anchor
             playback_input = request.playback or self._playback(cue["playback_json"])
             anchor, playback, status = normalize_placement(
-                session, anchor_input, playback_input, record.workflow_kind, active
+                session, anchor_input, playback_input, record.workflow_kind, active,
+                included=anchor_input != stored_anchor or request.included is not False,
             )
-            if request.anchor is None:
+            # The picker sends the place with every change, also when only the gain differs.
+            if anchor_input == stored_anchor:
                 retain_resolution = playback["mode"] == cue["playback_json"].get("mode")
                 anchor.update(
                     {

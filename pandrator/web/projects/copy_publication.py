@@ -37,6 +37,9 @@ from .copy_connections import (
 )
 from .copy_contracts import (
     COPY_STATE_VERSION,
+    COPYABLE_WORKFLOWS,
+    PRONUNCIATION_FIELDS,
+    RECORDING_TIMING_REVIEW,
     CopyFileSource,
     ProjectCopyError,
     ProjectCopySnapshot,
@@ -139,9 +142,11 @@ _FIELDS.update({"project_sound_plans": " ".join(sorted(SOUND_PLAN_FIELDS)),
                 "project_sound_cues": " ".join(sorted(SOUND_CUE_FIELDS)),
                 "sound_variants": " ".join(sorted(SOUND_VARIANT_FIELDS))})
 _FIELDS["performance_plans"] = " ".join(sorted(PERFORMANCE_PLAN_FIELDS))
+_FIELDS["pronunciation_entries"] = " ".join(PRONUNCIATION_FIELDS)
 
 _MODELS = {
     "performance_plans": m.PerformancePlan,
+    "pronunciation_entries": m.PronunciationEntry,
     "project_sound_plans": ProjectSoundPlan,
     "project_sound_cues": ProjectSoundCue,
     "sound_variants": m.SoundVariant,
@@ -396,7 +401,7 @@ def _references(rows, by_id, snapshot, *, allow_null_inputs=False, allow_segment
     source = root["source_session_id"]
     sessions = by_id["sessions"]
     if source not in sessions or any(
-        row["project_id"] != root["id"] or row["workflow_kind"] not in {"subtitles", "media_edit", "voiceover"}
+        row["project_id"] != root["id"] or row["workflow_kind"] not in COPYABLE_WORKFLOWS
         for row in sessions.values()
     ):
         raise _invalid()
@@ -424,9 +429,15 @@ def _references(rows, by_id, snapshot, *, allow_null_inputs=False, allow_segment
         "knowledge_ledgers",
         "subtitle_evidence",
         "project_speech_references",
+        "pronunciation_entries",
     ):
         if any(row["session_id"] not in sessions for row in rows[table]):
             raise _invalid()
+    if any(
+        row["scope"] != "session" or row["status"] != "reviewed"
+        for row in rows["pronunciation_entries"]
+    ):
+        raise _invalid()
     ledger_scopes = set()
     for row in rows["knowledge_ledgers"]:
         kind = row["kind"]
@@ -516,10 +527,17 @@ def _references(rows, by_id, snapshot, *, allow_null_inputs=False, allow_segment
             raise _invalid()
     sections = {(row["session_id"], row["section"]) for row in rows["session_settings"]}
     if any(
-        row["section"] not in {*SETTING_SECTIONS, "multilingual_setup"}
+        row["section"] not in {*SETTING_SECTIONS, "multilingual_setup", RECORDING_TIMING_REVIEW}
         for row in rows["session_settings"]
     ):
         raise _invalid()
+    for row in rows["session_settings"]:
+        if row["section"] == RECORDING_TIMING_REVIEW and (
+            set(row["value_json"]) != {"required", "media_artifact_id"}
+            or row["value_json"]["required"] is not True
+            or row["value_json"]["media_artifact_id"] not in {None, *artifacts}
+        ):
+            raise _invalid()
     if not {(sid, section) for sid in sessions for section in SETTING_SECTIONS} <= sections:
         raise _invalid()
     groups = rows["translation_projects"]
@@ -864,6 +882,13 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
                 ].content_hash.casefold()
             elif table in {"session_settings", "outcome_plans", "session_stage_selections"}:
                 row["revision"] = 1
+            elif table == "pronunciation_entries":
+                row.update(
+                    workspace_id=snapshot.destination_workspace_id,
+                    project_id=new_root,
+                    metadata_json={},
+                    revision=1,
+                )
             elif table == "document_revisions":
                 row["parent_revision_id"] = (
                     identities.get(original["parent_revision_id"])
@@ -1131,6 +1156,7 @@ def publish_project_copy_rows(
             "knowledge_ledgers",
             "subtitle_evidence",
             "project_speech_references",
+            "pronunciation_entries",
         ):
             _insert(session, table, prepared[table])
         group = prepared["translation_projects"]
