@@ -780,7 +780,7 @@
         <td class="narrative-cell">
           {#if item.speaker && multiVoice}
             <span
-              class="mb-1 inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[.62rem] font-semibold text-[var(--accent)]"
+              class="mb-1 inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent)]"
               >{speakerNames[item.speaker] ?? item.speaker}</span
             >
           {/if}
@@ -868,7 +868,7 @@
           {:else}
             {#if textMode === 'speech'}
               <div
-                class="mb-1 flex items-center gap-1.5 text-[.65rem] font-medium text-[var(--accent)]"
+                class="mb-1 flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]"
               >
                 <span class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5"
                   >Spoken override (TTS only)</span
@@ -973,7 +973,7 @@
               ></textarea>
               {#if item.optimized_text && item.optimized_text !== item.text}
                 <p
-                  class="muted mt-0.5 mb-1 truncate text-[.65rem]"
+                  class="muted mt-0.5 mb-1 truncate text-xs"
                   title={`Spoken: ${item.optimized_text}`}
                 >
                   <span class="font-medium text-[var(--accent)]">Spoken:</span>
@@ -1163,7 +1163,7 @@
                         event.stopPropagation();
                         onreview(item);
                       }}
-                      class="mb-2 flex max-w-full items-center gap-1.5 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-left text-[.68rem] font-semibold text-[var(--accent)]"
+                      class="mb-2 flex max-w-full items-center gap-1.5 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-left text-xs font-semibold text-[var(--accent)]"
                     >
                       <WandSparkles size={12} />
                       <span class="truncate"
@@ -1172,14 +1172,14 @@
                           : 'Compare speech delivery'}</span
                       >
                       <span
-                        class="rounded-full bg-[var(--paper)] px-1.5 py-0.5 text-[.58rem] uppercase"
+                        class="rounded-full bg-[var(--paper)] px-1.5 py-0.5 text-xs"
                         >{item.speech_plan?.mode_used ??
                           item.optimization_status ??
                           'generated'}</span
                       >
                       {#if item.speech_plan?.proposals?.length}
                         <span
-                          class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[.58rem] uppercase text-amber-700"
+                          class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs text-[var(--warning)]"
                           >{item.speech_plan.proposals.length} proposed</span
                         >
                       {/if}
@@ -1205,7 +1205,7 @@
                             .value as GenerationSegment['node_kind']
                         })}
                       aria-label="Segment role"
-                      class="mini"
+                      class="input input-sm"
                     >
                       <option value="paragraph">Paragraph</option>
                       <option value="heading">Heading</option>
@@ -1264,7 +1264,7 @@
                         onlanguagechange(item, event.currentTarget.value)}
                       aria-label={`Language for segment ${item.ordinal + 1}`}
                       disabled={speechOptionsLoading}
-                      class="mini max-w-48"
+                      class="input input-sm max-w-48"
                     >
                       <option value=""
                         >Inherited · {onlanguagelabel(
@@ -1296,7 +1296,7 @@
                   onpointerdown={() => ontakehistory?.(item)}
                   onchange={(event) =>
                     onselecttake(item, event.currentTarget.value)}
-                  class="mini mt-1 w-full"
+                  class="input input-sm mt-1 w-full"
                 >
                   {#each item.takes as take}
                     <option value={take.id}
@@ -1392,7 +1392,7 @@
   .block-instruction-field {
     display: block;
     margin: 0.65rem 0.65rem 0.45rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     color: var(--muted);
   }
   .block-instruction-field > span {
@@ -1442,7 +1442,7 @@
     border-radius: 0.35rem;
     background: var(--accent-soft);
     color: var(--accent);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
   }
   .mark-toggle {
     appearance: none;
@@ -1528,8 +1528,7 @@
     box-shadow: inset 4px 0 0 var(--accent);
   }
   .status {
-    font-size: 0.68rem;
-    text-transform: uppercase;
+    font-size: 0.8125rem;
     color: var(--muted);
   }
   .mini {
@@ -1537,26 +1536,25 @@
     border-radius: 0.45rem;
     background: var(--paper);
     padding: 0.3rem 0.45rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   .verification-badge {
     display: inline-flex;
     margin-top: 0.35rem;
     border-radius: 999px;
     padding: 0.2rem 0.45rem;
-    font-size: 0.6rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
   }
   .verification-badge.warning {
     background: rgba(245, 158, 11, 0.13);
-    color: #b45309;
+    color: var(--warning);
   }
   .verification-badge.failed {
     background: rgba(239, 68, 68, 0.13);
-    color: #dc2626;
+    color: var(--danger);
   }
   .action {
     display: flex;
@@ -1565,7 +1563,7 @@
     border: 1px solid var(--line);
     border-radius: 0.55rem;
     padding: 0.4rem 0.6rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .action:disabled {

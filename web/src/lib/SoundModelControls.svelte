@@ -65,7 +65,7 @@
         </span>
         {#if control.options?.length}
           <select
-            class="field mt-1"
+            class="input w-full mt-1"
             value={String(values[name] ?? control.default ?? '')}
             onchange={(event) =>
               set(name, event.currentTarget.value || undefined)}
@@ -80,7 +80,7 @@
           </select>
         {:else if control.type === 'string'}
           <input
-            class="field mt-1"
+            class="input w-full mt-1"
             value={String(values[name] ?? '')}
             placeholder={String(control.default ?? '')}
             maxlength="2000"
@@ -90,7 +90,7 @@
           />
         {:else}
           <input
-            class="field mt-1"
+            class="input w-full mt-1"
             type="number"
             value={values[name] === undefined ? '' : Number(values[name])}
             placeholder={String(control.default ?? '')}
@@ -111,14 +111,3 @@
     </label>
   {/each}
 </div>
-
-<style>
-  .field {
-    display: block;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.55rem;
-    padding: 0.6rem 0.7rem;
-    background: var(--paper-strong);
-  }
-</style>

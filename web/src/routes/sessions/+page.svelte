@@ -310,7 +310,7 @@
           >
         </p>{/if}
       <div
-        class="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-4"
+        class="flex items-center gap-3 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-4"
       >
         <Search class="muted shrink-0" size={17} /><input
           bind:value={search}
@@ -324,7 +324,7 @@
           >Workflow<select
             aria-label="Workflow"
             bind:value={workflowKind}
-            class="mt-1 block rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 block"
             ><option value="">All workflows</option
             >{#each Object.entries(WORKFLOW_LABELS) as [value, label]}<option
                 {value}>{label}</option
@@ -335,7 +335,7 @@
           >Status<select
             aria-label="Status"
             bind:value={projectStatus}
-            class="mt-1 block rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 block"
             ><option value="">All statuses</option
             >{#each [...new Set(items.map( (item) => projectActivityStatus(item, appState.jobs) ))].sort() as status}<option
                 value={status}>{status.replaceAll('_', ' ')}</option
@@ -346,7 +346,7 @@
           >Sort<select
             aria-label="Sort"
             bind:value={sort}
-            class="mt-1 block rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 block"
             >{#if currentFolder}<option value="manual">Course order</option
               >{/if}<option value="updated">Recently updated</option><option
               value="created">Recently created</option
@@ -688,7 +688,7 @@
     border: 1px solid var(--line);
     border-radius: 0.7rem;
     padding: 0.55rem 0.6rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .trashed {

@@ -167,7 +167,7 @@
             bind:value={newName}
             maxlength="128"
             disabled={busy}
-            class="mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
+            class="input mt-1.5 w-full"
           /></label
         ><label
           for="project-assignment-folder-parent"
@@ -176,7 +176,7 @@
           id="project-assignment-folder-parent"
           bind:value={newParent}
           disabled={busy}
-          class="mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
+          class="input mt-1.5 w-full"
           ><option value="">Top level</option>{#each choices as folder}<option
               value={folder.id}>{folderPath(folder, store.value.items)}</option
             >{/each}</select

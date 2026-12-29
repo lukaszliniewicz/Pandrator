@@ -158,7 +158,7 @@
       >
       {#if parameter.type === 'boolean' || parameter.enum}
         <select
-          class="field"
+          class="input mt-1.5 w-full"
           value={setting == null ? '' : String(setting)}
           onchange={(event) =>
             change(
@@ -183,7 +183,7 @@
         </select>
       {:else if parameter.type === 'string'}
         <input
-          class="field"
+          class="input mt-1.5 w-full"
           type="text"
           maxlength="1200"
           value={setting == null ? '' : String(setting)}
@@ -194,7 +194,7 @@
         />
       {:else}
         <input
-          class="field"
+          class="input mt-1.5 w-full"
           type="number"
           value={setting == null ? '' : Number(setting)}
           step={parameter.type === 'integer' ? 1 : 'any'}
@@ -238,7 +238,7 @@
       </p>
     {/if}
     {#if setting != null && setting !== ''}<button
-        class="muted mt-1 flex items-center gap-1 text-[.65rem] hover:text-[var(--accent)]"
+        class="muted mt-1 flex items-center gap-1 text-xs hover:text-[var(--accent)]"
         onclick={() => change(key, null)}
         aria-label={`Reset ${labels[key] ?? key} to model default`}
         ><RotateCcw size={10} /> Use model default</button
@@ -295,16 +295,6 @@
 </section>
 
 <style>
-  .field {
-    width: 100%;
-    margin-top: 0.35rem;
-    border: 1px solid var(--line);
-    border-radius: 0.7rem;
-    padding: 0.65rem 0.7rem;
-    background: var(--paper);
-    color: var(--ink);
-    font-weight: 400;
-  }
   summary::-webkit-details-marker {
     display: none;
   }

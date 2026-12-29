@@ -321,7 +321,7 @@
             bind:value={retention}
             aria-invalid={!retentionValid}
             aria-describedby="retention-range"
-            class="mx-2 w-20 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1"
+            class="input input-sm mx-2 w-20"
           />days</label
         >
         <p class="muted mt-3 text-xs">

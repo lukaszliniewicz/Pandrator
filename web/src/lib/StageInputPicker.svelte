@@ -40,7 +40,7 @@
     <label class="min-w-0 text-xs font-semibold"
       >{label}
       <select
-        class="input-select mt-1.5"
+        class="input w-full mt-1.5"
         {value}
         disabled={disabled || choices.length < 2}
         onchange={(event) => onchange(event.currentTarget.value)}
@@ -53,7 +53,7 @@
     <label class="min-w-0 text-xs font-semibold"
       >Version
       <select
-        class="input-select mt-1.5"
+        class="input w-full mt-1.5"
         value={stage?.selected_artifact_id ?? ''}
         disabled={disabled || !stage?.artifacts?.length}
         onchange={(event) => onselect(event.currentTarget.value)}
@@ -83,19 +83,3 @@
       earlier versions</button
     >{/if}
 </div>
-
-<style>
-  .input-select {
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.7rem;
-    background: var(--paper);
-    padding: 0.65rem 0.7rem;
-    color: var(--ink);
-    font-weight: 400;
-  }
-  .input-select:disabled {
-    opacity: 0.7;
-  }
-</style>

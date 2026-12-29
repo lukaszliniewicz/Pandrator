@@ -166,7 +166,7 @@
         <label class="block text-sm font-semibold"
           >Your login name
           <input
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] px-3 py-2.5"
+            class="input mt-2 w-full"
             type="text"
             value={account.login_name}
             autocomplete="username"
@@ -176,7 +176,7 @@
         <label class="block text-sm font-semibold"
           >New password
           <input
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+            class="input mt-2 w-full"
             type="password"
             bind:value={password}
             minlength="15"
@@ -189,7 +189,7 @@
         <label class="block text-sm font-semibold"
           >The same password again
           <input
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+            class="input mt-2 w-full"
             type="password"
             bind:value={confirmation}
             minlength="15"

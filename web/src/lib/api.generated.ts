@@ -1473,6 +1473,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/media-edit-dispatch-runs/{runId}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["terminateMediaEditDispatchRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parameter-definitions": {
         parameters: {
             query?: never;
@@ -4484,6 +4500,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/source-cleaning-dispatch-runs/{runId}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["terminateSourceCleaningDispatchRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sources": {
         parameters: {
             query?: never;
@@ -4622,6 +4654,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["claimSpeechOptimizationDispatchBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/speech-optimization-dispatch-runs/{runId}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["terminateSpeechOptimizationDispatchRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7349,6 +7397,36 @@ export interface components {
             kind: "translation";
             /** Translations */
             translations: components["schemas"]["DispatchTranslationItem"][];
+        };
+        /**
+         * EditingDispatchRunTerminationRequest
+         * @description Cancel or supersede one open editing dispatch run.
+         *
+         *     Every field has a default so a bare Cancel request works; a newer
+         *     assistant sends optional fields only when their value differs from it.
+         */
+        EditingDispatchRunTerminationRequest: {
+            /**
+             * Action
+             * @default cancelled
+             * @enum {string}
+             */
+            action?: "cancelled" | "superseded";
+            /**
+             * Expected Status
+             * @default null
+             */
+            expected_status?: string | null;
+            /**
+             * Reason
+             * @default Cancelled.
+             */
+            reason?: string;
+            /**
+             * Replacement Run Id
+             * @default null
+             */
+            replacement_run_id?: string | null;
         };
         /** EnableCollaborationRequest */
         EnableCollaborationRequest: {
@@ -16746,6 +16824,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MediaEditDispatchBatchClaimResponse"];
                 };
+            };
+        };
+    };
+    terminateMediaEditDispatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditingDispatchRunTerminationRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -26493,6 +26618,53 @@ export interface operations {
             };
         };
     };
+    terminateSourceCleaningDispatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditingDispatchRunTerminationRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     listSourceAssets: {
         parameters: {
             query?: {
@@ -26742,6 +26914,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SpeechOptimizationDispatchBatchClaimResponse"];
                 };
+            };
+        };
+    };
+    terminateSpeechOptimizationDispatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditingDispatchRunTerminationRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

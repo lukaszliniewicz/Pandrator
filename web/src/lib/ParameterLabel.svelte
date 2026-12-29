@@ -177,7 +177,7 @@
     color: #f1d9ff;
   }
   .compact .parameter-tooltip {
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   .parameter-help.compact {
     min-width: 1.25rem;

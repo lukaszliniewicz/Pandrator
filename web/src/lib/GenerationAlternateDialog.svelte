@@ -489,7 +489,7 @@
                 >{onvoicelabel(voice)}</option
               >{/each}
           </select>
-          <span class="muted mt-1 block text-[.67rem]"
+          <span class="muted mt-1 block text-xs"
             >Published voice references appear here when ready for this
             provider.</span
           >
@@ -560,7 +560,7 @@
           <label class="text-sm font-semibold"
             >Chatterbox exaggeration
             <input
-              class="field mt-1 w-full"
+              class="input mt-1 w-full"
               type="number"
               min="0"
               max="2"
@@ -576,7 +576,7 @@
           <label class="text-sm font-semibold"
             >Chatterbox CFG weight
             <input
-              class="field mt-1 w-full"
+              class="input mt-1 w-full"
               type="number"
               min="0"
               max="2"
@@ -610,7 +610,7 @@
             <label class="text-sm font-semibold"
               >RVC model
               <select
-                class="field mt-1 w-full"
+                class="input mt-1 w-full"
                 value={String(alternateRvc.model ?? '')}
                 onchange={(event) =>
                   (alternateRvc = {
@@ -627,7 +627,7 @@
             <label class="text-sm font-semibold"
               >Pitch
               <input
-                class="field mt-1 w-full"
+                class="input mt-1 w-full"
                 type="number"
                 min="-24"
                 max="24"
@@ -642,7 +642,7 @@
             <label class="text-sm font-semibold"
               >Index rate
               <input
-                class="field mt-1 w-full"
+                class="input mt-1 w-full"
                 type="number"
                 min="0"
                 max="1"
@@ -698,7 +698,7 @@
     border: 1px solid var(--line);
     border-radius: 0.55rem;
     padding: 0.4rem 0.6rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .action.primary {

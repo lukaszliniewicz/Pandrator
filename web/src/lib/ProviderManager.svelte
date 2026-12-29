@@ -797,14 +797,14 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <h2 class="font-semibold">{provider.label}</h2>
                   <span
-                    class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[.65rem] font-bold uppercase text-[var(--accent)]"
+                    class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-bold text-[var(--accent)]"
                     >{provider.enabled ? 'Enabled' : 'Disabled'}</span
                   ><span
-                    class="rounded-full border border-[var(--line)] px-2 py-0.5 text-[.65rem] font-bold uppercase"
+                    class="rounded-full border border-[var(--line)] px-2 py-0.5 text-xs font-bold"
                     >{provider.credential_configured
                       ? `Key: ${provider.credential_source}`
                       : 'No key'}</span
-                  ><span class="muted text-[.68rem]"
+                  ><span class="muted text-xs"
                     >{models[provider.id]?.filter((item) => item.is_active)
                       .length ?? 0}/{models[provider.id]?.length ?? 0} models active</span
                   >
@@ -879,16 +879,16 @@
                       <span class="truncate font-mono text-sm font-semibold"
                         >{model.model_id}</span
                       ><span
-                        class="rounded-full border border-[var(--line)] px-2 py-0.5 text-[.65rem] font-bold uppercase"
+                        class="rounded-full border border-[var(--line)] px-2 py-0.5 text-xs font-bold"
                         class:bg-[var(--accent-soft)]={model.is_active}
                         class:text-[var(--accent)]={model.is_active}
                         >{model.is_active ? 'Active' : 'Inactive'}</span
                       >{#if model.is_default}<span
-                          class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[.65rem] font-bold uppercase text-[var(--accent)]"
+                          class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-bold text-[var(--accent)]"
                           >Default model</span
                         >{/if}
                       {#if model.supports_audio_input}<span
-                          class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[.65rem] font-bold uppercase text-violet-700"
+                          class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-bold text-[var(--accent)]"
                           >Audio input declared</span
                         >{/if}
                     </div>
@@ -899,7 +899,7 @@
                         model.input_cost_per_million ??
                         '—'} / output ${model.output_cost_per_million ?? '—'}
                     </p>
-                    <p class="muted mt-1 text-[.68rem] capitalize">
+                    <p class="muted mt-1 text-xs capitalize">
                       Inputs {(model.input_modalities ?? ['text']).join(', ')} · outputs
                       {(model.output_modalities ?? ['text']).join(', ')}
                     </p>
@@ -982,7 +982,7 @@
             >Starting profile<select
               value={providerProfileId}
               onchange={(event) => applyProfile(event.currentTarget.value)}
-              class="field"
+              class="input mt-1.5 w-full"
               ><option value="">Manual configuration</option
               >{#each profiles as profile}<option value={profile.id}
                   >{profile.label}</option
@@ -995,14 +995,14 @@
           <label class="text-sm font-semibold"
             >Display name<input
               bind:value={providerLabel}
-              class="field"
+              class="input mt-1.5 w-full"
             /></label
           >
           <label class="text-sm font-semibold"
             >LiteLLM provider<input
               bind:value={providerKey}
               list="litellm-providers"
-              class="field"
+              class="input mt-1.5 w-full"
             /><datalist id="litellm-providers"
               >{#each providerKeys as key}<option value={key}
                 ></option>{/each}</datalist
@@ -1012,7 +1012,7 @@
             >API base URL<input
               bind:value={providerUrl}
               placeholder="Provider default, or http://127.0.0.1:1234/v1"
-              class="field"
+              class="input mt-1.5 w-full"
             /><small class="muted mt-1 block font-normal"
               >Leave blank when the LiteLLM adapter owns endpoint discovery.</small
             ></label
@@ -1103,18 +1103,18 @@
                     list="request-option-keys"
                     aria-label="Request option name"
                     placeholder="Option name"
-                    class="subfield"
+                    class="input input-sm w-full"
                   /><select
                     bind:value={row.type}
                     aria-label="Request option type"
-                    class="subfield"
+                    class="input input-sm w-full"
                     ><option value="text">Text</option><option value="number"
                       >Number</option
                     ><option value="boolean">Boolean</option></select
                   >{#if row.type === 'boolean'}<select
                       bind:value={row.value}
                       aria-label={`${row.key || 'Request option'} value`}
-                      class="subfield"
+                      class="input input-sm w-full"
                       ><option value="true">True</option><option value="false"
                         >False</option
                       ></select
@@ -1123,7 +1123,7 @@
                       type={row.type === 'number' ? 'number' : 'text'}
                       aria-label={`${row.key || 'Request option'} value`}
                       placeholder="Value"
-                      class="subfield"
+                      class="input input-sm w-full"
                     />{/if}<button
                     type="button"
                     onclick={() => removeRequestOption(row.id)}
@@ -1188,7 +1188,7 @@
           >Canonical model ID<input
             bind:value={modelId}
             placeholder="Model ID exposed by the endpoint"
-            class="field"
+            class="input mt-1.5 w-full"
           /></label
         >
         <DialogError message={form.error} />
@@ -1244,7 +1244,7 @@
               type="number"
               step="any"
               placeholder="Omit"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /><small class="muted mt-1 block font-normal"
               >Blank omits it; 0 is sent explicitly.</small
             ></label
@@ -1253,7 +1253,7 @@
               bind:value={reasoning}
               list="reasoning-values"
               placeholder="Omit or custom"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /><datalist id="reasoning-values"
               ><option value="minimal"></option><option value="low"
               ></option><option value="medium"></option><option value="high"
@@ -1265,7 +1265,7 @@
               type="number"
               min="0"
               step="any"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /></label
           ><label class="text-sm font-semibold"
             >Cached input USD / million<input
@@ -1274,7 +1274,7 @@
               min="0"
               step="any"
               placeholder="Use input rate"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /></label
           ><label class="text-sm font-semibold sm:col-span-2"
             >Output USD / million<input
@@ -1282,7 +1282,7 @@
               type="number"
               min="0"
               step="any"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /></label
           ><label class="text-sm font-semibold"
             >Context window (tokens)<input
@@ -1290,7 +1290,7 @@
               type="number"
               min="4096"
               step="1"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /><small class="muted mt-1 block font-normal"
               >Research budgeting defaults unknown models to 262,144.</small
             ></label
@@ -1301,7 +1301,7 @@
               min="1"
               step="1"
               placeholder="Optional"
-              class="field font-normal"
+              class="input mt-1.5 w-full"
             /><small class="muted mt-1 block font-normal"
               >Reserves context space for safe input partitioning; it is not a
               generation request cap.</small
@@ -1401,7 +1401,7 @@
             class="mt-5 block text-sm font-semibold"
             >New default model<select
               bind:value={replacementModelRecordId}
-              class="field"
+              class="input mt-1.5 w-full"
               >{#each replacements as model}<option value={model.id}
                   >{providers.find((item) => item.id === model.provider_id)
                     ?.label} · {model.model_id}</option
@@ -1448,26 +1448,6 @@
 {/if}
 
 <style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
-    padding: 0.68rem 0.78rem;
-    font-weight: 400;
-  }
-  .subfield {
-    width: 100%;
-    min-height: 2.35rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    padding: 0.5rem 0.65rem;
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--ink);
-  }
   .provider-header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

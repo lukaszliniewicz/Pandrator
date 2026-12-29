@@ -162,7 +162,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--muted);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
   }
   .workspace-notices {
     flex: none;

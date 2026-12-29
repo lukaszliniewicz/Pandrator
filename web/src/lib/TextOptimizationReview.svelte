@@ -257,7 +257,7 @@
   {#snippet notices()}
     {#if error && rows.length}<p
         role="alert"
-        class="border-b border-red-500/30 px-4 py-2 text-sm text-[var(--danger)]"
+        class="border-b border-[var(--danger)]/40 px-4 py-2 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}
@@ -303,13 +303,13 @@
         <LoaderCircle class="animate-spin" size={26} />
       </div>
     {:else if error && !rows.length}<p
-        class="rounded-xl bg-red-500/10 p-4 text-sm text-[var(--danger)]"
+        class="rounded-xl bg-[var(--danger-soft)] p-4 text-sm text-[var(--danger)]"
       >
         {error}
       </p>
     {:else}
       <div
-        class="mb-3 hidden grid-cols-[4rem_1fr_1fr] gap-3 px-3 text-xs font-bold uppercase tracking-wider text-[var(--muted)] md:grid"
+        class="mb-3 hidden grid-cols-[4rem_1fr_1fr] gap-3 px-3 text-xs font-bold text-[var(--muted)] md:grid"
       >
         <span>Item</span><span>Original</span><span>Optimized · editable</span>
       </div>
@@ -341,8 +341,7 @@
               disabled={saving}
               data-optimization-search-index={row.index}
               rows="3"
-              class="min-h-24 resize-y rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 text-sm leading-6"
-            ></textarea>
+              class="input min-h-24 resize-y leading-6"></textarea>
           </article>
         {/each}
       </div>

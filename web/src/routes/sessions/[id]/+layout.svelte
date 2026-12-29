@@ -661,7 +661,7 @@
               ? sourceContext.session.workflow_kind.replace('_', ' ')
               : `${sourceContext.outcome?.value?.focus ?? 'custom'} plan`}</span
           ><span
-            class="rounded-full bg-[var(--accent-soft)] px-2 py-1 font-semibold uppercase text-[var(--accent)]"
+            class="rounded-full bg-[var(--accent-soft)] px-2 py-1 font-semibold text-[var(--accent)]"
             >{languageLabel(
               workspace.source.languages.value?.project?.source_language ||
                 sourceContext.session.source_language
@@ -687,7 +687,7 @@
           <label class="text-xs font-semibold"
             >Project language
             <select
-              class="mt-1 block max-w-72 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
+              class="input mt-1 block max-w-72"
               aria-label="Project language"
               value={languageContextId}
               onchange={(event) => switchLanguage(event.currentTarget.value)}

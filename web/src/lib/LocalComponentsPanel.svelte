@@ -943,7 +943,7 @@
   {#if error}
     <div
       role="alert"
-      class="mt-4 flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+      class="mt-4 flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
     >
       <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span>
     </div>
@@ -964,7 +964,7 @@
   {:else if !status?.available}
     <div class="mt-5 rounded-2xl border border-[var(--line)] p-5">
       <div class="flex items-start gap-3">
-        <CircleAlert class="mt-0.5 shrink-0 text-amber-500" size={19} />
+        <CircleAlert class="mt-0.5 shrink-0 text-[var(--warning)]" size={19} />
         <div>
           <h3 class="font-semibold">Local manager unavailable</h3>
           <p class="muted mt-1 text-sm">
@@ -1027,7 +1027,7 @@
                 <h3 class="text-sm font-semibold">{group.label}</h3>
               {/if}
               <span
-                class="muted rounded-full border border-[var(--line)] px-2 py-0.5 text-[.65rem] font-bold"
+                class="muted rounded-full border border-[var(--line)] px-2 py-0.5 text-xs font-bold"
                 >{group.items.length}</span
               >
             </div>
@@ -1105,7 +1105,7 @@
                     </div>
 
                     {#if component.inspection.problems?.length}
-                      <p class="mt-3 text-xs text-amber-600">
+                      <p class="mt-3 text-xs text-[var(--warning)]">
                         {component.inspection.problems.join(' ')}
                       </p>
                     {/if}
@@ -1120,7 +1120,7 @@
                       <label class="mt-4 block text-xs font-semibold">
                         Use this computer's
                         <select
-                          class="field"
+                          class="input mt-1.5 w-full"
                           value={selectedCompute(component)}
                           disabled={busy}
                           onchange={(event) =>
@@ -1145,7 +1145,7 @@
                           <label class="block text-xs font-semibold">
                             {option.label}
                             <select
-                              class="field"
+                              class="input mt-1.5 w-full"
                               value={selectedInstallOption(component, option)}
                               disabled={busy}
                               onchange={(event) =>
@@ -1244,7 +1244,9 @@
                           onselect={(ids) => selectModels(component, ids)}
                         />
                         {#if !modelSelectionValid(component)}
-                          <p class="mt-2 text-xs font-semibold text-amber-600">
+                          <p
+                            class="mt-2 text-xs font-semibold text-[var(--warning)]"
+                          >
                             Choose at least one model.
                           </p>
                         {/if}
@@ -1366,7 +1368,7 @@
                     <strong
                       class={check.status === 'error'
                         ? 'text-[var(--danger)]'
-                        : 'text-amber-600'}
+                        : 'text-[var(--warning)]'}
                       title={check.id}
                       >{check.status === 'error'
                         ? 'Problem'
@@ -1400,7 +1402,7 @@
           <label class="mt-4 block text-xs font-semibold">
             Release file (JSON, signed by the project)
             <input
-              class="field"
+              class="input mt-1.5 w-full"
               type="file"
               accept="application/json,.json"
               onchange={(event) =>
@@ -1466,15 +1468,6 @@
 {/if}
 
 <style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    padding: 0.55rem 0.65rem;
-    color: var(--ink);
-  }
   .status-dot {
     display: block;
     width: 0.65rem;
@@ -1494,12 +1487,12 @@
     animation: pulse 1.4s ease-in-out infinite;
   }
   .status-dot.degraded {
-    background: #d97706;
+    background: var(--warning);
     opacity: 1;
   }
   .status-dot.unhealthy,
   .status-dot.failed {
-    background: #dc2626;
+    background: var(--danger);
     opacity: 1;
   }
   @keyframes pulse {

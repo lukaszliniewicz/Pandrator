@@ -210,7 +210,7 @@
   .choice-message {
     padding: 0.45rem 0.55rem;
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   .create-choice {
     width: 100%;

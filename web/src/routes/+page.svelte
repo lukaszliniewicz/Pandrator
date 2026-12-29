@@ -86,7 +86,7 @@
         skipKindStep = false;
         wizard = true;
       }}
-      class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-white"
+      class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-3 text-sm font-semibold text-white"
       ><CirclePlus size={18} /> New project</button
     >
   </header>
@@ -226,11 +226,10 @@
     align-items: flex-start;
     min-height: 12rem;
     border: 1px solid var(--line);
-    border-radius: 1.5rem;
+    border-radius: 1rem;
     background: var(--paper-strong);
     padding: 1.5rem;
     text-align: left;
-    box-shadow: var(--shadow);
   }
   .task :global(svg) {
     color: var(--accent);
@@ -248,6 +247,5 @@
   }
   .task:hover {
     border-color: var(--accent);
-    transform: translateY(-2px);
   }
 </style>

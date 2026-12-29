@@ -85,8 +85,7 @@
 >
   {#snippet header()}
     <div class="min-w-0 flex-1">
-      <div class="section-label">Generation segment {item.ordinal + 1}</div>
-      <div class="mt-1 flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <h2 id="segment-optimization-title" class="text-lg font-semibold">
           Review speech delivery
         </h2>
@@ -98,6 +97,7 @@
           >
           <span class="plan-state neutral">{plan.mode_used}</span>
         {/if}
+        <span class="muted text-sm">Segment {item.ordinal + 1}</span>
       </div>
       <p class="muted mt-1 text-xs">
         Display text remains unchanged. Saving this delivery marks existing
@@ -138,7 +138,7 @@
         <div class="grid gap-px bg-[var(--line)] md:grid-cols-2">
           <div class="bg-[var(--paper-strong)] p-4">
             <h4
-              class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
+              class="flex items-center gap-2 text-xs font-bold text-[var(--muted)]"
             >
               <WandSparkles size={14} /> Planned changes
             </h4>
@@ -148,7 +148,7 @@
                   <div class="decision-row">
                     <div class="min-w-0">
                       <strong>{decision.written}</strong>
-                      <div class="muted mt-0.5 truncate text-[.65rem]">
+                      <div class="muted mt-0.5 truncate text-xs">
                         {(decision.signals ?? []).join(' · ') || decision.task}
                       </div>
                     </div>
@@ -161,7 +161,7 @@
                         class="font-mono text-xs font-semibold text-[var(--accent)]"
                         >{decision.spoken || decision.written}</span
                       >
-                      <div class="muted mt-0.5 text-[.62rem] uppercase">
+                      <div class="muted mt-0.5 text-xs">
                         {decision.action}{decision.confidence
                           ? ` · ${decision.confidence}`
                           : ''}
@@ -178,7 +178,7 @@
           </div>
           <div class="bg-[var(--paper-strong)] p-4">
             <h4
-              class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
+              class="flex items-center gap-2 text-xs font-bold text-[var(--muted)]"
             >
               <ShieldCheck size={14} /> Reused and proposed
             </h4>
@@ -201,10 +201,10 @@
             {/if}
             {#if plan.proposals?.length}
               <div
-                class="mt-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3"
+                class="mt-4 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3"
               >
                 <div
-                  class="flex items-center gap-2 text-xs font-semibold text-amber-700"
+                  class="flex items-center gap-2 text-xs font-semibold text-[var(--warning)]"
                 >
                   <TriangleAlert size={14} />{plan.proposals.length} pronunciation
                   {plan.proposals.length === 1 ? 'needs' : 'need'} review
@@ -212,7 +212,7 @@
                 <div class="mt-2 flex flex-wrap gap-1.5">
                   {#each plan.proposals as proposal}
                     <span
-                      class="rounded-full bg-[var(--paper)] px-2 py-1 font-mono text-[.65rem]"
+                      class="rounded-full bg-[var(--paper)] px-2 py-1 font-mono text-xs"
                       >{proposal.source_form} → {proposal.phonetic}</span
                     >
                   {/each}
@@ -230,7 +230,7 @@
                 {message}
               </p>{/each}
             {#each plan.validation.warnings ?? [] as message}<p
-                class="mt-1 text-amber-700"
+                class="mt-1 text-[var(--warning)]"
               >
                 {message}
               </p>{/each}
@@ -265,9 +265,7 @@
       <div class="grid gap-4">
         <TextDiff before={String(item.text ?? '')} after={text} />
         <section>
-          <h3
-            class="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
-          >
+          <h3 class="mb-2 text-xs font-bold text-[var(--muted)]">
             Speech delivery · editable
           </h3>
           <textarea
@@ -275,16 +273,13 @@
             disabled={readOnly || saving}
             aria-label="Speech delivery text"
             oninput={(event) => ontext(event.currentTarget.value)}
-            class="min-h-44 w-full resize-y rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 text-sm leading-7"
-          ></textarea>
+            class="input min-h-44 w-full resize-y leading-7"></textarea>
         </section>
       </div>
     {:else}
       <div class="grid gap-4 md:grid-cols-2">
         <section>
-          <h3
-            class="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
-          >
+          <h3 class="mb-2 text-xs font-bold text-[var(--muted)]">
             Display text
           </h3>
           <div
@@ -294,9 +289,7 @@
           </div>
         </section>
         <section>
-          <h3
-            class="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
-          >
+          <h3 class="mb-2 text-xs font-bold text-[var(--muted)]">
             Speech delivery · editable
           </h3>
           <textarea
@@ -304,8 +297,7 @@
             disabled={readOnly || saving}
             aria-label="Speech delivery text"
             oninput={(event) => ontext(event.currentTarget.value)}
-            class="h-full min-h-44 w-full resize-y rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 text-sm leading-7"
-          ></textarea>
+            class="input h-full min-h-44 w-full resize-y leading-7"></textarea>
         </section>
       </div>
     {/if}
@@ -329,14 +321,12 @@
     background: color-mix(in srgb, var(--success) 15%, transparent);
     padding: 0.22rem 0.5rem;
     color: var(--success);
-    font-size: 0.58rem;
+    font-size: 0.8125rem;
     font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .plan-state.safe_fallback {
     background: rgba(245, 158, 11, 0.14);
-    color: #a16207;
+    color: var(--warning);
   }
   .plan-state.neutral {
     background: var(--accent-soft);
@@ -351,7 +341,7 @@
     border-radius: 0.7rem;
     background: var(--paper);
     padding: 0.6rem 0.7rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   .action {
     display: flex;
@@ -360,7 +350,7 @@
     border: 1px solid var(--line);
     border-radius: 0.55rem;
     padding: 0.4rem 0.6rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .action.primary {

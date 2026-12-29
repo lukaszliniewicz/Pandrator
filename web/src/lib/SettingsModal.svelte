@@ -41,12 +41,14 @@
       class="flex items-start justify-between gap-4 border-b border-[var(--line)] px-6 py-5"
     >
       <div>
-        <div class="section-label">
-          {sessionId ? 'Project settings' : 'Workspace defaults'}
-        </div>
-        <h2 id="settings-modal-title" class="mt-1 text-2xl font-semibold">
+        <h2 id="settings-modal-title" class="text-2xl font-semibold">
           {title}
         </h2>
+        <p class="muted mt-1 text-sm">
+          {sessionId
+            ? 'For this project'
+            : 'For new projects in this workspace'}
+        </p>
         {#if description}<p class="muted mt-2 max-w-3xl text-sm">
             {description}
           </p>{/if}

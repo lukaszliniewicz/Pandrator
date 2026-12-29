@@ -46,7 +46,7 @@
     border-radius: 0.35rem;
     background: var(--accent-soft);
     color: var(--ink);
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     vertical-align: middle;
   }
@@ -57,13 +57,13 @@
   }
   .direction-status {
     flex: none;
-    font-size: 0.61rem;
+    font-size: 0.8125rem;
     opacity: 0.8;
   }
   .direction-badge[data-support='unsupported'],
   .direction-badge[data-support='unknown'] {
     border-style: dashed;
-    background: color-mix(in srgb, var(--paper-strong) 85%, #b67d26);
+    background: color-mix(in srgb, var(--paper-strong) 85%, var(--warning));
   }
   .direction-badge[data-support='disabled'] {
     opacity: 0.65;

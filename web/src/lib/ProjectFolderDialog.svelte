@@ -128,7 +128,7 @@
           maxlength="128"
           required
           disabled={busy}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+          class="input mt-2 w-full"
         />
         <label
           for="project-folder-parent"
@@ -137,7 +137,7 @@
           id="project-folder-parent"
           bind:value={parent}
           disabled={busy}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
+          class="input mt-2 w-full"
           ><option value="">Top level</option>{#each choices as item}<option
               value={item.id}>{folderPath(item, store.value.items)}</option
             >{/each}</select

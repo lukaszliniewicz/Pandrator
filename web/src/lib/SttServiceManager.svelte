@@ -367,10 +367,13 @@
           <label class="mt-6 block text-sm font-semibold"
             >Base URL<input
               bind:value={editing.api_base}
-              class="field"
+              class="input mt-1.5 w-full"
             /></label
           ><label class="mt-4 block text-sm font-semibold"
-            >Model<input bind:value={editing.model} class="field" /></label
+            >Model<input
+              bind:value={editing.model}
+              class="input mt-1.5 w-full"
+            /></label
           >
           {#if serviceId(editing.id).startsWith('azure_mai_transcribe_')}
             <label class="mt-4 block text-sm font-semibold"
@@ -383,7 +386,7 @@
                     'stt_transcribe_style',
                     event.currentTarget.value
                   )}
-                class="field"
+                class="input mt-1.5 w-full"
                 ><option value="readability">Readable transcript</option><option
                   value="verbatim">Verbatim · preserve fillers</option
                 ></select
@@ -400,7 +403,7 @@
               <div class="mt-4 grid gap-4 sm:grid-cols-3">
                 <label class="text-xs font-semibold"
                   >Maximum chunk (minutes)<input
-                    class="field"
+                    class="input mt-1.5 w-full"
                     type="number"
                     min="10"
                     max="110"
@@ -416,7 +419,7 @@
                   /></label
                 ><label class="text-xs font-semibold"
                   >Boundary search (minutes)<input
-                    class="field"
+                    class="input mt-1.5 w-full"
                     type="number"
                     min="1"
                     max="15"
@@ -432,7 +435,7 @@
                   /></label
                 ><label class="text-xs font-semibold"
                   >Preferred silence (seconds)<input
-                    class="field"
+                    class="input mt-1.5 w-full"
                     type="number"
                     min="0.5"
                     max="10"

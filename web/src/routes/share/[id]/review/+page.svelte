@@ -532,7 +532,7 @@
     </div>
     {#if preview && !preview.target_is_head}<p
         role="alert"
-        class="w-full rounded-xl border border-amber-300 p-2 text-sm text-amber-800 dark:text-amber-200"
+        class="w-full rounded-xl border border-[var(--warning)]/40 p-2 text-sm text-[var(--warning)]"
       >
         {staleWarning}
       </p>{/if}
@@ -550,7 +550,7 @@
     >{/if}
   {#if error}<p
       role="alert"
-      class="rounded-xl border border-red-400/40 p-3 text-[var(--danger)]"
+      class="rounded-xl border border-[var(--danger)]/40 p-3 text-[var(--danger)]"
     >
       {error}
     </p>{/if}

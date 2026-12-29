@@ -64,7 +64,7 @@
     >
       <label class="min-w-40 flex-1 text-sm"
         >Find a sound<input
-          class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2"
+          class="input mt-1 w-full"
           bind:value={query}
           maxlength="200"
           type="search"

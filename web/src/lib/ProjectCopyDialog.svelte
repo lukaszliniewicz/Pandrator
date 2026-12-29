@@ -71,8 +71,7 @@
       left.requirement_id.localeCompare(right.requirement_id)
     )
   );
-  const fieldClass =
-    'mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 disabled:opacity-60';
+  const fieldClass = 'input mt-1.5 w-full';
 
   onMount(() => {
     name = `${Array.from(projectName).slice(0, 248).join('')} (copy)`;

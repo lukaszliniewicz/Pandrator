@@ -240,7 +240,7 @@
   .time {
     min-width: 2.35rem;
     font-variant-numeric: tabular-nums;
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     color: var(--muted);
   }
@@ -248,22 +248,22 @@
     text-align: right;
   }
   .compact .time {
-    font-size: 0.57rem;
+    font-size: 0.8125rem;
   }
   .compact .duration,
   .compact .volume {
     display: none;
   }
   .audio-player.failed {
-    border-color: color-mix(in srgb, #ef4444 45%, var(--line));
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
   }
   .retry {
-    color: #dc2626;
+    color: var(--danger);
   }
   .failure {
     max-width: 15rem;
-    color: #dc2626;
-    font-size: 0.65rem;
+    color: var(--danger);
+    font-size: 0.8125rem;
     line-height: 1.2;
   }
   @media (max-width: 640px) {

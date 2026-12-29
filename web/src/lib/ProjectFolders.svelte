@@ -72,7 +72,7 @@
       aria-label="Folder"
       value={selected}
       onchange={(event) => onselect(event.currentTarget.value)}
-      class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
+      class="input mt-1 w-full"
     >
       <option value="">All projects</option>
       <option value="unfiled">Unfiled</option>

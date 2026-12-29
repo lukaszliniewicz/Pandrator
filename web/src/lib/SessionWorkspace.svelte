@@ -1125,7 +1125,7 @@
           !snapshot?.sources.length ||
           snapshot?.stages.find((item) => item.key === 'generate_audio')
             ?.status === 'running'}
-        class="flex shrink-0 items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40"
+        class="flex shrink-0 items-center gap-2 rounded-xl bg-[var(--action-bg)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40"
         >{#if starting}<LoaderCircle size={17} class="animate-spin" /> Starting…{:else}<Play
             size={17}
           /> Generate audio segments{/if}</button
@@ -1176,7 +1176,7 @@
   {#if error || workflowStore.error}<div
       bind:this={errorBox}
       role="alert"
-      class="mb-5 flex scroll-my-24 items-start gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+      class="mb-5 flex scroll-my-24 items-start gap-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
     >
       <CircleAlert class="mt-0.5 shrink-0" size={17} /><span
         >{error || workflowStore.error}{#if error && error === voiceChoiceError}
@@ -1562,13 +1562,12 @@
   .mode-choice {
     border-radius: 0.65rem;
     padding: 0 0.85rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     color: var(--muted);
   }
   .mode-choice.mode-active {
     background: var(--action-bg);
     color: white;
-    box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 24%, transparent);
   }
 </style>

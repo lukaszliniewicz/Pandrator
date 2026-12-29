@@ -777,7 +777,7 @@
               selectedRunVersionId = '';
               audioVersionSide = 'after';
             }}
-            class="mt-1 block max-w-sm rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 block max-w-sm"
             ><option value="">Do not select generated audio</option
             >{#each selectableRuns as item}<option value={item.id}
                 >{item.label}{item.timing_repair || item.second_pass_skip_reason
@@ -814,7 +814,7 @@
           !session ||
           !outputProfile ||
           Boolean(subtitleChoiceIssue)}
-        class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+        class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
         >{#if busy}<LoaderCircle
             class="animate-spin"
             size={16}
@@ -827,7 +827,7 @@
   </div>
   {#if subtitleChoiceIssue}<p
       role="alert"
-      class="rounded-xl border border-amber-400/50 bg-amber-500/10 p-4 text-sm"
+      class="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4 text-sm"
     >
       {subtitleChoiceIssue}
     </p>{/if}
@@ -954,7 +954,7 @@
             {:else if exportAudioHint && intendedExport.usesGeneratedAudio}
               <dd
                 class="mt-1 text-xs"
-                class:text-amber-600={exportAudioHint.status !== 'named'}
+                class:text-[var(--warning)]={exportAudioHint.status !== 'named'}
                 data-testid="export-audio-version"
               >
                 {exportAudioHint.headline}
@@ -991,7 +991,7 @@
   {#if message}<p class="rounded-xl bg-[var(--accent-soft)] p-3 text-sm">
       {message}
     </p>{/if}{#if error}<p
-      class="rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+      class="rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}
@@ -1082,7 +1082,7 @@
                   <button
                     onclick={() => decideVideoTail(job, 'extend')}
                     disabled={busy}
-                    class="rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    class="rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                     >Freeze last frame and continue</button
                   >
                 </div>
@@ -1137,9 +1137,7 @@
     {#if artifacts.length}<div class="mt-4 space-y-5">
         {#each outputGroups as group}
           {#if group.items.length}<div>
-              <h3
-                class="muted mb-2 text-xs font-semibold uppercase tracking-wide"
-              >
+              <h3 class="muted mb-2 text-xs font-semibold">
                 {group.label}
               </h3>
               {#if group.description}<p class="muted mb-3 text-xs">
@@ -1194,7 +1192,7 @@
                             >{/if}
                         </div>
                         {#if exportAudioCandidates.has(artifact.id)}<div
-                            class="mt-1 text-xs text-amber-600"
+                            class="mt-1 text-xs text-[var(--warning)]"
                             data-testid="export-audio-candidate"
                           >
                             Export candidate: {exportAudioCandidates.get(
@@ -1238,7 +1236,7 @@
                             title={isAssemblyArtifact(artifact)
                               ? 'Remove intermediate assembly'
                               : 'Remove export'}
-                            class="grid min-h-11 min-w-11 place-items-center rounded-lg p-2 text-[var(--danger)] hover:bg-red-500/10 disabled:opacity-50"
+                            class="grid min-h-11 min-w-11 place-items-center rounded-lg p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
                             >{#if deleting[artifact.id]}<LoaderCircle
                                 class="animate-spin"
                                 size={16}

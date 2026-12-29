@@ -37,7 +37,7 @@
       <label class="text-xs font-semibold">
         {key === 'stability' ? 'Stability' : 'Similarity'}
         <input
-          class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+          class="input mt-1 w-full"
           type="number"
           min="0"
           max="1"

@@ -57,6 +57,15 @@ def workflow_improvements_paths():
         "/api/v1/dispatch-runs/{runId}/terminate": {
             "post": operation("terminateDispatchRun", "app.run", model="DispatchRunTerminationRequest", write=True),
         },
+        "/api/v1/media-edit-dispatch-runs/{runId}/terminate": {
+            "post": operation("terminateMediaEditDispatchRun", "app.run", model="EditingDispatchRunTerminationRequest", write=True),
+        },
+        "/api/v1/source-cleaning-dispatch-runs/{runId}/terminate": {
+            "post": operation("terminateSourceCleaningDispatchRun", "app.run", model="EditingDispatchRunTerminationRequest", write=True),
+        },
+        "/api/v1/speech-optimization-dispatch-runs/{runId}/terminate": {
+            "post": operation("terminateSpeechOptimizationDispatchRun", "app.run", model="EditingDispatchRunTerminationRequest", write=True),
+        },
         "/api/v1/dispatch-runs/{runId}/preview": {
             "get": operation("getDispatchPreview", "app.read", parameters=[
                 query("batch_ordinal", {"type": "integer", "minimum": 1}),

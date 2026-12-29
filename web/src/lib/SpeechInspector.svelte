@@ -899,7 +899,10 @@
           >Open analysis and draft review</a
         >
       </p>{/if}
-    {#if context?.preview_error}<p class="text-sm text-amber-700" role="status">
+    {#if context?.preview_error}<p
+        class="text-sm text-[var(--warning)]"
+        role="status"
+      >
         {context.preview_error}
       </p>{/if}
     {#if context && editingVoice && !voiceEnabled}<p
@@ -1424,7 +1427,7 @@
             </div>{/each}
           {#each reports as report}<p
               class:muted={report.status !== 'unsupported'}
-              class:text-amber-700={report.status === 'unsupported'}
+              class:text-[var(--warning)]={report.status === 'unsupported'}
               class="text-xs"
             >
               {report.message}
@@ -1545,13 +1548,13 @@
   }
   .speaker-voice-summary {
     margin-top: 0.65rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--muted);
   }
   .voice-override {
     margin-top: 0.7rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   .voice-override summary {
     cursor: pointer;
@@ -1559,12 +1562,12 @@
   .speaker-cast-link {
     display: inline-block;
     margin-top: 0.75rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     color: var(--accent);
     text-decoration: underline;
   }
   .model-notes {
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     color: var(--muted);
     line-height: 1.5;
   }
@@ -1614,7 +1617,7 @@
     border: 1px solid var(--line);
     border-radius: 0.6rem;
     background: color-mix(in srgb, var(--accent-soft) 45%, var(--paper-strong));
-    font-size: 0.73rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
   }
   .transport-feedback p {
@@ -1626,7 +1629,7 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
   }
   .selection-editor .inspector-footer {
     position: sticky;

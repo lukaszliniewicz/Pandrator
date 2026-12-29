@@ -23,7 +23,7 @@
 {#if lifecycle}
   <aside
     aria-label="Model lifecycle"
-    class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
+    class="mt-4 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4 text-sm"
   >
     <p class="font-semibold">
       {lifecycle.status === 'shut_down'

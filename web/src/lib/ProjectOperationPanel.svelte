@@ -398,20 +398,14 @@
       onclick={() => preview('generate')}>Generate selected</button
     >
     <label class="text-sm"
-      >Speech <select
-        class="rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2"
-        bind:value={speechMode}
-        disabled={busy}
+      >Speech <select class="input" bind:value={speechMode} disabled={busy}
         ><option value="missing">What is missing</option><option value="all"
           >Everything again</option
         ></select
       ></label
     >
     <label class="text-sm"
-      >Export <select
-        class="rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2"
-        bind:value={exportKind}
-        disabled={busy}
+      >Export <select class="input" bind:value={exportKind} disabled={busy}
         ><option value="subtitles">Translated SRT subtitles</option><option
           value="configured">Each language's output settings</option
         ></select
@@ -502,7 +496,7 @@
           >{/each}
         <button
           type="button"
-          class="mt-4 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          class="mt-4 rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           disabled={busy || !canExecute}
           onclick={execute}
           >{startLabel} {languageCount(operation.eligible_count)}</button
@@ -579,7 +573,7 @@
                 onclick={makeBundle}>Prepare ZIP</button
               >
               {#if bundle?.status === 'ready' && bundle.content_url}<a
-                  class="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-white"
+                  class="rounded-lg bg-[var(--action-bg)] px-3 py-2 text-sm font-semibold text-white"
                   href={projectLinkUrl(bundle.content_url)}
                   download>Download ZIP</a
                 >{:else if bundle && ['queued', 'running', 'retrying', 'cancel_requested'].includes(bundle.status)}<span

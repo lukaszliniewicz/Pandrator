@@ -309,7 +309,7 @@
 
     {#if error}
       <div
-        class="flex items-start gap-2 border-b border-red-400/30 bg-red-500/10 px-5 py-3 text-sm text-[var(--danger)]"
+        class="flex items-start gap-2 border-b border-[var(--danger)]/40 bg-[var(--danger-soft)] px-5 py-3 text-sm text-[var(--danger)]"
       >
         <CircleAlert class="mt-0.5 shrink-0" size={16} />{error}
       </div>
@@ -558,10 +558,8 @@
     padding: 1rem 1.1rem;
   }
   .metric-card span {
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
     color: var(--muted);
   }
   .metric-card strong {
@@ -571,7 +569,7 @@
     color: var(--accent);
   }
   .metric-card small {
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     color: var(--muted);
   }
   input,
@@ -605,14 +603,12 @@
   .state {
     border-radius: 999px;
     padding: 0.2rem 0.48rem;
-    font-size: 0.58rem;
+    font-size: 0.8125rem;
     font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .state.proposed {
     background: rgba(245, 158, 11, 0.15);
-    color: #a16207;
+    color: var(--warning);
   }
   .state.reviewed {
     background: color-mix(in srgb, var(--success) 15%, transparent);
@@ -624,7 +620,7 @@
   }
   .danger:hover {
     border-color: rgba(239, 68, 68, 0.35);
-    color: #dc2626;
+    color: var(--danger);
   }
   .field {
     display: flex;
@@ -632,12 +628,12 @@
     gap: 0.45rem;
   }
   .field > span {
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 750;
   }
   .field small {
     color: var(--muted);
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   .preview {
     display: flex;
@@ -649,6 +645,6 @@
     padding: 0.8rem 1rem;
     color: var(--accent);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
   }
 </style>

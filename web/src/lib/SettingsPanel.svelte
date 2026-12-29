@@ -965,7 +965,7 @@
     title={deepLResearchConflict
       ? 'Resolve the translation backend and web research conflict first.'
       : ''}
-    class="tool bg-[var(--accent)] text-white"
+    class="tool bg-[var(--action-bg)] text-white"
     ><Save size={14} /> {saving ? 'Saving…' : 'Save'}</button
   >
 {/snippet}
@@ -1053,12 +1053,11 @@
                   onchange={(next) => set(key, next)}
                   compact
                 />{#if Object.prototype.hasOwnProperty.call(override, key)}<span
-                    class="mt-1 block text-[.65rem] text-[var(--accent)]"
+                    class="mt-1 block text-xs text-[var(--accent)]"
                     >Project override</span
-                  >{:else}<span class="muted mt-1 block text-[.65rem]"
-                    >Inherited</span
+                  >{:else}<span class="muted mt-1 block text-xs">Inherited</span
                   >{/if}{#if key === 'apply_reviewed_pronunciations'}<span
-                    class="muted mt-2 block text-[.68rem] leading-relaxed"
+                    class="muted mt-2 block text-xs leading-relaxed"
                     >Applies reviewed entries from the Pronunciation Library
                     directly to TTS text, even when LLM speech planning is off.
                     Display text stays unchanged.</span
@@ -1094,7 +1093,7 @@
                   onchange={(next) => set(key, next)}
                   compact
                 /><span
-                  class="mt-1 block text-[.65rem] text-[var(--accent)]"
+                  class="mt-1 block text-xs text-[var(--accent)]"
                   class:muted={!Object.prototype.hasOwnProperty.call(
                     override,
                     key
@@ -1105,7 +1104,7 @@
                 >
               </div>{/each}
           </div>
-          {#if researchEnabled}<p class="muted mt-3 text-[.68rem]">
+          {#if researchEnabled}<p class="muted mt-3 text-xs">
               Web research settings belong to correction and translation; speech
               planning uses only the reviewed pronunciation library.
             </p>{/if}
@@ -1130,10 +1129,9 @@
               compact
             />
             {#if Object.prototype.hasOwnProperty.call(override, key)}<span
-                class="mt-1 block text-[.65rem] text-[var(--accent)]"
+                class="mt-1 block text-xs text-[var(--accent)]"
                 >Project override</span
-              >{:else}<span class="muted mt-1 block text-[.65rem]"
-                >Inherited</span
+              >{:else}<span class="muted mt-1 block text-xs">Inherited</span
               >{/if}
           </div>
         {/each}
@@ -1164,7 +1162,7 @@
             onchange={(next) => set('web_research_enabled', next)}
             compact
           /><span
-            class="mt-1 block text-[.65rem] text-[var(--accent)]"
+            class="mt-1 block text-xs text-[var(--accent)]"
             class:muted={!Object.prototype.hasOwnProperty.call(
               override,
               'web_research_enabled'
@@ -1178,7 +1176,7 @@
           >
         </div>
         {#if deepLResearchConflict}<div
-            class="mt-4 flex gap-2 rounded-xl bg-amber-500/10 p-3 text-xs text-amber-700"
+            class="mt-4 flex gap-2 rounded-xl bg-[var(--warning-soft)] p-3 text-xs text-[var(--warning)]"
           >
             <TriangleAlert class="mt-0.5 shrink-0" size={14} />Web research can
             augment the LLM translation backend only. Choose LLM translation or
@@ -1197,7 +1195,7 @@
                   onchange={(next) => set(key, next)}
                   compact
                 /><span
-                  class="mt-1 block text-[.65rem] text-[var(--accent)]"
+                  class="mt-1 block text-xs text-[var(--accent)]"
                   class:muted={!Object.prototype.hasOwnProperty.call(
                     override,
                     key
@@ -1297,7 +1295,7 @@
               />{:else if section === 'tts' && key === 'model' && modelChoices.length}
               <label class="block text-xs font-semibold"
                 >Model<select
-                  class="tts-field"
+                  class="input mt-1.5 block w-full"
                   value={selectedModel}
                   onchange={(event) => changeModel(event.currentTarget.value)}
                   ><option value="">Choose a model</option
@@ -1309,7 +1307,7 @@
             {:else if section === 'tts' && key === 'voice' && selectedTts}
               <label class="block text-xs font-semibold"
                 >Voice<select
-                  class="tts-field"
+                  class="input mt-1.5 block w-full"
                   value={String(effectiveTts.voice ?? '')}
                   onchange={(event) => changeVoice(event.currentTarget.value)}
                   ><option value=""
@@ -1343,7 +1341,7 @@
             {:else if section === 'tts' && key === 'language'}
               <label class="block text-xs font-semibold"
                 >Language<select
-                  class="tts-field"
+                  class="input mt-1.5 block w-full"
                   value={String(effectiveTts.language ?? '')}
                   onchange={(event) =>
                     set('language', event.currentTarget.value)}
@@ -1363,10 +1361,9 @@
                 compact
               />{/if}
             {#if Object.prototype.hasOwnProperty.call(override, key)}<span
-                class="mt-1 block text-[.65rem] text-[var(--accent)]"
+                class="mt-1 block text-xs text-[var(--accent)]"
                 >Project override</span
-              >{:else}<span class="muted mt-1 block text-[.65rem]"
-                >Inherited</span
+              >{:else}<span class="muted mt-1 block text-xs">Inherited</span
               >{/if}
           </div>
         {/each}
@@ -1453,17 +1450,6 @@
 </svelte:element>
 
 <style>
-  .tts-field {
-    display: block;
-    margin-top: 0.4rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0.65rem 0.72rem;
-    font-weight: 400;
-  }
   .tool {
     display: flex;
     align-items: center;
@@ -1471,7 +1457,7 @@
     border: 1px solid var(--line);
     border-radius: 0.65rem;
     padding: 0.5rem 0.65rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .research-card {

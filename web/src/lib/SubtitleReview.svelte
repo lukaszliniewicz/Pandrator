@@ -1693,7 +1693,7 @@
       {#if !readOnlyVersion}<button
           onclick={save}
           disabled={saving || !editColumn}
-          class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
           ><Save size={16} />
           {saving ? 'Saving…' : 'Save revision'}</button
         >{/if}
@@ -1709,7 +1709,7 @@
             disabled={usingVersion}
             onchange={(event) =>
               changeEditableArtifact(event.currentTarget.value)}
-            class="mt-1 w-full min-w-0 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 w-full min-w-0"
             aria-label="Subtitle artifact to edit"
             >{#each columns as column}<option value={column.artifact_id}
                 >{columnLabel(column)}</option
@@ -1730,7 +1730,7 @@
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           ><CircleHelp size={16} /> Needs review
           {#if needsReviewCount}<span
-              class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[.65rem] tabular-nums text-amber-700"
+              class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs tabular-nums text-[var(--warning)]"
               >{needsReviewCount}</span
             >{/if}</button
         >
@@ -1744,7 +1744,7 @@
           class:active={timingOnly}
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           ><Clock3 size={16} /> Timing overlaps {#if timingOverlaps.size}<span
-              class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[.65rem] tabular-nums"
+              class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs tabular-nums"
               >{timingOverlaps.size}</span
             >{/if}</button
         >
@@ -1756,7 +1756,7 @@
           title="Captions that are too fast to read, too long for their lines or shown too briefly"
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           ><Gauge size={16} /> Hard to read {#if captionProblems.size}<span
-              class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[.65rem] tabular-nums"
+              class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs tabular-nums"
               >{captionProblems.size}</span
             >{/if}</button
         >
@@ -1774,7 +1774,7 @@
             disabled={usingVersion ||
               selectedArtifactIds.length >= 4 ||
               comparisonLoading}
-            class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal disabled:opacity-50"
+            class="input mt-1 w-full"
           >
             <option value="">Choose any subtitle revision…</option>
             {#each comparisonStages as stage}
@@ -2006,7 +2006,7 @@
   {#snippet notices()}
     {#if !loading && editMode === 'display' && (timingOverlaps.size || captionProblems.size)}<div
         role="note"
-        class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs sm:px-7"
+        class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-5 py-2 text-xs sm:px-7"
       >
         {#if timingOverlaps.size}<span
             >{timingOverlaps.size} cues have overlapping timing. Listen before changing
@@ -2027,7 +2027,7 @@
       </div>{/if}
     {#if !loading && readOnlyVersion && editColumn}<div
         role="note"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs sm:px-7"
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-5 py-2 text-xs sm:px-7"
       >
         <span
           >An earlier version. To work from it, use it as the output first.</span
@@ -2055,7 +2055,7 @@
       />{/if}
     {#if error || refused.length}<div
         role="alert"
-        class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm sm:mx-7"
+        class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm sm:mx-7"
       >
         {#if refused.length}
           <span
@@ -2149,7 +2149,7 @@
           >Boundary<select
             bind:value={selectedSplitBoundary}
             onchange={chooseSplitBoundary}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2"
+            class="input mt-1 w-full"
             ><option value="">Choose a verified boundary</option
             >{#each splitInspection.boundaries as anchor}<option
                 value={anchor.id}
@@ -2170,12 +2170,12 @@
           <label class="text-xs"
             >First part<textarea
               bind:value={splitLeft}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+              class="input mt-1 w-full"
               rows="3"></textarea></label
           ><label class="text-xs"
             >Second part<textarea
               bind:value={splitRight}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+              class="input mt-1 w-full"
               rows="3"></textarea></label
           >
         </div>
@@ -2185,7 +2185,7 @@
         ><button
           onclick={applySplit}
           disabled={!splitLeft.trim() || !splitRight.trim()}
-          class="mt-3 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+          class="mt-3 rounded-lg bg-[var(--action-bg)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
           >Apply split</button
         >{/if}
     </div>{/if}
@@ -2282,7 +2282,7 @@
                     aria-invalid={refusedKeys.get(passage.id) === 'time'}
                     bind:value={passage.start_ms}
                     onfocus={enterField}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+                    class="input mt-1 w-full"
                   /></label
                 >
                 <label class="text-xs"
@@ -2293,7 +2293,7 @@
                     aria-invalid={refusedKeys.get(passage.id) === 'time'}
                     bind:value={passage.end_ms}
                     onfocus={enterField}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+                    class="input mt-1 w-full"
                   /></label
                 >
                 <label class="text-xs"
@@ -2301,7 +2301,7 @@
                     data-review-focus={`passage-${passage.id}-speaker`}
                     bind:value={passage.speaker}
                     onfocus={enterField}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+                    class="input mt-1 w-full"
                   /></label
                 >
               </div>
@@ -2312,8 +2312,7 @@
                   aria-invalid={refusedKeys.get(passage.id) === 'text'}
                   bind:value={passage.text}
                   onfocus={enterField}
-                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
-                ></textarea></label
+                  class="input mt-1 w-full"></textarea></label
               >
               <label class="mt-2 flex items-center gap-2 text-xs"
                 ><input
@@ -2331,8 +2330,7 @@
                   data-review-focus={`passage-${passage.id}-review_note`}
                   bind:value={passage.review_note}
                   onfocus={enterField}
-                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
-                ></textarea></label
+                  class="input mt-1 w-full"></textarea></label
               >
               <label class="mt-2 flex items-center gap-2 text-xs"
                 ><input
@@ -2364,7 +2362,7 @@
                 class="border-b border-r border-[var(--line)] p-3 text-left capitalize last:border-r-0"
                 ><span class="block">{column.stage.replaceAll('_', ' ')}</span
                 ><span
-                  class="muted mt-0.5 block text-[.68rem] font-normal normal-case"
+                  class="muted mt-0.5 block text-xs font-normal normal-case"
                   >{columnLabel(column)}</span
                 ></th
               >{/each}</tr
@@ -2403,7 +2401,7 @@
                             reviewTime < item.end_ms}
                         >
                           {#if column.artifact_id === editArtifactId && segmentNeedsReview(item)}<div
-                              class="mb-2 flex items-start gap-2 rounded-lg bg-amber-500/10 px-2 py-1.5 text-[.65rem] text-amber-800"
+                              class="mb-2 flex items-start gap-2 rounded-lg bg-[var(--warning-soft)] px-2 py-1.5 text-xs text-[var(--warning)]"
                             >
                               <CircleHelp size={13} class="mt-0.5 shrink-0" />
                               <span class="min-w-0 flex-1">
@@ -2416,7 +2414,7 @@
                           {#if column.artifact_id === editArtifactId && timingOverlaps.has(stageIndex(item))}{@const overlap =
                               timingOverlaps.get(stageIndex(item))!}
                             <p
-                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-xs"
+                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-2 py-1.5 text-xs"
                             >
                               <strong
                                 >Timing overlap · {overlap.overlap_ms} ms.</strong
@@ -2427,7 +2425,7 @@
                               Use Play or Recheck audio below.
                             </p>{/if}
                           {#if column.artifact_id === editArtifactId && editColumn?.limits && captionProblems.has(stageIndex(item))}<p
-                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-xs"
+                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-2 py-1.5 text-xs"
                             >
                               {captionProblemText(
                                 captionProblems.get(stageIndex(item))!,
@@ -2481,21 +2479,21 @@
                                 data-review-focus={`cue-${stageIndex(item)}-speaker`}
                                 bind:value={item.speaker}
                                 placeholder="Unassigned"
-                                class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent px-2 py-1"
+                                class="input input-sm mt-1 w-full"
                               />
                             </label>
                           {:else if speakerLabel(item.speaker)}<div
                               class="mb-2"
                             >
                               <span
-                                class="inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[.65rem] font-semibold text-[var(--muted)]"
+                                class="inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--muted)]"
                                 >{speakerLabel(item.speaker)}</span
                               >
                             </div>{/if}
                           {#if column.artifact_id === editArtifactId}<div
                               class="mb-2 grid grid-cols-2 gap-2"
                             >
-                              <label class="muted text-[.68rem]"
+                              <label class="muted text-xs"
                                 >Start ms<input
                                   type="number"
                                   onfocus={enterField}
@@ -2505,9 +2503,9 @@
                                     recordKey(item)
                                   ) === 'time'}
                                   bind:value={item.start_ms}
-                                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent px-2 py-1"
+                                  class="input input-sm mt-1 w-full"
                                 /></label
-                              ><label class="muted text-[.68rem]"
+                              ><label class="muted text-xs"
                                 >End ms<input
                                   type="number"
                                   onfocus={enterField}
@@ -2517,7 +2515,7 @@
                                     recordKey(item)
                                   ) === 'time'}
                                   bind:value={item.end_ms}
-                                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent px-2 py-1"
+                                  class="input input-sm mt-1 w-full"
                                 /></label
                               >
                             </div>
@@ -2531,7 +2529,7 @@
                               bind:value={item.text}
                               data-subtitle-search-index={searchIndex(item)}
                               rows="3"
-                              class="w-full resize-y rounded-lg border border-[var(--line)] bg-transparent p-2 leading-relaxed"
+                              class="input w-full resize-y leading-relaxed"
                             ></textarea>
                             <div class="mt-2 flex flex-wrap gap-2">
                               <button
@@ -2571,7 +2569,7 @@
                                 onclick={() => removeSegment(item)}
                                 disabled={!canEdit(item, 'delete')}
                                 title={item.edit_capabilities?.reason}
-                                class="flex items-center gap-1 rounded-lg border border-red-400/40 px-2 py-1 text-xs text-[var(--danger)]"
+                                class="flex items-center gap-1 rounded-lg border border-[var(--danger)]/40 px-2 py-1 text-xs text-[var(--danger)]"
                                 ><Trash2 size={13} /> Delete</button
                               >
                               <button
@@ -2620,8 +2618,8 @@
     background: color-mix(in srgb, var(--accent-soft) 22%, transparent);
   }
   .needs-review {
-    border-color: color-mix(in srgb, #f59e0b 48%, var(--line));
-    box-shadow: 0 0 0 1px color-mix(in srgb, #f59e0b 10%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 48%, var(--line));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 10%, transparent);
   }
   :is(input, textarea)[aria-invalid='true'] {
     border-color: var(--danger);

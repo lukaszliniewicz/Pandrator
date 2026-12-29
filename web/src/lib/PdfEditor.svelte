@@ -644,7 +644,7 @@
                 bind:value={pageSelection}
                 oninput={render}
                 placeholder="1-3, 7"
-                class="w-24 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1"
+                class="input input-sm w-24"
               /></label
             >{/if}<label class="muted flex items-center gap-2 px-2 text-xs"
             >Stack opacity<input
@@ -684,7 +684,7 @@
                     pageIndex={page.original_page}
                   />{/if}
                 <div class="px-1 text-sm font-semibold">{page.page_number}</div>
-                <div class="muted px-1 text-[.6rem] uppercase">{page.side}</div>
+                <div class="muted px-1 text-xs">{page.side}</div>
                 <span
                   onclick={(event) => {
                     event.stopPropagation();
@@ -695,7 +695,7 @@
                   role="button"
                   tabindex="0"
                   aria-label={`Delete page ${page.page_number}`}
-                  class="absolute right-1.5 top-1.5 rounded-md bg-[var(--paper)]/80 p-1 hover:bg-red-500/15"
+                  class="absolute right-1.5 top-1.5 rounded-md bg-[var(--paper)]/80 p-1 hover:bg-[var(--danger-soft)]"
                   ><Trash2 size={13} /></span
                 ></button
               >{/each}
@@ -705,11 +705,11 @@
     </fieldset>{/snippet}
   {#snippet notices()}
     {#if error}<div
-        class="mx-auto mb-4 max-w-3xl rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm"
+        class="mx-auto mb-4 max-w-3xl rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm"
       >
         {error}
       </div>{/if}{#if resultMessage}<div
-        class="mx-auto mb-4 flex max-w-3xl items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 p-3 text-sm"
+        class="mx-auto mb-4 flex max-w-3xl items-center gap-2 rounded-xl border border-[var(--success)]/40 bg-[var(--success-soft)] p-3 text-sm"
       >
         <Check size={16} />{resultMessage}
       </div>{/if}
@@ -790,7 +790,7 @@
     gap: 0.4rem;
     border-radius: 0.6rem;
     padding: 0.5rem 0.7rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 650;
     color: var(--muted);
   }
@@ -815,7 +815,7 @@
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
   .selection-box.mask {
-    border-color: #c14343;
+    border-color: var(--danger);
     background: rgb(255 255 255 / 0.82);
   }
 </style>

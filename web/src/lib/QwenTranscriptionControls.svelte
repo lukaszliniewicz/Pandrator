@@ -48,10 +48,7 @@
   <div class="grid gap-3 sm:grid-cols-2">
     <label class="text-sm font-semibold"
       >Qwen model size
-      <select
-        bind:value={model}
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
-      >
+      <select bind:value={model} class="input mt-2 w-full">
         {#if model === ''}<option value="" disabled>Saved default</option>{/if}
         <option value="qwen3_asr_0_6b"
           >Qwen3 ASR 0.6B · smaller · Q8 · 1.01 GB</option
@@ -85,10 +82,7 @@
     >
     <label class="mt-3 block text-sm"
       >Compute backend
-      <select
-        bind:value={backend}
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2"
-      >
+      <select bind:value={backend} class="input mt-2 w-full">
         {#if backend === ''}<option value="" disabled>Saved default</option
           >{/if}
         <option value="auto">Automatic</option>

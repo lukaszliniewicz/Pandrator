@@ -2060,7 +2060,7 @@
               class="text-sm font-semibold"
               >LLM model<select
                 bind:value={draft.model}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                class="input mt-2 w-full"
                 ><option value="default">Application default</option
                 >{#each llmModels as item}<option value={item.value}
                     >{item.label}{item.isDefault ? ' · default' : ''}</option
@@ -2074,7 +2074,7 @@
               <label class="text-sm font-semibold"
                 >Reasoning level<select
                   bind:value={draft.reasoningEffort}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                   ><option value="">Use model default</option><option
                     value="minimal">Minimal · fastest</option
                   ><option value="low">Low · economical</option><option
@@ -2101,7 +2101,7 @@
                   min="1"
                   max="16"
                   bind:value={draft.optimizationConcurrent}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                 /></label
               >
               <p class="muted mt-2 text-xs leading-relaxed">
@@ -2121,7 +2121,7 @@
               <label class="block text-sm font-semibold"
                 >Cue timing context<select
                   bind:value={draft.timingContextMode}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                 >
                   <option value="full">Full timing · best quality</option>
                   <option value="overlap_only"
@@ -2151,7 +2151,7 @@
                     max="10000"
                     step="100"
                     bind:value={draft.timingContextGap}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /><span class="muted mt-1 block font-normal"
                     >The model is asked to preserve a rhetorical boundary at or
                     above this gap, and Pandrator prefers it when forming model
@@ -2170,7 +2170,7 @@
                     max="100000"
                     step="100"
                     bind:value={draft.correctionBatchCharLimit}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 ><label class="text-xs font-semibold"
                   >Maximum cues per batch<input
@@ -2178,7 +2178,7 @@
                     min="1"
                     max="500"
                     bind:value={draft.correctionBatchSegmentLimit}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 >
               </div>
@@ -2195,7 +2195,7 @@
                       min="0"
                       max="20"
                       bind:value={draft.contextBefore}
-                      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                      class="input mt-1 w-full"
                     /></label
                   ><label class="text-xs font-semibold"
                     >Following source cues<input
@@ -2203,7 +2203,7 @@
                       min="0"
                       max="20"
                       bind:value={draft.contextAfter}
-                      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                      class="input mt-1 w-full"
                     /></label
                   >
                 </div>
@@ -2254,7 +2254,7 @@
                     Researcher model
                     <select
                       bind:value={draft.webResearchModel}
-                      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                      class="input mt-1 w-full"
                     >
                       <option value="">Use the task model</option>
                       {#each llmModels as item}
@@ -2266,7 +2266,7 @@
                     Research mode
                     <select
                       bind:value={draft.webResearchMode}
-                      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                      class="input mt-1 w-full"
                     >
                       <option value="global"
                         >Research once for the full document</option
@@ -2326,7 +2326,7 @@
                 label="Correction approach"
               /><select
                 bind:value={draft.correctionStyle}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                class="input mt-2 w-full"
                 ><option value="publishable"
                   >Publication-ready · remove disfluencies</option
                 ><option value="faithful"
@@ -2337,8 +2337,7 @@
               >Additional correction guidance<textarea
                 bind:value={draft.instructions}
                 rows="4"
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-              ></textarea><span
+                class="input mt-2 w-full"></textarea><span
                 class="muted mt-1 block text-xs font-normal leading-relaxed"
                 >These instructions and the approach above are sent to the
                 model. Cue size and silence controls are applied separately by
@@ -2349,7 +2348,7 @@
               class="text-sm font-semibold"
               >Translation backend<select
                 bind:value={draft.backend}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                class="input mt-2 w-full"
                 ><option value="llm">LLM</option><option value="deepl"
                   >DeepL</option
                 ></select
@@ -2357,7 +2356,7 @@
             ><label class="text-sm font-semibold"
               >Target language<select
                 bind:value={draft.targetLanguage}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                class="input mt-2 w-full"
                 >{#each LANGUAGE_OPTIONS.filter((item) => item.value !== 'auto') as item}<option
                     value={item.value}>{item.label}</option
                   >{/each}</select
@@ -2366,8 +2365,7 @@
                 >Translation guidance<textarea
                   bind:value={draft.instructions}
                   rows="3"
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-                ></textarea><span
+                  class="input mt-2 w-full"></textarea><span
                   class="muted mt-1 block text-xs font-normal leading-relaxed"
                   >The model creates natural display subtitles. Optional speech
                   optimization remains a separate, reviewable layer for
@@ -2482,7 +2480,7 @@
                 bind:value={draft.speechOptimizationMode}
                 disabled={draft.speechAnnotationMode !== 'off' &&
                   draft.speechAnnotationOnly}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                class="input mt-2 w-full"
               >
                 <option value="guarded">Guarded · safest</option>
                 <option value="flexible">Flexible · contextual rewrite</option>
@@ -2499,13 +2497,13 @@
                     min="1"
                     max="64"
                     bind:value={draft.documentOptimizationBatchSize}
-                    class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                    class="input mt-2 w-full"
                   />{:else}<input
                     type="number"
                     min="1"
                     max="64"
                     bind:value={draft.optimizationBatchSize}
-                    class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                    class="input mt-2 w-full"
                   />{/if}</label
               >
               <p class="muted mt-2 text-xs leading-relaxed">
@@ -2541,7 +2539,7 @@
                   min="5"
                   max="500"
                   bind:value={draft.maxIterations}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                 /></label
               >{/if}{/if}
           {#if settingsStage.key === 'prepare_text'}<div
@@ -2581,7 +2579,7 @@
               <label class="text-sm font-semibold sm:col-span-2"
                 >Segment length policy<select
                   bind:value={draft.audiobookChunking}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                   ><option value="model"
                     >Automatic · selected model with headroom</option
                   ><option value="manual">Custom character limit</option
@@ -2602,7 +2600,7 @@
                   max="8192"
                   disabled={draft.audiobookChunking !== 'manual'}
                   bind:value={draft.maxSentenceLength}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                 /></label
               ><label
                 class="flex items-center gap-3 rounded-xl border border-[var(--line)] p-3 text-sm font-semibold"
@@ -2681,9 +2679,7 @@
                 section="output"
                 name="export_mode"
                 label="Export target"
-              /><select
-                bind:value={draft.exportMode}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              /><select bind:value={draft.exportMode} class="input mt-2 w-full"
                 >{#if session.workflow_kind !== 'subtitles'}<option
                     value="media">Rendered video / media</option
                   >{/if}<option value="subtitles">Subtitle file</option><option
@@ -2697,9 +2693,7 @@
                   section="output"
                   name="audio_mode"
                   label="Audio"
-                /><select
-                  bind:value={draft.audioMode}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                /><select bind:value={draft.audioMode} class="input mt-2 w-full"
                   ><option value="mixed"
                     >Mix source and dubbing (recommended)</option
                   ><option value="preserve">Preserve source audio</option
@@ -2712,7 +2706,7 @@
                   label="Subtitles"
                 /><select
                   bind:value={draft.subtitleMode}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                   ><option value="none">None</option><option value="soft"
                     >Injected soft tracks</option
                   ><option value="burned">Burned subtitles</option></select
@@ -2726,7 +2720,7 @@
                   label="Subtitle format"
                 /><select
                   bind:value={draft.subtitleFormat}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                   ><option value="srt">SubRip (.srt)</option><option value="vtt"
                     >WebVTT (.vtt)</option
                   ></select
@@ -2746,7 +2740,7 @@
                   label="Subtitle tracks"
                 /><select
                   bind:value={draft.subtitleSelection}
-                  class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+                  class="input mt-2 w-full"
                   ><option value="source">Source / corrected</option><option
                     value="translation">Translation</option
                   ><option value="dual">Source and translation</option></select
@@ -2785,7 +2779,7 @@
                       min="8"
                       max="100"
                       bind:value={draft.subtitleChars}
-                      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                      class="input mt-1 w-full"
                     /></label
                   >{/if}<label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2798,7 +2792,7 @@
                     min="1"
                     max="3"
                     bind:value={draft.subtitleLines}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 ><label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2810,7 +2804,7 @@
                     type="number"
                     min="250"
                     bind:value={draft.subtitleMinDuration}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 ><label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2822,7 +2816,7 @@
                     type="number"
                     min="1000"
                     bind:value={draft.subtitleMaxDuration}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 >{#if !draft.subtitleLanguageDefaults}<label
                     class="text-xs font-semibold"
@@ -2837,7 +2831,7 @@
                       max="40"
                       step="0.5"
                       bind:value={draft.subtitleCps}
-                      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                      class="input mt-1 w-full"
                     /></label
                   >{/if}<label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2850,7 +2844,7 @@
                     min="0"
                     max="500"
                     bind:value={draft.subtitleMinGap}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 ><label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2863,7 +2857,7 @@
                     min="100"
                     max="3000"
                     bind:value={draft.subtitlePhraseGap}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 ><label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2876,7 +2870,7 @@
                     min="250"
                     max="5000"
                     bind:value={draft.subtitleHardGap}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 ><label class="text-xs font-semibold"
                   ><ParameterLabel
@@ -2890,7 +2884,7 @@
                     max="0.99"
                     step="0.01"
                     bind:value={draft.subtitleSentenceBoundaryThreshold}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+                    class="input mt-1 w-full"
                   /></label
                 >
               </div>
@@ -2905,7 +2899,7 @@
           </p>{/if}
         {#if error}<p
             role="alert"
-            class="mt-5 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-xs"
+            class="mt-5 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-xs"
           >
             {error}
           </p>{/if}
@@ -2975,7 +2969,7 @@
                   (Boolean(ttsSelection.ttsSwitchSource) &&
                     (!ttsSelection.ttsSwitchReviewed ||
                       !ttsSelection.ttsModels.includes(draft.ttsModel)))))}
-            class="rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+            class="rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
             >{session.workflow_kind === 'media_edit' &&
             settingsStage.key === 'transcribe' &&
             settingsStage.status !== 'running'

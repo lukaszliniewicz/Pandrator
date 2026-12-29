@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
-  import { Check, Search, Users, X } from '@lucide/svelte';
+  import { Check, Search, X } from '@lucide/svelte';
   import { ApiError } from './api';
   import { errorMessage } from './errors';
   import { modalFocus } from './modal-focus';
@@ -149,14 +149,11 @@
   >
     <header class="flex items-start justify-between gap-4">
       <div>
-        <p class="section-label flex items-center gap-2">
-          <Users size={16} />Project sharing
-        </p>
         <h2
           id="project-sharing-title"
-          class="mt-2 break-words text-xl font-semibold"
+          class="break-words text-xl font-semibold"
         >
-          {projectName}
+          Share {projectName}
         </h2>
       </div>
       <button
@@ -216,7 +213,7 @@
           <input
             id="project-viewer-search"
             bind:this={searchInput}
-            class="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2"
+            class="input min-w-0 flex-1"
             bind:value={query}
             minlength="2"
             maxlength="64"
@@ -262,7 +259,7 @@
           >Project viewing link</label
         ><input
           id="project-viewing-link"
-          class="mt-3 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs"
+          class="input input-sm mt-3 w-full"
           readonly
           value={link}
           onclick={(event) => event.currentTarget.select()}

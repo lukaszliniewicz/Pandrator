@@ -18,7 +18,7 @@
   </p>
   {#if state.settingsError}<div
       role="alert"
-      class="mt-2 rounded-lg bg-amber-500/10 p-2 text-xs"
+      class="mt-2 rounded-lg bg-[var(--warning-soft)] p-2 text-xs"
     >
       The saved values could not be read, so they cannot be changed now. {state.settingsError}
       <button
@@ -48,7 +48,7 @@
             state.setValue(control.key, event.currentTarget.value)}
           aria-invalid={Boolean(state.errors[control.key])}
           aria-describedby={`sp-help-${control.key}`}
-          class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+          class="input mt-1 w-full"
         /><span
           id={`sp-help-${control.key}`}
           class="muted mt-1 block font-normal">{control.help}</span
@@ -100,7 +100,7 @@
           title={state.preview
             ? 'Rebuild as a new branch'
             : 'Run a fresh preview first'}
-          class="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+          class="rounded-lg bg-[var(--action-bg)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
           >{state.rebuildLoading
             ? 'Rebuilding…'
             : 'Rebuild as new branch'}</button

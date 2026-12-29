@@ -3,6 +3,7 @@ import {
   ApiError,
   apiJson,
   apiJsonUpload,
+  createId,
   typedApiJson,
   type ApiSchema,
   type UploadProgressCallback,
@@ -128,6 +129,18 @@ export const mediaEditApi = {
     apiJson<MediaEditDispatchRun>(`/media-edit-dispatch-runs/${runId}`, {
       signal
     }),
+  cancelDispatch: (runId: string) =>
+    apiJson<MediaEditDispatchRun>(
+      `/media-edit-dispatch-runs/${runId}/terminate`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': createId()
+        },
+        body: '{}'
+      }
+    ),
   createDispatch: (sessionId: string, revision: number, instructions: string) =>
     apiJson<MediaEditDispatchRun>(
       `/sessions/${sessionId}/media-edit-dispatch-runs`,

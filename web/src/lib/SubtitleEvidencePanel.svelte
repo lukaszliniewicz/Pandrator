@@ -374,7 +374,7 @@
             class="status">{latestRecord.status}</span
           >{/if}
       </div>
-      <p class="muted mt-1 text-[.68rem]">
+      <p class="muted mt-1 text-xs">
         Recheck only this cue plus two seconds of context. The witnesses advise;
         you still make the editorial decision.
       </p>
@@ -389,14 +389,13 @@
     {/if}
   </div>
 
-  <label class="mt-3 block text-[.68rem] font-semibold">
+  <label class="mt-3 block text-xs font-semibold">
     Why this needs another listen
     <textarea
       bind:value={reason}
       rows="2"
       maxlength="4000"
-      class="mt-1 w-full resize-y rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2 text-xs font-normal"
-    ></textarea>
+      class="input input-sm mt-1 w-full resize-y"></textarea>
   </label>
 
   {#if routesLoading}<p class="muted mt-3 text-xs" role="status">
@@ -433,7 +432,7 @@
         <AudioLines size={14} class="text-[var(--accent)]" /> Select up to three audio
         witnesses
       </div>
-      <p class="muted mt-1 text-[.62rem] leading-relaxed">
+      <p class="muted mt-1 text-xs leading-relaxed">
         Only active models explicitly configured with audio input appear here.
         That declaration is not treated as proof: each result records the wire
         format and whether the provider reported consuming audio tokens.
@@ -443,7 +442,7 @@
           <LoaderCircle size={13} class="animate-spin" /> Loading configured models…
         </p>
       {:else if !audioModels.length}
-        <p class="mt-2 text-xs text-amber-700">
+        <p class="mt-2 text-xs text-[var(--warning)]">
           No active model is marked for audio input. Add that capability in
           Provider settings after verifying the model and endpoint contract.
         </p>
@@ -516,7 +515,7 @@
 
   {#if error}<p
       role="alert"
-      class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-[var(--ink)]"
+      class="mt-3 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--ink)]"
     >
       {error}
     </p>{/if}
@@ -545,7 +544,7 @@
         )}
         label="Bounded evidence clip"
       />
-      <p class="muted mt-1 text-[.62rem] tabular-nums">
+      <p class="muted mt-1 text-xs tabular-nums">
         Clip {clock(latestRecord.clip_start_ms)}–{clock(
           latestRecord.clip_end_ms
         )} in the source
@@ -559,7 +558,7 @@
         <article class:failed={candidate.status === 'failed'} class="candidate">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <strong class="text-xs">{routeLabel(candidate.route)}</strong>
-            <span class="muted text-[.62rem]">
+            <span class="muted text-xs">
               {candidate.timing_kind?.replaceAll('_', ' ') ??
                 'timing unavailable'}
               {#if confidence(candidate)}
@@ -567,9 +566,7 @@
             </span>
           </div>
           {#if candidate.status === 'success'}
-            <p
-              class="mt-2 text-[.62rem] font-semibold uppercase tracking-wide text-[var(--muted)]"
-            >
+            <p class="mt-2 text-xs font-semibold text-[var(--muted)]">
               Suggested cue text
             </p>
             <p
@@ -581,8 +578,7 @@
               <details
                 class="mt-2 rounded-lg border border-[var(--line)] px-2 py-1.5"
               >
-                <summary
-                  class="muted cursor-pointer text-[.62rem] font-semibold"
+                <summary class="muted cursor-pointer text-xs font-semibold"
                   >Full context transcript</summary
                 >
                 <p class="mt-1 whitespace-pre-wrap text-xs leading-relaxed">
@@ -590,7 +586,7 @@
                 </p>
               </details>
             {/if}
-            <div class="muted mt-2 flex flex-wrap gap-x-3 text-[.62rem]">
+            <div class="muted mt-2 flex flex-wrap gap-x-3 text-xs">
               <span
                 >{candidate.model || candidate.engine || candidate.route}</span
               >
@@ -600,7 +596,7 @@
               <p
                 class:warning-copy={candidate.transport?.audio_consumption !==
                   'confirmed'}
-                class="muted mt-1 text-[.62rem]"
+                class="muted mt-1 text-xs"
               >
                 {transportLabel(candidate)}
               </p>
@@ -612,7 +608,9 @@
               ><Check size={13} /> Use this transcript</button
             >
           {:else}
-            <p class="mt-2 flex items-start gap-2 text-xs text-amber-700">
+            <p
+              class="mt-2 flex items-start gap-2 text-xs text-[var(--warning)]"
+            >
               <AlertTriangle size={14} class="mt-0.5 shrink-0" />
               {candidate.error ||
                 'This route did not return usable timed speech.'}
@@ -623,7 +621,7 @@
     </div>
   {:else if latestRecord?.status === 'failed'}
     <p
-      class="mt-3 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800"
+      class="mt-3 flex items-start gap-2 rounded-lg bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning)]"
     >
       <AlertTriangle size={14} class="mt-0.5 shrink-0" />
       {latestRecord.error_message ||
@@ -632,10 +630,10 @@
   {/if}
 
   <details class="mt-3 border-t border-[var(--line)] pt-2">
-    <summary class="muted cursor-pointer text-[.65rem] font-semibold"
+    <summary class="muted cursor-pointer text-xs font-semibold"
       >How audio is sent</summary
     >
-    <p class="muted mt-2 text-[.65rem] leading-relaxed">
+    <p class="muted mt-2 text-xs leading-relaxed">
       Pandrator sends raw Base64 WAV in the OpenAI <code>input_audio</code>
       block. The Gemini and Vertex adapters convert that to Google
       <code>inlineData</code>; custom OpenAI-compatible endpoints receive
@@ -670,12 +668,12 @@
     display: block;
   }
   .route-option strong {
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
   }
   .route-option small {
     margin-top: 0.15rem;
     color: var(--muted);
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
     line-height: 1.35;
   }
   .commercial,
@@ -688,17 +686,16 @@
     background: var(--accent-soft);
     padding: 0.1rem 0.35rem;
     color: var(--accent);
-    font-size: 0.55rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
   }
   .status.warning {
-    background: #f59e0b1a;
-    color: #a16207;
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    color: var(--warning);
   }
   .status.running {
-    background: #2563eb1a;
-    color: #2563eb;
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .candidate {
     border: 1px solid var(--line);
@@ -707,10 +704,10 @@
     padding: 0.7rem;
   }
   .candidate.failed {
-    border-color: color-mix(in srgb, #f59e0b 35%, var(--line));
+    border-color: color-mix(in srgb, var(--warning) 35%, var(--line));
   }
   .warning-copy {
-    color: #a16207;
+    color: var(--warning);
   }
   .primary-action,
   .quiet-action,
@@ -720,7 +717,7 @@
     gap: 0.3rem;
     border-radius: 0.55rem;
     padding: 0.38rem 0.6rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .primary-action {
@@ -731,8 +728,8 @@
     border: 1px solid var(--line);
   }
   .delete-action {
-    border: 1px solid color-mix(in srgb, #ef4444 45%, var(--line));
-    color: #dc2626;
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line));
+    color: var(--danger);
   }
   button:disabled {
     cursor: not-allowed;

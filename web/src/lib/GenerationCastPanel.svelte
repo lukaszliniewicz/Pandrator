@@ -850,7 +850,7 @@
           onclick={() => void save()}>Save characters and cast</button
         ><button class="btn" disabled={blocked} onclick={() => void load(true)}
           >Refresh cast</button
-        >{#if dirty}<span class="text-xs text-amber-700"
+        >{#if dirty}<span class="text-xs text-[var(--warning)]"
             >Unsaved character or cast changes</span
           ><button
             class="btn"

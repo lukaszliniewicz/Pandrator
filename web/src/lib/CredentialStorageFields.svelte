@@ -63,7 +63,7 @@
     <select
       value={backend}
       onchange={(event) => selectBackend(event.currentTarget.value)}
-      class="field"
+      class="input mt-1.5 w-full"
     >
       {#each backends as item}
         <option value={item.id} disabled={!item.available}
@@ -92,7 +92,7 @@
           placeholder={configured && backend === existingBackend
             ? 'Leave blank to keep the current credential'
             : `Enter the ${secretLabel}`}
-          class="field font-mono text-xs"></textarea>
+          class="input mt-1.5 w-full font-mono"></textarea>
       {:else}
         <input
           bind:value={secret}
@@ -102,7 +102,7 @@
           placeholder={configured && backend === existingBackend
             ? 'Leave blank to keep the current credential'
             : `Enter the ${secretLabel}`}
-          class="field"
+          class="input mt-1.5 w-full"
         />
       {/if}
     </label>
@@ -114,7 +114,7 @@
         autocomplete="off"
         spellcheck="false"
         placeholder={suggestedEnvironment || 'OPENAI_API_KEY'}
-        class="field font-mono"
+        class="input mt-1.5 w-full font-mono"
       />
       <small class="muted mt-1 block font-normal"
         >The variable must already be visible to the running Pandrator process.
@@ -129,7 +129,7 @@
         autocomplete="off"
         spellcheck="false"
         placeholder="/run/secrets/provider-key"
-        class="field font-mono"
+        class="input mt-1.5 w-full font-mono"
       />
       <small class="muted mt-1 block font-normal"
         >The file must contain only the UTF-8 secret value. On macOS/Linux it
@@ -159,17 +159,3 @@
     </label>
   {/if}
 </fieldset>
-
-<style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    padding: 0.65rem 0.72rem;
-    font-weight: 400;
-    color: var(--ink);
-  }
-</style>

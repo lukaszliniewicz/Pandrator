@@ -52,8 +52,7 @@
   const initialProtected = $derived(
     Boolean(editing && editing.user_id === initialUserId && !namedUserAccess)
   );
-  const fieldClass =
-    'mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 disabled:opacity-60';
+  const fieldClass = 'input mt-1.5 w-full';
 
   onMount(() => {
     if (appState.isAdministrator) void load();

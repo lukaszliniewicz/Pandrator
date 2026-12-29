@@ -119,7 +119,7 @@
         bind:value={name}
         maxlength="255"
         required
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+        class="input mt-2 w-full"
       />
       <p class="muted mt-2 text-xs">
         If that name already exists, Pandrator adds a number.
@@ -130,7 +130,7 @@
         <select
           bind:value={interfaceMode}
           disabled={submitting}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+          class="input mt-2 w-full"
         >
           <option value="simple">Simple · progress, preview and output</option>
           <option value="advanced"
@@ -151,7 +151,7 @@
 
       {#if error}<p
           role="alert"
-          class="mt-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-[var(--danger)]"
+          class="mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]"
         >
           {error}
         </p>{/if}
@@ -166,7 +166,7 @@
         <button
           type="submit"
           disabled={submitting || !name.trim()}
-          class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+          class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
         >
           {#if submitting}<LoaderCircle
               class="animate-spin"
