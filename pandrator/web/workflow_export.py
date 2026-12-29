@@ -143,6 +143,7 @@ def export(
     export_name = export_file_stem(record.name, record.storage_key)
     progress(0.1, "Preparing export")
     produced: list[Artifact] = []
+    writes_subtitles = False
     subtitle_diagnostic_results: list[dict[str, Any]] = []
     subtitle_provenance = payload.get("subtitle_settings_provenance")
 
@@ -177,6 +178,7 @@ def export(
         if audio is None:
             raise ValueError("Audiobook export requires generated audio.")
         original_audio_id = audio.id
+        assembled_format = Path(audio.relative_path).suffix.lower().lstrip(".")
         audio = render_output_sounds(
             context, audio, session_id=session_id, settings=settings,
             progress=lambda fraction, detail: progress(0.12 + 0.1 * fraction, detail),
@@ -191,7 +193,12 @@ def export(
 
             mixed_export = export_mixed_book_audio(
                 context, audio, session_id=session_id, export_name=export_name,
-                settings=settings, payload=payload, progress=progress,
+                # Without a choice, the format of the narration that was put together.
+                settings={
+                    **settings,
+                    "format": str(settings.get("format") or "").strip() or assembled_format,
+                },
+                payload=payload, progress=progress,
                 cancel_event=cancel_event,
             )
             produced.append(mixed_export)
@@ -270,6 +277,7 @@ def export(
         media_selection = replace(
             media_selection, selected_subtitles=selected_subtitles
         )
+        writes_subtitles = bool(selected_subtitles)
         # Subtitle finalization runs inside each branch below so every
         # scratch file lives in a bounded try/finally: conversions and
         # mux inputs can never strand hidden duplicates when they fail.
@@ -487,6 +495,17 @@ def export(
             # a media export falls back to managed standalone artifacts.
             # Each track is finalized directly into its export destination:
             # one physical file, registered once.
+            mixes_speech = bool(upload_audio and audio_mode == "mixed")
+            if dubbing_audio and audio_mode != "source" and not mixes_speech:
+                from .export_contract import assembled_format_refusal
+
+                # Before anything is published: a refused export leaves nothing behind.
+                refusal = assembled_format_refusal(
+                    dubbing_audio,
+                    str(settings.get("format") or "").strip().lower() or None,
+                )
+                if refusal:
+                    raise ValueError(refusal)
             subtitle_dir.mkdir(parents=True, exist_ok=True)
             for index, item in enumerate(selected_subtitles, start=1):
                 progress(
@@ -527,7 +546,7 @@ def export(
                 )
             elif dubbing_audio and audio_mode != "source":
                 _artifact, item_path = context._resolve_input(dubbing_audio.id)
-                if upload_audio and audio_mode == "mixed":
+                if mixes_speech and upload_audio:
                     from .soundtrack_export import (
                         ensure_soundtrack_master,
                         export_soundtrack_file,
@@ -582,14 +601,6 @@ def export(
                                     **dict(managed.metadata_json or {}), **lineage,
                                 }
                 else:
-                    from .export_contract import assembled_format_refusal
-
-                    refusal = assembled_format_refusal(
-                        dubbing_audio,
-                        str(settings.get("format") or "").strip().lower() or None,
-                    )
-                    if refusal:
-                        raise ValueError(refusal)
                     progress(0.7, "Writing generated speech audio")
                     audio_dir.mkdir(parents=True, exist_ok=True)
                     destination = context.artifacts.next_available_path(
@@ -618,7 +629,8 @@ def export(
                 )
     warnings: list[str] = []
     if (
-        str(settings.get("generation_run_id") or "").strip()
+        writes_subtitles
+        and str(settings.get("generation_run_id") or "").strip()
         and str(settings.get("subtitle_text_source") or "current") != "generation_run"
     ):
         warnings.append(

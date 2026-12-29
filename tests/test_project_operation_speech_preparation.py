@@ -236,9 +236,12 @@ def test_generation_capture_drift_blocks_child_and_cleans_preparation(
 
 
 def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> None:
-    _branch, operation, _revision_id = _generation_preview(case)
+    branch, operation, revision_id = _generation_preview(case)
     child = operation["children"][0]
     generation = case.services.generation
+    losing = generation.prepare_start(
+        branch["session_id"], speech_plan_revision_id=revision_id, stale_only=True
+    )
     first = case.operations._start_child(
         operation["id"],
         child,
@@ -263,26 +266,27 @@ def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> N
         )
     assert ordinary_replay == first
 
-    def winner_receipt(_db: Any, _operation: Any, _child: Any) -> dict[str, Any]:
-        return first
-
+    # The first look finds nothing yet; the winner is there once the loser has prepared.
+    receipts = iter([{}])
     with (
-        patch.object(case.operations, "_receipt", return_value=None),
         patch.object(
-            generation,
-            "prepare_start",
-            side_effect=AssertionError("selection changed while a winner was committed"),
+            case.operations, "_receipt", side_effect=lambda *_args: next(receipts, first)
         ),
+        patch.object(generation, "prepare_start", return_value=losing) as prepared,
+        patch.object(
+            generation, "cleanup_prepared_start", wraps=generation.cleanup_prepared_start
+        ) as cleaned,
     ):
-        with patch.object(case.operations, "_receipt", side_effect=winner_receipt):
-            concurrent_winner = case.operations._start_child(
-                operation["id"],
-                child,
-                case.principal,
-                case.target,
-                _accepted_confirmations(operation),
-            )
+        concurrent_winner = case.operations._start_child(
+            operation["id"],
+            child,
+            case.principal,
+            case.target,
+            _accepted_confirmations(operation),
+        )
 
+    prepared.assert_called_once()
+    cleaned.assert_called_once_with(losing)
     assert concurrent_winner == first
     assert len(jobs(case)) == job_count
 

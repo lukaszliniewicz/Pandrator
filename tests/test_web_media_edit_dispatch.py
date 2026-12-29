@@ -367,15 +367,15 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
                     submission_key="submit-0003",
                     result={"kind": "media_edit", "cuts": []},
                 )
+            # A newer plan ended this run: nothing of its late answer is taken.
             self.assertEqual(409, raised.exception.status)
-            self.assertTrue(raised.exception.details["batch_accepted"])
         with self.fixture.database.session() as session:
             saved_run = session.get(MediaEditDispatchRun, run["id"])
             assert saved_run is not None
             saved_batch = session.get(MediaEditDispatchBatch, claim["batch_id"])
             assert saved_batch is not None
-            self.assertEqual("failed", saved_run.status)
-            self.assertEqual("completed", saved_batch.status)
+            self.assertEqual("superseded", saved_run.status)
+            self.assertNotEqual("completed", saved_batch.status)
             self.assertIsNone(saved_run.result_revision_id)
 
     def test_deterministic_materialization_error_fails_accepted_run(self):

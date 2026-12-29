@@ -131,3 +131,66 @@ test('a translation opens beside its source, and then as it was left', () => {
   assert.deepEqual(open('de-1'), ['de-1']);
   delete globalThis.localStorage;
 });
+
+const change = (start_ms, before, after, more = {}) => {
+  const values = (fields) => ({
+    text: 'Text',
+    speaker: '',
+    start_ms,
+    end_ms: start_ms + 1000,
+    starts_new_turn: false,
+    review_state: 'clear',
+    review_note: '',
+    ...fields
+  });
+  return {
+    id: 'p000002',
+    unit: 'passage',
+    kind: 'changed',
+    number: 2,
+    before: before && values(before),
+    after: after && values(after),
+    ...more
+  };
+};
+
+test('a passage number that names another passage now is not taken for the same', () => {
+  const note = change(1000, {}, { review_note: 'Check Second' });
+  assert.equal(
+    review.matchingRecord(note, [cue('p000002', 3000, 'Third')]),
+    undefined
+  );
+  assert.equal(
+    review.matchingRecord(note, [
+      cue('p000001', 1000, 'Second'),
+      cue('p000002', 3000, 'Third')
+    ])?.text,
+    'Second'
+  );
+});
+
+test('a passage that was deleted and is still there is not done', () => {
+  const removed = change(1000, {}, undefined, { kind: 'deleted' });
+  assert.equal(review.isPutBack(removed, cue('p000002', 1000, 'Text')), false);
+});
+
+test('changes made in turn become one, field by field', () => {
+  const first = change(1000, { text: 'A' }, { text: 'B', speaker: 'Ann' });
+  const second = change(1000, { text: 'B' }, { text: 'C' });
+  const elsewhere = change(9000, {}, { text: 'Z' });
+  const merged = review.mergeChanges([first, elsewhere], [second]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0], elsewhere);
+  assert.deepEqual(
+    [merged[1].before.text, merged[1].after.text, merged[1].after.speaker],
+    ['B', 'C', 'Ann']
+  );
+  // The same number in another document is something else.
+  assert.equal(
+    review.mergeChanges(
+      [{ ...first, document: 'source' }],
+      [{ ...second, document: 'translation' }]
+    ).length,
+    2
+  );
+});

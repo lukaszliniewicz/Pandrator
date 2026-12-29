@@ -1463,6 +1463,19 @@ class TranslationProjectOperationService:
         else:
             self.services.jobs.request_cancel_in_session(db, job.id)
 
+    def _recording_is_missing(self, capture: dict, principal: Principal) -> bool:
+        """A language that had nothing to do when it was looked at may have by now."""
+        guard = capture.get("generation_guard")
+        if not guard:
+            return False
+        with execution_actor_scope(self._context(principal).actor):
+            selection = self.services.generation.preview_selection(
+                capture["guard"]["session_id"],
+                speech_plan_revision_id=guard["revision_id"],
+                stale_only=True,
+            )
+        return int(selection["generate_count"]) > 0
+
     def execute(
         self,
         operation_id: str,
@@ -1515,6 +1528,20 @@ class TranslationProjectOperationService:
             if not operation.cancel_requested:
                 operation.status = "running"
         for child in children:
+            if child["state"] == "existing" and self._recording_is_missing(
+                captures.get(child["branch_id"]) or {}, principal
+            ):
+                self._link_child(
+                    operation_id,
+                    child["branch_id"],
+                    {
+                        "state": "blocked",
+                        "reason": "A recording was removed after this was looked at. Look again.",
+                    },
+                    principal,
+                    target_identity,
+                )
+                continue
             if child["state"] != "pending":
                 continue
             try:
@@ -1942,18 +1969,20 @@ class TranslationProjectOperationService:
                 db, operation_id, principal, target_identity, ProjectAction.RUN
             )
             refresh_request = (stored.preview_json or {}).get("refresh_request")
+            stored_mode = (stored.preview_json or {}).get("mode") or "missing"
         previous = self.get(operation_id, principal=principal, target_identity=target_identity)
         surviving_branch_ids = [
             child["branch_id"]
             for child in previous["children"]
             if not child.get("session_deleted")
         ]
-        extra = {}
+        # "Everything again" stays that when the ones that failed are tried again.
+        extra: dict = {"mode": stored_mode}
         if previous["action"] == "refresh_outputs" and isinstance(
             refresh_request, dict
         ):
             expected_translations = refresh_request["expected_translation_artifact_ids"]
-            extra = {
+            extra |= {
                 "expected_translation_artifact_ids": {
                     branch_id: expected_translations[branch_id]
                     for branch_id in surviving_branch_ids

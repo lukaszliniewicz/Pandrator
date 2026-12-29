@@ -111,6 +111,10 @@ def test_takes_get_spoken_frames_and_old_rows_still_export() -> None:
         manifest[1]["start_frame"],
         rate * 9,
     )
+    # The speech may be a track of its own beside the recording: the frames say their rate.
+    assert _frame_bounds(manifest[1], metadata={}, source_is_base=False, base_rate=48000)[1] == (
+        48000 * 9
+    )
     # An older assembly without spoken frames still resolves from its cue times.
     old_row = {"target_start_ms": 4000, "target_end_ms": 7000}
     assert _frame_bounds(old_row, metadata={}, source_is_base=True, base_rate=rate) == (

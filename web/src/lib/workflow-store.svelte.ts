@@ -120,6 +120,11 @@ export class WorkflowStore {
     this.resource.replace(retainHistory(this.snapshot, snapshot));
   }
 
+  /** What the server answered to a change, before the project is read again. */
+  adopt(snapshot: WorkflowSnapshot) {
+    this.replace(presentSnapshot(snapshot));
+  }
+
   /** Apply lightweight live totals only to the exact generation job on screen. */
   applyGenerationUsage(activity: GenerationActivitySummary) {
     const snapshot = this.snapshot;

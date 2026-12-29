@@ -850,7 +850,12 @@
       >
       <button
         class="btn btn-sm btn-secondary"
-        onclick={() => settingsFailure?.again()}>Try again</button
+        onclick={() => {
+          settingsFailure?.again();
+          // The page itself may have missed them too.
+          if (!outputProfile)
+            void load().catch((caught) => (error = errorMessage(caught)));
+        }}>Try again</button
       >
     </div>{/if}
   {#if subtitleChoiceIssue}<p

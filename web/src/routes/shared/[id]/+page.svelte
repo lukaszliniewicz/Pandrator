@@ -98,6 +98,7 @@
     loading = true;
     if (!background) clear();
     error = '';
+    moreError = '';
     lastRefresh = Date.now();
     try {
       const [record, payload] = await Promise.all([

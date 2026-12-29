@@ -162,8 +162,10 @@ def get_deepl_language_code(language: str) -> str:
     code = normalize_language_code(normalized, default="")
     if code in {"ja", "ko", "zh-cn", "zh-tw"}:
         return {"ja": "JA", "ko": "KO", "zh-cn": "ZH-HANS", "zh-tw": "ZH-HANT"}[code]
+    # A name ("Turkish") becomes its code; DeepL refuses anything else.
     return DEEPL_LANGUAGE_MAP.get(
-        normalized.lower(), normalized.upper() if len(normalized) <= 5 else normalized
+        normalized.lower(),
+        normalized.upper() if len(normalized) <= 5 else code.upper() or normalized,
     )
 
 
@@ -188,9 +190,10 @@ def _deepl_source_language_code(language: str) -> str:
     if not normalized or normalized == "auto":
         return ""
     code = get_deepl_language_code(language)
-    if code in {"EN-US", "EN-GB"} or code.startswith("PT-") or code.startswith("ZH"):
-        return code.split("-", 1)[0]
-    return code
+    base = code.split("-", 1)[0]
+    if base in {"EN", "PT", "ZH"}:
+        return base
+    return code if base.isalpha() and len(base) in {2, 3} else ""
 
 
 def _deepl_request_body_bytes(

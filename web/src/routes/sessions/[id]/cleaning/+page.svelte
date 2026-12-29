@@ -20,7 +20,11 @@
   let loadError = $state('');
   let acting = $state(false);
   let watching: AbortController | undefined;
-  onDestroy(() => watching?.abort());
+  let left = false;
+  onDestroy(() => {
+    left = true;
+    watching?.abort();
+  });
 
   const STATUS_LABELS: Record<string, string> = {
     queued: 'Waiting',
@@ -60,6 +64,7 @@
 
   /** Show a run, and keep up with it until it ends or another one is shown. */
   async function selectRun(run: AgentRun) {
+    if (left) return;
     watching?.abort();
     const controller = new AbortController();
     watching = controller;

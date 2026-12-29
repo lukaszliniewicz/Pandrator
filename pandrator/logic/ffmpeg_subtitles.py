@@ -59,7 +59,10 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
             and "unknown filter 'subtitles'" not in lowered_output
             and "no such filter" not in lowered_output
         )
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        # A slow start (a virus scanner, a network drive) says nothing about the program.
+        return False
+    except OSError:
         supported = False
 
     _FFMPEG_SUBTITLES_SUPPORT_CACHE[cache_key] = supported

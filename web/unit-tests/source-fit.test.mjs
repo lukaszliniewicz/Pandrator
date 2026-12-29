@@ -58,6 +58,17 @@ test('a library entry has its type in its name or beside it', () => {
   assert.ok(
     bringsCaptions(libraryFilename({ display_name: 'Talk', kind: '.vtt' }))
   );
+  assert.equal(
+    libraryFilename({ display_name: 'Opus', kind: 'epub' }),
+    'Opus.epub'
+  );
+  // Renamed to something else, it still is what the server stored.
+  assert.ok(
+    bringsCaptions(libraryFilename({ display_name: 'Talk.txt', kind: 'srt' }))
+  );
+  assert.ok(
+    !bringsCaptions(libraryFilename({ display_name: 'Talk.srt', kind: 'txt' }))
+  );
   assert.ok(!bringsCaptions('Talk about .srt files.mp4'));
   assert.ok(!bringsCaptions('talk.srt.mp4'));
 });

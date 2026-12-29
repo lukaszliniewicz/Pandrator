@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   changedSettings,
-  SETTINGS_TOGETHER
+  SETTINGS_TOGETHER,
+  withEdits,
+  withEditsInside
 } from '../src/lib/settings-changes.ts';
 
 test('only what differs from the values in force is stored', () => {
@@ -48,4 +50,46 @@ test('a voice is stored with its service and model', () => {
     ),
     { speed: 2 }
   );
+});
+
+test('guidance that says "default" is a text like any other', () => {
+  assert.deepEqual(
+    changedSettings({ instructions: 'default', effort: 'default' }, {}),
+    { instructions: 'default' }
+  );
+});
+
+test('changes are made on what somebody else has saved', () => {
+  const before = { format: 'mp3', bitrate: 128, title: 'Old' };
+  // Emptied on purpose, given back to the default, changed, left alone.
+  const draft = { artist: '', format: 'm4b', title: 'Old' };
+  const now = { format: 'opus', bitrate: 192, title: 'Theirs', album: 'New' };
+  assert.deepEqual(withEdits(now, before, draft), {
+    format: 'm4b',
+    title: 'Theirs',
+    album: 'New',
+    artist: ''
+  });
+});
+
+test('groups of a workflow are put together one by one', () => {
+  const before = {
+    focus: 'custom',
+    transformations: { translate: false, correct: true },
+    inputs: { generation: 'source' }
+  };
+  const draft = {
+    ...before,
+    transformations: { translate: false, correct: false }
+  };
+  const now = {
+    ...before,
+    transformations: { translate: true, correct: true },
+    inputs: { generation: 'translation' }
+  };
+  assert.deepEqual(withEditsInside(now, before, draft), {
+    focus: 'custom',
+    transformations: { translate: true, correct: false },
+    inputs: { generation: 'translation' }
+  });
 });

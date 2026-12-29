@@ -262,6 +262,8 @@ export type ProjectOperation = {
       mode?: 'missing' | 'all';
       blocks_total?: number;
       blocks_to_generate?: number;
+      external_services?: { provider?: string; base_url?: string | null }[];
+      warnings?: unknown[];
     };
   }[];
 };

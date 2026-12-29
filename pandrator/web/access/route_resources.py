@@ -309,8 +309,8 @@ def require_route_access(
         return
     try:
         _require_item_access(session, context, kind, arguments, action)
-    except KeyError:
-        raise KeyError(f"{_NAMES[kind]} not found.") from None
+    except KeyError as error:
+        raise KeyError(f"{_NAMES[kind]} not found.") from error
 
 
 def _require_item_access(

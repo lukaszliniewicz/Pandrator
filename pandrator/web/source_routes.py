@@ -188,7 +188,7 @@ def register_source_library_routes(
             except ValueError:
                 return error_response(
                     "precondition_required",
-                    "The project changed in another client. Reload the page and try again.",
+                    "If-Match must contain the current project revision.",
                     428,
                 )
             try:
@@ -298,7 +298,7 @@ def register_source_library_routes(
             expected = int(raw_etag) if raw_etag else None
         except ValueError:
             return error_response(
-                "precondition_required", "The project changed in another client. Reload the page and try again.", 428
+                "precondition_required", "If-Match must contain the current project revision.", 428
             )
         try:
             with database.immediate_session() as db_session:

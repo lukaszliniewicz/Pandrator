@@ -12,7 +12,7 @@ import itertools
 import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Literal, TypedDict
@@ -154,9 +154,10 @@ def _parse_timing_line(line: str) -> tuple[int, int]:
 
 
 def _strip_caption_markup(payload_lines: Sequence[str]) -> tuple[str | None, str]:
-    speaker, payload = clean_caption_markup("\n".join(payload_lines).strip())
-    # Words are matched with what was heard, where italics are not.
-    payload = _STYLE_TAG_RE.sub("", payload)
+    # Words are matched with what was heard, where italics are not. The marks come off
+    # first: "&lt;b&gt;" is something the caption says.
+    payload = _STYLE_TAG_RE.sub("", "\n".join(payload_lines).strip())
+    speaker, payload = clean_caption_markup(payload)
     payload = re.sub(r"\s+", " ", payload).strip()
     return speaker, payload
 
@@ -335,6 +336,9 @@ def _cue_word_surfaces(cue_text: str, word_texts: Sequence[str]) -> tuple[str, .
         while cursor < len(cue_text) and remaining > 0:
             remaining -= len(_normalise_token(cue_text[cursor]))
             cursor += 1
+        if remaining < 0:
+            # One sign of the caption was heard as several words ("㍿").
+            return tuple(word_texts)
         if index < len(keys) - 1:
             trail = cursor
             while trail < len(cue_text) and not _normalise_token(cue_text[trail]):
@@ -430,12 +434,11 @@ def align_cues_to_words(
             )
             continue
         if joined_span is not None:
+            heard = [external_words[index].text for index in joined_span]
             surfaces = (
                 tuple(cue_tokens)
-                if len(joined_span) == len(cue_tokens)
-                else _cue_word_surfaces(
-                    cue.text, [external_words[index].text for index in joined_span]
-                )
+                if [_normalise_token(text) for text in heard] == cue_match_tokens
+                else _cue_word_surfaces(cue.text, heard)
             )
             matched_words = tuple(
                 replace(external_words[index], text=surface)
@@ -812,45 +815,61 @@ def validate_retime_word_coverage(
         raise MediaEditWordCoverageError(incomplete)
 
 
+def _placed(cut_start: int, length: float, base: float) -> Callable[[int], int]:
+    """Where a moment of the recording is once the cuts are made."""
+    return lambda moment: round(base + min(max(moment - cut_start, 0), length))
+
+
 def retime_cues(
-    cues: Sequence[MediaCue], keep_ranges: Sequence[KeepRange]
+    cues: Sequence[MediaCue],
+    keep_ranges: Sequence[KeepRange],
+    *,
+    frame_rate: float | None = None,
 ) -> tuple[MediaCue, ...]:
-    """Map cue portions from source time into the contiguous kept timeline."""
+    """Map cue portions from source time into the contiguous kept timeline.
+
+    What stays is decided by ``keep_ranges`` as the person set them. With a
+    ``frame_rate`` its place is taken from the whole frames the picture is cut at:
+    300 cuts of 400 ms at 29.97 frames a second are 120 ms longer than their sum.
+    """
 
     ranges = _coalesce_ranges(tuple(keep_ranges))
     validate_retime_word_coverage(cues, ranges)
     if not ranges:
         return ()
-    output_bases: list[tuple[KeepRange, int]] = []
-    output_cursor = 0
-    for item in ranges:
-        output_bases.append((item, output_cursor))
-        output_cursor += item.end_ms - item.start_ms
+    frame_ms = 1000.0 / frame_rate if frame_rate else 0.0
+    cuts = snap_keep_ranges_to_frames(ranges, frame_rate) if frame_rate else ranges
+    output_bases: list[tuple[KeepRange, Callable[[int], int]]] = []
+    output_cursor = 0.0
+    for item, cut in zip(ranges, cuts, strict=True):
+        length: float = cut.end_ms - cut.start_ms
+        if frame_ms:
+            length = round(length / frame_ms) * frame_ms
+        output_bases.append((item, _placed(cut.start_ms, length, output_cursor)))
+        output_cursor += length
 
     result: list[MediaCue] = []
     for cue in cues:
         complete = media_cue_word_coverage(cue)["status"] == "complete"
-        intersections: list[tuple[KeepRange, int, int, int]] = []
-        for item, output_base in output_bases:
+        intersections: list[tuple[Callable[[int], int], int, int]] = []
+        for item, placed in output_bases:
             start_ms = max(cue.start_ms, item.start_ms)
             end_ms = min(cue.end_ms, item.end_ms)
             if end_ms > start_ms:
-                intersections.append((item, output_base, start_ms, end_ms))
+                intersections.append((placed, start_ms, end_ms))
         if not intersections:
             continue
         multi_part = len(intersections) > 1
-        for part_index, (_item, output_base, part_start, part_end) in enumerate(
+        for part_index, (placed, part_start, part_end) in enumerate(
             intersections, start=1
         ):
-            new_start = output_base + part_start - _item.start_ms
-            new_end = output_base + part_end - _item.start_ms
+            new_start = placed(part_start)
+            new_end = max(placed(part_end), new_start + 1)
             selected_words = tuple(
                 replace(
                     word,
-                    start_ms=max(word.start_ms, part_start)
-                    - _item.start_ms
-                    + output_base,
-                    end_ms=min(word.end_ms, part_end) - _item.start_ms + output_base,
+                    start_ms=(word_start := placed(max(word.start_ms, part_start))),
+                    end_ms=max(placed(min(word.end_ms, part_end)), word_start + 1),
                 )
                 for word in (cue.words if complete else ())
                 if word.end_ms > part_start and word.start_ms < part_end

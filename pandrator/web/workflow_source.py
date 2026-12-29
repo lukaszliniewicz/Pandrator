@@ -562,7 +562,6 @@ def download_source_url(
         if not published:
             # A publication can commit and then fail before returning; never
             # delete a file that a source artifact already owns.
-            registered = None
             try:
                 relative = destination_dir.relative_to(context.paths.root).as_posix()
                 with context.database.snapshot_session() as unit:
@@ -570,9 +569,11 @@ def download_source_url(
                         select(Artifact.id).where(Artifact.relative_path.like(f"{relative}/%"))
                     )
             except Exception:  # noqa: BLE001 - cleanup must not mask the publication error
-                registered = None
-            if registered is None:
-                shutil.rmtree(destination_dir, ignore_errors=True)
+                # Nobody can say whose the file is, so it stays.
+                logger.warning("A downloaded source was kept: its owner is unknown", exc_info=True)
+            else:
+                if registered is None:
+                    shutil.rmtree(destination_dir, ignore_errors=True)
 
 
 def reuse_source(

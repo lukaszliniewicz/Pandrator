@@ -38,6 +38,13 @@ def require_active_editing_run(run: Any, label: str) -> None:
         )
 
 
+def require_run_not_withdrawn(run: Any, label: str) -> None:
+    """Refuse a run that somebody ended; one that failed can still answer for its work."""
+
+    if run is not None and run.status in {"cancelled", "superseded"}:
+        require_active_editing_run(run, label)
+
+
 def terminate_editing_dispatch_run_in_session(
     session: Session,
     *,

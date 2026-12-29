@@ -175,12 +175,62 @@ def test_real_export_and_download_keep_unicode_letters(tmp_path, name):
         ("../../etc/passwd", "passwd"),
         ("C:\\Users\\me\\book?.m4b", "book.m4b"),
         ("日" * 100 + ".srt", "日" * 78 + ".srt"),
+        ("CON?.wav", "_CON.wav"),
+        ("com¹.v2.wav", "_com¹.v2.wav"),
+        ("a." + "x" * 400, "a." + "x" * 39),
+        ("e<\u0301.txt", "\u00e9.txt"),
     ],
 )
 def test_an_assistant_saves_a_file_under_its_own_name(name, expected):
     from pandrator_mcp.tools.e2e import _safe_filename
 
     assert _safe_filename(name) == expected
+    assert _safe_filename(expected) == expected
+
+
+def test_the_name_of_a_name_is_that_name():
+    from pandrator.logic.file_names import safe_file_stem
+
+    once = safe_file_stem("e<\u0301te\u0301", max_bytes=80, empty="x")
+    assert once == "\u00e9t\u00e9"
+    assert safe_file_stem(once, max_bytes=80, empty="x") == once
+
+
+def test_a_cancelled_export_stops_between_two_recordings(tmp_path):
+    import threading
+
+    from pandrator.web.audio_assembly import AudioAssemblyCancelled
+
+    cancelled = threading.Event()
+    cancelled.set()
+    with pytest.raises(AudioAssemblyCancelled):
+        highest_pcm_format([tmp_path / "never-read.wav"], cancel_event=cancelled)
+
+
+def test_a_step_waits_for_the_sign_of_life_before_it():
+    import threading
+
+    seen = []
+    entered, let_go = threading.Event(), threading.Event()
+
+    def progress(value, _detail):
+        if value < 0.5:
+            entered.set()
+            assert let_go.wait(30)
+        seen.append(value)
+
+    step = StepProgress(progress, value=0.1, step=0.01)
+    first = threading.Thread(target=lambda: step.beat("Measuring", ceiling=0.3))
+    first.start()
+    assert entered.wait(30)
+    second = threading.Thread(target=lambda: step(0.6, "Encoding"))
+    second.start()
+    second.join(0.2)
+    assert second.is_alive()
+    let_go.set()
+    first.join(30)
+    second.join(30)
+    assert seen == sorted(seen) and len(seen) == 2
 
 
 def test_the_assistants_package_stands_on_its_own():

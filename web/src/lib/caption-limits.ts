@@ -15,7 +15,10 @@ const CJK =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 // Half-width kana take half the room; full-width signs a whole one.
 const WIDE =
-  /(?![\uff61-\uffdc])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\u3000-\u30ff\uff01-\uff60\uffe0-\uffe6]/u;
+  /(?![\uff61-\uffdc\p{Regional_Indicator}])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Emoji_Presentation}\u3000-\u30ff\uff01-\uff60\uffe0-\uffe6]/u;
+// Lines of Chinese or Japanese are joined without a space.
+const BREAK_IN_CJK =
+  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef])[^\S\n]*\n\s*(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef])/gu;
 const INVISIBLE = /^[\p{M}\p{Cf}]+$/u;
 
 let graphemes: Intl.Segmenter | undefined;
@@ -43,7 +46,10 @@ export function findCaptionProblems(
   const problems = new Map<number, CaptionProblem>();
   if (!limits) return problems;
   for (const [index, caption] of captions.entries()) {
-    const text = caption.text.replace(/\s+/g, ' ').trim();
+    const text = caption.text
+      .replace(BREAK_IN_CJK, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     const duration = caption.end_ms - caption.start_ms;
     if (!text || !(duration > 0)) continue;
     const count = characterCount(

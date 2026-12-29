@@ -762,16 +762,16 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         with self.extension["database"].session() as session:
             choose_artifact(session, record.id, "translate", replacement_artifact.id)
 
-        response = self.client.post(
-            f"/api/v1/speech-optimization-dispatch-batches/{claimed['batch_id']}/submit",
-            json={
-                "lease_token": claimed["lease_token"],
-                "result": {
-                    "kind": "speech_optimization",
-                    "items": [{"unit_id": 1, "text": "Original text."}],
-                },
+        submission = {
+            "lease_token": claimed["lease_token"],
+            "result": {
+                "kind": "speech_optimization",
+                "items": [{"unit_id": 1, "text": "Original text."}],
             },
-            headers=self._headers("speech-finalization-conflict"),
+        }
+        submit = f"/api/v1/speech-optimization-dispatch-batches/{claimed['batch_id']}/submit"
+        response = self.client.post(
+            submit, json=submission, headers=self._headers("speech-finalization-conflict")
         )
         self.assertEqual(409, response.status_code, response.get_json())
         self.assertEqual(
@@ -784,6 +784,11 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
                 SpeechOptimizationDispatchBatch, claimed["batch_id"]
             )
             self.assertEqual("completed", batch.status)
+        # Sent again after a lost answer: the work was taken, and the run says how it went.
+        again = self.client.post(
+            submit, json=submission, headers=self._headers("speech-finalization-conflict")
+        )
+        self.assertEqual(202, again.status_code, again.get_json())
 
     def test_attached_library_source_is_eligible_and_remains_pinned(self):
         record = self.extension["sessions"].create(

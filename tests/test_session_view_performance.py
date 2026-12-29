@@ -788,7 +788,10 @@ class SessionViewPerformanceTests(unittest.TestCase):
             roots = [item for item in all_items if root_id(item) == item["id"]]
             for limit in (0, 1, 3, 13, 30):
                 with self.subTest(include_repairs=include_repairs, limit=limit):
-                    chosen = {item["id"] for item in roots[:limit]}
+                    newest = {item["id"] for item in roots[:limit]}
+                    # Work that goes on is listed however old its recording is.
+                    working = {root_id(item) for item in all_items if item["status"] == "running"}
+                    chosen = newest | working
                     expected = [item for item in all_items if root_id(item) in chosen]
                     self.assertEqual(
                         [item["id"] for item in expected],
@@ -802,7 +805,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
                         all_items[:limit],
                         reader.list_runs(session_id, include_repairs=include_repairs, limit=limit),
                     )
-                    self.assertEqual(min(limit, len(roots)), sum(
+                    self.assertEqual(len(chosen), sum(
                         1 for item in expected if root_id(item) == item["id"]
                     ))
         full = reader.list_runs(session_id)
@@ -814,6 +817,48 @@ class SessionViewPerformanceTests(unittest.TestCase):
         expected_latest = next(item for item in full if item["id"] == run_ids[14])
         self.assertEqual(expected_latest, reader.latest_run(session_id))
         self.assertEqual(foreign_runs[0], reader.latest_run(other_id)["id"])
+
+    def test_the_short_list_holds_work_on_old_recordings_and_children_of_children(self):
+        session_id, run_ids = self._run_history_fixture(
+            8, run_status="completed", job_status="succeeded"
+        )
+        oldest, repair, again = run_ids[0], run_ids[1], run_ids[7]
+        with self.database.session() as session:
+            root = session.get(GenerationRun, oldest)
+            child = session.get(GenerationRun, repair)
+            child.source_generation_run_id = root.id
+            child.settings_snapshot_json = {"early_repair_parent_run_id": root.id}
+            base = session.get(GenerationPlanRevision, root.plan_revision_id)
+            revision = GenerationPlanRevision(
+                plan_id=base.plan_id,
+                revision_number=base.revision_number + 1,
+                content_hash="repair-of-the-oldest",
+                settings_json={},
+                operation_json={
+                    "reason": "early_timing_repair",
+                    "source_generation_run_id": root.id,
+                    "repair_status": "applied",
+                },
+            )
+            session.add(revision)
+            session.flush()
+            child.plan_revision_id = revision.id
+            # Recorded again, into what the repair had made.
+            session.get(GenerationRun, again).output_generation_run_id = child.id
+
+        def listed(limit):
+            return [
+                item["id"]
+                for item in GenerationHistoryReader(self.database).list_runs(
+                    session_id, limit=limit, view="compact"
+                )
+            ]
+
+        self.assertEqual([run_ids[6], run_ids[5]], listed(2))
+        self.assertEqual(set(run_ids), set(listed(6)))
+        with self.database.session() as session:
+            session.get(GenerationRun, again).status = "running"
+        self.assertEqual([again, run_ids[6], run_ids[5], repair, oldest], listed(2))
 
     def _compact_history_fixture(self):
         session_id, run_ids = self._run_history_fixture(

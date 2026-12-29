@@ -662,6 +662,7 @@
     session={deleteTarget}
     onclose={() => (deleteTarget = null)}
     ondeleted={async () => {
+      if (justTrashed?.id === deleteTarget?.id) justTrashed = null;
       await load();
       await appState.refresh();
     }}
@@ -693,7 +694,8 @@
   }
   .trashed {
     position: sticky;
-    top: 0.75rem;
+    /* Below the bar that a narrow window has at the top. */
+    top: 4.75rem;
     z-index: 10;
     display: flex;
     align-items: center;
@@ -705,6 +707,11 @@
     box-shadow: var(--shadow);
     padding: 0.6rem 0.75rem 0.6rem 1rem;
     font-size: 0.875rem;
+  }
+  @media (min-width: 768px) {
+    .trashed {
+      top: 0.75rem;
+    }
   }
   .language-match {
     background: var(--accent-soft);

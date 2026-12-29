@@ -1,4 +1,4 @@
-import type { RuntimeCapabilities } from './api-models';
+import type { RuntimeCapabilities, SttCatalogue } from './api-models';
 import {
   canonicalLanguageTag,
   languageLabel,
@@ -134,4 +134,18 @@ export function sttLanguageOptions(
       ...new Set(codes.map((code) => canonicalLanguageTag(code) || code))
     ].map((value) => ({ value, label: languageLabel(value) }))
   ];
+}
+
+export function hasConnection(engine: string, catalogue: SttCatalogue) {
+  return catalogue.services.some(
+    (service) => service.id.replaceAll('-', '_') === engine.replaceAll('-', '_')
+  );
+}
+
+/** An engine that runs at a provider and not on this computer. */
+export function isCloudEngine(engine: string, catalogue: SttCatalogue) {
+  return (
+    engine.startsWith('azure_mai_transcribe_') ||
+    hasConnection(engine, catalogue)
+  );
 }

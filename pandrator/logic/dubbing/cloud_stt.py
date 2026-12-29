@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 import wave
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
@@ -858,11 +858,19 @@ def _azure_words(
     if waiting and phrase_span is not None:
         words.append(TimedWord(waiting, *phrase_span))
     elif waiting:
-        logger.warning(
-            "Azure Speech gave no time for phrase %d, so it is left out.",
-            segment_index + 1,
+        raise CloudSTTResponseError(
+            f"Azure response phrase {segment_index + 1} contained text but no timed words."
         )
     return tuple(words)
+
+
+def _base_locale(value: Any) -> str:
+    locale = str(value or "").strip()
+    return normalize_language_code(locale, default="").split("-", 1)[0] or locale
+
+
+def _speaking_ms(words: Iterable[TimedWord]) -> int:
+    return sum(max(0, word.end_ms - word.start_ms) for word in words)
 
 
 def _transcript_profile(
@@ -942,15 +950,10 @@ def parse_azure_response(
         if not words:
             continue
         span = phrase_span or (words[0].start_ms, max(word.end_ms for word in words))
-        phrase_locale = str(phrase.get("locale") or "").strip()
-        if phrase_locale:
-            base_locale = normalize_language_code(
-                phrase_locale, default=""
-            ).split("-", 1)[0] or phrase_locale
-            speaking_ms = sum(max(0, word.end_ms - word.start_ms) for word in words)
-            locale_speaking_ms[base_locale] = (
-                locale_speaking_ms.get(base_locale, 0) + speaking_ms
-            )
+        if base_locale := _base_locale(phrase.get("locale")):
+            locale_speaking_ms[base_locale] = locale_speaking_ms.get(
+                base_locale, 0
+            ) + _speaking_ms(words)
         metadata = {
             key: deepcopy(value)
             for key, value in phrase.items()
@@ -1264,18 +1267,15 @@ def _merge_chunk_transcripts(
         metadata["chunk_responses"] = [
             deepcopy(transcript.metadata) for transcript in transcripts
         ]
+    # By phrase: one part of a recording can hold several languages.
     language_durations: dict[str, int] = {}
     for transcript in transcripts:
-        if not transcript.language:
-            continue
-        speaking_ms = sum(
-            max(0, word.end_ms - word.start_ms)
-            for segment in transcript.segments
-            for word in segment.words
-        )
-        language_durations[transcript.language] = (
-            language_durations.get(transcript.language, 0) + speaking_ms
-        )
+        for segment in transcript.segments:
+            spoken_in = _base_locale(segment.metadata.get("locale")) or transcript.language
+            if spoken_in:
+                language_durations[spoken_in] = language_durations.get(
+                    spoken_in, 0
+                ) + _speaking_ms(segment.words)
     language = (
         max(language_durations, key=lambda code: (language_durations[code], code))
         if language_durations
@@ -1443,7 +1443,7 @@ def transcribe(
                         raise
                     logger.warning(
                         "Azure Speech part %d attempt %d failed: %s",
-                        chunk.index + 1,
+                        chunk.index,
                         attempt,
                         error,
                     )
@@ -1457,7 +1457,7 @@ def transcribe(
             if progress_callback is not None:
                 progress_callback(
                     (chunk_index + 1) / len(chunks),
-                    f"Cloud part {chunk.index + 1} of {len(chunks)} transcribed",
+                    f"Cloud part {chunk.index} of {len(chunks)} transcribed",
                 )
     _check_cancelled(cancel_event)
     transcript = _merge_chunk_transcripts(parsed_chunks, chunks, info)

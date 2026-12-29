@@ -301,6 +301,50 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertEqual("rows", extract.call_args.kwargs["epub_table_mode"])
         self.assertEqual("skip", extract.call_args.kwargs["epub_image_mode"])
 
+    def test_a_run_ended_while_its_text_is_read_stays_ended(self):
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_id)
+        document = self._document("book.epub")
+
+        def read_and_be_ended(*_args, **_kwargs):
+            ended = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-runs/{created['run_id']}/terminate",
+                json={"action": "cancelled", "reason": "No longer needed."},
+                headers=self._headers("end-while-preparing"),
+            )
+            self.assertEqual(200, ended.status_code, ended.get_json())
+            return document
+
+        with (
+            patch(
+                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                return_value=EpubExtractionResult.success(document.plain_text()),
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "build_cleaned_epub_source_document",
+                side_effect=read_and_be_ended,
+            ),
+            self.assertRaises(DispatchError) as refused,
+        ):
+            self.extension["source_cleaning_dispatch"].prepare_run(
+                created["run_id"], lambda _fraction, _message: None, Event()
+            )
+        self.assertEqual("run_terminated", refused.exception.code)
+        with self.extension["database"].session() as session:
+            run = session.get(SourceCleaningDispatchRun, created["run_id"])
+            self.assertEqual("cancelled", run.status)
+            self.assertEqual(
+                [],
+                list(
+                    session.scalars(
+                        select(SourceCleaningDispatchBatch.id).where(
+                            SourceCleaningDispatchBatch.dispatch_run_id == run.id
+                        )
+                    )
+                ),
+            )
+
     def test_epub_dispatch_prepares_without_provider_and_materializes_clean_text(self):
         session_id, source_id = self._source()
         created = self._create(session_id, source_id)

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { Pause, Play, Square } from '@lucide/svelte';
+  import { apiJson } from './api';
   import { appState } from './app-state.svelte';
   import { generationApi } from './domain-api';
   import { errorMessage } from './errors';
   import { useGenerationWorkspace } from './generation-workspace-state.svelte';
-  import type { GenerationActivitySummary } from './api-models';
+  import type { GenerationActivitySummary, JobRecord } from './api-models';
 
   const RUN_LABELS: Record<string, string> = {
     queued: 'Waiting',
@@ -36,11 +37,23 @@
   $effect(() => {
     if (run?.job_id) followedJob = run.job_id;
   });
+  const listed = $derived(appState.jobs.find((job) => job.id === followedJob));
+  // The list keeps the newest forty only, and other work may have pushed it out.
+  let lookedUp = $state<JobRecord>();
+  $effect(() => {
+    const id = followedJob;
+    if (run || !id || listed || lookedUp?.id === id) return;
+    void apiJson<JobRecord>(`/jobs/${encodeURIComponent(id)}`)
+      .then((job) => {
+        if (followedJob === id) lookedUp = job;
+      })
+      .catch(() => undefined);
+  });
   const failed = $derived(
     run
       ? undefined
-      : appState.jobs.find(
-          (job) => job.id === followedJob && job.status === 'failed'
+      : [listed, lookedUp].find(
+          (job) => job?.id === followedJob && job.status === 'failed'
         )
   );
   const active = $derived(

@@ -48,12 +48,31 @@ def labels_left_in_text(artifact: Artifact) -> bool:
     return bool(metadata.get("imported_source_hash")) and not metadata.get("saved_review")
 
 
+def _write_new_file(destination: Path, content: str) -> None:
+    """Write a file that must not exist yet, and leave no half of it behind."""
+    with destination.open("x", encoding="utf-8") as handle:
+        try:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            handle.close()
+            destination.unlink(missing_ok=True)
+            raise
+
+
 def _publish_subtitle_derivative(destination: Path, content: str) -> None:
     """Publish complete immutable bytes, retaining candidates for DB retries."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists():
+
+    def already_there() -> bool:
+        if not destination.exists():
+            return False
         if destination.read_text(encoding="utf-8") != content:
-            raise ValueError("The existing imported subtitle derivative has changed.")
+            raise ValueError("The existing imported subtitle derivative has changed.") from None
+        return True
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if already_there():
         return
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
@@ -71,14 +90,11 @@ def _publish_subtitle_derivative(destination: Path, content: str) -> None:
                 os.rename(temporary, destination)
             else:
                 os.link(temporary, destination)
-        except FileExistsError:
-            if destination.read_text(encoding="utf-8") != content:
-                raise ValueError("The existing imported subtitle derivative has changed.") from None
         except OSError:
-            # Drives without hard links (exFAT, some network shares) refuse
-            # os.link. The destination is addressed by digest, so replacing
-            # it with the same bytes is safe.
-            os.replace(temporary, destination)
+            # Another writer was first, or the drive has no hard links (exFAT, some
+            # network shares) and the file is written in place.
+            if not already_there():
+                _write_new_file(destination, content)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -121,13 +137,20 @@ def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) 
                 block_speakers[len(blocks) + 1] = speaker
             blocks.append(f"{len(blocks) + 1}\n{' --> '.join(timestamps)}\n{body}")
         content = "\n\n".join(blocks)
+        # A caption may say "home --> away" itself.
+        timed_count = len(blocks)
+    else:
+        timed_count = sum("-->" in line for line in content.splitlines())
     cues = parse_srt(content, infer_speakers=read_labels)
     if block_speakers:
+        # The annotation names the speaker, so "Warning:" in front is part of the words.
+        words = {cue.index: cue.text for cue in parse_srt(content, infer_speakers=False)}
         cues = [
-            replace(cue, speaker=block_speakers.get(cue.index, cue.speaker))
+            replace(cue, speaker=block_speakers[cue.index], text=words[cue.index])
+            if cue.index in block_speakers
+            else cue
             for cue in cues
         ]
-    timed_count = sum("-->" in line for line in content.splitlines())
     # Reject a second label with no caption before compose_srt can drop the
     # cue and shift the numbers relative to the stored revision.
     if not cues or len(cues) != timed_count or any(
@@ -200,11 +223,10 @@ def adopt_subtitle_source_in_session(
     # An immutable content-addressed derivative avoids duplicate uploads, makes
     # interrupted imports retryable and never overwrites a user's reviewed file.
     destination = artifacts.paths.managed_path(f"sessions/{record.storage_key}/imported-subtitles/{digest}.srt")
-    if destination.exists():
-        # A version up to 0.21.0 may have left its own, with the labels in the text.
-        older = compose_srt(parse_subtitle_source(text, kind, read_labels=False))
-        if older != content and destination.read_text(encoding="utf-8") == older:
-            destination = destination.with_name(f"{digest}-v2.srt")
+    if destination.exists() and destination.read_text(encoding="utf-8", errors="replace") != content:
+        # Left by a version that read captions differently, or changed by hand: it stays.
+        own = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
+        destination = destination.with_name(f"{digest}-{own}.srt")
     # A rolled-back DB publication leaves only a complete candidate. Retrying
     # can register it; deleting it here could race another caller's adoption.
     _publish_subtitle_derivative(destination, content)

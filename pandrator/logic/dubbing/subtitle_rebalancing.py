@@ -565,6 +565,7 @@ def rebalance_display_cues(
     *,
     timing_words: list[dict[str, Any]] | None = None,
     match_source_words: bool = False,
+    labels_expected: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Repartition a bounded local run of display cues when it improves score.
 
@@ -574,7 +575,8 @@ def rebalance_display_cues(
 
     if not values:
         return []
-    labels_expected = document_has_speaker_labels(values, timing_words)
+    if labels_expected is None:
+        labels_expected = document_has_speaker_labels(values, timing_words)
     output: list[dict[str, Any]] = []
     cursor = 0
     all_intervals = [_interval(item) for item in values]

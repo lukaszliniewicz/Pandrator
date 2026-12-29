@@ -11,9 +11,7 @@ export function errorMessage(caught: unknown): string {
  */
 export function impossibleAnswer(detail: string): Error {
   console.error(`Pandrator: ${detail}`);
-  return new Error(
-    'Something went wrong. Reload the page; details are in Activity & logs.'
-  );
+  return new Error('Something went wrong. Reload the page and try again.');
 }
 
 /** What fetch says in Chromium, Firefox and Safari when nothing answers. */

@@ -729,6 +729,33 @@ def test_align_cjk_cues_by_character_and_by_group():
     assert [word.text for word in aligned_ja.words] == list("今日はいい天気")
 
 
+def _heard(*words):
+    return tuple(
+        MediaWord(text, index * 500, index * 500 + 480) for index, text in enumerate(words)
+    )
+
+
+def test_a_caption_divided_otherwise_than_the_speech_keeps_its_letters_at_their_time():
+    aligned = align_cues_to_words(
+        (MediaCue("ja", 0, 2_000, "今日は いい天気"),), _heard("今日", "はいい天気")
+    )[0]
+    assert [word.text for word in aligned.words] == ["今日", "は いい天気"]
+
+
+def test_a_sign_heard_as_several_words_gives_no_letter_to_the_wrong_one():
+    aligned = align_cues_to_words(
+        (MediaCue("ja", 0, 2_500, "㍿の話"),), _heard("株式", "会社", "の", "話")
+    )[0]
+    assert [word.text for word in aligned.words] == ["株式", "会社", "の", "話"]
+
+
+def test_marks_come_off_and_marks_that_were_written_out_stay():
+    cue = parse_caption_text(
+        "WEBVTT\n\n00:00.000 --> 00:02.000\n<i>Type</i> &lt;b&gt; here\n"
+    )[0]
+    assert cue.text == "Type <b> here"
+
+
 def test_retime_cjk_cut_keeps_words_together_without_spaces():
     words = tuple(
         MediaWord(char, index * 300, index * 300 + 280)

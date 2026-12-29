@@ -17,6 +17,7 @@
   import { changedSettings, SETTINGS_TOGETHER } from './settings-changes';
   import UnsavedChangesDialog from './UnsavedChangesDialog.svelte';
   import {
+    isCloudEngine,
     sttLanguageProblem,
     qwenTimedLanguageProblem
   } from './stt-language-policy';
@@ -1678,7 +1679,10 @@
           draft.sttEngine === 'moss' ? 0 : draft.sttChunkSeconds,
         stt_chunk_overlap_seconds: draft.sttChunkOverlap,
         stt_hotwords: draft.sttHotwords,
-        diarization_enabled: draft.tellSpeakersApart,
+        // Hidden for a cloud engine, which refuses it.
+        diarization_enabled:
+          draft.tellSpeakersApart &&
+          !isCloudEngine(draft.sttEngine, sttCatalogue),
         stt_transcribe_style: draft.sttTranscribeStyle,
         stt_lid_backend: draft.sttLidBackend,
         stt_beam_size: draft.sttBeamSize,
@@ -2848,6 +2852,7 @@
     initialView={voiceLibraryView}
     initialService={voiceLibraryService}
     initialModel={voiceLibraryView === 'prebuilt' ? draft.ttsModel : ''}
+    currentModel={draft.ttsModel}
     initialVoice={voiceLibraryInitialVoice}
     onvoicepublished={usePublishedVoice}
     onclose={async () => {

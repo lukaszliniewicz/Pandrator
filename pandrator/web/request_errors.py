@@ -65,11 +65,18 @@ def not_found_response(
 
 
 def _log_plain_key_error(error: KeyError) -> None:
-    """Log one raise place per server run for a plain KeyError in a mapper."""
-    if isinstance(error, NotFound):
+    """Log one place per server run where a lookup failed that nobody expected.
+
+    ``raise KeyError(run_id)`` says on purpose that something does not exist, and is no
+    fault. A missing key in a dictionary is one.
+    """
+    origin = error.__cause__ if isinstance(error.__cause__, KeyError) else error
+    if isinstance(origin, NotFound):
         return
-    frames = traceback.extract_tb(error.__traceback__)
+    frames = traceback.extract_tb(origin.__traceback__)
     frame = frames[-1] if frames else None
+    if frame is not None and (frame.line or "").startswith("raise "):
+        return
     place = (frame.filename, frame.lineno or 0) if frame else ("unknown", 0)
     with _reported_key_error_lock:
         if place in _reported_key_error_places:
@@ -83,12 +90,14 @@ def _log_plain_key_error(error: KeyError) -> None:
         if isinstance(services, dict)
         else getattr(services, "redactor", None)
     )
+    # The way there without the error's own text, which may be a value of the request.
+    redact = getattr(redactor, "redact", str)
     current_app.logger.error(
-        "Unexpected KeyError at %s:%s while answering 404 (a row may be missing): %s",
+        "Unexpected KeyError at %s:%s while answering 404 (a row may be missing): %s\n%s",
         place[0],
         place[1],
-        getattr(redactor, "redact", str)(error),
-        exc_info=(type(error), error, error.__traceback__),
+        redact(origin),
+        redact("".join(traceback.format_tb(origin.__traceback__))),
     )
 
 

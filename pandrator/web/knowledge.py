@@ -200,6 +200,26 @@ class KnowledgeLedgerStore:
             payload["summary"] = " ".join(str(summary).split())
         return self.replace(current["id"], current["revision"], payload)
 
+    def learned_glossary(
+        self, session_id: str, *, source_language: str, target_language: str
+    ) -> list[dict[str, str]]:
+        """Terms that earlier runs found, without the person's own list."""
+        payload = self.get(
+            session_id,
+            "glossary",
+            source_language=source_language,
+            target_language=target_language,
+        )["payload"]
+        return [
+            {"source": str(item["source"]), "target": str(item["target"])}
+            for item in payload.get("entries", [])
+            if isinstance(item, Mapping)
+            and item.get("source")
+            and item.get("target")
+            and item.get("origin") != "manual"
+            and item.get("status", "active") != "disabled"
+        ]
+
     def merge_glossary(
         self,
         session_id: str,

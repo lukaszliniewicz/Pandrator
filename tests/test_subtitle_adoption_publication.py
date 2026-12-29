@@ -29,6 +29,7 @@ from pandrator.web.models import (
 )
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.source_management import _validate_source
+from pandrator.web.subtitle_sources import _write_new_file
 from tests.web_test_support import prepare_web_test_data_root
 
 SOURCE = b"1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n"
@@ -240,12 +241,21 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
     def test_changed_preexisting_derivative_is_never_overwritten_or_removed(self):
         self.destination.parent.mkdir(parents=True, exist_ok=True)
         self.destination.write_text("A user changed this file.", encoding="utf-8")
-        before = self.snapshot()
-        with self.assertRaisesRegex(ValueError, "derivative has changed"):
-            self.adopt()
-        self.assertEqual(self.snapshot(), before)
+        adopted = self.adopt()
+        _artifact, path = self.services["artifacts"].resolve(adopted["artifact_id"])
+        self.assertNotEqual(path, self.destination)
+        self.assertIn("Hello, world.", path.read_text(encoding="utf-8"))
         self.assertEqual(self.destination.read_text(), "A user changed this file.")
         self.assertEqual(self.source.read_bytes(), SOURCE)
+
+    def test_a_drive_without_hard_links_overwrites_nothing_either(self):
+        publication = "rename" if os.name == "nt" else "link"
+        with patch.object(os, publication, side_effect=PermissionError("no links here")):
+            self.adopt()
+        self.assertIn("Hello, world.", self.destination.read_text(encoding="utf-8"))
+        with self.assertRaises(FileExistsError):
+            _write_new_file(self.destination, "another writer's")
+        self.assertIn("Hello, world.", self.destination.read_text(encoding="utf-8"))
 
     def test_matching_preexisting_derivative_survives_failed_registration(self):
         # Retain a complete candidate from an earlier failed database attempt.

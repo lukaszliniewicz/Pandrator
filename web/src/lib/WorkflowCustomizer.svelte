@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
+  import { withEditsInside } from './settings-changes';
   import { ArrowRight, X } from '@lucide/svelte';
   import { sessionApi } from './domain-api';
   import type { OutcomePlan, SessionRecord } from './api-models';
@@ -129,7 +131,7 @@
     try {
       narrationSettings?.validate();
       if (session)
-        await sessionApi.update(sessionId, session.revision, {
+        session = await sessionApi.update(sessionId, session.revision, {
           source_language: sourceLanguage,
           target_language: transformations.translate ? targetLanguage : null
         });
@@ -166,39 +168,55 @@
           nextOutput
         );
       }
-      await sessionApi.updateOutcome(sessionId, current.revision, {
-        ...current.value,
-        export: {
-          ...(current.value.export ?? {}),
-          target_language: targetLanguage
+      const saved = await sessionApi.updateOutcome(
+        sessionId,
+        current.revision,
+        {
+          ...current.value,
+          export: {
+            ...(current.value.export ?? {}),
+            target_language: targetLanguage
+          }
         }
-      });
+      );
+      current.revision = saved.revision;
       await narrationSettings?.persist();
       onsaved();
       onclose();
     } catch (caught) {
       error = errorMessage(caught);
-      await refreshRevisions();
+      if (caught instanceof ApiError && caught.status === 409)
+        await putOnNewValues();
     } finally {
       saving = false;
     }
   }
 
   /**
-   * Saving is up to four writes. After a failure the first ones have raised
-   * their revision, so the next press needs the new ones; the choices stay.
+   * Somebody else saved the workflow in the meantime. What was changed here is
+   * put on top of the new values, so that the next press saves both.
    */
-  async function refreshRevisions() {
+  async function putOnNewValues() {
+    const [before, beforeSource, beforeTarget] = JSON.parse(openedWith);
+    const mine = $state.snapshot(payload?.value ?? {});
+    const mySource = sourceLanguage;
+    const myTarget = targetLanguage;
     try {
-      const [outcome, project] = await Promise.all([
-        sessionApi.outcome(sessionId),
-        sessionApi.get(sessionId)
-      ]);
-      if (payload) payload.revision = outcome.revision;
-      session = project;
+      await load();
     } catch {
       /* The reason above is the one to show. */
+      return;
     }
+    if (!payload) return;
+    payload.value = withEditsInside(
+      $state.snapshot(payload.value),
+      before,
+      mine
+    ) as typeof payload.value;
+    if (mySource !== beforeSource) sourceLanguage = mySource;
+    if (myTarget !== beforeTarget) targetLanguage = myTarget;
+    error =
+      'This workflow was changed elsewhere in the meantime. The new values are shown with your changes. Look at them and save again.';
   }
 
   const choices = () =>

@@ -60,6 +60,7 @@ from .models import (
     utcnow,
 )
 from .source_resolution import classify_source, resolve_primary_source
+from .workflow_stages import matches_active_media_edit_revision
 
 _BOUNDARY_MAX_CUE_TEXT_CHARS = 4_000
 _BOUNDARY_MAX_SPEAKER_CHARS = 500
@@ -755,14 +756,20 @@ class MediaEditService:
             if active is not None
             else None
         )
-        if active is None or media is None:
+        # A render started before the last change can finish after it.
+        if (
+            active is None
+            or media is None
+            or not matches_active_media_edit_revision(media, active)
+        ):
             return None
         return {
             "media": cls._artifact_payload(media),
             "subtitles": cls._artifact_payload(
                 cls._lookup_current_artifact(session, session_id, "media_edit_subtitles")
             ),
-            "duration_ms": sum(
+            "duration_ms": (media.metadata_json or {}).get("duration_ms")
+            or sum(
                 int(item["end_ms"]) - int(item["start_ms"])
                 for item in active.keep_ranges_json or []
             ),

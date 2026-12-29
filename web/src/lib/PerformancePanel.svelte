@@ -252,17 +252,18 @@
   async function goToBlock(number: number) {
     const ordinal = Math.max(0, Math.trunc(number) - 1);
     filter = 'all';
-    let place = Math.min(ordinal, Math.max(0, (selected?.total ?? 1) - 1));
-    for (let tries = 0; tries < 20; tries += 1) {
+    let low = 0,
+      high = Math.min(ordinal, Math.max(0, (selected?.total ?? 1) - 1)),
+      place = high;
+    while (low <= high) {
       await load(selected?.id, Math.floor(place / 20) * 20, false);
       const first = selected?.items?.[0]?.ordinal;
       const last = selected?.items?.at(-1)?.ordinal;
       if (error || first === undefined || last === undefined) return;
-      if (first > ordinal && offset > 0)
-        place = Math.max(0, offset - Math.max(1, first - ordinal));
-      else if (last < ordinal && offset + 20 < (selected?.total ?? 0))
-        place = offset + 20;
+      if (first > ordinal) high = offset - 1;
+      else if (last < ordinal) low = offset + 20;
       else break;
+      place = Math.floor((low + high) / 2);
     }
     const unit =
       selected?.items?.find((item) => item.ordinal >= ordinal) ??

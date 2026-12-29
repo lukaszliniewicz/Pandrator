@@ -524,6 +524,23 @@ class SoundtrackExportTests(unittest.TestCase):
         self.assertAlmostEqual(info["duration"], 3, places=3)
         self.assertEqual(result.metadata_json["soundtrack_master_id"], master.id)
 
+    def test_the_language_is_the_one_spoken_and_not_what_an_old_master_says(self):
+        master = self.master()
+        with self.services.database.session() as session:
+            speech_id = master.metadata_json["soundtrack"]["speech_id"]
+            speech = session.get(Artifact, speech_id)
+            speech.metadata_json = {**(speech.metadata_json or {}), "speech_language": "pl"}
+        master.metadata_json = {**master.metadata_json, "language": "en"}
+        result = export_soundtrack_file(
+            self.handlers,
+            session_id=self.sid,
+            master=master,
+            destination=self.services.paths.uploads / "spoken.flac",
+            settings={**self.settings, "format": "flac"},
+            cancel_event=threading.Event(),
+        )
+        self.assertEqual("pl", result.metadata_json["audio_language"])
+
     def test_cancellation_does_not_publish_partial_soundtrack(self):
         event = threading.Event()
         event.set()

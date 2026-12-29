@@ -164,8 +164,11 @@
     attempt = null;
     error = '';
     notice = '';
-    job = earlier;
+    const opened = earlier;
     earlier = null;
+    // The one shown now takes its place, and nothing of it stays on the page.
+    putResultAside();
+    job = opened;
     if (job.available_formats && !job.available_formats.includes(format))
       format = 'txt';
     remember(job.id);

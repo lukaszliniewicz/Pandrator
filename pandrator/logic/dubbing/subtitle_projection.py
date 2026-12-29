@@ -175,6 +175,7 @@ def project_subtitle_display(
                     config,
                     timing_words=timing_words,
                     match_source_words=match_source_words,
+                    labels_expected=labels_expected,
                 )
             )
             window = []
@@ -187,6 +188,7 @@ def project_subtitle_display(
                 config,
                 timing_words=timing_words,
                 match_source_words=match_source_words,
+                labels_expected=labels_expected,
             )
         )
     return rebalanced

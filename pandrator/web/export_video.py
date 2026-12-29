@@ -718,6 +718,12 @@ def render_video_export(
                 **output_io_options(context),
             ) or video_transcode
         check_video_cancelled(cancel_event)
+        if video_transcode and not hdr_standard_depth:
+            # The copy was not possible after all, so the picture was made anew.
+            storage_info = storage_info or probe_soundtrack_media(
+                media_path, **output_io_options(context)
+            )
+            hdr_standard_depth = bool(storage_info.get("hdr"))
         rendered_media = probe_soundtrack_media(
             render_destination, **output_io_options(context)
         )

@@ -77,6 +77,9 @@ export class GenerationWorkspaceState {
     this.summary = new GenerationSummaryStore(sessionId);
   }
 
+  /** The list on the screen, also while something from another place is played. */
+  private shown?: [GenerationSegmentPage, URLSearchParams, TakeSelection];
+
   sync(
     page: GenerationSegmentPage,
     query: URLSearchParams,
@@ -93,6 +96,7 @@ export class GenerationWorkspaceState {
       Boolean(playing) &&
       this.items.some((item) => item.id === playing) &&
       !page.items.some((item) => item.id === playing);
+    this.shown = [page, query, selection];
     if (this.detached) return;
     this.scope = scope;
     this.selection = selection;
@@ -108,6 +112,13 @@ export class GenerationWorkspaceState {
     }));
     this.query = page.next_cursor == null ? null : new URLSearchParams(query);
     this.query?.set('cursor', String(page.next_cursor));
+  }
+
+  /** Before something is played that the person chose from the list on the screen. */
+  playFromList() {
+    if (!this.detached || !this.shown) return;
+    this.playback.stop();
+    this.sync(...this.shown);
   }
 
   private async loadMore() {

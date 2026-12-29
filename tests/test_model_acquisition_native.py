@@ -127,6 +127,34 @@ def test_foxnose_diarization_command_denies_without_acquisition_authority(
         _run(command, _fail_if_run)
 
 
+def test_voices_are_told_apart_without_authority_once_the_model_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedder = _model_file(tmp_path / "wespeaker-resnet34-lm.gguf")
+    monkeypatch.setattr(
+        crispasr,
+        "_cached_artifact_path",
+        lambda _settings, artifact: (
+            embedder if artifact is crispasr.FOXNOSE_EMBEDDER_ARTIFACT else None
+        ),
+    )
+    command = crispasr.build_command(
+        tmp_path / "audio.wav",
+        tmp_path / "out",
+        {
+            "stt_engine": "whisper",
+            "stt_language": "en",
+            "diarization_enabled": True,
+            "crispasr_vad_enabled": False,
+            "stt_chunk_seconds": 30,
+        },
+        executable="crispasr-test",
+        model_path=_model_file(tmp_path / "ggml-large-v3.bin"),
+    )
+    assert command[command.index("--diarize-embedder") + 1] == str(embedder)
+    assert _run(command, lambda *_args, **_kwargs: "completed") == "completed"
+
+
 def test_local_asr_language_vad_and_align_only_run_without_authority(
     tmp_path: Path,
 ) -> None:

@@ -542,6 +542,11 @@
   // call scrollToSegment(id) BEFORE falling back to querySelector, because
   // offscreen rows are not mounted until revealed. The target row is pinned
   // while scrolling so measurement passes cannot unmount it mid-reveal.
+  /** The person scrolls: a reveal still under way must not pull the list back. */
+  export function stopReveal() {
+    revealToken += 1;
+    revealId = '';
+  }
   // Returns false when the id is not loaded.
   export async function scrollToSegment(
     segmentId: string,

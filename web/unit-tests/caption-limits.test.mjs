@@ -26,6 +26,8 @@ test('characters are counted as the export counts them', () => {
   assert.equal(characterCount('船が出た'), 4);
   assert.equal(characterCount('船 ok'), 2.5);
   assert.equal(characterCount('ﾌﾈ船'), 2);
+  assert.equal(characterCount('🇵🇱', true), 0.5);
+  assert.equal(characterCount('ㄅ', true), 1);
 });
 
 test('fast, long and short captions are named; a limit that is just met is not', () => {
@@ -52,4 +54,17 @@ test('the words name the limit', () => {
     captionProblemText({ speed: 46.9, tooLong: true }, limits),
     'Too fast to read: 47 characters a second, at most 20. Too long for 2 lines of 60 characters.'
   );
+});
+
+test('lines of Japanese are joined without a space, as the export joins them', () => {
+  const limits = {
+    max_chars_per_second: 4,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: true
+  };
+  const ten = '船'.repeat(10);
+  const captions = [{ start_ms: 0, end_ms: 5000, text: `${ten}\n${ten}` }];
+  assert.equal(findCaptionProblems(captions, limits).size, 0);
 });

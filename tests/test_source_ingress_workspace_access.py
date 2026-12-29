@@ -772,7 +772,7 @@ def test_url_playlist_is_refused_before_any_download(library, monkeypatch):
     _administrator_account(f, u.alice_id)
     actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
     options_log: list[dict[str, Any]] = []
-    _install_fake_ytdlp(
+    outputs = _install_fake_ytdlp(
         monkeypatch,
         preview={"_type": "playlist", "id": "channel", "entries": [{"id": "a"}, {"id": "b"}]},
         options_log=options_log,
@@ -781,6 +781,7 @@ def test_url_playlist_is_refused_before_any_download(library, monkeypatch):
     with execution_actor_scope(actor), pytest.raises(ValueError, match="single"):
         download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
     assert len(options_log) == 1
+    assert outputs == []
     assert not list(_sources_dir(f, target).rglob("*"))
     assert _row_counts(f) == before
 

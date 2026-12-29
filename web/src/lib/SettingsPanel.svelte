@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { changedSettings } from './settings-changes';
   import ProviderModelLifecycleNotice from './ProviderModelLifecycleNotice.svelte';
   import { errorMessage } from './errors';
   import {
@@ -798,15 +797,18 @@
         return true;
       })
   );
+  // An emptied field is a choice of its own where the default says something.
+  const contents = (settings: Record<string, unknown>) =>
+    JSON.stringify(
+      Object.entries(settings)
+        .filter(([, value]) => value !== undefined)
+        .sort(([one], [other]) => (one < other ? -1 : 1))
+    );
   /** Whether something was changed here and not saved. */
   export function changed() {
     return (
       Boolean(payload) &&
-      (Object.keys(changedSettings(override, payload?.override ?? {})).length >
-        0 ||
-        Object.keys(payload?.override ?? {}).some(
-          (key) => !(key in override)
-        ) ||
+      (contents(override) !== contents(payload?.override ?? {}) ||
         Boolean(narrationSettings?.changed()))
     );
   }

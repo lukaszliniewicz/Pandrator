@@ -1468,6 +1468,18 @@ class MediaEditServiceTests(unittest.TestCase):
             self.session_id, 5, keep_ranges=[{"start_ms": 0, "end_ms": 5000}],
         )["plan"]
         self.assertEqual([(0, 5000)], [(r["start_ms"], r["end_ms"]) for r in restored["keep_ranges"]])
+
+        # A render started before these changes and finished after them is not this edit.
+        def finished(name, revision):
+            self._register(name, "media_edit_media", b"cut", "video", metadata={
+                "media_edit_revision_id": revision["revision_id"],
+                "content_hash": revision["content_hash"], "duration_ms": 5040,
+            })
+            return service.state(self.session_id)["rendered"]
+
+        self.assertIsNone(finished("late.mp4", first))
+        # The length is that of the file, which is cut at whole frames.
+        self.assertEqual(5040, finished("own.mp4", restored)["duration_ms"])
         self.assertEqual([], service.list_cuts(self.session_id)["cuts"])
 
     def test_cumulative_proposal_cannot_remove_the_remaining_recording(self):

@@ -322,7 +322,9 @@ def extract_audio_excerpt(
         timeline_audio_filter("loudnorm"),
         "-y",
         str(output_path),
-        *timeline_video_null_output(source_path),
+        *timeline_video_null_output(
+            source_path, limit_seconds=(lead + duration) / 1000
+        ),
     ]
     try:
         if cancel_event is not None and run_func is subprocess.run:
@@ -776,7 +778,8 @@ def transcribe_source_file_with_metadata(
             cancel_event=cancel_event,
             require_word_timestamps=require_word_timestamps,
             progress_callback=(
-                (lambda v, d=None: progress_callback(0.22 + 0.60 * v, d))
+                # It reports its downloads only; the recognition comes after them.
+                (lambda v, d=None: progress_callback(0.22 + 0.20 * v, d))
                 if progress_callback is not None
                 else None
             ),

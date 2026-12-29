@@ -198,9 +198,12 @@
         typeof result.job_id === 'string' ? result.job_id : '';
       await loadSpeechPlan();
     } catch (caught) {
+      const reason = errorMessage(caught);
+      error = reason;
       // A refusal often means that the plan shown here is out of date.
-      await loadSpeechPlan();
-      error = errorMessage(caught);
+      void loadSpeechPlan().then(() => {
+        if (active) error = reason;
+      });
     } finally {
       planBusy = false;
     }
@@ -581,11 +584,13 @@
     if (!artifactId || artifactId === stage.selected_artifact_id) return;
     error = '';
     try {
-      await sessionApi.selectStageArtifact(
-        session.id,
-        stage.key,
-        stage.selection_revision ?? 0,
-        artifactId
+      workflowStore.adopt(
+        await sessionApi.selectStageArtifact(
+          session.id,
+          stage.key,
+          stage.selection_revision ?? 0,
+          artifactId
+        )
       );
       await load({ initial: false });
     } catch (caught) {
