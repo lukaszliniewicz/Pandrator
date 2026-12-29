@@ -2,7 +2,8 @@ import type { components, paths } from './api.generated';
 import {
   activeProjectLink,
   projectLinkApiPath,
-  projectLinkHeaders
+  projectLinkHeaders,
+  projectLinkUrl
 } from './project-link-context';
 
 type ApiPath = keyof paths;
@@ -47,6 +48,32 @@ export type TypedApiOptions<P extends ApiPath, M extends ApiMethod<P>> = Omit<
   headers?: HeadersInit;
   body?: RequestBody<P, M> | FormData | Blob | ArrayBuffer;
 };
+
+export type ServerState = 'ready' | 'starting' | 'away';
+
+/** Whether Pandrator answers, asked without anything that could start work. */
+export async function askServer(): Promise<{
+  state: ServerState;
+  version: string;
+}> {
+  try {
+    const response = await fetch(projectLinkUrl('/api/v1/health'), {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000)
+    });
+    if (!response.ok) return { state: 'away', version: '' };
+    const health = (await response.json()) as {
+      ready?: boolean;
+      version?: string;
+    };
+    return {
+      state: health.ready === false ? 'starting' : 'ready',
+      version: health.version ?? ''
+    };
+  } catch {
+    return { state: 'away', version: '' };
+  }
+}
 
 let csrfToken = '';
 
@@ -210,19 +237,25 @@ function serializeBody(body: unknown, headers: Headers) {
 }
 
 const XHR_NETWORK_ERROR_MESSAGE =
-  'The upload connection was interrupted. Check free disk space and the Pandrator Manager + XTTS logs, then retry.';
+  'The upload was interrupted. Check your connection and the free disk space, then try again.';
 
 // A server that has just started answers every API request with 503
 // `starting` while it gets ready (an upgrade can take minutes). Its own page
 // shows the progress and opens the app when it is ready, and after an
-// upgrade only a reload loads the new app, so a page of the app that meets it
-// reloads into that page. The app's unsaved-change prompts still ask first;
-// if someone stays, the next attempt waits 30 s.
+// upgrade only a reload loads the new app, so a page that opens then reloads
+// into that page. A page that was open before may hold something typed: it
+// stays, waits and offers the reload if the version has changed.
 const STARTING_RELOAD_INTERVAL_MS = 30_000;
 let startingReloadAt = Number.NEGATIVE_INFINITY;
 
+let pageStays: (() => boolean) | undefined;
+
+export function keepPageWhileStarting(stays: () => boolean) {
+  pageStays = stays;
+}
+
 function reloadIntoStartupPage() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || pageStays?.()) return;
   const now = Date.now();
   if (now - startingReloadAt < STARTING_RELOAD_INTERVAL_MS) return;
   startingReloadAt = now;
@@ -478,7 +511,7 @@ export async function uploadManagedFile(
   const upload = await typedApiJson<
     '/api/v1/uploads/init',
     'post',
-    { id: string; chunk_size: number; chunk_count: number; received: number[] }
+    { id: string; chunk_size: number; chunk_count: number }
   >('/api/v1/uploads/init', 'post', {
     body: {
       filename: file.name,
@@ -493,9 +526,7 @@ export async function uploadManagedFile(
       chunk_size: 8 * 1024 * 1024
     }
   });
-  const received = new Set(upload.received);
   for (let index = 0; index < upload.chunk_count; index += 1) {
-    if (received.has(index)) continue;
     const start = index * upload.chunk_size;
     const body = file.slice(
       start,

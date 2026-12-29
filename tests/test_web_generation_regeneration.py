@@ -202,8 +202,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         capabilities = TtsCapabilities(
             batch_synthesis=batch_size > 1,
             streaming_batch=batch_size > 1,
-            default_batch_size=batch_size,
-            max_batch_size=max(1, batch_size),
+                max_batch_size=max(1, batch_size),
         )
         with (
             patch.object(
@@ -925,8 +924,8 @@ class GenerationRegenerationTests(unittest.TestCase):
             )
         self.assertEqual("completed", result["status"])
         latest = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-runs/latest"
-        ).get_json()["item"]
+            f"/api/v1/generation-runs/{root['id']}"
+        ).get_json()
         self.assertEqual(root["id"], latest["id"])
         self.assertEqual("completed", latest["status"])
         self.assertEqual(1.0, latest["progress"])

@@ -233,7 +233,7 @@ def translate_blocks_deepl(
         _report_progress(progress_callback, 1.0, "No subtitles require translation")
     for request_index, request_text in enumerate(request_texts, start=1):
         if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("DeepL translation was canceled.")
+            raise InterruptedError("DeepL translation was canceled.")
         _report_progress(
             progress_callback,
             (request_index - 1) / request_count,
@@ -274,20 +274,6 @@ def translate_blocks_deepl(
         translated_responses.append(response)
 
     return translated_responses
-
-
-def load_glossary(session_dir: str | os.PathLike[str]) -> dict[str, str]:
-    glossary_path = Path(session_dir) / "translation_glossary.json"
-    if not glossary_path.exists():
-        return {}
-    try:
-        with glossary_path.open("r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(payload, dict):
-        return {}
-    return {str(key): str(value) for key, value in payload.items()}
 
 
 def normalize_glossary(value: object) -> dict[str, str]:
@@ -337,24 +323,6 @@ def merge_glossaries(*values: object) -> dict[str, str]:
     return merged
 
 
-def _write_json_atomic(path: Path, payload: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(temp_path, path)
-    finally:
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-
-
 def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(
@@ -372,12 +340,6 @@ def _write_text_atomic(path: Path, text: str) -> None:
                 pass
 
 
-def save_glossary(
-    session_dir: str | os.PathLike[str], glossary: dict[str, str]
-) -> None:
-    _write_json_atomic(Path(session_dir) / "translation_glossary.json", glossary)
-
-
 def parse_glossary_entries(glossary_text: str) -> dict[str, str]:
     entries: dict[str, str] = {}
     for line in str(glossary_text or "").splitlines():
@@ -389,20 +351,6 @@ def parse_glossary_entries(glossary_text: str) -> dict[str, str]:
         if source and translated:
             entries[source] = translated
     return entries
-
-
-def parse_translation_response(
-    response_text: str,
-    expected_count: int | None = None,
-    *,
-    expected_numbers: list[int] | None = None,
-) -> tuple[list[str], dict[str, str]]:
-    translations, glossary, _speakers = parse_translation_response_details(
-        response_text,
-        expected_count,
-        expected_numbers=expected_numbers,
-    )
-    return translations, glossary
 
 
 def parse_translation_response_details(
@@ -1059,6 +1007,7 @@ class _TranslationUnitResult:
     context: str
     cost: float = 0.0
     response_count: int = 0
+    provider_response_count: int = 0
     cost_sources: list[str] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     source_groups: list[list[int]] = field(default_factory=list)
@@ -1074,6 +1023,9 @@ class _TranslationUnitResult:
             context=other.context or self.context,
             cost=self.cost + other.cost,
             response_count=self.response_count + other.response_count,
+            provider_response_count=(
+                self.provider_response_count + other.provider_response_count
+            ),
             cost_sources=list(dict.fromkeys([*self.cost_sources, *other.cost_sources])),
             usage=usage,
             source_groups=[*self.source_groups, *other.source_groups],
@@ -1149,6 +1101,7 @@ def _restore_translation_unit(
         context=str(raw.get("context") or ""),
         cost=cost,
         response_count=response_count,
+        provider_response_count=response_count,
         cost_sources=[
             str(source) for source in raw.get("cost_sources", []) if str(source or "")
         ],
@@ -1584,7 +1537,7 @@ def translate_srt_content(
             carried_metrics: _TranslationUnitResult | None = None,
         ) -> _TranslationUnitResult:
             if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("LLM translation was canceled.")
+                raise InterruptedError("LLM translation was canceled.")
             restored = _restore_translation_unit(
                 unit,
                 completed_units,
@@ -1607,6 +1560,7 @@ def translate_srt_content(
                 if carried_metrics is not None:
                     restored.cost += carried_metrics.cost
                     restored.response_count += carried_metrics.response_count
+                    restored.provider_response_count += carried_metrics.provider_response_count
                     restored.cost_sources = list(
                         dict.fromkeys(
                             [*carried_metrics.cost_sources, *restored.cost_sources]
@@ -1670,7 +1624,16 @@ def translate_srt_content(
 
             for attempt in range(1, structured_attempts + 1):
                 if cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("LLM translation was canceled.")
+                    raise llm_handler.interrupted_error(
+                        llm_handler.completion_result_summary(
+                            model=resolved.model_name,
+                            cost=metrics.cost,
+                            response_count=metrics.provider_response_count,
+                            cost_sources=metrics.cost_sources,
+                            usage=metrics.usage,
+                        ),
+                        "LLM translation was canceled.",
+                    )
                 request_number = metrics.response_count + 1
                 with progress_lock:
                     _report_progress(
@@ -1705,11 +1668,25 @@ def translate_srt_content(
                 }
                 if completion_func is None:
                     completion_kwargs["cancel_event"] = cancel_event
-                result = completion(**completion_kwargs)
+                try:
+                    result = completion(**completion_kwargs)
+                except (llm_handler.LLMRequestError, InterruptedError) as error:
+                    llm_handler.carry_completion_usage(
+                        error,
+                        llm_handler.completion_result_summary(
+                            model=resolved.model_name,
+                            cost=metrics.cost,
+                            response_count=metrics.provider_response_count,
+                            cost_sources=metrics.cost_sources,
+                            usage=metrics.usage,
+                        ),
+                    )
+                    raise
                 content, cost, cost_source = _coerce_completion_content_and_cost(result)
                 _merge_completion_usage(metrics.usage, result)
                 metrics.cost += cost
                 metrics.response_count += 1
+                metrics.provider_response_count += llm_handler._result_response_count(result)
                 if cost_source and cost_source not in metrics.cost_sources:
                     metrics.cost_sources.append(cost_source)
 
@@ -1918,10 +1895,16 @@ def translate_srt_content(
         try:
             for future in as_completed(futures):
                 ordered[futures[future]] = future.result()
-        except BaseException:
+        except BaseException as error:
             for future in futures:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
+            failures = (
+                future.exception() for future in futures if not future.cancelled()
+            )
+            llm_handler.merge_failed_worker_usage(
+                error, [failure for failure in failures if failure is not None]
+            )
             raise
         else:
             executor.shutdown(wait=True)
@@ -1993,15 +1976,11 @@ def translate_srt_file_with_result(
     with srt_path.open("r", encoding="utf-8-sig") as handle:
         srt_content = handle.read()
 
-    saved_glossary = (
-        load_glossary(session_path) if settings.get("glossary_enabled") else {}
-    )
-    glossary_seed = merge_glossaries(saved_glossary, glossary)
     result = translate_srt_content(
         srt_content,
         settings,
         translation_instructions=translation_instructions,
-        glossary=glossary_seed,
+        glossary=normalize_glossary(glossary) if glossary else None,
         completion_func=completion_func,
         cancel_event=cancel_event,
         speaker_by_subtitle=speaker_by_subtitle,
@@ -2012,13 +1991,7 @@ def translate_srt_file_with_result(
 
     target_language = str(settings.get("target_language") or "en")
     output_path = session_path / f"{srt_path.stem}_{target_language}.srt"
-    final_blocks_path = (
-        session_path / f"{srt_path.stem}_{target_language}_final_blocks.json"
-    )
     _write_text_atomic(output_path, result.srt_content)
-    _write_json_atomic(final_blocks_path, result.block_responses)
-    if settings.get("glossary_enabled"):
-        save_glossary(session_path, result.glossary)
 
     file_result = TranslationResult(
         srt_content=result.srt_content,
@@ -2039,33 +2012,6 @@ def translate_srt_file_with_result(
         file_result.cost,
     )
     return file_result
-
-
-def translate_srt_file(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    settings: dict[str, Any],
-    translation_instructions: str = "",
-    *,
-    glossary: object | None = None,
-    completion_func: Callable[..., Any] | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    progress_callback: ProgressCallback | None = None,
-    completed_units: Mapping[str, Mapping[str, Any]] | None = None,
-    on_unit_completed: UnitCompletedCallback | None = None,
-) -> str:
-    return translate_srt_file_with_result(
-        session_dir=session_dir,
-        srt_file=srt_file,
-        settings=settings,
-        translation_instructions=translation_instructions,
-        glossary=glossary,
-        completion_func=completion_func,
-        speaker_by_subtitle=speaker_by_subtitle,
-        progress_callback=progress_callback,
-        completed_units=completed_units,
-        on_unit_completed=on_unit_completed,
-    ).output_path
 
 
 def translate_srt_content_deepl(
@@ -2193,11 +2139,7 @@ def translate_srt_file_deepl_with_result(
 
     target_language = str(settings.get("target_language") or "en")
     output_path = session_path / f"{srt_path.stem}_{target_language}.srt"
-    final_blocks_path = (
-        session_path / f"{srt_path.stem}_{target_language}_final_blocks.json"
-    )
     _write_text_atomic(output_path, result.srt_content)
-    _write_json_atomic(final_blocks_path, result.block_responses)
 
     file_result = TranslationResult(
         srt_content=result.srt_content,
@@ -2217,26 +2159,3 @@ def translate_srt_file_deepl_with_result(
         file_result.response_count,
     )
     return file_result
-
-
-def translate_srt_file_deepl(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    settings: dict[str, Any],
-    *,
-    auth_key: str | None = None,
-    translator_factory: Callable[[str], Any] | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    cancel_event: Any | None = None,
-    progress_callback: ProgressCallback | None = None,
-) -> str:
-    return translate_srt_file_deepl_with_result(
-        session_dir=session_dir,
-        srt_file=srt_file,
-        settings=settings,
-        auth_key=auth_key,
-        translator_factory=translator_factory,
-        speaker_by_subtitle=speaker_by_subtitle,
-        cancel_event=cancel_event,
-        progress_callback=progress_callback,
-    ).output_path

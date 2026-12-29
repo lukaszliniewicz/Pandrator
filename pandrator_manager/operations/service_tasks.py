@@ -4,16 +4,29 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
+import threading
+import time
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import requests
+
+from ..components.audiocpp_first_sentence import (
+    has_ready_voice,
+    speech_check_language,
+    speech_check_request_language,
+    speech_check_voice,
+)
 from ..components.slots import active_component_path
+from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
+from ..model_maintenance import ensure_application_quiescent_for_model_maintenance
 from ..models import HealthState, ManagedProcessSpec, TaskSpec, TaskState
 from ..network import load_network_configuration
 from ..runtime_specs import (
@@ -34,7 +47,6 @@ from .application_recovery import (
 )
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
-from .task_files import _atomic_json
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +96,107 @@ def _first_start(
     return report
 
 
+SPEECH_CHECK_LIMIT_SECONDS = 240.0
+SPEECH_CHECK_REPORT_SECONDS = 20.0
+SPEECH_CHECK_SLOW_DETAIL = (
+    "Trying your new voice. A large model can take a few minutes the first time"
+)
+
+
+def speech_check_file(layout, operation_id: str) -> Path:
+    """Where one operation keeps the sound of its first sentence."""
+
+    return layout.require_within(
+        layout.state / "operations" / operation_id / "speech-check.wav",
+        roots=(layout.state,),
+    )
+
+
+def _speech_check_record(
+    status: str,
+    *,
+    device: str,
+    device_changed_from: str | None,
+    **fields,
+) -> dict:
+    record = {
+        "status": status,
+        "model": None,
+        "voice": None,
+        "language": None,
+        "text": None,
+        "seconds": 0.0,
+        "audio_url": None,
+        "reason": "",
+        "device": device,
+        "device_changed_from": device_changed_from,
+    }
+    record.update(fields)
+    return record
+
+
+def _system_language(environment) -> str:
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        value = str(environment.get(key) or "").strip()
+        if not value:
+            continue
+        value = value.split(":", 1)[0]
+        value = value.split(".", 1)[0].split("@", 1)[0].replace("_", "-")
+        if value and value.upper() not in {"C", "POSIX"}:
+            return value
+    return "en"
+
+
+def _speech_check_request(
+    url: str,
+    payload: dict,
+    execution: OperationTaskContext,
+    timeout: float,
+    *,
+    slow_after: float,
+    slow_detail: str,
+) -> requests.Response:
+    outcome: dict[str, object] = {}
+
+    def send() -> None:
+        try:
+            with requests.Session() as session:
+                session.trust_env = False
+                outcome["response"] = session.post(
+                    url,
+                    json=payload,
+                    timeout=(5, max(1.0, timeout)),
+                )
+        except BaseException as error:
+            outcome["error"] = error
+
+    thread = threading.Thread(
+        target=send,
+        name="pandrator-speech-check",
+        daemon=True,
+    )
+    started = time.monotonic()
+    reported_slow = False
+    thread.start()
+    while thread.is_alive():
+        if execution.cancellation.requested:
+            raise CancellationRequested()
+        elapsed = time.monotonic() - started
+        if not reported_slow and elapsed >= slow_after:
+            execution.report_progress(None, slow_detail)
+            reported_slow = True
+        if elapsed >= timeout:
+            raise TimeoutError("audio.cpp did not answer in time.")
+        thread.join(timeout=0.2)
+    error = outcome.get("error")
+    if isinstance(error, BaseException):
+        raise error
+    response = outcome.get("response")
+    if not isinstance(response, requests.Response):
+        raise RuntimeError("audio.cpp gave no answer.")
+    return response
+
+
 class ServiceTasks(ComponentSourceTasks):
     """Service validation, application startup and stop task methods."""
 
@@ -108,6 +221,310 @@ class ServiceTasks(ComponentSourceTasks):
                 **preferences,
             },
         )
+
+    def _execute_speech_check(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+    ) -> dict:
+        definition = execution.registry.definition("audio_cpp")
+        active = active_component_path(execution.context.layout, definition.id)
+        receipt: dict = {}
+        if active is not None:
+            try:
+                loaded = json.loads(
+                    (active / "install.json").read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError):
+                loaded = {}
+            if isinstance(loaded, dict):
+                receipt = loaded
+        device = str(receipt.get("effective_backend") or "cpu")
+        changed = receipt.get("device_changed_from")
+        changed_from = changed if isinstance(changed, str) and changed else None
+
+        def record(status: str, **fields) -> dict:
+            return _speech_check_record(
+                status,
+                device=device,
+                device_changed_from=changed_from,
+                **fields,
+            )
+
+        keep_installation = False
+        try:
+            payload = self._run_speech_check(
+                execution,
+                task,
+                definition,
+                active,
+                record,
+            )
+        except CancellationRequested:
+            payload = record(
+                "skipped",
+                reason="The test sentence was stopped.",
+            )
+            keep_installation = True
+        except Exception as error:
+            logging.exception(
+                "The first-sentence check failed for %s",
+                execution.operation.id,
+            )
+            reason = str(error) or type(error).__name__
+            payload = record(
+                "failed",
+                reason=(
+                    "audio.cpp could not say the test sentence: "
+                    f"{reason}. Open Pandrator and choose a voice under Voice "
+                    "and audio, or check Programs that run the models."
+                ),
+            )
+        operation = execution.operation
+        operation.recovery = {**operation.recovery, "speech_check": payload}
+        operation.updated_at = datetime.fromtimestamp(
+            execution.context.clock.time(),
+            timezone.utc,
+        )
+        try:
+            execution.store.update_operation(operation)
+        except Exception:
+            logging.exception(
+                "Could not store the first-sentence check for %s",
+                operation.id,
+            )
+        return {
+            **payload,
+            **({"keep_installation": True} if keep_installation else {}),
+        }
+
+    def _run_speech_check(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+        definition,
+        active: Path | None,
+        record: Callable[..., dict],
+    ) -> dict:
+        from ..components.builtin import AudioCppComponentDriver
+
+        metadata = {
+            model.id: model.model_info
+            for model in definition.models
+            if isinstance(model.model_info, dict)
+        }
+        definition_ids = {model.id for model in definition.models}
+        installed: tuple[str, ...] = ()
+        if active is not None:
+            installed = tuple(
+                model_id
+                for model_id in (
+                    AudioCppComponentDriver.installed_model_ids(active) or ()
+                )
+                if model_id in definition_ids
+            )
+        candidates = [
+            model_id
+            for model_id in installed
+            if model_id in metadata and has_ready_voice(metadata[model_id])
+        ]
+        if not candidates:
+            if installed:
+                reason = (
+                    "The installed speech models need a voice recording or a "
+                    "description, so the new voice was not tried."
+                )
+            else:
+                reason = (
+                    "No speech model with a ready-made voice is installed, so "
+                    "the new voice was not tried."
+                )
+            return record("skipped", reason=reason)
+
+        try:
+            ensure_application_quiescent_for_model_maintenance(
+                execution.context.layout
+            )
+        except ManagerError as error:
+            if error.code == "application_busy":
+                return record(
+                    "skipped",
+                    reason=(
+                        "Pandrator is working on a job right now, so the new "
+                        "voice was not tried. The first narration will use it."
+                    ),
+                )
+            if error.code == "application_database_unavailable":
+                return record(
+                    "skipped",
+                    reason=(
+                        "Pandrator's activity could not be checked, so the new "
+                        "voice was not tried. The first narration will use it."
+                    ),
+                )
+            raise
+
+        desired = execution.plan.desired.get("audio_cpp")
+        desired_models: list[str] = []
+        if desired is not None:
+            raw_models = desired.options.get("models")
+            if isinstance(raw_models, list):
+                desired_models = [
+                    item for item in raw_models if isinstance(item, str)
+                ]
+        ordered = [
+            model_id
+            for model_id in desired_models
+            if model_id in candidates
+        ]
+        ordered.extend(model_id for model_id in candidates if model_id not in ordered)
+        model_id = ordered[0]
+        model_info = metadata[model_id]
+        preferred = str(task.inputs.get("interface_language") or "").strip()
+        if not preferred:
+            preferred = _system_language(execution.context.environment)
+        language, text, chosen_tag = speech_check_language(model_info, preferred)
+        voice = speech_check_voice(model_id, model_info, chosen_tag)
+        family = str(model_info.get("family") or "").strip().lower()
+        request_language = speech_check_request_language(family, chosen_tag)
+        fields = {
+            "model": model_id,
+            "voice": voice or "",
+            "language": language,
+            "text": text,
+        }
+
+        supervisor = execution.supervisor
+        if supervisor is None:
+            return record(
+                "failed",
+                **fields,
+                reason=(
+                    "The process supervisor is unavailable, so the test "
+                    "sentence could not be tried."
+                ),
+            )
+        service_id = definition.service_key or "tts.audio_cpp"
+        started_here = False
+        try:
+            snapshots = {
+                service.id: service
+                for service in supervisor.snapshot()
+            }
+            current = snapshots.get(service_id)
+            was_running = bool(current is not None and current.process is not None)
+            if not was_running:
+                supervisor.start(
+                    service_id,
+                    cancellation=execution.cancellation,
+                    stoppable=False,
+                )
+                started_here = True
+            spec = supervisor.spec(service_id)
+            port = spec.ports[0] if spec is not None and spec.ports else None
+            if port is None:
+                return record(
+                    "failed",
+                    **fields,
+                    reason="audio.cpp has no address to try the test sentence.",
+                )
+            request = {
+                "model": model_id,
+                "input": text,
+                "response_format": "wav",
+            }
+            if voice:
+                request["voice"] = voice
+            if request_language:
+                request["language"] = request_language
+            execution.report_progress(None, "Trying your new voice")
+            began = time.monotonic()
+            try:
+                response = _speech_check_request(
+                    f"http://127.0.0.1:{port}/v1/audio/speech",
+                    request,
+                    execution,
+                    SPEECH_CHECK_LIMIT_SECONDS,
+                    slow_after=SPEECH_CHECK_REPORT_SECONDS,
+                    slow_detail=SPEECH_CHECK_SLOW_DETAIL,
+                )
+            except CancellationRequested:
+                raise
+            except TimeoutError:
+                return record(
+                    "skipped",
+                    **fields,
+                    reason=(
+                        "Loading the model takes longer than four minutes on "
+                        "this computer, so the new voice was not tried. The "
+                        "first narration will use it."
+                    ),
+                )
+            except Exception as error:
+                return record(
+                    "failed",
+                    **fields,
+                    reason=(
+                        f"audio.cpp could not be reached: {error}. Open "
+                        "Pandrator and check that it is running, or repair "
+                        "audio.cpp on the Manager's page."
+                    ),
+                )
+            seconds = round(time.monotonic() - began, 1)
+            if response.status_code != 200:
+                detail = " ".join((response.text or "").split())[:200]
+                reason = (
+                    "audio.cpp refused the test sentence "
+                    f"(HTTP {response.status_code})"
+                )
+                if detail:
+                    reason += f": {detail}"
+                reason += (
+                    ". Open Pandrator and choose another voice under Voice "
+                    "and audio, or check Programs that run the models."
+                )
+                return record(
+                    "failed",
+                    **fields,
+                    seconds=seconds,
+                    reason=reason,
+                )
+            content = response.content
+            if not content:
+                return record(
+                    "failed",
+                    **fields,
+                    seconds=seconds,
+                    reason=(
+                        "audio.cpp returned no sound for the test sentence. "
+                        "Open Pandrator and choose another voice under Voice "
+                        "and audio, or check Programs that run the models."
+                    ),
+                )
+            path = speech_check_file(
+                execution.context.layout,
+                execution.operation.id,
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            return record(
+                "spoken",
+                **fields,
+                seconds=seconds,
+                audio_url=(
+                    f"/v1/operations/{execution.operation.id}/speech-check.wav"
+                ),
+                reason="",
+            )
+        finally:
+            if started_here:
+                try:
+                    supervisor.stop(service_id)
+                except Exception:
+                    logging.warning(
+                        "Could not stop audio.cpp after the test sentence",
+                        exc_info=True,
+                    )
 
     @staticmethod
     def _service_validation_journal_path(
@@ -259,6 +676,7 @@ class ServiceTasks(ComponentSourceTasks):
                 spec.service_id,
                 cancellation=execution.cancellation,
                 report=_first_start(execution, task),
+                stoppable=False,
             )
         except Exception:
             if previous_spec is not None:
@@ -497,16 +915,21 @@ class ServiceTasks(ComponentSourceTasks):
                     PANDRATOR_WORKER_SERVICE,
                     cancellation=execution.cancellation,
                     report=_first_start(execution, task),
+                    stoppable=False,
                 )
                 for service_id in PANDRATOR_WORKER_SERVICES[1:]:
                     if service_id in selected_ids:
                         execution.supervisor.start(
-                            service_id, cancellation=execution.cancellation
+                            service_id,
+                            cancellation=execution.cancellation,
+                            stoppable=False,
                         )
                 mcp_error = None
                 if PANDRATOR_MCP_SERVICE in selected_ids:
                     try:
-                        execution.supervisor.start(PANDRATOR_MCP_SERVICE)
+                        execution.supervisor.start(
+                            PANDRATOR_MCP_SERVICE, stoppable=False
+                        )
                     except Exception as error:
                         mcp_error = str(error) or "Pandrator MCP could not be started."
                         execution.context.event_sink.emit(
@@ -628,7 +1051,9 @@ class ServiceTasks(ComponentSourceTasks):
                     if previous.was_running or (
                         service_id not in PANDRATOR_WORKER_SERVICES and previous.desired_running
                     ):
-                        service = execution.supervisor.start(service_id)
+                        service = execution.supervisor.start(
+                            service_id, stoppable=False
+                        )
                         if service.health is None or service.health.state != HealthState.HEALTHY:
                             raise RuntimeError(
                                 "The previous Pandrator service did not become healthy during rollback."
@@ -762,4 +1187,6 @@ class ServiceTasks(ComponentSourceTasks):
                 raise RuntimeError(
                     "The process supervisor is unavailable for service rollback."
                 )
-            execution.supervisor.start(str(result["service_id"]))
+            execution.supervisor.start(
+                str(result["service_id"]), stoppable=False
+            )

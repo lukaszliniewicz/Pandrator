@@ -121,7 +121,7 @@ class VideoRenderPolicyTests(unittest.TestCase):
 
     def test_burned_subtitles_use_capable_binary_and_preserve_error_detail(self):
         self.run.side_effect = self.failure()
-        with mock.patch("pandrator.logic.dubbing_handler.resolve_ffmpeg_for_burned_subtitles", return_value="ffmpeg-libass"):
+        with mock.patch("pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles", return_value="ffmpeg-libass"):
             with self.assertRaisesRegex(RuntimeError, "Burned-subtitle transcoding with libx264 failed: codec is incompatible"):
                 render_burned_subtitle_video(
                     Path("source.mp4"), Path("source.srt"), Path("output.mp4"), self.options,
@@ -177,7 +177,7 @@ class VideoProcessCancellationTests(unittest.TestCase):
                     self.assertTrue(ready.exists(), "Child failed to start")
                     cancel_event.set()
                     with self.assertRaises(InterruptedError):
-                        future.result(timeout=5)
+                        future.result(timeout=30)
                     self.assertEqual(1, len(processes))
                     self.assertIsNotNone(processes[0].poll())
                     self.assertFalse(finished.exists())

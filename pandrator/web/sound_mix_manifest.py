@@ -7,6 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
@@ -14,7 +15,7 @@ from pandrator.logic.media_input_policy import (
 
 from .audio_assembly import preferred_pcm_format
 from .media_process import MediaProcessError, resolve_ffprobe_executable, run_media_process
-from .sound_mix_inputs import _int
+from .sound_mix_plan import _integer
 
 
 def _base_geometry(
@@ -31,17 +32,17 @@ def _base_geometry(
     if timeline is not None:
         if not isinstance(timeline, dict) or timeline.get("version") != 1:
             raise ValueError("Sound mixing requires an audio_timeline version 1 base artifact.")
-        rate = _int(timeline.get("sample_rate_hz"), "audio_timeline.sample_rate_hz", minimum=8000)
-        frames = _int(timeline.get("total_frames"), "audio_timeline.total_frames", minimum=1)
+        rate = _integer(timeline.get("sample_rate_hz"), "audio_timeline.sample_rate_hz", minimum=8000)
+        frames = _integer(timeline.get("total_frames"), "audio_timeline.total_frames", minimum=1)
         if rate > 192000:
             raise ValueError("audio_timeline.sample_rate_hz must not exceed 192000 Hz.")
     elif fixed_timeline:
         rate, probed_channels, frames = _probe_audio_geometry(path, before_io=before_io)
-        rate = _int(rate, "probed sample rate", minimum=8000)
+        rate = _integer(rate, "probed sample rate", minimum=8000)
         if rate > 192000:
             raise ValueError("Probed sample rate must not exceed 192000 Hz.")
         channels = 1 if probed_channels <= 1 else 2
-        _int(frames, "probed base frame count", minimum=1)
+        _integer(frames, "probed base frame count", minimum=1)
     else:
         raise ValueError(
             "Reassemble audiobook audio with a version 1 audio timeline before sound mixing."
@@ -74,7 +75,7 @@ def _probe_audio_geometry(
         timeout_seconds=MEDIA_PROBE_TIMEOUT_SECONDS,
     )
     try:
-        payload = json.loads(result.stdout)
+        payload = read_ffprobe_json(result.stdout)
         streams = payload.get("streams") if isinstance(payload, dict) else None
         stream = streams[0] if isinstance(streams, list) and streams else None
         if not isinstance(stream, dict):

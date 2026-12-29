@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import json
 import os
@@ -32,7 +33,7 @@ from pandrator.runtime.windows_paths import warn_if_data_root_too_long
 from .api import create_app, static_directory
 from .api_server import ApiShutdownIncomplete
 from .api_server import serve_api as waitress_serve
-from .artifacts import ArtifactService, sha256_file
+from .artifacts import ArtifactService
 from .auth import (
     ALL_SCOPES,
     AuthService,
@@ -46,7 +47,7 @@ from .job_handler_domains import DELIVERY_LANE_JOB_KINDS
 from .job_inputs import artifact_job_ownership
 from .job_registry import JobHandlerRegistry
 from .jobs import JOB_WRITE_WAIT_MS, JobQueue, Worker, noop_handler
-from .legacy_migration import import_legacy_data
+from .legacy_migration import LibraryUpgradeRefusal, import_legacy_data
 from .models import (
     Artifact,
     Provider,
@@ -57,8 +58,7 @@ from .models import (
     utcnow,
 )
 from .openapi import build_openapi_document
-from .process_guard import WorkerPresence
-from .schemas import TrainingCreateRequest
+from .process_guard import another_live_worker, worker_liveness_dir
 from .sessions import SessionService
 from .sound_project_service import ProjectSoundService
 from .sound_registration import register_sound_jobs
@@ -66,7 +66,6 @@ from .sound_resolution_service import SoundResolutionService
 from .sound_service import SoundService
 from .startup_gate import StartupGate
 from .subtitle_review import SubtitleReviewService
-from .training_lifecycle import TrainingService
 from .tts_providers import TtsProviderRegistry
 from .worker_shutdown import worker_termination
 from .workflow_handlers import WorkflowHandlers
@@ -113,40 +112,6 @@ def _database(
     for the lock; only the long-lived worker sets them.
     """
     paths = _paths(args)
-    lock_path = paths.instance_lock
-    if lock_path.is_file():
-        try:
-            lock = json.loads(lock_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            lock = {}
-        expected = str(os.environ.get("PANDRATOR_SUPERVISOR_INSTANCE") or "")
-        owner = str(lock.get("instance_id") or "")
-        pid = int(lock.get("pid") or 0)
-        try:
-            import psutil
-            alive = pid > 0 and psutil.pid_exists(pid)
-        except ImportError:
-            alive = pid > 0
-        if alive and (not expected or expected != owner):
-            message = (
-                f"Data root is owned by running Pandrator supervisor PID {pid}; "
-                "use --server instead of standalone access."
-            )
-            command_name = getattr(args, "command", "")
-            if command_name == "serve":
-                print(
-                    f"WARNING: {message} Starting another web supervisor can "
-                    "duplicate application services.",
-                    file=sys.stderr,
-                )
-            elif command_name == "worker":
-                print(
-                    f"NOTICE: {message} The additional worker will use atomic, "
-                    "lease-fenced queue claims; ensure the extra capacity is intentional.",
-                    file=sys.stderr,
-                )
-            else:
-                raise RuntimeError(message)
     import_legacy_data(paths)
     return paths, Database(
         paths.database,
@@ -237,13 +202,6 @@ def command_remote(args) -> int:
             settings = json.loads(args.settings)
             settings["rvc_model"] = args.model
             result = _remote_api(args, "POST", "/rvc/convert", payload={"source_artifact_id": args.artifact_id, "session_id": args.session_id, "settings": settings})
-    elif command == "training":
-        if args.training_command == "list":
-            result = _remote_api(args, "GET", "/training")
-        elif args.training_command == "cancel":
-            result = _remote_api(args, "POST", f"/training/{args.training_id}/cancel")
-        else:
-            result = _remote_api(args, "POST", "/training", payload={"model_name": args.model_name, "source_artifact_id": args.artifact_id, "source_text_artifact_id": args.text_artifact_id, "settings": json.loads(args.settings)})
     elif command == "auth":
         if args.auth_command != "automation-client":
             raise RuntimeError(
@@ -465,6 +423,14 @@ REMOTE_OWNER_REQUIRED = (
     "'pandrator auth init' first or provide PANDRATOR_OWNER_PASSWORD "
     "for first startup."
 )
+
+
+def _port_is_taken(error: OSError) -> bool:
+    # Windows refuses a port that is held exclusively or reserved with 10013,
+    # which Python reports as a plain "permission denied" in ``errno``.
+    return error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10013
+
+
 STOPPED_WHILE_PREPARING = (
     "Stopped while preparing; the upgrade runs again from the start next time."
 )
@@ -562,6 +528,12 @@ def command_serve(args) -> int:
                 public_origin=network.browser_url,
                 remote_mode=network.remote,
             )
+        except LibraryUpgradeRefusal as error:
+            # The page shows the sentence itself, without a traceback.
+            print(str(error), file=sys.stderr)
+            startup_status.fail(str(error))
+            exit_code = 3
+            return
         except Exception as error:
             # The process stays up showing this: a restart would only run the
             # same preparation into the same failure.
@@ -614,6 +586,17 @@ def command_serve(args) -> int:
     except ApiShutdownIncomplete:
         retire_resources = False
         raise
+    except OSError as error:
+        # The preparation begins once the port is ours.
+        if thread.ident is not None or not _port_is_taken(error):
+            raise
+        print(
+            f"Port {args.port} is in use. Pandrator may already be running: open "
+            f"{network.browser_url}. To run another one beside it, choose a "
+            "free port with --port.",
+            file=sys.stderr,
+        )
+        return 1
     finally:
         prepared = gate.app
         # Retire application-owned resources only after request shutdown completes.
@@ -672,103 +655,83 @@ def command_worker(args) -> int:
         artifacts = ArtifactService(database, paths)
         worker_id = args.worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
-        def hash_artifact(payload, progress, cancel_event):
-            artifact_id = str(payload.get("artifact_id") or "")
-            artifact, path = artifacts.resolve(artifact_id)
-            progress(0.1, "Reading artifact")
-            digest = sha256_file(path)
-            if cancel_event.is_set():
-                return {}
-            with database.session() as session:
-                managed = session.get(type(artifact), artifact.id)
-                if managed is None or managed.state == "deleted":
-                    raise KeyError(artifact_id)
-                managed.content_hash = digest
-            progress(1.0, "Artifact hash updated")
-            return {"artifact_id": artifact_id, "sha256": digest}
-
-        with WorkerPresence(paths.worker_presence, worker_id) as presence:
-            if presence.conflict:
-                conflict_pid = int(presence.conflict.get("pid") or 0)
-                conflict_worker = str(presence.conflict.get("worker_id") or "unknown")
-                expected_companion = os.environ.get("PANDRATOR_EXPECTED_WORKERS") == "2"
-                print(
-                    ("INFO: " if expected_companion else "WARNING: ")
-                    + "Another Pandrator worker appears to be active for this data root "
-                    f"(PID {conflict_pid}, worker {conflict_worker}). Concurrent queue "
-                    "processing is supported; ensure this additional worker is intentional.",
-                    file=sys.stderr,
-                )
-            handler_registry = JobHandlerRegistry()
-            handler_registry.register("noop", noop_handler, domain="system")
+        conflict = another_live_worker(worker_liveness_dir(paths.database))
+        if conflict:
+            conflict_pid = int(conflict.get("pid") or 0)
+            conflict_worker = str(conflict.get("worker_id") or "unknown")
+            expected_companion = os.environ.get("PANDRATOR_EXPECTED_WORKERS") == "2"
+            print(
+                ("INFO: " if expected_companion else "WARNING: ")
+                + "Another Pandrator worker appears to be active for this data root "
+                f"(PID {conflict_pid}, worker {conflict_worker}). Concurrent queue "
+                "processing is supported; ensure this additional worker is intentional.",
+                file=sys.stderr,
+            )
+        handler_registry = JobHandlerRegistry()
+        handler_registry.register("noop", noop_handler, domain="system")
+        tts_providers = TtsProviderRegistry()
+        workflow_handlers = WorkflowHandlers(database, paths, tts_providers=tts_providers, jobs=queue)
+        for registration in workflow_handlers.handler_registry.registrations():
             handler_registry.register(
-                "artifact.hash",
-                hash_artifact,
-                domain="artifacts",
+                registration.kind,
+                registration.handler,
+                domain=registration.domain,
+                payload_contract=registration.payload_contract,
             )
-            tts_providers = TtsProviderRegistry()
-            workflow_handlers = WorkflowHandlers(database, paths, tts_providers=tts_providers, jobs=queue)
-            for registration in workflow_handlers.handler_registry.registrations():
-                handler_registry.register(
-                    registration.kind,
-                    registration.handler,
-                    domain=registration.domain,
-                    payload_contract=registration.payload_contract,
-                )
-            project_sounds = ProjectSoundService(database, artifacts)
-            register_sound_jobs(
-                handler_registry,
-                SoundService(database, paths, artifacts, queue),
-                workflow_handlers.sound_mixes,
-                SoundResolutionService(
-                    database, paths, artifacts, queue,
-                    WorkspaceSettingsService(database), project_sounds,
-                ),
-            )
-            worker = Worker(queue, worker_id, handler_registry, data_root=paths.root)
-            lane = None
-            if not args.once and os.environ.get("PANDRATOR_DELIVERY_LANE", "1") != "0":
-                lane = _delivery_lane(database, paths, queue, tts_providers, worker_id)
-            lanes = [worker] if lane is None else [worker, lane]
+        project_sounds = ProjectSoundService(database, artifacts)
+        register_sound_jobs(
+            handler_registry,
+            SoundService(database, paths, artifacts, queue),
+            workflow_handlers.sound_mixes,
+            SoundResolutionService(
+                database, paths, artifacts, queue,
+                WorkspaceSettingsService(database), project_sounds,
+            ),
+        )
+        worker = Worker(queue, worker_id, handler_registry, data_root=paths.root)
+        lane = None
+        if not args.once and os.environ.get("PANDRATOR_DELIVERY_LANE", "1") != "0":
+            lane = _delivery_lane(database, paths, queue, tts_providers, worker_id)
+        lanes = [worker] if lane is None else [worker, lane]
 
-            def stop_all() -> None:
-                for item in lanes:
-                    item.stop()
+        def stop_all() -> None:
+            for item in lanes:
+                item.stop()
 
-            with worker_termination(stop_all) as termination_requested:
-                lane_thread = None
-                try:
-                    if lane is not None:
-                        lane_thread = threading.Thread(
-                            target=lane.run_forever,
-                            args=(args.poll_interval,),
-                            kwargs={"stop_requested": termination_requested},
-                            name="pandrator-delivery-lane",
-                        )
-                        lane_thread.start()
-                    if args.once:
-                        # A one-shot worker proves its life as the loop does.
-                        with worker.serving():
-                            worker.run_once()
-                            if worker.claims_blocked:
-                                print(
-                                    "The jobs an earlier worker left under this worker id "
-                                    "could not be ended, so nothing was claimed.",
-                                    file=sys.stderr,
-                                )
-                                exit_code = 1
-                    else:
-                        worker.run_forever(
-                            args.poll_interval,
-                            stop_requested=termination_requested,
-                        )
-                except KeyboardInterrupt:
-                    stop_all()
-                finally:
-                    stop_all()
-                    if lane_thread is not None:
-                        # The lane finishes its current job before stopping.
-                        lane_thread.join()
+        with worker_termination(stop_all) as termination_requested:
+            lane_thread = None
+            try:
+                if lane is not None:
+                    lane_thread = threading.Thread(
+                        target=lane.run_forever,
+                        args=(args.poll_interval,),
+                        kwargs={"stop_requested": termination_requested},
+                        name="pandrator-delivery-lane",
+                    )
+                    lane_thread.start()
+                if args.once:
+                    # A one-shot worker proves its life as the loop does.
+                    with worker.serving():
+                        worker.run_once()
+                        if worker.claims_blocked:
+                            print(
+                                "The jobs an earlier worker left under this worker id "
+                                "could not be ended, so nothing was claimed.",
+                                file=sys.stderr,
+                            )
+                            exit_code = 1
+                else:
+                    worker.run_forever(
+                        args.poll_interval,
+                        stop_requested=termination_requested,
+                    )
+            except KeyboardInterrupt:
+                stop_all()
+            finally:
+                stop_all()
+                if lane_thread is not None:
+                    # The lane finishes its current job before stopping.
+                    lane_thread.join()
     finally:
         try:
             if tts_providers is not None:
@@ -1085,9 +1048,9 @@ def command_voice_list(args) -> int:
 def command_rvc_list(args) -> int:
     from pandrator.logic import rvc_handler
 
-    paths = _paths(args)
+    _paths(args)
     available = rvc_handler.is_rvc_available()
-    _emit({"available": available, "items": rvc_handler.get_rvc_models(str(paths.models / "rvc")) if available else []}, args.json)
+    _emit({"available": available, "items": rvc_handler.get_rvc_models() if available else []}, args.json)
     return 0
 
 
@@ -1131,50 +1094,6 @@ def command_rvc_convert(args) -> int:
         return 0
     finally:
         database.dispose()
-
-
-def command_training_list(args) -> int:
-    paths, database = _database(args)
-    try:
-        records = TrainingService(database, paths, JobQueue(database)).list(limit=None)
-        payload = [
-            {"id": item["id"], "model_name": item["model_name"], "status": item["status"],
-             "job_id": item["job_id"], "source_artifact_id": item["source_artifact_id"],
-             "output_artifact_id": item["output_artifact_id"], "error": item["error_message"]}
-            for item in records
-        ]
-    finally:
-        database.dispose()
-    _emit(payload, args.json)
-    return 0
-
-
-def command_training_start(args) -> int:
-    paths, database = _database(args)
-    try:
-        request = TrainingCreateRequest(
-            model_name=args.model_name,
-            source_artifact_id=args.artifact_id,
-            source_text_artifact_id=args.text_artifact_id,
-            settings=json.loads(args.settings),
-        )
-        record, job = TrainingService(database, paths, JobQueue(database)).start(request)
-        payload = _job_dict(job)
-        payload["training_id"] = record.id
-    finally:
-        database.dispose()
-    _emit(payload, args.json)
-    return 0
-
-
-def command_training_cancel(args) -> int:
-    paths, database = _database(args)
-    try:
-        result = TrainingService(database, paths, JobQueue(database)).cancel(args.training_id)
-    finally:
-        database.dispose()
-    _emit(result, args.json)
-    return 0
 
 
 def command_export_create(args) -> int:
@@ -1430,20 +1349,6 @@ def build_parser() -> argparse.ArgumentParser:
     rvc_convert.add_argument("--session-id")
     rvc_convert.add_argument("--settings", default="{}")
     rvc_convert.set_defaults(handler=command_rvc_convert)
-
-    training = commands.add_parser("training", help="Manage durable XTTS training runs.")
-    training_commands = training.add_subparsers(dest="training_command", required=True)
-    training_list = training_commands.add_parser("list")
-    training_list.set_defaults(handler=command_training_list)
-    training_start = training_commands.add_parser("start")
-    training_start.add_argument("model_name")
-    training_start.add_argument("artifact_id")
-    training_start.add_argument("--text-artifact-id")
-    training_start.add_argument("--settings", default="{}")
-    training_start.set_defaults(handler=command_training_start)
-    training_cancel = training_commands.add_parser("cancel")
-    training_cancel.add_argument("training_id")
-    training_cancel.set_defaults(handler=command_training_cancel)
 
     export = commands.add_parser("export", help="Queue a session export.")
     export_commands = export.add_subparsers(dest="export_command", required=True)

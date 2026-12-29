@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+import time
+from datetime import datetime, timezone
+from http.client import HTTPException
 from typing import Any
 
 from ..artifacts import ArtifactDownloader, ArtifactSpec, SafeExtractor
 from ..errors import ManagerError
+from ..failures import explain
 from ..legacy_data import (
     legacy_data_inventory,
     reconcile_legacy_data,
     rollback_legacy_data,
 )
-from ..models import ManagedProcessSpec, PreflightCheck, TaskSpec
+from ..local_http import local_urlopen
+from ..models import HealthState, ManagedProcessSpec, PreflightCheck, TaskSpec
 from ..network import load_network_configuration
 from ..preflight import HostPreflight
 from ..releases.authority import ReleaseAuthority
@@ -32,7 +38,166 @@ from ..runtime_specs import (
     PANDRATOR_WORKER_SERVICES,
     pandrator_runtime_specs,
 )
+from ..sizes import _arrived_size
 from .contracts import OperationTaskContext, UnsupportedTask
+
+# An upgrade that stops reporting progress for this long has failed.
+READY_PROGRESS_TIMEOUT_SECONDS = 30 * 60
+READY_POLL_SECONDS = 2.0
+_READY_HEALTH_TIMEOUT_SECONDS = 5.0
+_STARTUP_PHASE_TEXT = {
+    "preparing": "Getting ready",
+    "backup": "Backing up the library",
+    "migrating": "Upgrading the library",
+    "starting": "Starting Pandrator",
+}
+
+
+def _service_process_ended(execution: OperationTaskContext, service_id: str) -> bool:
+    """Whether the supervisor says the service ended and will not start it again."""
+    if not service_id:
+        return False
+    supervisor = getattr(execution, "supervisor", None)
+    if supervisor is None:
+        return False
+    status_query = getattr(supervisor, "service_process_status", None)
+    if callable(status_query):
+        try:
+            status = status_query(service_id)
+        except Exception:
+            status = None
+        if isinstance(status, str):
+            return status == "ended"
+    try:
+        snapshots = supervisor.snapshot()
+    except Exception:
+        return False
+    service = next(
+        (item for item in snapshots if getattr(item, "id", None) == service_id),
+        None,
+    )
+    if service is None or service.process is not None:
+        return False
+    if not service.desired_running:
+        return True
+    health = service.health
+    return health is not None and health.state == HealthState.FAILED
+
+
+def _read_health(url: str) -> dict[str, Any] | None:
+    try:
+        with local_urlopen(url, timeout=_READY_HEALTH_TIMEOUT_SECONDS) as response:
+            if not 200 <= int(response.status) < 300:
+                return None
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, HTTPException, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _report_startup(execution: OperationTaskContext, startup: dict[str, Any]) -> None:
+    phase = str(startup.get("phase") or "")
+    text = _STARTUP_PHASE_TEXT.get(phase)
+    if text is None:
+        return
+    index = startup.get("step_index")
+    count = startup.get("step_count")
+    if phase == "migrating" and isinstance(index, int) and isinstance(count, int) and count > 0:
+        text += f", step {index} of {count}"
+    execution.report_progress(None, text)
+
+
+def wait_for_application_ready(
+    execution: OperationTaskContext,
+    spec: ManagedProcessSpec,
+    *,
+    progress_timeout_seconds: float | None = None,
+    poll_seconds: float | None = None,
+    monotonic=None,
+    sleep=None,
+    fetch=None,
+) -> None:
+    """Wait until a release activation's library upgrade has finished.
+
+    Ordinary starts keep the fast health contract. Only a release activation
+    follows ``startup.phase`` and ``startup.step``: a large library may take
+    longer than any fixed limit, so the wait fails only after a long time
+    without progress, and any change of phase or step starts that time again.
+    A server whose health has no ``startup`` object counts as ready when it
+    answers, as earlier versions do.
+    """
+    url = spec.readiness.url
+    if not url:
+        return
+    timeout = (
+        READY_PROGRESS_TIMEOUT_SECONDS
+        if progress_timeout_seconds is None
+        else progress_timeout_seconds
+    )
+    poll_interval = READY_POLL_SECONDS if poll_seconds is None else poll_seconds
+    clock = monotonic or time.monotonic
+    pause = sleep or time.sleep
+    read = fetch or _read_health
+    last_progress = clock()
+    progress_key: tuple[str, object] | None = None
+    service_id = str(getattr(spec, "service_id", "") or "")
+    while True:
+        execution.check_cancelled()
+        if _service_process_ended(execution, service_id):
+            raise RuntimeError(
+                "Pandrator's process ended while it was upgrading the library "
+                "and was not started again."
+            )
+        payload = read(url)
+        now = clock()
+        if isinstance(payload, dict):
+            if payload.get("ready") is True:
+                return
+            startup = payload.get("startup")
+            if not isinstance(startup, dict):
+                return
+            phase = str(startup.get("phase") or "")
+            if phase == "failed" or payload.get("migration") == "failed":
+                error = startup.get("error")
+                raise RuntimeError(
+                    str(error)
+                    if isinstance(error, str) and error.strip()
+                    else "Pandrator could not upgrade its library."
+                )
+            step = startup.get("step")
+            key = (phase, step)
+            if key != progress_key:
+                progress_key = key
+                last_progress = now
+            _report_startup(execution, startup)
+        if clock() - last_progress >= timeout:
+            raise RuntimeError(
+                "Pandrator stopped reporting progress while upgrading its library."
+            )
+        pause(poll_interval)
+
+
+def _record_activation_failed_start(
+    execution: OperationTaskContext,
+    error: Exception,
+) -> None:
+    explained = explain(error, folder=execution.context.layout.root)
+    payload: dict[str, object] = {
+        "code": (
+            error.code if isinstance(error, ManagerError) else type(error).__name__.lower()
+        ),
+        "message": str(error)[:2000],
+        "retry": True,
+    }
+    if explained is not None:
+        payload["explanation"] = explained.explanation
+        payload["retry"] = explained.retry
+    operation = execution.operation
+    operation.recovery = {**operation.recovery, "failed_start": payload}
+    operation.updated_at = datetime.fromtimestamp(
+        execution.context.clock.time(), timezone.utc
+    )
+    execution.store.update_operation(operation)
 
 
 class ReleaseTasks:
@@ -172,9 +337,18 @@ class ReleaseTasks:
             execution.context.layout,
             artifact,
         )
+        def progress(written: int, declared: int | None) -> None:
+            whole = declared or artifact.size_bytes
+            fraction = min(written / whole, 1.0) if whole else None
+            execution.report_progress(
+                fraction,
+                f"{task.label}: {_arrived_size(written, whole)}",
+            )
+
         selected = ArtifactDownloader(
             cancellation=execution.cancellation,
             environment=execution.context.environment,
+            on_progress=progress,
         ).download_with_result(
             specification,
             destination,
@@ -307,6 +481,20 @@ class ReleaseTasks:
         result: dict,
     ) -> None:
         del task
+        slots = ReleaseSlotManager(execution.context.layout, execution.store)
+        activation = execution.prior_results.get("release:activate", {})
+        journal = (
+            activation.get("journal")
+            if isinstance(activation, dict) and isinstance(activation.get("journal"), dict)
+            else None
+        )
+        if slots.activation_keeps_upgrade(
+            operation_id=execution.operation.id,
+            product="pandrator",
+            result=journal,
+        ):
+            # The upgraded library was kept, so its reconciled data stays too.
+            return
         rollback_legacy_data(execution.context.layout, result)
 
     def _rollback_stop_application_release(
@@ -341,7 +529,7 @@ class ReleaseTasks:
             if previous.get("was_running") or (
                 service_id not in PANDRATOR_WORKER_SERVICES and previous.get("desired_running")
             ):
-                execution.supervisor.start(service_id)
+                execution.supervisor.start(service_id, stoppable=False)
 
     def _execute_activate_application_release(
         self,
@@ -438,26 +626,22 @@ class ReleaseTasks:
         )
 
         # Starting the new API both applies its idempotent database migrations
-        # and proves the fixed service/protocol/version health contract.
-        api = execution.supervisor.start(PANDRATOR_API_SERVICE)
-        for service_id, keep_running in keep_workers.items():
-            if keep_running:
-                execution.supervisor.start(service_id)
+        # and proves the fixed service/protocol/version health contract. For a
+        # release activation, wait for the library upgrade itself before any
+        # worker starts, so a failed upgrade rolls the update back.
+        api = execution.supervisor.start(PANDRATOR_API_SERVICE, stoppable=False)
+        wait_for_application_ready(execution, new_specs[PANDRATOR_API_SERVICE])
+        started_workers: set[str] = set()
+        mcp_started = False
         mcp_error = None
-        if prior_mcp_running and not keep_primary and not requested_running:
-            mcp_error = "Pandrator MCP was not restored because its primary worker was stopped."
-            execution.context.event_sink.emit(
-                "application.mcp_start_failed",
-                {"error": mcp_error, "action": "release-activate"},
-                component_id="pandrator",
-                operation_id=execution.operation.id,
-                service_id=PANDRATOR_MCP_SERVICE,
-            )
-        if keep_mcp:
-            try:
-                execution.supervisor.start(PANDRATOR_MCP_SERVICE)
-            except Exception as error:
-                mcp_error = str(error) or "Pandrator MCP could not be started."
+        start_error: str | None = None
+        try:
+            for service_id, keep_running in keep_workers.items():
+                if keep_running:
+                    execution.supervisor.start(service_id, stoppable=False)
+                    started_workers.add(service_id)
+            if prior_mcp_running and not keep_primary and not requested_running:
+                mcp_error = "Pandrator MCP was not restored because its primary worker was stopped."
                 execution.context.event_sink.emit(
                     "application.mcp_start_failed",
                     {"error": mcp_error, "action": "release-activate"},
@@ -465,9 +649,26 @@ class ReleaseTasks:
                     operation_id=execution.operation.id,
                     service_id=PANDRATOR_MCP_SERVICE,
                 )
-        if not keep_api:
-            execution.supervisor.stop(PANDRATOR_API_SERVICE)
-        execution.check_cancelled()
+            if keep_mcp:
+                try:
+                    execution.supervisor.start(PANDRATOR_MCP_SERVICE, stoppable=False)
+                    mcp_started = True
+                except Exception as error:
+                    mcp_error = str(error) or "Pandrator MCP could not be started."
+                    execution.context.event_sink.emit(
+                        "application.mcp_start_failed",
+                        {"error": mcp_error, "action": "release-activate"},
+                        component_id="pandrator",
+                        operation_id=execution.operation.id,
+                        service_id=PANDRATOR_MCP_SERVICE,
+                    )
+            if not keep_api:
+                execution.supervisor.stop(PANDRATOR_API_SERVICE)
+        except Exception as error:
+            # The library is already upgraded. The old release could not open
+            # it, so report what failed to start and keep the new release.
+            start_error = str(error) or "Pandrator did not finish starting."
+            _record_activation_failed_start(execution, error)
         ownership = {
             "path": str(execution.context.layout.root / "app"),
             "owner_kind": "release",
@@ -496,10 +697,15 @@ class ReleaseTasks:
             "api_health": (api.health.model_dump(mode="json") if api.health is not None else None),
             "kept_running": {
                 PANDRATOR_API_SERVICE: keep_api,
-                PANDRATOR_MCP_SERVICE: keep_mcp and mcp_error is None,
-                **keep_workers,
+                PANDRATOR_MCP_SERVICE: mcp_started,
+                **{
+                    service_id: service_id in started_workers
+                    for service_id in keep_workers
+                },
             },
             "mcp_error": mcp_error,
+            "start_error": start_error,
+            "library_upgraded": True,
             "ownership": ownership,
             "release_activation": release_activation,
         }
@@ -523,6 +729,14 @@ class ReleaseTasks:
             ).is_file()
         ):
             return
+        if slots.activation_keeps_upgrade(
+            operation_id=execution.operation.id,
+            product="pandrator",
+            result=journal,
+        ):
+            # The library upgrade succeeded; the new release stays. Anything
+            # that failed after it is reported, not rolled back.
+            return
         supervisor = execution.supervisor
         if supervisor is not None:
             snapshots = {service.id: service for service in supervisor.snapshot()}
@@ -532,11 +746,13 @@ class ReleaseTasks:
                     selected.process is not None or selected.desired_running
                 ):
                     supervisor.stop(service_id)
-        slots.rollback_activation(
+        rolled_back = slots.rollback_activation(
             operation_id=execution.operation.id,
             product="pandrator",
             result=journal,
         )
+        if not rolled_back:
+            return
         if supervisor is None:
             return
         stopped_result = execution.prior_results.get(

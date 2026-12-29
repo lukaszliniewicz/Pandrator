@@ -501,7 +501,7 @@ class OrchestrationToolTests(unittest.TestCase):
         self.assertEqual({"World": "Monde"}, translation["glossary"])
         self.assertNotIn("correction_style", translation)
         speech = phases["speech_optimization"]["create_arguments"]
-        self.assertEqual("explicit speech", speech["instructions"])
+        self.assertEqual("", speech["instructions"])
         self.assertEqual("en", speech["voice_language"])
         self.assertEqual("XTTS", speech["tts_service"])
         self.assertEqual(1, speech["max_units_per_batch"])

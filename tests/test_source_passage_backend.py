@@ -38,7 +38,7 @@ from pandrator.web.models import (
     SessionStageSelection,
     TimedWord,
 )
-from pandrator.web.workspace import (
+from pandrator.web.settings_policy import (
     BUILTIN_DEFAULTS,
     RUNTIME_SETTING_ALIASES,
     adapt_runtime_settings,
@@ -144,9 +144,6 @@ def test_settings_hash_stable_and_described():
     assert (
         sps.source_passage_settings_hash({"min_chars": 61})
         != sps.source_passage_settings_hash({})
-    )
-    assert set(sps.describe_source_passage_settings()) == set(
-        sps.SOURCE_PASSAGE_DEFAULTS
     )
 
 

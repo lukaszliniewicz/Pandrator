@@ -37,6 +37,10 @@ const bundle = await build({
             calls.push({ path, options });
             return Promise.resolve(responses.shift() ?? { items: [] });
           }
+          export function apiResponse(path, options) {
+            calls.push({ path, options });
+            return Promise.resolve(new Response());
+          }
           export function typedApiJson(path, method, options) {
             calls.push({ path, method, options });
             return Promise.resolve({ items: [] });

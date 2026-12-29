@@ -1,6 +1,5 @@
 import base64
 import binascii
-import copy
 import inspect
 import io
 import json
@@ -14,32 +13,16 @@ from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import ExitStack, contextmanager
 from functools import wraps
-from threading import Event, Lock, RLock, Thread
+from threading import Event, RLock, Thread
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunparse
 from xml.sax.saxutils import escape as escape_xml
 
 import requests
 from pydub import AudioSegment
-from requests.structures import CaseInsensitiveDict
 
 from ..constants import (
-    KOKORO_NAMED_VOICE_META as KOKORO_NAMED_VOICE_META,
-)
-from ..constants import (
-    KOKORO_OPENAI_ALIAS_VOICES as KOKORO_OPENAI_ALIAS_VOICES,
-)
-from ..constants import (
-    KOKORO_PREFIX_LANGUAGE_CODES as KOKORO_PREFIX_LANGUAGE_CODES,
-)
-from ..constants import (
-    MAGPIE_TTS_MODELS as MAGPIE_TTS_MODELS,
-)
-from ..constants import (
     SILERO_LANGUAGES as SILERO_LANGUAGES,
-)
-from ..constants import (
-    magpie_voice_catalog as magpie_voice_catalog,
 )
 from . import audio_cpp_speech_payload as _audio_cpp_speech_payload
 from . import elevenlabs_catalogue_http as _elevenlabs_catalogue_http
@@ -57,16 +40,7 @@ from .audio_cpp_execution import (
     local_tts_audio_cpp_guard,
     unload_loaded_models,
 )
-from .audio_cpp_parameters import validate_audio_cpp_model_options
-from .audio_cpp_speech_payload import (
-    _AUDIO_CPP_FIRERED_DIALECTS as _AUDIO_CPP_FIRERED_DIALECTS,
-)
-from .audio_cpp_speech_payload import (
-    _AUDIO_CPP_FIRERED_LANGUAGE_NAMES as _AUDIO_CPP_FIRERED_LANGUAGE_NAMES,
-)
-from .audio_cpp_speech_payload import (
-    _AUDIO_CPP_QWEN_LANGUAGE_NAMES as _AUDIO_CPP_QWEN_LANGUAGE_NAMES,
-)
+from .audio_cpp_parameters import validate_model_options
 from .cancellable_process import ProcessCancelled
 from .elevenlabs_speech_contracts import (
     ELEVENLABS_V4_HTTP_MODEL as _ELEVENLABS_V4_HTTP_MODEL,
@@ -81,29 +55,20 @@ from .kobold_qwen_contracts import (
     KoboldQwenBatchAudioEvent,
     KoboldQwenBatchCapabilities,
 )
-from .kobold_qwen_contracts import (
-    KoboldQwenBatchMessage as KoboldQwenBatchMessage,
-)
 from .kobold_qwen_http import (
     KOBOLD_QWEN_API_BASE_URL as KOBOLD_QWEN_API_BASE_URL,
 )
 from .kobold_qwen_http import (
     KOBOLD_QWEN_MODEL_PREPARATION_TIMEOUT_SECONDS as KOBOLD_QWEN_MODEL_PREPARATION_TIMEOUT_SECONDS,
 )
-from .litellm_word_lists import prepare_litellm_import
 from .model_acquisition import ModelAcquisitionDenied
 from .retry_utils import (
+    rate_limit_wait_sentence,
     retry_after_seconds,
     retry_delay_seconds,
     retryable_error,
     status_code_from_error,
     wait_for_retry,
-)
-from .tts_endpoint_transport import (
-    _audio_cpp_endpoint_locks as _audio_cpp_endpoint_locks,
-)
-from .tts_endpoint_transport import (
-    _audio_cpp_endpoint_locks_guard as _audio_cpp_endpoint_locks_guard,
 )
 from .tts_endpoint_transport import (
     audio_cpp_endpoint_key as _audio_cpp_endpoint_key,
@@ -161,19 +126,6 @@ from .tts_openai_http_policy import (
 from .tts_openai_http_policy import (
     _should_try_next_openai_candidate as _should_try_next_openai_candidate,
 )
-from .tts_provider_health_http import probe_get_urls as _probe_get_urls
-from .tts_provider_profiles import (
-    AUDIO_CPP_MODEL_CATALOG as AUDIO_CPP_MODEL_CATALOG,
-)
-from .tts_provider_profiles import (
-    AUDIO_CPP_MODEL_VOICE_MODES as AUDIO_CPP_MODEL_VOICE_MODES,
-)
-from .tts_provider_profiles import (
-    AUDIO_CPP_PREBUILT_VOICES as AUDIO_CPP_PREBUILT_VOICES,
-)
-from .tts_provider_profiles import (
-    AUDIO_CPP_VOICE_DESIGN_MODELS as AUDIO_CPP_VOICE_DESIGN_MODELS,
-)
 from .tts_provider_profiles import (
     AZURE_SPEECH_ADAPTER as AZURE_SPEECH_ADAPTER,
 )
@@ -196,7 +148,11 @@ from .tts_retry import (
     AUDIO_CPP_MAX_RETRY_DELAY_SECONDS,
     DEFAULT_TTS_MAX_ATTEMPTS,
     DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
+    MAX_SHARED_COOLDOWN_SECONDS,
     NO_AUDIO_MAX_ATTEMPTS,
+    UNREACHABLE_MAX_ATTEMPTS,
+    TtsConfigurationError,
+    TtsNoAudioError,
     TtsRetryBudgetExceeded,
     TtsRetryGate,
     classify_audio_cpp_error,
@@ -207,25 +163,16 @@ from .tts_retry import (
     tts_failure_reason,
 )
 from .tts_service_catalogue import (
-    _CATALOGUE_INPUT_KEYS as _CATALOGUE_INPUT_KEYS,
-)
-from .tts_service_catalogue import (
     AUDIO_CPP_ADAPTER as AUDIO_CPP_ADAPTER,
 )
 from .tts_service_catalogue import (
     AUDIO_CPP_API_BASE_URL as AUDIO_CPP_API_BASE_URL,
 )
 from .tts_service_catalogue import (
-    AZURE_SPEECH_PROVIDER as AZURE_SPEECH_PROVIDER,
-)
-from .tts_service_catalogue import (
     CHATTERBOX_API_BASE_URL as CHATTERBOX_API_BASE_URL,
 )
 from .tts_service_catalogue import (
     CHATTERBOX_DEFAULT_MODEL as CHATTERBOX_DEFAULT_MODEL,
-)
-from .tts_service_catalogue import (
-    CHATTERBOX_TTS_MODELS as CHATTERBOX_TTS_MODELS,
 )
 from .tts_service_catalogue import (
     DEFAULT_TTS_PRICING as DEFAULT_TTS_PRICING,
@@ -246,15 +193,6 @@ from .tts_service_catalogue import (
     ELEVENLABS_TTS_DEFAULT_MODEL as ELEVENLABS_TTS_DEFAULT_MODEL,
 )
 from .tts_service_catalogue import (
-    FIRST_CLASS_SERVICE_IDS as FIRST_CLASS_SERVICE_IDS,
-)
-from .tts_service_catalogue import (
-    FIRST_CLASS_SERVICE_NAMES as FIRST_CLASS_SERVICE_NAMES,
-)
-from .tts_service_catalogue import (
-    FIRST_CLASS_SERVICE_ORDER as FIRST_CLASS_SERVICE_ORDER,
-)
-from .tts_service_catalogue import (
     FISHS2_API_BASE_URL as FISHS2_API_BASE_URL,
 )
 from .tts_service_catalogue import (
@@ -273,9 +211,6 @@ from .tts_service_catalogue import (
     GEMINI_AUDIO_DEFAULT_VOICE as GEMINI_AUDIO_DEFAULT_VOICE,
 )
 from .tts_service_catalogue import (
-    GEMINI_MODEL_ALIASES as GEMINI_MODEL_ALIASES,
-)
-from .tts_service_catalogue import (
     GEMINI_PROVIDER as GEMINI_PROVIDER,
 )
 from .tts_service_catalogue import (
@@ -283,9 +218,6 @@ from .tts_service_catalogue import (
 )
 from .tts_service_catalogue import (
     GEMINI_TTS_MODELS as GEMINI_TTS_MODELS,
-)
-from .tts_service_catalogue import (
-    GEMINI_TTS_VOICES as GEMINI_TTS_VOICES,
 )
 from .tts_service_catalogue import (
     GENERATION_PROMPT_MODELS_FIELD as GENERATION_PROMPT_MODELS_FIELD,
@@ -298,9 +230,6 @@ from .tts_service_catalogue import (
 )
 from .tts_service_catalogue import (
     KOBOLD_QWEN_DEFAULT_VOICE as KOBOLD_QWEN_DEFAULT_VOICE,
-)
-from .tts_service_catalogue import (
-    KOBOLD_QWEN_GENERATION_PROMPT_MODELS as KOBOLD_QWEN_GENERATION_PROMPT_MODELS,
 )
 from .tts_service_catalogue import (
     KOBOLD_QWEN_SAMPLE_VOICE as KOBOLD_QWEN_SAMPLE_VOICE,
@@ -321,52 +250,16 @@ from .tts_service_catalogue import (
     KOKORO_DEFAULT_VOICE as KOKORO_DEFAULT_VOICE,
 )
 from .tts_service_catalogue import (
-    KOKORO_TTS_MODELS as KOKORO_TTS_MODELS,
-)
-from .tts_service_catalogue import (
-    KOKORO_TTS_VOICES as KOKORO_TTS_VOICES,
-)
-from .tts_service_catalogue import (
     LEGACY_GEMINI_SERVICE as LEGACY_GEMINI_SERVICE,
 )
 from .tts_service_catalogue import (
     MAGPIE_API_BASE_URL as MAGPIE_API_BASE_URL,
 )
 from .tts_service_catalogue import (
-    OPENAI_AUDIO_BASE_URL as OPENAI_AUDIO_BASE_URL,
-)
-from .tts_service_catalogue import (
-    OPENAI_AUDIO_DEFAULT_MODEL as OPENAI_AUDIO_DEFAULT_MODEL,
-)
-from .tts_service_catalogue import (
-    OPENAI_AUDIO_DEFAULT_VOICE as OPENAI_AUDIO_DEFAULT_VOICE,
-)
-from .tts_service_catalogue import (
-    OPENAI_COMPAT_ADAPTER as OPENAI_COMPAT_ADAPTER,
-)
-from .tts_service_catalogue import (
-    OPENAI_GENERATION_PROMPT_MODELS as OPENAI_GENERATION_PROMPT_MODELS,
-)
-from .tts_service_catalogue import (
-    OPENAI_PROVIDER as OPENAI_PROVIDER,
-)
-from .tts_service_catalogue import (
     OPENAI_SERVICE as OPENAI_SERVICE,
 )
 from .tts_service_catalogue import (
-    OPENAI_TTS_CLASSIC_VOICES as OPENAI_TTS_CLASSIC_VOICES,
-)
-from .tts_service_catalogue import (
     OPENAI_TTS_MODELS as OPENAI_TTS_MODELS,
-)
-from .tts_service_catalogue import (
-    OPENAI_TTS_VOICES as OPENAI_TTS_VOICES,
-)
-from .tts_service_catalogue import (
-    PREBUILT_VOICE_PROVIDER_FIELD as PREBUILT_VOICE_PROVIDER_FIELD,
-)
-from .tts_service_catalogue import (
-    SERVICE_ID_ALIASES as SERVICE_ID_ALIASES,
 )
 from .tts_service_catalogue import (
     SILERO_API_BASE_URL as SILERO_API_BASE_URL,
@@ -375,19 +268,10 @@ from .tts_service_catalogue import (
     SILERO_DEFAULT_MODEL as SILERO_DEFAULT_MODEL,
 )
 from .tts_service_catalogue import (
-    SILERO_TTS_MODELS as SILERO_TTS_MODELS,
-)
-from .tts_service_catalogue import (
-    SUPPORTED_AUDIO_PROVIDERS as SUPPORTED_AUDIO_PROVIDERS,
-)
-from .tts_service_catalogue import (
     VERTEX_AUDIO_DEFAULT_LOCATION as VERTEX_AUDIO_DEFAULT_LOCATION,
 )
 from .tts_service_catalogue import (
     VERTEX_AUDIO_DEFAULT_MODEL as VERTEX_AUDIO_DEFAULT_MODEL,
-)
-from .tts_service_catalogue import (
-    VERTEX_MODEL_ALIASES as VERTEX_MODEL_ALIASES,
 )
 from .tts_service_catalogue import (
     VERTEX_PROVIDER as VERTEX_PROVIDER,
@@ -399,15 +283,6 @@ from .tts_service_catalogue import (
     VERTEX_TTS_MODELS as VERTEX_TTS_MODELS,
 )
 from .tts_service_catalogue import (
-    VOICE_CLONING_SERVICE_IDS as VOICE_CLONING_SERVICE_IDS,
-)
-from .tts_service_catalogue import (
-    VOICE_DELETION_SERVICE_IDS as VOICE_DELETION_SERVICE_IDS,
-)
-from .tts_service_catalogue import (
-    VOICE_REFERENCE_TEXT_MODES as VOICE_REFERENCE_TEXT_MODES,
-)
-from .tts_service_catalogue import (
     VOXCPM_API_BASE_URL as VOXCPM_API_BASE_URL,
 )
 from .tts_service_catalogue import (
@@ -417,12 +292,6 @@ from .tts_service_catalogue import (
     VOXCPM_DEFAULT_VOICE as VOXCPM_DEFAULT_VOICE,
 )
 from .tts_service_catalogue import (
-    VOXCPM_MODEL_ALIAS as VOXCPM_MODEL_ALIAS,
-)
-from .tts_service_catalogue import (
-    VOXCPM_TTS_MODELS as VOXCPM_TTS_MODELS,
-)
-from .tts_service_catalogue import (
     VOXTRAL_API_BASE_URL as VOXTRAL_API_BASE_URL,
 )
 from .tts_service_catalogue import (
@@ -430,9 +299,6 @@ from .tts_service_catalogue import (
 )
 from .tts_service_catalogue import (
     VOXTRAL_DEFAULT_VOICE as VOXTRAL_DEFAULT_VOICE,
-)
-from .tts_service_catalogue import (
-    VOXTRAL_TTS_MODELS as VOXTRAL_TTS_MODELS,
 )
 from .tts_service_catalogue import (
     XTTS_API_BASE_URL as XTTS_API_BASE_URL,
@@ -462,25 +328,10 @@ from .tts_service_catalogue import (
     _infer_audio_provider as _infer_audio_provider,
 )
 from .tts_service_catalogue import (
-    _legacy_endpoints_to_provider_configs as _legacy_endpoints_to_provider_configs,
-)
-from .tts_service_catalogue import (
-    _merge_service_config as _merge_service_config,
-)
-from .tts_service_catalogue import (
-    _normalize_adapter_config as _normalize_adapter_config,
-)
-from .tts_service_catalogue import (
-    _normalize_audio_provider as _normalize_audio_provider,
-)
-from .tts_service_catalogue import (
     _normalize_custom_adapter as _normalize_custom_adapter,
 )
 from .tts_service_catalogue import (
     _normalize_model_for_provider as _normalize_model_for_provider,
-)
-from .tts_service_catalogue import (
-    _normalize_provider_id as _normalize_provider_id,
 )
 from .tts_service_catalogue import (
     _normalize_service_id as _normalize_service_id,
@@ -489,13 +340,7 @@ from .tts_service_catalogue import (
     _normalize_voice_for_provider as _normalize_voice_for_provider,
 )
 from .tts_service_catalogue import (
-    _parse_model_list as _parse_model_list,
-)
-from .tts_service_catalogue import (
     _parse_openai_audio_endpoints as _parse_openai_audio_endpoints,
-)
-from .tts_service_catalogue import (
-    _parse_voice_list as _parse_voice_list,
 )
 from .tts_service_catalogue import (
     _provider_default_model as _provider_default_model,
@@ -505,12 +350,6 @@ from .tts_service_catalogue import (
 )
 from .tts_service_catalogue import (
     _provider_for_tts_service as _provider_for_tts_service,
-)
-from .tts_service_catalogue import (
-    _provider_model_catalog as _provider_model_catalog,
-)
-from .tts_service_catalogue import (
-    _provider_voice_catalog as _provider_voice_catalog,
 )
 from .tts_service_catalogue import (
     _read_setting as _read_setting,
@@ -542,9 +381,6 @@ from .tts_service_catalogue import (
 from .tts_service_catalogue import (
     resolve_openai_audio_endpoint as resolve_openai_audio_endpoint,
 )
-from .tts_service_catalogue import (
-    validate_openai_audio_endpoints_json as validate_openai_audio_endpoints_json,
-)
 from .tts_usage import TtsUsageEstimate
 from .tts_voice_delete_http import (
     _delete_speaker_voice_openai_compatible as _delete_speaker_voice_http,
@@ -567,13 +403,6 @@ from .tts_voice_upload_http import (
 from .voxcpm_speech_http import (
     _is_voxcpm_prompt_pairing_error as _is_voxcpm_prompt_pairing_error,
 )
-
-_litellm_speech = None
-_litellm_speech_import_attempted = False
-_litellm_speech_import_error: BaseException | None = None
-_litellm_speech_import_lock = Lock()
-
-AUDIO_CPP_MAX_REFERENCE_BYTES = 5 * 1024 * 1024
 
 
 class TtsGenerationError(RuntimeError):
@@ -605,10 +434,36 @@ def _announce_retry(
         callback(attempt, total, delay)
 
 
+def _provider_reason_text(value: Any) -> str:
+    """Read a provider's explanation from string, object and list shapes."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        for key in ("message", "msg", "detail", "error"):
+            if key in value:
+                text = _provider_reason_text(value[key])
+                if text:
+                    return text
+        return ""
+    if isinstance(value, list):
+        parts = []
+        for item in value:
+            if isinstance(item, dict):
+                text = _provider_reason_text(item.get("msg") or item.get("message"))
+            else:
+                text = _provider_reason_text(item)
+            if text:
+                parts.append(text)
+        return "; ".join(parts)
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
 def _tts_error_detail(error: Exception) -> str:
     """Extract a bounded explanation without dumping the request or response JSON."""
     response = getattr(error, "response", None)
-    detail: Any = ""
+    detail = ""
     if response is not None:
         try:
             body = response.json()
@@ -617,12 +472,14 @@ def _tts_error_detail(error: Exception) -> str:
         if isinstance(body, dict):
             provider_error = body.get("error")
             if isinstance(provider_error, dict):
-                detail = provider_error.get("message")
+                detail = _provider_reason_text(provider_error.get("message"))
             elif isinstance(provider_error, str):
-                detail = provider_error
-            if not isinstance(detail, str) or not detail.strip():
-                detail = body.get("detail") or body.get("message")
-        if not isinstance(detail, str) or not detail.strip():
+                detail = provider_error.strip()
+            if not detail:
+                detail = _provider_reason_text(body.get("detail"))
+            if not detail:
+                detail = _provider_reason_text(body.get("message"))
+        if not detail:
             raw = getattr(response, "text", "")
             # Proxy HTML and structured responses without an explanation aren't
             # useful diagnostics and can contain unrelated data.
@@ -704,36 +561,8 @@ def _audio_cpp_failure_message(
     return f"{message} The speech service said: {detail}"
 
 
-def _import_litellm_speech_client():
-    prepare_litellm_import()
-    from litellm import speech as litellm_speech
-
-    return litellm_speech
 
 
-def _get_litellm_speech_client():
-    global _litellm_speech, _litellm_speech_import_attempted
-    global _litellm_speech_import_error
-    if _litellm_speech_import_attempted:
-        return _litellm_speech
-
-    with _litellm_speech_import_lock:
-        if not _litellm_speech_import_attempted:
-            try:
-                _litellm_speech = _import_litellm_speech_client()
-            except Exception as error:  # pragma: no cover - runtime dependency guard
-                _litellm_speech_import_error = error
-                logging.warning(
-                    "LiteLLM speech support could not be loaded (%s): %s",
-                    type(error).__name__,
-                    error,
-                )
-            else:
-                _litellm_speech_import_error = None
-            finally:
-                _litellm_speech_import_attempted = True
-
-    return _litellm_speech
 TTS_GENERATION_TIMEOUT_SECONDS = 300
 _TTS_RETRY_GATE = TtsRetryGate()
 
@@ -749,19 +578,9 @@ VOXCPM_DEFAULT_RETRY_BADCASE_RATIO_THRESHOLD = 6.0
 VOXCPM_DEFAULT_MIN_LEN = 2
 VOXCPM_DEFAULT_MAX_LEN = 4096
 VOXCPM_UPLOAD_FILE_PURPOSE = "user_data"
-FISHS2_MODEL_ALIASES = [
-    "fishs2",
-    "fish-s2",
-    "s2-pro",
-]
 FISHS2_UPLOAD_FILE_PURPOSE = "user_data"
 FISHS2_DEFAULT_TEMPERATURE = 0.7
 FISHS2_DEFAULT_TOP_P = 0.7
-FISHS2_DEFAULT_CHUNK_LENGTH = 200
-FISHS2_DEFAULT_LATENCY = "balanced"
-FISHS2_DEFAULT_NORMALIZE = True
-FISHS2_DEFAULT_PROSODY_VOLUME = 0.0
-FISHS2_DEFAULT_NORMALIZE_LOUDNESS = True
 VOXTRAL_INSTRUCTIONS_PREFIX = "voxtral_options:"
 
 
@@ -819,53 +638,10 @@ def normalize_chatterbox_language_code(language_value: str | None) -> str:
     return base_language if base_language in CHATTERBOX_LANGUAGE_CODES else normalized
 
 
-def _strip_kokoro_weight_suffix(voice_token: str) -> str:
-    trimmed = str(voice_token or "").strip()
-    weighted_match = re.fullmatch(r"(.+?)(\(\s*\d+(?:\.\d+)?\s*\))", trimmed)
-    if not weighted_match:
-        return trimmed
-    return weighted_match.group(1).strip()
 
 
-def _infer_kokoro_voice_component_language_code(voice_token: str) -> str:
-    token_without_weight = _strip_kokoro_weight_suffix(voice_token)
-    prefix, separator, _ = token_without_weight.partition("_")
-    normalized_prefix = prefix.lower().strip()
-
-    if separator and len(normalized_prefix) == 2:
-        return KOKORO_PREFIX_LANGUAGE_CODES.get(normalized_prefix[0], "")
-
-    if normalized_prefix in KOKORO_OPENAI_ALIAS_VOICES and not separator:
-        return "en"
-
-    if not separator and normalized_prefix in KOKORO_NAMED_VOICE_META:
-        lang_key, _gender_key = KOKORO_NAMED_VOICE_META[normalized_prefix]
-        return KOKORO_PREFIX_LANGUAGE_CODES.get(lang_key, "")
-
-    return ""
 
 
-def infer_kokoro_voice_language_code(voice_id: str | None) -> str:
-    normalized_voice_id = str(voice_id or "").strip()
-    if not normalized_voice_id:
-        return ""
-
-    parts = [part.strip() for part in normalized_voice_id.split("+") if part.strip()]
-    if not parts:
-        return ""
-
-    language_codes = [
-        _infer_kokoro_voice_component_language_code(part) for part in parts
-    ]
-    language_codes = [code for code in language_codes if code]
-    if not language_codes:
-        return ""
-
-    first_language = language_codes[0]
-    if all(code == first_language for code in language_codes):
-        return first_language
-
-    return ""
 
 
 
@@ -933,26 +709,6 @@ def normalize_elevenlabs_language_code(language_value: object) -> str:
 
 
 
-SUPPORTED_CUSTOM_TTS_ADAPTERS = {
-    OPENAI_COMPAT_ADAPTER,
-    AUDIO_CPP_ADAPTER,
-    GENERIC_JSON_ADAPTER,
-    ELEVENLABS_NATIVE_ADAPTER,
-    AZURE_SPEECH_ADAPTER,
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -982,7 +738,15 @@ def estimate_tts_usage(
     service_name = str(_read_setting(tts_settings, "service", "") or "")
     service = get_service_config(tts_settings, service_name)
     if service is None:
-        return None
+        endpoint, _error = resolve_openai_audio_endpoint(tts_settings)
+        if endpoint is None:
+            return None
+        endpoint_name = str(endpoint.get("name") or "").strip()
+        service = (
+            get_service_config(tts_settings, endpoint_name)
+            if endpoint_name
+            else None
+        ) or endpoint
     configured_pricing = _read_setting(tts_settings, "pricing", None)
     pricing = (
         configured_pricing
@@ -1052,303 +816,18 @@ def estimate_tts_usage(
     }
 
 
-def get_service_base_url(tts_settings, service_name_or_id: str) -> str:
-    service = get_service_config(tts_settings, service_name_or_id)
-    if service is None:
-        return ""
-    return str(service.get("api_base") or "").strip().rstrip("/")
-
-
-def resolve_service_base_url(tts_settings, service_name_or_id: str) -> str:
-    requested_service = get_first_class_service_name(service_name_or_id)
-    active_service = get_first_class_service_name(
-        _read_setting(tts_settings, "service", "")
-    )
-    if (
-        requested_service
-        and requested_service == active_service
-        and _coerce_bool(
-            _read_setting(tts_settings, "use_external_server", False), False
-        )
-    ):
-        external_url = _normalize_base_url(
-            _read_setting(tts_settings, "external_server_url", ""),
-            "",
-        )
-        if external_url:
-            return external_url
-
-    return get_service_base_url(tts_settings, service_name_or_id)
-
-
-def save_service_config(
-    tts_settings,
-    service_name_or_id: str,
-    api_base: str,
-    api_key: str = "",
-    models: list[str] | str | None = None,
-    voices: list[str] | str | None = None,
-) -> tuple[bool, list[dict[str, object]], str]:
-    service_id = _normalize_service_id(service_name_or_id)
-    if service_id not in FIRST_CLASS_SERVICE_IDS:
-        return (
-            False,
-            get_service_configs(tts_settings),
-            "Select a first-class TTS service.",
-        )
-
-    normalized_api_base = _normalize_base_url(api_base, "")
-    if not normalized_api_base:
-        return False, get_service_configs(tts_settings), "API base URL is required."
-
-    services = get_service_configs(tts_settings)
-    updated_services: list[dict[str, object]] = []
-    for service in services:
-        if str(service.get("id") or "") != service_id:
-            updated_services.append(service)
-            continue
-
-        updated = copy.deepcopy(service)
-        updated["api_base"] = normalized_api_base
-        if str(api_key or "").strip():
-            updated["api_key"] = str(api_key or "").strip()
-        if updated.get("kind") == "commercial":
-            provider_key = str(updated.get("provider") or service_id)
-            parsed_models = _parse_model_list(models or [], provider_key)
-            if parsed_models:
-                updated["models"] = parsed_models
-                updated["default_model"] = parsed_models[0]
-            parsed_voices = _parse_voice_list(voices or [], provider_key)
-            if parsed_voices:
-                updated["voices"] = parsed_voices
-                updated["default_voice"] = parsed_voices[0]
-        updated_services.append(updated)
-
-    return True, updated_services, ""
 
 
 
 
 
 
-def save_provider(
-    tts_settings,
-    provider_name: str,
-    provider_type: str,
-    api_base: str,
-    api_key: str = "",
-    models: list[str] | str | None = None,
-    voices: list[str] | str | None = None,
-    supports_prebuilt_voices: bool | None = None,
-    provider_id: str = "",
-    adapter_config: dict | None = None,
-) -> tuple[bool, list[dict[str, object]], str, str]:
-    display_name = str(provider_name or "").strip()
-    if not display_name:
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "",
-            "Provider name is required.",
-        )
-
-    normalized_provider_id = _normalize_provider_id(provider_id or display_name)
-    if not normalized_provider_id:
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "",
-            "Provider name must include letters or numbers.",
-        )
-    if (
-        _normalize_service_id(normalized_provider_id) in FIRST_CLASS_SERVICE_IDS
-        or _normalize_service_id(display_name) in FIRST_CLASS_SERVICE_IDS
-    ):
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "",
-            f"'{display_name}' is reserved for a first-class TTS service.",
-        )
-
-    normalized_provider_type = _normalize_audio_provider(provider_type)
-    if not normalized_provider_type:
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "",
-            "Provider type must be OpenAI, Gemini, or Azure compatible.",
-        )
-
-    normalized_api_base = _normalize_base_url(api_base, "")
-    if not normalized_api_base:
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "",
-            "API base URL is required.",
-        )
-
-    provider_configs = get_provider_configs(tts_settings)
-    existing = next(
-        (
-            item
-            for item in provider_configs
-            if str(item.get("id") or "") == normalized_provider_id
-        ),
-        None,
-    )
-    is_custom = True
-    source_adapter_config = adapter_config
-    if source_adapter_config is None and existing is not None:
-        source_adapter_config = existing
-    normalized_adapter_config = _normalize_adapter_config(source_adapter_config)
-    adapter = str(normalized_adapter_config["adapter"])
-    if adapter == GENERIC_JSON_ADAPTER:
-        if not str(normalized_adapter_config.get("speech_path") or "").strip():
-            return (
-                False,
-                provider_configs,
-                "",
-                "A discovered speech path is required for generic JSON endpoints.",
-            )
-        request_fields = normalized_adapter_config.get("request_fields", {})
-        if (
-            not isinstance(request_fields, dict)
-            or not str(request_fields.get("text") or "").strip()
-        ):
-            return (
-                False,
-                provider_configs,
-                "",
-                "A text request field is required for generic JSON endpoints.",
-            )
-
-    parsed_models = _parse_model_list(models or [], normalized_provider_type)
-    if not parsed_models and existing is not None:
-        parsed_models = _parse_model_list(
-            existing.get("models", []), normalized_provider_type
-        )
-    if not parsed_models and isinstance(source_adapter_config, dict):
-        parsed_models = _parse_model_list(
-            source_adapter_config.get("models", []), normalized_provider_type
-        )
-    profile_id = str(normalized_adapter_config.get("profile_id") or "")
-    if not parsed_models and adapter == OPENAI_COMPAT_ADAPTER and not profile_id:
-        parsed_models = list(_provider_model_catalog(normalized_provider_type))
-
-    default_model = (
-        parsed_models[0]
-        if parsed_models
-        else (
-            _provider_default_model(normalized_provider_type)
-            if adapter == OPENAI_COMPAT_ADAPTER and not profile_id
-            else ""
-        )
-    )
-
-    parsed_voices = _parse_voice_list(voices or [], normalized_provider_type)
-    if not parsed_voices and existing is not None:
-        parsed_voices = _parse_voice_list(
-            existing.get("voices", []), normalized_provider_type
-        )
-    if not parsed_voices and isinstance(source_adapter_config, dict):
-        parsed_voices = _parse_voice_list(
-            source_adapter_config.get("voices", []), normalized_provider_type
-        )
-    if not parsed_voices and adapter == OPENAI_COMPAT_ADAPTER and not profile_id:
-        parsed_voices = list(
-            _provider_voice_catalog(normalized_provider_type, default_model)
-        )
-
-    default_voice = (
-        parsed_voices[0]
-        if parsed_voices
-        else (
-            _provider_default_voice(normalized_provider_type)
-            if adapter == OPENAI_COMPAT_ADAPTER and not profile_id
-            else ""
-        )
-    )
-    if supports_prebuilt_voices is None:
-        if existing is not None:
-            provider_supports_prebuilt_voices = _coerce_bool(
-                existing.get(PREBUILT_VOICE_PROVIDER_FIELD),
-                bool(existing.get("voices", [])),
-            )
-        else:
-            provider_supports_prebuilt_voices = bool(parsed_voices)
-    else:
-        provider_supports_prebuilt_voices = bool(supports_prebuilt_voices)
-
-    updated_record: dict[str, object] = {
-        "id": normalized_provider_id,
-        "name": display_name,
-        "provider": normalized_provider_type,
-        "api_base": normalized_api_base,
-        "api_key_env": "",
-        "api_key": str(api_key or "").strip(),
-        "is_custom": is_custom,
-        "models": parsed_models,
-        "default_model": default_model,
-        "voices": parsed_voices,
-        "default_voice": default_voice,
-        PREBUILT_VOICE_PROVIDER_FIELD: provider_supports_prebuilt_voices,
-    }
-    updated_record.update(normalized_adapter_config)
-
-    updated_provider_configs: list[dict[str, object]] = []
-    found = False
-    for item in provider_configs:
-        item_id = str(item.get("id") or "")
-        if item_id == normalized_provider_id:
-            updated_provider_configs.append(updated_record)
-            found = True
-            continue
-        updated_provider_configs.append(item)
-
-    if not found:
-        updated_provider_configs.append(updated_record)
-
-    updated_provider_configs = sorted(
-        updated_provider_configs,
-        key=lambda item: str(item.get("name") or "").lower(),
-    )
-    return True, updated_provider_configs, normalized_provider_id, ""
 
 
-def remove_custom_provider(
-    tts_settings,
-    provider_name_or_id: str,
-) -> tuple[bool, list[dict[str, object]], str]:
-    provider_id = _normalize_provider_id(provider_name_or_id)
-    if not provider_id:
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "Select a custom provider first.",
-        )
 
-    if _normalize_service_id(provider_id) in FIRST_CLASS_SERVICE_IDS:
-        return (
-            False,
-            get_provider_configs(tts_settings),
-            "First-class TTS services cannot be removed.",
-        )
 
-    provider_configs = get_provider_configs(tts_settings)
-    updated_provider_configs = [
-        item for item in provider_configs if str(item.get("id") or "") != provider_id
-    ]
 
-    if len(updated_provider_configs) == len(provider_configs):
-        return (
-            False,
-            provider_configs,
-            f"Provider '{provider_name_or_id}' was not found.",
-        )
 
-    return True, updated_provider_configs, ""
 
 
 def _configured_endpoint_url(base_url: str, path: str) -> str:
@@ -1834,13 +1313,6 @@ def _model_pricing_for_provider(
 
 
 
-def _to_litellm_model_name(provider: str, model_name: str) -> str:
-    normalized = _normalize_model_for_provider(model_name, provider)
-    if "/" in normalized:
-        maybe_provider, remainder = normalized.split("/", 1)
-        if maybe_provider.lower() in SUPPORTED_AUDIO_PROVIDERS and remainder.strip():
-            return f"{maybe_provider.lower()}/{remainder.strip()}"
-    return f"{provider}/{normalized}"
 
 
 def _merge_catalog_with_discovered(
@@ -1867,20 +1339,12 @@ def _configured_openai_urls(
     return _dedupe_ordered(configured_urls + fallback_urls)
 
 
-def _voxtral_models_urls(base_url: str) -> list[str]:
-    return _openai_url_candidates(base_url, "audio/models")
 
 
-def _voxtral_voices_urls(base_url: str) -> list[str]:
-    return _openai_url_candidates(base_url, "audio/voices")
 
 
-def _kokoro_models_urls(base_url: str) -> list[str]:
-    return _openai_models_urls(base_url)
 
 
-def _kokoro_voices_urls(base_url: str) -> list[str]:
-    return _openai_voice_catalog_urls(base_url)
 
 
 def _extract_models_from_openai_payload(payload) -> list[str]:
@@ -1962,13 +1426,6 @@ def _extract_file_ids_from_openai_payload(
 
 
 
-def list_openai_audio_endpoint_names(tts_settings: dict) -> list[str]:
-    """Lists configured custom audio endpoint names."""
-    service_provider = _provider_for_tts_service(tts_settings.get("service"))
-    if service_provider:
-        return [str(_service_audio_endpoint(tts_settings, service_provider)["name"])]
-
-    return sorted(_parse_openai_audio_endpoints(tts_settings).keys())
 
 
 
@@ -1982,21 +1439,6 @@ def resolve_custom_tts_adapter_id(tts_settings: dict) -> str:
     return _normalize_custom_adapter(str(endpoint.get("adapter") or ""))
 
 
-def should_show_xtts_advanced_settings(tts_settings: dict) -> bool:
-    service = str(tts_settings.get("service") or "").strip()
-    if service == "XTTS":
-        return True
-    if service in {OPENAI_SERVICE, GEMINI_SERVICE, LEGACY_GEMINI_SERVICE}:
-        return False
-    if service not in {OPENAI_COMPAT_SERVICE, LEGACY_OPENAI_COMPAT_SERVICE}:
-        return False
-
-    endpoint, _ = resolve_openai_audio_endpoint(tts_settings)
-    model_name = str(tts_settings.get("xtts_model") or "").strip()
-    if not model_name and endpoint is not None:
-        model_name = str(endpoint.get("default_model", "") or "").strip()
-
-    return _is_xtts_target(model_name, endpoint)
 
 
 # The usual variable of a provider holds the key of that provider, so no other
@@ -2387,7 +1829,7 @@ def _request_elevenlabs_audio(
         url += "/with-timestamps"
         _timing_sink["provider_text"] = compiled.input
         _timing_sink["output_format"] = output_format
-    return _native_speech_http.post_native_speech(
+    response = _native_speech_http.post_native_speech(
         url,
         request_label="ElevenLabs speech",
         request_options=lambda: {
@@ -2397,6 +1839,13 @@ def _request_elevenlabs_audio(
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         },
     )
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        try:
+            headers["X-Pandrator-Audio-Format"] = output_format
+        except (TypeError, KeyError):
+            pass
+    return response
 
 
 def get_elevenlabs_model_catalog(
@@ -2436,12 +1885,38 @@ def get_elevenlabs_voice_catalog(
 
 
 def _resolve_service_api_key(
-    tts_settings: dict | None, service_id: str, default_env: str
+    tts_settings: dict | None,
+    service_id: str,
+    default_env: str,
+    *,
+    placeholder: bool = True,
 ) -> str:
     service = get_service_config(tts_settings or {}, service_id)
-    return (
-        _resolve_tts_api_key(service, default_env=default_env)
-        or XTTS_OPENAI_PLACEHOLDER_API_KEY
+    resolved = _resolve_tts_api_key(service, default_env=default_env)
+    if resolved or not placeholder:
+        return resolved
+    return XTTS_OPENAI_PLACEHOLDER_API_KEY
+
+
+def _resolve_xtts_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(tts_settings, "xtts", "XTTS_API_KEY")
+
+
+def _resolve_magpie_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "magpie", "MAGPIE_API_KEY", placeholder=False
+    )
+
+
+def _resolve_silero_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "silero", "SILERO_API_KEY", placeholder=False
+    )
+
+
+def _resolve_chatterbox_api_key(tts_settings: dict | None = None) -> str:
+    return _resolve_service_api_key(
+        tts_settings, "chatterbox", "CHATTERBOX_API_KEY"
     )
 
 
@@ -2571,91 +2046,14 @@ def get_audio_cpp_voice_catalog(
         return _extract_generic_catalog(response.json(), "voices")
 
 
-def check_voxcpm_connection(base_url: str = VOXCPM_API_BASE_URL) -> bool:
-    """Checks if the VoxCPM server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, VOXCPM_API_BASE_URL)
-    api_key = _resolve_voxcpm_api_key()
-
-    probe_urls = [
-        f"{normalized_base_url}/health",
-        *_openai_models_urls(normalized_base_url),
-        *_openai_voice_catalog_urls(normalized_base_url),
-        *_openai_files_urls(normalized_base_url),
-    ]
-
-    return _probe_get_urls(
-        _dedupe_ordered(probe_urls),
-        headers=lambda: _openai_auth_headers(api_key),
-        timeout=4,
-        accepts_status=lambda status: (
-            not _should_try_next_openai_candidate(status) and status < 400
-        ),
-    )
 
 
-def check_fishs2_connection(base_url: str = FISHS2_API_BASE_URL) -> bool:
-    """Checks if the FishS2 server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, FISHS2_API_BASE_URL)
-    api_key = _resolve_fishs2_api_key()
-
-    probe_urls = [
-        f"{normalized_base_url}/health",
-        *_openai_models_urls(normalized_base_url),
-        *_openai_voice_catalog_urls(normalized_base_url),
-        *_openai_files_urls(normalized_base_url),
-    ]
-
-    return _probe_get_urls(
-        _dedupe_ordered(probe_urls),
-        headers=lambda: _openai_auth_headers(api_key),
-        timeout=4,
-        accepts_status=lambda status: (
-            not _should_try_next_openai_candidate(status) and status < 400
-        ),
-    )
 
 
-def check_chatterbox_connection(base_url: str = CHATTERBOX_API_BASE_URL) -> bool:
-    """Checks if the Chatterbox server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, CHATTERBOX_API_BASE_URL)
-    probe_urls = [
-        f"{normalized_base_url}/health",
-        *_openai_models_urls(normalized_base_url),
-        *_openai_voice_catalog_urls(normalized_base_url),
-        *_openai_files_urls(normalized_base_url),
-    ]
-
-    return _probe_get_urls(
-        _dedupe_ordered(probe_urls),
-        headers=lambda: _openai_auth_headers(XTTS_OPENAI_PLACEHOLDER_API_KEY),
-        timeout=4,
-        accepts_status=lambda status: (
-            not _should_try_next_openai_candidate(status) and status < 400
-        ),
-    )
 
 
-def check_kobold_qwen_connection(base_url: str = KOBOLD_QWEN_API_BASE_URL) -> bool:
-    """Checks if the Qwen3 TTS server is reachable."""
-    return _kobold_qwen_http.check_kobold_qwen_connection(
-        base_url,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
-        voice_catalog_urls=lambda base_url: _openai_voice_catalog_urls(base_url),
-        dedupe_ordered=lambda items: _dedupe_ordered(items),
-    )
 
 
-def get_kobold_qwen_models(base_url: str = KOBOLD_QWEN_API_BASE_URL) -> list[str]:
-    """Fetches available Qwen3 TTS models from server."""
-    return _kobold_qwen_http.get_kobold_qwen_models(
-        base_url,
-        resolve_api_key=lambda: _resolve_kobold_qwen_api_key(),
-        extract_models=lambda payload: _extract_models_from_openai_payload(payload),
-        merge_catalog=lambda preferred, discovered: _merge_catalog_with_discovered(
-            preferred, discovered
-        ),
-        preferred_models=lambda: KOBOLD_QWEN_TTS_MODELS,
-    )
 
 
 def get_kobold_qwen_voice_catalog(
@@ -2674,75 +2072,14 @@ def get_kobold_qwen_voice_catalog(
     )
 
 
-def get_kobold_qwen_voices(base_url: str = KOBOLD_QWEN_API_BASE_URL) -> list[str]:
-    """Fetches all available Qwen3 TTS voice IDs from server."""
-    return [item["id"] for item in get_kobold_qwen_voice_catalog(base_url)]
 
 
-def check_voxtral_connection(base_url: str = VOXTRAL_API_BASE_URL) -> bool:
-    """Checks if the Voxtral server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, VOXTRAL_API_BASE_URL)
-    api_key = _resolve_voxtral_api_key()
-
-    probe_urls = [
-        f"{normalized_base_url}/health",
-        *_voxtral_models_urls(normalized_base_url),
-        *_openai_models_urls(normalized_base_url),
-        *_voxtral_voices_urls(normalized_base_url),
-        *_openai_voice_catalog_urls(normalized_base_url),
-    ]
-
-    return _probe_get_urls(
-        _dedupe_ordered(probe_urls),
-        headers=lambda: _openai_auth_headers(api_key),
-        timeout=4,
-        accepts_status=lambda status: (
-            not _should_try_next_openai_candidate(status) and status < 400
-        ),
-    )
 
 
-def check_kokoro_connection(base_url: str = KOKORO_API_BASE_URL) -> bool:
-    """Checks if the Kokoro server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, KOKORO_API_BASE_URL)
-    api_key = _resolve_kokoro_api_key()
-
-    probe_urls = [
-        f"{normalized_base_url}/health",
-        *_kokoro_models_urls(normalized_base_url),
-        *_kokoro_voices_urls(normalized_base_url),
-    ]
-
-    return _probe_get_urls(
-        _dedupe_ordered(probe_urls),
-        headers=lambda: _openai_auth_headers(api_key),
-        timeout=4,
-        accepts_status=lambda status: (
-            not _should_try_next_openai_candidate(status) and status < 400
-        ),
-    )
 
 
-def check_xtts_connection(base_url: str = XTTS_API_BASE_URL) -> bool:
-    """Checks if the XTTS server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, XTTS_API_BASE_URL)
-    probe_paths = ["/health", "/v1/models", "/docs", "/"]
-
-    return _probe_get_urls(
-        (f"{normalized_base_url}{path}" for path in probe_paths),
-        timeout=3,
-        accepts_status=lambda status: status != 404 and status < 500,
-    )
 
 
-def check_silero_connection(base_url: str = SILERO_API_BASE_URL) -> bool:
-    """Checks if the Silero server is reachable."""
-    normalized_base_url = _normalize_base_url(base_url, SILERO_API_BASE_URL)
-    return _probe_get_urls(
-        (f"{normalized_base_url}{path}" for path in ("/ready", "/health", "/v1/models")),
-        timeout=4,
-        accepts_status=lambda status: status < 400,
-    )
 
 
 # Magpie Functions
@@ -2756,6 +2093,7 @@ def _request_magpie_audio(
         or "Magpie-Multilingual.EN-US.Aria"
     )
     normalized_base_url = _normalize_base_url(magpie_base_url, MAGPIE_API_BASE_URL)
+    api_key = _resolve_magpie_api_key(tts_settings)
     from .speech_performance import compile_for_provider
 
     compiled = compile_for_provider(text, tts_settings, {"id": "magpie"})
@@ -2773,12 +2111,18 @@ def _request_magpie_audio(
         "response_format": "wav",
     }
 
-    return _native_speech_http.post_speech_candidates(
-        _openai_audio_speech_urls(normalized_base_url),
-        request_options=lambda: {
+    def request_options() -> _native_speech_http.SpeechCandidatePostOptions:
+        options: _native_speech_http.SpeechCandidatePostOptions = {
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-        },
+        }
+        if api_key:
+            options["headers"] = _openai_auth_headers(api_key)
+        return options
+
+    return _native_speech_http.post_speech_candidates(
+        _openai_audio_speech_urls(normalized_base_url),
+        request_options=request_options,
         should_try_next=lambda status: _should_try_next_openai_candidate(status),
         no_endpoint_message=(
             f"No Magpie speech endpoint could be resolved for '{normalized_base_url}'."
@@ -2890,18 +2234,27 @@ def upload_xtts_speaker_voice(
     base_url: str = XTTS_API_BASE_URL,
     *,
     voice_id: str | None = None,
+    api_key: str = "",
     before_io: Callable[[], None] | None = None,
+    allow_environment_credentials: bool = True,
 ) -> str:
     """Uploads voice to XTTS and returns uploaded voice identifier."""
     before_io_options: dict[str, Any] = (
         {"before_io": before_io} if before_io is not None else {}
     )
+    resolved_api_key = str(api_key or "").strip()
+    if not resolved_api_key:
+        resolved_api_key = (
+            _resolve_xtts_api_key()
+            if allow_environment_credentials
+            else XTTS_OPENAI_PLACEHOLDER_API_KEY
+        )
     return _upload_speaker_voice_openai_compatible(
         wav_file_path,
         base_url=base_url,
         fallback_base_url=XTTS_API_BASE_URL,
         service_name="XTTS",
-        api_key=XTTS_OPENAI_PLACEHOLDER_API_KEY,
+        api_key=resolved_api_key,
         upload_purpose=XTTS_UPLOAD_FILE_PURPOSE,
         voice_id=voice_id,
         **before_io_options,
@@ -2984,18 +2337,27 @@ def upload_chatterbox_speaker_voice(
     *,
     prompt_text: str | None = None,
     voice_id: str | None = None,
+    api_key: str = "",
     before_io: Callable[[], None] | None = None,
+    allow_environment_credentials: bool = True,
 ) -> str:
     """Uploads voice to Chatterbox and returns uploaded voice identifier."""
     before_io_options: dict[str, Any] = (
         {"before_io": before_io} if before_io is not None else {}
     )
+    resolved_api_key = str(api_key or "").strip()
+    if not resolved_api_key:
+        resolved_api_key = (
+            _resolve_chatterbox_api_key()
+            if allow_environment_credentials
+            else XTTS_OPENAI_PLACEHOLDER_API_KEY
+        )
     return _upload_speaker_voice_openai_compatible(
         wav_file_path,
         base_url=base_url,
         fallback_base_url=CHATTERBOX_API_BASE_URL,
         service_name="Chatterbox",
-        api_key=XTTS_OPENAI_PLACEHOLDER_API_KEY,
+        api_key=resolved_api_key,
         upload_purpose="user_data",
         prompt_text=prompt_text,
         voice_id=voice_id,
@@ -3082,7 +2444,8 @@ def upload_speaker_voice(
             base_url=base_url,
             prompt_text=prompt_text,
             voice_id=voice_id,
-            **before_io_options,
+            api_key=api_key,
+            **provider_options,
         )
 
     if normalized_service in {
@@ -3105,7 +2468,8 @@ def upload_speaker_voice(
         wav_file_path,
         base_url=base_url,
         voice_id=voice_id,
-        **before_io_options,
+        api_key=api_key,
+        **provider_options,
     )
 
 
@@ -3165,7 +2529,13 @@ def delete_speaker_voice(
     else:
         fallback_base_url = XTTS_API_BASE_URL
         service_name = "XTTS"
-        resolved_key = str(api_key or "").strip() or XTTS_OPENAI_PLACEHOLDER_API_KEY
+        resolved_key = str(api_key or "").strip()
+        if not resolved_key:
+            resolved_key = (
+                _resolve_xtts_api_key()
+                if allow_environment_credentials
+                else XTTS_OPENAI_PLACEHOLDER_API_KEY
+            )
 
     before_io_options: dict[str, Any] = (
         {"before_io": before_io} if before_io is not None else {}
@@ -3181,12 +2551,6 @@ def delete_speaker_voice(
 
 
 # Silero Functions
-def set_silero_language(
-    language_code: str, base_url: str = SILERO_API_BASE_URL
-) -> bool:
-    """Compatibility no-op; the new service receives language per request."""
-    del language_code
-    return check_silero_connection(base_url)
 
 
 def normalize_silero_language_code(value: object) -> str:
@@ -3235,22 +2599,6 @@ def get_silero_model_catalog(base_url: str = SILERO_API_BASE_URL) -> list[dict]:
     )
 
 
-def get_silero_models(
-    base_url: str = SILERO_API_BASE_URL,
-    *,
-    installed_only: bool = True,
-) -> list[str]:
-    catalog = get_silero_model_catalog(base_url)
-    models = []
-    for item in catalog:
-        raw_status = item.get("status")
-        status = raw_status if isinstance(raw_status, dict) else {}
-        if installed_only and not status.get("installed"):
-            continue
-        models.append(str(item["id"]))
-    if models:
-        return _dedupe_ordered(models)
-    return [] if catalog and installed_only else list(SILERO_TTS_MODELS)
 
 
 def get_silero_voice_catalog(
@@ -3271,21 +2619,6 @@ def get_silero_voice_catalog(
     )
 
 
-def get_silero_speakers(
-    base_url: str = SILERO_API_BASE_URL,
-    model: str = "",
-    language: str = "",
-) -> list[str]:
-    """Fetches the list of available speakers from the Silero server."""
-    return _dedupe_ordered(
-        str(item["id"])
-        for item in get_silero_voice_catalog(
-            base_url,
-            model=model,
-            language=language,
-            include_unavailable=False,
-        )
-    )
 
 
 def _build_xtts_openai_payload(text: str, tts_settings: dict) -> dict:
@@ -3325,6 +2658,7 @@ def _request_xtts_audio(
 
     normalized_base_url = _normalize_base_url(xtts_base_url, XTTS_API_BASE_URL)
     payload = _build_xtts_openai_payload(text, tts_settings)
+    api_key = _resolve_xtts_api_key(tts_settings)
     prepared_only = model_inference_uses_prepared_endpoint()
     speech_urls = _openai_audio_speech_urls(normalized_base_url)
     if prepared_only:
@@ -3336,7 +2670,7 @@ def _request_xtts_audio(
         else:
             require_model_acquisition()
         options: _native_speech_http.SpeechCandidatePostOptions = {
-            "headers": _openai_auth_headers(),
+            "headers": _openai_auth_headers(api_key),
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         }
@@ -3611,7 +2945,7 @@ def _audio_cpp_selected_model_options(
         tts_settings,
         model,
         family,
-        validate_options=validate_audio_cpp_model_options,
+        validate_options=validate_model_options,
     )
 
 
@@ -3634,115 +2968,33 @@ def _build_audio_cpp_audio_payload(
         model_metadata=_audio_cpp_model_metadata,
         model_language=_audio_cpp_language,
         selected_model_options=_audio_cpp_selected_model_options,
-        validate_options=validate_audio_cpp_model_options,
+        validate_options=validate_model_options,
         get_performance_compiler=load_performance_compiler,
     )
 
 
-def _build_guided_speech_prompt(text: str, generation_prompt: str) -> str:
-    """Backward-compatible entry point for Gemini's shared prompt composer."""
-    from .speech_performance import guided_speech_prompt
-
-    return guided_speech_prompt(text, generation_prompt)
 
 
-def _litellm_response_to_requests_response(litellm_response) -> requests.Response:
-    raw_response = getattr(litellm_response, "response", None)
-
-    response = requests.Response()
-    response.status_code = int(getattr(raw_response, "status_code", 200) or 200)
-    response._content = bytes(getattr(litellm_response, "content", b"") or b"")
-    response.headers = CaseInsensitiveDict(
-        dict(getattr(raw_response, "headers", {}) or {})
-    )
-
-    response_url = ""
-    if raw_response is not None:
-        try:
-            response_url = str(raw_response.url)
-        except Exception:
-            response_url = ""
-
-    if response_url:
-        response.url = response_url
-
-    prepared_request = requests.PreparedRequest()
-    prepared_request.prepare(
-        method="POST",
-        url=response.url or "https://litellm.local/audio/speech",
-    )
-    response.request = prepared_request
-
-    return response
 
 
-def _request_litellm_audio(
-    payload: dict, endpoint: Mapping[str, object]
-) -> requests.Response:
-    litellm_speech = _get_litellm_speech_client()
-    if litellm_speech is None:
-        detail = ""
-        if _litellm_speech_import_error is not None:
-            detail = (
-                f" ({type(_litellm_speech_import_error).__name__}: "
-                f"{_litellm_speech_import_error})"
-            )
-        raise RuntimeError(
-            "LiteLLM speech support could not be loaded"
-            f"{detail}. Verify that the 'litellm' package and its dependencies are installed."
+
+
+def _validate_openai_compatible_endpoint(endpoint: Mapping[str, object]) -> None:
+    """Report a generic endpoint with no request text field or speech route."""
+    if _normalize_custom_adapter(endpoint.get("adapter")) != GENERIC_JSON_ADAPTER:
+        return
+    request_fields = endpoint.get("request_fields", {})
+    if not isinstance(request_fields, Mapping):
+        request_fields = {}
+    name = str(endpoint.get("name") or "")
+    if not str(request_fields.get("text") or "").strip():
+        raise TtsConfigurationError(
+            f"Endpoint '{name}' has no configured text request field."
         )
-
-    provider = _infer_audio_provider(
-        name=str(endpoint.get("name") or ""),
-        base_url=str(endpoint.get("base_url") or ""),
-        raw_provider=str(endpoint.get("provider") or ""),
-    )
-    if provider not in SUPPORTED_AUDIO_PROVIDERS:
-        raise RuntimeError(
-            f"Provider '{provider}' is not supported for LiteLLM speech routing."
+    if not str(endpoint.get("speech_path") or "").strip():
+        raise TtsConfigurationError(
+            f"Endpoint '{name}' has no configured speech route."
         )
-
-    model_name = str(payload.get("model") or "").strip() or _provider_default_model(
-        provider
-    )
-    voice_name = str(payload.get("voice") or "").strip() or _provider_default_voice(
-        provider
-    )
-    api_base = endpoint.get("base_url") or None
-    if provider == GEMINI_PROVIDER:
-        api_base = None
-
-    request_kwargs = {
-        "model": _to_litellm_model_name(provider, model_name),
-        "input": str(payload.get("input") or ""),
-        "voice": _normalize_voice_for_provider(voice_name, provider),
-        "api_key": _resolve_openai_audio_api_key(endpoint),
-        "api_base": api_base,
-    }
-
-    speed = payload.get("speed")
-    if speed is not None:
-        request_kwargs["speed"] = speed
-
-    instructions = str(payload.get("instructions") or "").strip()
-    if instructions:
-        request_kwargs["instructions"] = instructions
-
-    if provider == OPENAI_PROVIDER:
-        request_kwargs["response_format"] = str(payload.get("response_format") or "wav")
-        # Keep the SDK timeout aligned with direct HTTP and avoid multiplying
-        # Pandrator's caller retry budget with another SDK retry loop.
-        request_kwargs["timeout"] = request_timeout(TTS_GENERATION_TIMEOUT_SECONDS)
-        request_kwargs["max_retries"] = 0
-
-    logging.info(
-        "Generating OpenAI-compatible audio via LiteLLM provider=%s model=%s endpoint=%s",
-        provider,
-        request_kwargs["model"],
-        endpoint.get("name", ""),
-    )
-    litellm_response = litellm_speech(**request_kwargs)
-    return _litellm_response_to_requests_response(litellm_response)
 
 
 def _request_openai_compatible_audio(
@@ -3751,21 +3003,36 @@ def _request_openai_compatible_audio(
     *,
     request_session: requests.Session | None = None,
     _timing_sink: dict | None = None,
+    _endpoint: dict[str, object] | None = None,
+    single_request: bool = False,
+    stream: bool = False,
 ) -> requests.Response:
-    endpoint, error = resolve_openai_audio_endpoint(tts_settings)
-    if endpoint is None:
-        raise RuntimeError(error)
+    if _endpoint is None:
+        endpoint, error = resolve_openai_audio_endpoint(tts_settings)
+        if endpoint is None:
+            raise TtsConfigurationError(error)
+    else:
+        endpoint = _endpoint
+    _validate_openai_compatible_endpoint(endpoint)
+
+    def request_options(payload: dict) -> _native_speech_http.SpeechCandidatePostOptions:
+        options: _native_speech_http.SpeechCandidatePostOptions = {
+            "headers": _configured_endpoint_auth_headers(endpoint),
+            "json": payload,
+            "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
+        }
+        if stream:
+            options["stream"] = True
+        if single_request:
+            options["allow_redirects"] = False
+        return options
 
     if _normalize_custom_adapter(endpoint.get("adapter")) == AUDIO_CPP_ADAPTER:
         payload = _build_audio_cpp_audio_payload(text, tts_settings, endpoint)
         speech_path = str(endpoint.get("speech_path") or "/v1/audio/speech")
         return _native_speech_http.post_prepared_speech(
             lambda: _configured_endpoint_url(str(endpoint["base_url"]), speech_path),
-            request_options=lambda: {
-                "headers": _configured_endpoint_auth_headers(endpoint),
-                "json": payload,
-                "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-            },
+            request_options=lambda: request_options(payload),
             request_session=request_session,
         )
 
@@ -3788,8 +3055,8 @@ def _request_openai_compatible_audio(
 
         text_field = str(request_fields.get("text") or "").strip()
         if not text_field:
-            raise RuntimeError(
-                f"Endpoint '{endpoint['name']}' has no configured text request field."
+            raise TtsConfigurationError(
+                f"Endpoint '{endpoint.get('name', '')}' has no configured text request field."
             )
         payload[text_field] = text
 
@@ -3810,16 +3077,12 @@ def _request_openai_compatible_audio(
 
         speech_path = str(endpoint.get("speech_path") or "").strip()
         if not speech_path:
-            raise RuntimeError(
-                f"Endpoint '{endpoint['name']}' has no configured speech route."
+            raise TtsConfigurationError(
+                f"Endpoint '{endpoint.get('name', '')}' has no configured speech route."
             )
         return _native_speech_http.post_prepared_speech(
             lambda: _configured_endpoint_url(str(endpoint["base_url"]), speech_path),
-            request_options=lambda: {
-                "headers": _configured_endpoint_auth_headers(endpoint),
-                "json": payload,
-                "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-            },
+            request_options=lambda: request_options(payload),
         )
 
     payload = _build_openai_compatible_audio_payload(text, tts_settings, endpoint)
@@ -3833,45 +3096,30 @@ def _request_openai_compatible_audio(
         provider == GEMINI_PROVIDER
         and _normalize_base_url(str(endpoint.get("base_url") or ""), "") != GEMINI_AUDIO_BASE_URL
     )
-    if (
-        provider == GEMINI_PROVIDER
-        and not uses_nonstandard_gemini_base
-        and _google_tts_audio.is_structured_tts_model(str(payload.get("model") or ""))
-    ):
-        return _request_gemini_native_audio(
-            payload, endpoint, request_session=request_session
-        )
-    if (
-        current_tts_io_policy() is None
-        and provider in SUPPORTED_AUDIO_PROVIDERS
-        and not uses_nonstandard_gemini_base
-        and not _coerce_bool(endpoint.get("direct_http"), False)
-    ):
-        try:
-            return _request_litellm_audio(payload, endpoint)
-        except Exception as e:
-            logging.warning(
-                "LiteLLM speech call failed for endpoint '%s', falling back to direct HTTP: %s",
-                endpoint.get("name", ""),
-                e,
-            )
-
     if provider == GEMINI_PROVIDER and not uses_nonstandard_gemini_base:
+        if stream:
+            # A discovery sample never takes Google's own route or its key.
+            raise TtsConfigurationError(
+                "Gemini is a service of its own in the list; choose it there "
+                "instead of entering Google's address here."
+            )
         return _request_gemini_native_audio(
             payload, endpoint, request_session=request_session
         )
 
+    urls = _configured_openai_urls(
+        endpoint,
+        "speech_path",
+        _openai_audio_speech_urls(str(endpoint["base_url"])),
+    )
+    if single_request:
+        return _native_speech_http.post_prepared_speech(
+            lambda: urls[0],
+            request_options=lambda: request_options(payload),
+        )
     return _native_speech_http.post_speech_candidates(
-        _configured_openai_urls(
-            endpoint,
-            "speech_path",
-            _openai_audio_speech_urls(str(endpoint["base_url"])),
-        ),
-        request_options=lambda: {
-            "headers": _configured_endpoint_auth_headers(endpoint),
-            "json": payload,
-            "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-        },
+        urls,
+        request_options=lambda: request_options(payload),
         should_try_next=lambda status: _should_try_next_openai_candidate(status),
         no_endpoint_message=f"No speech endpoint could be resolved for '{endpoint['name']}'.",
     )
@@ -3889,10 +3137,13 @@ def _vertex_access_token(
 
     try:
         import google.auth
+        from google.auth.exceptions import GoogleAuthError, TransportError
         from google.auth.transport.requests import Request as GoogleAuthRequest
         from google.oauth2 import service_account
     except ImportError as error:  # pragma: no cover - dependency guard
-        raise RuntimeError("Vertex AI TTS requires the google-auth package.") from error
+        raise TtsConfigurationError(
+            "Vertex AI TTS requires the google-auth package."
+        ) from error
 
     guarded_request: Callable[..., Any] | None = None
     if before_io is not None:
@@ -3905,39 +3156,48 @@ def _vertex_access_token(
         guarded_request = guarded_transport
 
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-    if credential_json:
-        try:
-            credential_info = json.loads(credential_json)
-        except json.JSONDecodeError as error:
-            raise ValueError(
-                "Vertex credentials must be valid service-account JSON."
-            ) from error
-        credentials = service_account.Credentials.from_service_account_info(
-            credential_info,
-            scopes=scopes,
-        )
-        project_id = str(credential_info.get("project_id") or "").strip()
-    else:
-        if before_io is not None:
-            before_io()
-            credentials, detected_project = google.auth.default(
-                scopes=scopes, request=guarded_request
+    try:
+        if credential_json:
+            try:
+                credential_info = json.loads(credential_json)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    "Vertex credentials must be valid service-account JSON."
+                ) from error
+            credentials = service_account.Credentials.from_service_account_info(
+                credential_info,
+                scopes=scopes,
             )
+            project_id = str(credential_info.get("project_id") or "").strip()
         else:
-            credentials, detected_project = google.auth.default(scopes=scopes)
-        project_id = str(detected_project or "").strip()
+            if before_io is not None:
+                before_io()
+                credentials, detected_project = google.auth.default(
+                    scopes=scopes, request=guarded_request
+                )
+            else:
+                credentials, detected_project = google.auth.default(scopes=scopes)
+            project_id = str(detected_project or "").strip()
 
-    configured_project = str(service.get("vertex_project") or "").strip()
-    project_id = configured_project or project_id
-    if not project_id:
-        raise ValueError("Vertex AI TTS requires a Google Cloud project ID.")
-    if not credentials.valid or not credentials.token:
-        if before_io is not None:
-            before_io()
-        credentials.refresh(guarded_request if before_io is not None else GoogleAuthRequest())
-    token = str(credentials.token or "").strip()
+        configured_project = str(service.get("vertex_project") or "").strip()
+        project_id = configured_project or project_id
+        if not project_id:
+            raise ValueError("Vertex AI TTS requires a Google Cloud project ID.")
+        if not credentials.valid or not credentials.token:
+            if before_io is not None:
+                before_io()
+            credentials.refresh(
+                guarded_request if before_io is not None else GoogleAuthRequest()
+            )
+        token = str(credentials.token or "").strip()
+    except TransportError:
+        raise  # A failed token refresh over the network is retryable, not a bad key.
+    except GoogleAuthError as error:
+        raise TtsConfigurationError(
+            "Google Vertex AI credentials are not configured or were refused."
+        ) from error
     if not token:
-        raise RuntimeError(
+        raise TtsConfigurationError(
             "Google authentication did not return a Vertex access token."
         )
     return token, project_id
@@ -4155,10 +3415,47 @@ def _request_vertex_ai_audio(text: str, tts_settings: dict) -> requests.Response
     return _google_tts_pcm_response(response, endpoint, "Vertex AI")
 
 
+_PCM_AUDIO_FORMAT = re.compile(
+    r"pcm_(8000|16000|22050|24000|32000|44100|48000)"
+)
+_TELEPHONY_AUDIO_FORMATS = frozenset({"ulaw_8000", "alaw_8000"})
+
+
+def _decode_native_audio_format(
+    audio: bytes, native_format: str
+) -> AudioSegment | None:
+    """Decode raw ElevenLabs PCM or telephony audio without ffmpeg."""
+    match = _PCM_AUDIO_FORMAT.fullmatch(native_format)
+    if match:
+        if len(audio) % 2:
+            raise ValueError("ElevenLabs returned an incomplete PCM sample.")
+        return AudioSegment(
+            data=audio,
+            sample_width=2,
+            frame_rate=int(match.group(1)),
+            channels=1,
+        )
+    if native_format in _TELEPHONY_AUDIO_FORMATS:
+        import audioop
+
+        decode = audioop.ulaw2lin if native_format == "ulaw_8000" else audioop.alaw2lin
+        return AudioSegment(
+            data=decode(audio, 2), sample_width=2, frame_rate=8000, channels=1
+        )
+    return None
+
+
+def _native_audio_format_hint(native_format: str) -> str:
+    codec = native_format.partition("_")[0].lower()
+    return {"mp3": "mp3", "opus": "ogg", "wav": "wav", "flac": "flac"}.get(
+        codec, ""
+    )
+
+
 def _decode_audio_response(response: requests.Response) -> AudioSegment:
     content_type = (response.headers.get("Content-Type") or "").lower()
     if not response.content:
-        raise RuntimeError(
+        raise TtsNoAudioError(
             "The speech service returned an empty response instead of audio."
         )
     if "json" in content_type or content_type.startswith("text/"):
@@ -4167,39 +3464,36 @@ def _decode_audio_response(response: requests.Response) -> AudioSegment:
         except ValueError:
             payload = response.text.strip()
         if isinstance(payload, dict):
-            detail = (
+            detail_value = (
                 payload.get("detail")
                 or payload.get("error")
                 or payload.get("message")
                 or payload
             )
         else:
-            detail = payload
+            detail_value = payload
+        detail = _provider_reason_text(detail_value) or str(detail_value)
         raise RuntimeError(
             f"The speech service returned an error instead of audio: {detail}"
         )
-    # Native dialogue transports annotate the requested format because raw PCM
-    # and telephony codecs have no container for ffmpeg to detect. ElevenLabs
-    # PCM is signed 16-bit little-endian, mono.
-    native_format = response.headers.get("X-Pandrator-Audio-Format", "")
-    if re.fullmatch(r"pcm_(8000|16000|22050|24000|32000|44100|48000)", native_format):
-        if len(response.content) % 2:
-            raise ValueError("ElevenLabs returned an incomplete PCM sample.")
-        return AudioSegment(data=response.content, sample_width=2, frame_rate=int(native_format.split("_")[1]), channels=1)
-    if native_format in {"ulaw_8000", "alaw_8000"}:
-        import audioop
-
-        decode = audioop.ulaw2lin if native_format == "ulaw_8000" else audioop.alaw2lin
-        return AudioSegment(data=decode(response.content, 2), sample_width=2, frame_rate=8000, channels=1)
-    format_hint = "wav"
-    if "mpeg" in content_type or "mp3" in content_type:
-        format_hint = "mp3"
-    elif "ogg" in content_type or "opus" in content_type:
-        format_hint = "ogg"
-    elif "flac" in content_type:
-        format_hint = "flac"
-    elif "aac" in content_type:
-        format_hint = "aac"
+    # Native transports annotate the requested format because raw PCM and
+    # telephony codecs have no container for ffmpeg to detect. ElevenLabs PCM
+    # is signed 16-bit little-endian, mono.
+    native_format = response.headers.get("X-Pandrator-Audio-Format", "") or ""
+    decoded = _decode_native_audio_format(response.content, native_format)
+    if decoded is not None:
+        return decoded
+    format_hint = _native_audio_format_hint(native_format)
+    if not format_hint:
+        format_hint = "wav"
+        if "mpeg" in content_type or "mp3" in content_type:
+            format_hint = "mp3"
+        elif "ogg" in content_type or "opus" in content_type:
+            format_hint = "ogg"
+        elif "flac" in content_type:
+            format_hint = "flac"
+        elif "aac" in content_type:
+            format_hint = "aac"
 
     audio_data = io.BytesIO(response.content)
     try:
@@ -4211,12 +3505,16 @@ def _decode_audio_response(response: requests.Response) -> AudioSegment:
 
 def _decode_audio_bytes(audio: bytes, *, format_hint: str = "wav") -> AudioSegment:
     if not audio:
-        raise RuntimeError(
+        raise TtsNoAudioError(
             "The speech service returned an empty response instead of audio."
         )
+    decoded = _decode_native_audio_format(audio, format_hint)
+    if decoded is not None:
+        return decoded
+    hint = _native_audio_format_hint(format_hint) or format_hint or "wav"
     audio_data = io.BytesIO(audio)
     try:
-        return AudioSegment.from_file(audio_data, format=format_hint)
+        return AudioSegment.from_file(audio_data, format=hint)
     except Exception:
         audio_data.seek(0)
         return AudioSegment.from_file(audio_data)
@@ -4300,7 +3598,9 @@ def _request_chatterbox_audio(
     return _native_speech_http.post_speech_candidates(
         _openai_audio_speech_urls(normalized_base_url),
         request_options=lambda: {
-            "headers": _openai_auth_headers(XTTS_OPENAI_PLACEHOLDER_API_KEY),
+            "headers": _openai_auth_headers(
+                _resolve_chatterbox_api_key(tts_settings)
+            ),
             "json": payload,
             "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
         },
@@ -4707,6 +4007,17 @@ def _retry_budget_failure(
     return failure
 
 
+def _retry_after_budget_message(
+    retry_after: float, remaining: float, status: int
+) -> str:
+    subject = "rate limit" if status == 429 else "Retry-After request"
+    return rate_limit_wait_sentence(
+        max(0.0, float(retry_after)),
+        max(0.0, float(remaining)),
+        subject=subject,
+    )
+
+
 # Audio Generation
 @_with_tts_retry_budget
 def text_to_audio(
@@ -4799,6 +4110,26 @@ def text_to_audio(
     if budget is None:  # The public wrapper always installs the lazy scope.
         raise RuntimeError("TTS retry budget context was not initialized.")
 
+    resolved_openai_endpoint = None
+    uses_openai_endpoint = service_hint == AUDIO_CPP_ADAPTER or service in {
+        OPENAI_SERVICE,
+        GEMINI_SERVICE,
+        LEGACY_GEMINI_SERVICE,
+        OPENAI_COMPAT_SERVICE,
+        LEGACY_OPENAI_COMPAT_SERVICE,
+    }
+    if uses_openai_endpoint:
+        # Resolve and check once: a removed connection or an incomplete
+        # generic endpoint cannot improve by asking again.
+        resolved_openai_endpoint, endpoint_error = resolve_openai_audio_endpoint(
+            tts_settings
+        )
+        if resolved_openai_endpoint is None:
+            raise TtsConfigurationError(
+                endpoint_error or "No speech endpoint is configured."
+            )
+        _validate_openai_compatible_endpoint(resolved_openai_endpoint)
+
     max_attempts = max(1, min(20, int(max_attempts or 1)))
     try:
         configured_recovery_cycles = tts_settings.get("service_recovery_cycles")
@@ -4876,7 +4207,8 @@ def text_to_audio(
                     text,
                     tts_settings,
                     request_session=request_session,
-                    **({"_timing_sink": _timing_sink} if _timing_sink is not None else {}),
+                    _endpoint=resolved_openai_endpoint,
+                    _timing_sink=_timing_sink,
                 )
             elif str(service).strip().lower() in {
                 ELEVENLABS_SERVICE.lower(),
@@ -4931,12 +4263,23 @@ def text_to_audio(
                         tts_settings.get("silero_stress_mode") or "auto"
                     ),
                 }
-                response = _native_speech_http.post_prepared_speech(
-                    lambda: f"{normalized_silero_base_url}/v1/audio/speech",
-                    request_options=lambda data=data: {
+                silero_api_key = _resolve_silero_api_key(tts_settings)
+
+                def silero_request_options(
+                    data: Mapping[str, _native_speech_http.JsonValue] = data,
+                    api_key: str = silero_api_key,
+                ) -> _native_speech_http.SpeechCandidatePostOptions:
+                    options: _native_speech_http.SpeechCandidatePostOptions = {
                         "json": data,
                         "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-                    },
+                    }
+                    if api_key:
+                        options["headers"] = _openai_auth_headers(api_key)
+                    return options
+
+                response = _native_speech_http.post_prepared_speech(
+                    lambda: f"{normalized_silero_base_url}/v1/audio/speech",
+                    request_options=silero_request_options,
                 )
             else:
                 raise ValueError(f"Unsupported TTS service: {service}")
@@ -4947,11 +4290,24 @@ def text_to_audio(
 
                 from .speech_timing import elevenlabs_speech_timing
 
-                payload = response.json()
+                try:
+                    payload = response.json()
+                except ValueError as error:
+                    raise RuntimeError(
+                        "ElevenLabs returned a response that was not valid JSON."
+                    ) from error
                 if not isinstance(payload, dict) or not isinstance(payload.get("audio_base64"), str):
                     raise RuntimeError("ElevenLabs returned no encoded audio.")
+                try:
+                    encoded_audio = base64.b64decode(
+                        payload["audio_base64"], validate=True
+                    )
+                except (binascii.Error, ValueError) as error:
+                    raise RuntimeError(
+                        "ElevenLabs returned malformed encoded audio."
+                    ) from error
                 audio = _decode_audio_bytes(
-                    base64.b64decode(payload["audio_base64"], validate=True),
+                    encoded_audio,
                     format_hint=_timing_sink["output_format"],
                 )
                 _timing_sink["speech_timing"] = elevenlabs_speech_timing(
@@ -4982,6 +4338,9 @@ def text_to_audio(
             last_error = e
             status = status_code_from_error(e)
             detail = _tts_error_detail(e)
+            reason = tts_failure_reason(e)
+            if reason == "unreachable":
+                max_attempts = min(max_attempts, UNREACHABLE_MAX_ATTEMPTS)
             logging.warning(
                 "TTS generation attempt %d/%d failed%s: %s",
                 provider_attempts,
@@ -4994,14 +4353,18 @@ def text_to_audio(
                 if uses_audio_cpp and status == 500
                 else ""
             )
-            last_retryable = retryable_error(e) and audio_cpp_kind != "unchanging"
+            if isinstance(e, _elevenlabs_v4_audio.ElevenLabsRealtimeError):
+                error_retryable = e.retryable
+            else:
+                error_retryable = retryable_error(e)
+            last_retryable = error_retryable and audio_cpp_kind != "unchanging"
             if audio_cpp_kind == "draw":
                 draw_failures += 1
                 if draw_failures >= AUDIO_CPP_DRAW_ATTEMPTS:
                     last_retryable = False
             elif audio_cpp_kind == "memory" and memory_retried:
                 last_retryable = False
-            if isinstance(e, _google_tts_audio.TtsNoAudioError):
+            if isinstance(e, TtsNoAudioError):
                 empty_audio_failures += 1
                 if e.refusal_reason or empty_audio_failures >= NO_AUDIO_MAX_ATTEMPTS:
                     last_retryable = False
@@ -5047,6 +4410,7 @@ def text_to_audio(
                 retry_after=retry_after,
                 base_delay=max(0.1, min(60.0, configured_base_delay)),
                 maximum_delay=maximum_retry_delay,
+                maximum_wait=max(0.0, budget.remaining_seconds()),
             )
             if audio_cpp_kind in {"draw", "memory"}:
                 delay = AUDIO_CPP_DRAW_RETRY_SECONDS
@@ -5059,6 +4423,25 @@ def text_to_audio(
                 _release_audio_cpp_models(
                     tts_settings, cancel_event, budget.remaining_seconds
                 )
+            if status == 429 and (
+                retry_after > budget.remaining_seconds()
+                or delay > budget.remaining_seconds()
+            ):
+                wait_seconds = retry_after if retry_after > 0 else delay
+                # The provider's wait applies to every caller with this quota key.
+                _TTS_RETRY_GATE.publish_429(
+                    retry_scope_key, min(wait_seconds, MAX_SHARED_COOLDOWN_SECONDS)
+                )
+                exhausted = TtsRetryBudgetExceeded(
+                    _retry_after_budget_message(
+                        wait_seconds, budget.remaining_seconds(), status
+                    ),
+                    status_code=status,
+                )
+                last_error = _retry_budget_failure(exhausted, e)
+                last_retryable = True
+                audio_cpp_kind = ""
+                break
             if status == 429:
                 _TTS_RETRY_GATE.publish_429(retry_scope_key, delay)
 
@@ -5090,7 +4473,9 @@ def text_to_audio(
                 remaining = budget.remaining_seconds()
                 if retry_after > 0 and retry_after >= remaining:
                     exhausted = TtsRetryBudgetExceeded(
-                        "The provider's required Retry-After delay cannot fit the remaining TTS retry budget.",
+                        _retry_after_budget_message(
+                            retry_after, remaining, status
+                        ),
                         status_code=status,
                     )
                     last_error = _retry_budget_failure(exhausted, e)
@@ -5163,14 +4548,13 @@ def text_to_audio(
             announced_total = min(max_attempts, provider_attempts + 1)
         remaining = budget.remaining_seconds()
         if delay >= remaining:
-            exhausted = TtsRetryBudgetExceeded(
-                (
-                    "The provider's required Retry-After delay cannot fit the remaining TTS retry budget."
-                    if retry_after > remaining
-                    else "The next TTS retry delay cannot fit the remaining retry budget."
-                ),
-                status_code=status,
-            )
+            if status == 429 or retry_after > remaining:
+                message = _retry_after_budget_message(
+                    retry_after if retry_after > 0 else delay, remaining, status
+                )
+            else:
+                message = "The next TTS retry delay cannot fit the remaining retry budget."
+            exhausted = TtsRetryBudgetExceeded(message, status_code=status)
             last_error = _retry_budget_failure(exhausted, last_error)
             last_retryable = True
             audio_cpp_kind = ""

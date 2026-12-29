@@ -114,6 +114,167 @@ def test_the_engine_stores_reports_while_a_task_runs(tmp_path):
 
 def test_the_runner_looks_in_while_a_command_runs():
     ticks = []
-    runner = CommandRunner(on_tick=lambda: ticks.append(1), tick_seconds=0.1)
+    runner = CommandRunner(on_tick=lambda _process: ticks.append(1), tick_seconds=0.1)
     runner.run(CommandSpec(argv=(sys.executable, "-c", "import time; time.sleep(0.8)")))
     assert len(ticks) >= 2
+
+
+def test_a_stalled_download_says_nothing_received_and_returns_with_bytes():
+    import threading
+
+    stored = []
+    changed = threading.Event()
+
+    def save(record):
+        stored.append(record.model_copy())
+        if record.detail == "Nothing received for 20 seconds. Trying again.":
+            changed.set()
+
+    engine = _engine([])
+    engine.store = SimpleNamespace(update_operation=save)
+    operation = _operation()
+    report = _TaskProgress(
+        engine,
+        operation,
+        [_record("a", 1000)],
+        "a",
+        stall_seconds=0.2,
+    )
+    try:
+        report(0.1, "Downloading model 1 of 2")
+        assert changed.wait(timeout=30)
+        assert operation.detail == "Nothing received for 20 seconds. Trying again."
+        report(0.2, "Downloading model 1 of 2")
+        assert operation.detail == "Downloading model 1 of 2"
+        assert stored[-1].detail == "Downloading model 1 of 2"
+        assert operation.progress == 0.2
+    finally:
+        report.close()
+
+
+def test_a_stall_through_the_engine_reaches_the_stored_operation(tmp_path):
+    import threading
+    import time
+
+    application = create_application(tmp_path / "workspace")
+    stalled = threading.Event()
+
+    class Handler:
+        def execute(self, execution, task):
+            execution.report_progress(0.1, "Downloading a file")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if (
+                    execution.operation.detail
+                    == "Nothing received for 20 seconds. Trying again."
+                ):
+                    stalled.set()
+                    break
+                time.sleep(0.02)
+            execution.report_progress(0.2, "Downloading the next file")
+            return {}
+
+    from pandrator_manager.operations import engine as engine_module
+
+    original = engine_module.PROGRESS_STALL_SECONDS
+    engine_module.PROGRESS_STALL_SECONDS = 0.2
+    try:
+        engine = OperationEngine(
+            application.context,
+            application.store,
+            application.registry,
+            task_handler=Handler(),
+        )
+        operation = _operation()
+        record = _record("a", 10)
+        record.task = record.task.model_copy(
+            update={"kind": "stage_component", "component_id": "audio_cpp"}
+        )
+        updates = []
+        engine.store = SimpleNamespace(
+            update_operation=lambda item: updates.append(item.model_copy()),
+            update_operation_task=lambda *a, **k: None,
+            operation_tasks=lambda _id: [record],
+            get_operation=lambda _id: operation,
+        )
+        engine._event = lambda *a, **k: None
+        execution = SimpleNamespace(operation=operation, report_progress=None)
+        engine._run_task(execution, record)
+        assert stalled.is_set()
+        assert operation.detail is None
+        assert any(
+            item.detail == "Nothing received for 20 seconds. Trying again."
+            for item in updates
+        )
+        assert updates[-1].detail == "Downloading the next file" or updates[-1].detail is None
+    finally:
+        engine_module.PROGRESS_STALL_SECONDS = original
+
+
+def test_weights_count_pandrator_packages_where_they_are_fetched():
+    from pandrator_manager.models import TaskSpec
+    from pandrator_manager.operations.engine import _task_weights
+
+    def task(task_id, kind, component_id, size=0, inputs=None):
+        return TaskSpec(
+            id=task_id,
+            kind=kind,
+            label=task_id,
+            component_id=component_id,
+            estimated_download_bytes=size,
+            inputs=inputs or {},
+        )
+
+    weights = _task_weights(
+        [
+            task("pandrator:stage", "stage_component", "pandrator", 1000),
+            task("pandrator:start", "start_application", "pandrator"),
+            task(
+                "audio_cpp:stage",
+                "stage_audio_cpp",
+                "audio_cpp",
+                500,
+                {"model_changes": {"add": ["m"], "remove": [], "retain": []}},
+            ),
+        ]
+    )
+    assert weights["pandrator:stage"] == 100
+    assert weights["audio_cpp:stage"] == 1400
+    assert weights["pandrator:start"] == 1
+
+    without_models = _task_weights(
+        [
+            task("pandrator:stage", "stage_component", "pandrator", 1000),
+            task("pandrator:start", "start_application", "pandrator"),
+            task(
+                "audio_cpp:stage",
+                "stage_audio_cpp",
+                "audio_cpp",
+                500,
+                {"model_changes": {"add": [], "remove": [], "retain": ["m"]}},
+            ),
+        ]
+    )
+    assert without_models["audio_cpp:stage"] == 500
+    assert without_models["pandrator:start"] == 901
+
+
+def test_an_unresolvable_package_is_not_called_a_lost_connection(tmp_path):
+    import subprocess
+
+    from pandrator_manager.failures import explain
+
+    solver = subprocess.CalledProcessError(
+        1,
+        ["pixi", "install"],
+        stderr="error: failed to resolve pypi dependencies\n",
+    )
+    assert explain(solver, folder=tmp_path) is None
+    resolver = subprocess.CalledProcessError(
+        1,
+        ["pixi", "install"],
+        stderr="error: failed to resolve 'pypi.org'\n",
+    )
+    failure = explain(resolver, folder=tmp_path)
+    assert failure is not None
+    assert "no connection" in failure.explanation

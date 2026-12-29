@@ -134,12 +134,13 @@ def enqueue_speech_preparation(
 
 def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_event) -> dict[str, Any]:
     """Compute outside the write lock, then atomically select a validated plan."""
-    from .pronunciations import (
-        PronunciationLibrary,
-        apply_reviewed_pronunciations,
-        normalize_backend,
+    from .pronunciations import PronunciationLibrary, normalize_backend
+    from .tts_optimization import (
+        OptimizationUsage,
+        optimize_texts,
+        own_words_message,
+        replan_passages_message,
     )
-    from .tts_optimization import OptimizationUsage, optimize_texts
     from .workflows import WorkflowService
     from .workspace_settings import WorkspaceSettingsService
 
@@ -229,18 +230,38 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     def capture_usage(key: str, value: dict[str, Any]) -> None:
         captured_usage[key] = dict(value)
 
+    prior_fallbacks = sum(
+        1
+        for index in positions
+        if str((records[index].get("speech_plan") or {}).get("status") or "")
+        == "safe_fallback"
+    )
+    if prior_fallbacks:
+        progress(0.04, replan_passages_message(prior_fallbacks))
     progress(0.05, "Optimizing final speech units")
     usage_settings = {**settings, "tts_optimization_model": model, "llm_provider_configs": llm_settings.provider_configs}
     try:
-        optimized, usage = optimize_texts(
-            texts, settings, llm_settings, model, cancel_event,
-            lambda fraction, detail: progress(0.05 + 0.85 * fraction, detail),
-            on_plan_batch=save_plans,
-            known_pronunciation_resolver=resolve_known if apply_reviewed else None,
-            languages=languages,
-            voice_languages=voice_languages,
-            on_unit_completed=capture_usage,
-        )
+        try:
+            optimized, usage = optimize_texts(
+                texts, settings, llm_settings, model, cancel_event,
+                lambda fraction, detail: progress(0.05 + 0.85 * fraction, detail),
+                on_plan_batch=save_plans,
+                known_pronunciation_resolver=resolve_known if apply_reviewed else None,
+                languages=languages,
+                voice_languages=voice_languages,
+                on_unit_completed=capture_usage,
+            )
+        except Exception as error:
+            partial = getattr(error, "result", None)
+            if partial is not None:
+                handlers._record_usage(
+                    session_id,
+                    "tts_optimization",
+                    usage_settings,
+                    partial,
+                    job_id=job_id,
+                )
+            raise
         handlers._record_usage(session_id, "tts_optimization", usage_settings, usage, job_id=job_id)
         captured_usage.clear()
     finally:
@@ -257,15 +278,13 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
                 request_key=key,
             )
     if cancel_event.is_set():
-        return {}
+        raise InterruptedError("Speech preparation was canceled.")
     if len(optimized) != len(positions):
         raise ValueError("The optimizer returned a different number of speech units.")
     updated = deepcopy(records)
     for local_index, (index, revised) in enumerate(zip(positions, optimized, strict=True)):
         if not isinstance(revised, str) or not revised.strip():
             raise ValueError(f"The optimizer returned an empty speech unit at position {index + 1}.")
-        if apply_reviewed and str(settings.get("speech_optimization_mode") or "").strip().lower() not in {"guarded", "flexible"}:
-            revised = apply_reviewed_pronunciations(revised, known[local_index])
         row = updated[index]
         source_markup = row.get("speech_xml") or (row.get("speech_plan") or {}).get("speech_xml")
         if source_markup and revised.strip() != texts[local_index]:
@@ -283,23 +302,34 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
             key: value for key, value in settings.items()
             if key.startswith(("llm_tts_", "speech_optimization_", "speech_plan_"))
             or key in {
-                "tts_optimization_model", "llm_concurrent_calls", "llm_multi_stage",
-                "combined_prompt", "first_prompt", "second_prompt", "third_prompt",
+                "tts_optimization_model", "llm_concurrent_calls",
                 "apply_reviewed_pronunciations",
             }
         },
     }
     if cancel_event.is_set():
-        return {}
+        raise InterruptedError("Speech preparation was canceled.")
     progress(0.95, "Saving optimized speech plan")
     with handlers.database.immediate_session() as session:
         if cancel_event.is_set():
-            return {}
+            raise InterruptedError("Speech preparation was canceled.")
         result = prepare_speech_plan(
             services, session, session_id,
             expected_revision=int(payload["expected_revision"]),
             expected_plan_revision_id=payload.get("expected_plan_revision_id"),
             prepared=prepared, owning_job_id=job_id,
         )
-    progress(1.0, "Optimized speech plan ready for review")
+    fallback_count = sum(
+        1
+        for plan in plans.values()
+        if isinstance(plan, dict) and plan.get("status") == "safe_fallback"
+    )
+    if fallback_count:
+        progress(
+            1.0,
+            "Optimized speech plan ready for review "
+            f"({own_words_message(fallback_count)})",
+        )
+    else:
+        progress(1.0, "Optimized speech plan ready for review")
     return result

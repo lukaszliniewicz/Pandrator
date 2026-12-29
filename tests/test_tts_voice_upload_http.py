@@ -107,6 +107,33 @@ def test_provider_wrapper_retains_its_upload_policy(
     assert all(handle.closed for handle in handles)
 
 
+@pytest.mark.parametrize("service", ("XTTS", "Chatterbox"))
+def test_upload_speaker_voice_forwards_the_saved_key(monkeypatch, tmp_path, service):
+    sample = tmp_path / "sample.wav"
+    sample.write_bytes(b"controlled WAV fixture")
+    calls = []
+
+    def post(url, **request_options):
+        calls.append((url, request_options))
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"voice_id": "opaque:voice/id"}'
+        response.headers["Content-Type"] = "application/json"
+        return response
+
+    monkeypatch.setattr(tts_handler.requests, "post", post)
+    assert (
+        tts_handler.upload_speaker_voice(
+            str(sample),
+            "http://provider.invalid:8042/v1",
+            service=service,
+            api_key="caller-key",
+        )
+        == "opaque:voice/id"
+    )
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer caller-key"}
+
+
 @pytest.mark.parametrize("failure", ["request", "http", "invalid-json", "missing-id"])
 def test_legacy_upload_failure_closes_file_and_stops_fallback(monkeypatch, tmp_path, failure):
     wav = tmp_path / "sample.wav"

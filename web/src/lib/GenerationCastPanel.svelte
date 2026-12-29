@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
+  import DialogError from './DialogError.svelte';
   import { modalFocus } from './modal-focus';
   import { createId, apiJson } from './api';
   import {
@@ -72,6 +73,7 @@
   let speakerSearch = $state('');
   let expandedCharacters = $state<string[]>([]);
   let pendingLeave = $state<(() => void) | null>(null);
+  let leaveError = $state('');
   let allowLeave = false;
   let services = $state<TtsService[]>([]);
   let impact = $state<RecastPreview | null>(null);
@@ -246,6 +248,7 @@
     event.cancel();
     if (!event.willUnload && event.to?.url) {
       const destination = event.to.url.href;
+      leaveError = '';
       pendingLeave = () => {
         allowLeave = true;
         void goto(destination);
@@ -453,7 +456,7 @@
 {#if error}<p
     data-testid="cast-error"
     role="alert"
-    class="text-sm text-red-700"
+    class="text-sm text-[var(--danger)]"
   >
     {error}
     <button
@@ -904,6 +907,7 @@
       <p class="muted mt-2 text-sm">
         Save your character identities and voice assignments before leaving.
       </p>
+      <DialogError message={leaveError} />
       <div class="mt-5 flex flex-wrap justify-end gap-2">
         <button class="btn btn-secondary" onclick={() => (pendingLeave = null)}
           >Keep editing</button
@@ -920,11 +924,12 @@
           class="btn btn-primary"
           disabled={blocked || !draftState().valid}
           onclick={async () => {
+            leaveError = '';
             if (await save()) {
               const leave = pendingLeave;
               pendingLeave = null;
               leave?.();
-            }
+            } else leaveError = error;
           }}>Save and continue</button
         >
       </div>

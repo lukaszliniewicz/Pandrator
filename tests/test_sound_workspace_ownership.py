@@ -121,7 +121,7 @@ def _seed_workspaces_and_artifacts(path: Path) -> dict[str, str]:
                 state="archived",
             )
             session.add_all([active, archived])
-            session.flush([active, archived])
+            session.flush()
             artifacts = [
                 Artifact(
                     id="artifact-active",
@@ -161,7 +161,7 @@ def _seed_workspaces_and_artifacts(path: Path) -> dict[str, str]:
                 ),
             ]
             session.add_all(artifacts)
-            session.flush(artifacts)
+            session.flush()
             session.add(
                 ArtifactEdge(
                     parent_artifact_id="artifact-archived-a",
@@ -584,7 +584,7 @@ def test_sound_identity_helpers_validate_active_stored_ownership(tmp_path: Path)
                 preferred_variant_id=None,
             )
             session.add(item)
-            session.flush([item])
+            session.flush()
             variant = SoundVariant(
                 id="helper-variant",
                 workspace_id=personal.id,
@@ -596,7 +596,7 @@ def test_sound_identity_helpers_validate_active_stored_ownership(tmp_path: Path)
                 created_at=item.created_at,
             )
             session.add(variant)
-            session.flush([variant])
+            session.flush()
             other_item = SoundItem(
                 id="helper-other-item",
                 workspace_id=active.id,
@@ -607,7 +607,7 @@ def test_sound_identity_helpers_validate_active_stored_ownership(tmp_path: Path)
                 preferred_variant_id=None,
             )
             session.add(other_item)
-            session.flush([other_item])
+            session.flush()
             other_variant = SoundVariant(
                 id="helper-other-variant",
                 workspace_id=active.id,
@@ -619,7 +619,7 @@ def test_sound_identity_helpers_validate_active_stored_ownership(tmp_path: Path)
                 created_at=other_item.created_at,
             )
             session.add(other_variant)
-            session.flush([other_variant])
+            session.flush()
             assert sound_item_workspace(session, item).id == personal.id
             assert sound_variant_workspace(session, variant).id == personal.id
             with pytest.raises(ValueError, match="not requested workspace"):

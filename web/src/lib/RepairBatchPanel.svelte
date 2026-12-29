@@ -254,7 +254,7 @@
     margin-top: 0.4rem;
   }
   .batch-error {
-    color: var(--danger, #b91c1c);
+    color: var(--danger);
     font-size: 0.8rem;
     margin-top: 0.5rem;
   }

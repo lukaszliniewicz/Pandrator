@@ -189,7 +189,5 @@ def test_direct_service_proves_current_actor_before_private_plan_bodies(library)
             f.services.project_sounds.get_plan(private["id"])
         with f.case.database.snapshot_session() as session:
             with pytest.raises(SessionNotFound):
-                f.services.project_sounds.snapshot_in_session(session, private["id"])
-            with pytest.raises(SessionNotFound):
                 f.services.project_sounds.add_in_session(session, private["id"], cue(f.private[0]["id"]))
     assert f.services.project_sounds.get_plan(private["id"])["revision"] == 1

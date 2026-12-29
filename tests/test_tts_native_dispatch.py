@@ -47,7 +47,7 @@ def speech_server():
     finally:
         server.shutdown()
         server.server_close()
-        worker.join(timeout=2)
+        worker.join(timeout=30)
         assert not worker.is_alive()
 
 

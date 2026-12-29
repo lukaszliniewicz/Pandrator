@@ -24,12 +24,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: prefix-dev/setup-pixi@v0.10.0
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.87.0
           locked: true
           cache: true
+          environments: dev
       - name: Lint all Python source and tests
-        run: pixi run --locked lint
+        run: pixi run --locked -e dev lint
       - name: Check types and import cycles without expanding the debt baseline
-        run: pixi run --locked typecheck
+        run: pixi run --locked -e dev typecheck
       - name: Check high-confidence dead code
-        run: pixi run --locked dead-code
+        run: pixi run --locked -e dev dead-code

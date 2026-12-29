@@ -19,9 +19,8 @@ from sqlalchemy.orm import Session
 
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.database import create_database_engine, sqlite_url
-from pandrator.web.models import TrainingRun, Voice, VoiceSample
+from pandrator.web.models import Voice, VoiceSample
 from pandrator.web.voice_identity import (
-    training_workspace,
     voice_creation_workspace,
     voice_sample_workspace,
     voice_workspace,
@@ -1004,42 +1003,6 @@ def _insert_current_helper_records(path: Path) -> str:
                 "helper-voice-a",
                 "helper-artifact-a",
             )
-            _insert_training(
-                connection,
-                "helper-training-good",
-                voice_id="helper-voice-a",
-                source_artifact_id="helper-artifact-a",
-                workspace_id=ACTIVE_A,
-            )
-            _insert_training(
-                connection,
-                "helper-training-retained",
-                workspace_id=ACTIVE_B,
-            )
-            _insert_training(
-                connection,
-                "helper-training-voice-mismatch",
-                voice_id="helper-voice-a",
-                workspace_id=ACTIVE_B,
-            )
-            _insert_training(
-                connection,
-                "helper-training-artifact-mismatch",
-                voice_id="helper-voice-a",
-                source_artifact_id="helper-artifact-b",
-                workspace_id=ACTIVE_A,
-            )
-            _insert_training(
-                connection,
-                "helper-training-archived",
-                workspace_id=ARCHIVED,
-            )
-            _insert_training(
-                connection,
-                "helper-training-null",
-                voice_id="helper-voice-a",
-                source_artifact_id="helper-artifact-a",
-            )
     finally:
         engine.dispose()
     return personal_id
@@ -1122,34 +1085,6 @@ def test_identity_helpers_validate_owners_links_and_never_autoflush(
         with pytest.raises(ValueError, match="missing artifact"):
             voice_sample_workspace(session, sample_good)
         sample_good.artifact_id = "helper-artifact-a"
-
-        training_good = session.get(TrainingRun, "helper-training-good")
-        training_retained = session.get(TrainingRun, "helper-training-retained")
-        training_voice_mismatch = session.get(TrainingRun, "helper-training-voice-mismatch")
-        training_artifact_mismatch = session.get(TrainingRun, "helper-training-artifact-mismatch")
-        training_archived = session.get(TrainingRun, "helper-training-archived")
-        training_null = session.get(TrainingRun, "helper-training-null")
-        assert training_good is not None and training_retained is not None
-        assert training_voice_mismatch is not None
-        assert training_artifact_mismatch is not None
-        assert training_archived is not None and training_null is not None
-        assert training_workspace(session, training_good).id == ACTIVE_A
-        assert training_workspace(session, training_retained).id == ACTIVE_B
-        with pytest.raises(ValueError, match="belongs to workspace"):
-            training_workspace(session, training_voice_mismatch)
-        with pytest.raises(ValueError, match="different workspace"):
-            training_workspace(session, training_artifact_mismatch)
-        with pytest.raises(ValueError, match="inactive"):
-            training_workspace(session, training_archived)
-        with pytest.raises(ValueError, match="no stored workspace"):
-            training_workspace(session, training_null)
-        training_good.voice_id = "missing-voice"
-        with pytest.raises(ValueError, match="missing voice"):
-            training_workspace(session, training_good)
-        training_good.voice_id = "helper-voice-a"
-        training_good.source_artifact_id = "missing-artifact"
-        with pytest.raises(ValueError, match="missing source artifact"):
-            training_workspace(session, training_good)
     finally:
         session.rollback()
         session.close()

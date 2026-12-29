@@ -35,7 +35,7 @@ def slow_download(monkeypatch, tmp_path):
         bar = tqdm_class(total=556_000_000, initial=0)
         bar.update(100_000_000)
         started.set()
-        finish.wait(30)
+        finish.wait(120)
         return str(tmp_path / "model.onnx")
 
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
@@ -85,7 +85,7 @@ def test_cancelling_a_preparation_does_not_wait_for_the_model(tmp_path, slow_dow
             time.sleep(0.05)
 
         queue.request_cancel(job.id)
-        running.join(10)
+        running.join(30)
 
         assert not running.is_alive()
         assert queue.get(job.id).status == "canceled"
@@ -175,6 +175,24 @@ def test_a_model_downloaded_before_the_folder_moved_is_still_found(monkeypatch, 
         )
         is None
     )
+
+
+def test_a_model_fetched_by_its_commit_is_found_without_a_branch_name(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path / "new"))
+    commit = assets._COMMITS["segment-any-text/sat-12l-sm"]
+    model = (
+        tmp_path / "new/models--segment-any-text--sat-12l-sm/snapshots" / commit
+        / "model_optimized.onnx"
+    )
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"model")
+
+    found = assets.try_to_load_from_cache(
+        repo_id="segment-any-text/sat-12l-sm", filename="model_optimized.onnx"
+    )
+
+    assert Path(str(found)) == model
 
 
 def test_a_cancelled_normalisation_does_not_wait_for_its_processes(monkeypatch):

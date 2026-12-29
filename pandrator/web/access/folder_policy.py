@@ -66,9 +66,7 @@ def require_folder_inputs(
                     select(ProjectFolder.id, ProjectFolder.workspace_id).where(
                         ProjectFolder.id.in_(all_folders)
                     )
-                )
-                .tuples()
-                .all()
+                ).all()
             )
             if (not allow_missing and not required_folders <= rows.keys()) or any(
                 owner != workspace_id for owner in rows.values()
@@ -81,9 +79,7 @@ def require_folder_inputs(
                     select(SessionRecord.id, Project.workspace_id)
                     .join(Project, Project.id == SessionRecord.project_id)
                     .where(SessionRecord.id.in_(requested_sessions))
-                )
-                .tuples()
-                .all()
+                ).all()
             )
             if (not allow_missing and owners.keys() != requested_sessions) or any(
                 owner != workspace_id for owner in owners.values()

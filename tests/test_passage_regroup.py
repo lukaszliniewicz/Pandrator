@@ -224,22 +224,8 @@ def test_migrate_dubbing_payload_repairs_invalid_stored_values():
     assert migrated["speech_block_regroup_max_gap_ms"] == 300
 
 
-def test_normalize_dubbing_state_copies_new_fields():
-    from types import SimpleNamespace
-
-    from pandrator.logic.dubbing.settings import (
-        migrate_dubbing_payload,
-        normalize_dubbing_state,
-    )
-
-    state = SimpleNamespace(**migrate_dubbing_payload({}))
-    normalize_dubbing_state(state)
-    assert state.speech_block_generation_mode == "passage"
-    assert state.speech_block_regroup_enabled is False
-
-
 def test_workspace_validator_accepts_and_rejects_new_keys():
-    from pandrator.web.workspace import validate_voiceover_repair_settings
+    from pandrator.web.settings_policy import validate_voiceover_repair_settings
 
     validate_voiceover_repair_settings(
         {
@@ -582,7 +568,7 @@ def test_mode_does_not_change_segmentation_identity():
     changes newly prepared topologies.
     """
 
-    from pandrator.web.workflow_handlers import _generation_segmentation_settings
+    from pandrator.web.workflow_stages import _generation_segmentation_settings
 
     assert _generation_segmentation_settings(
         {"speech_block_generation_mode": "passage"}
@@ -599,38 +585,20 @@ One independent passage.
     ) == create_speech_blocks(content, target_language="en", generation_mode="legacy")
 
 
-def test_generate_speech_blocks_file_defaults_to_passage(tmp_path):
-    import json
-
-    from pandrator.logic.dubbing.speech_blocks import generate_speech_blocks_file
-
-    srt_path = tmp_path / "two_thoughts.srt"
-    srt_path.write_text(SRT_TWO_THOUGHTS, encoding="utf-8")
-    output_path = tmp_path / "two_thoughts_speech_blocks.json"
-
-    generate_speech_blocks_file(tmp_path, srt_path)
-    default_blocks = json.loads(output_path.read_text(encoding="utf-8"))
+def test_speech_blocks_are_passages_unless_asked_otherwise():
+    default_blocks = create_speech_blocks(SRT_TWO_THOUGHTS)
     assert [block["text"] for block in default_blocks] == [
         "The first complete thought.",
         "The second complete thought.",
     ]
+    assert (
+        create_speech_blocks(SRT_TWO_THOUGHTS, generation_mode="passage")
+        == default_blocks
+    )
 
-    generate_speech_blocks_file(tmp_path, srt_path, generation_mode="passage")
-    explicit_blocks = json.loads(output_path.read_text(encoding="utf-8"))
-    assert explicit_blocks == default_blocks
 
-
-def test_generate_speech_blocks_file_legacy_packs(tmp_path):
-    import json
-
-    from pandrator.logic.dubbing.speech_blocks import generate_speech_blocks_file
-
-    srt_path = tmp_path / "two_thoughts.srt"
-    srt_path.write_text(SRT_TWO_THOUGHTS, encoding="utf-8")
-    output_path = tmp_path / "two_thoughts_speech_blocks.json"
-
-    generate_speech_blocks_file(tmp_path, srt_path, generation_mode="legacy")
-    legacy_blocks = json.loads(output_path.read_text(encoding="utf-8"))
+def test_the_older_way_packs_complete_thoughts():
+    legacy_blocks = create_speech_blocks(SRT_TWO_THOUGHTS, generation_mode="legacy")
     assert len(legacy_blocks) == 1
     assert legacy_blocks[0]["text"] == (
         "The first complete thought. The second complete thought."

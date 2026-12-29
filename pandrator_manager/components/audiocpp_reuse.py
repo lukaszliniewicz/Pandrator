@@ -55,15 +55,18 @@ def reuse_verified_package(
             try:
                 os.link(source.resolve(), target)
             except OSError as error:
-                if error.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES,
-                                       errno.ENOTSUP, errno.EMLINK}:
+                if error.errno == errno.ENOSPC:
                     raise
                 if disposable and error.errno != errno.EXDEV:
                     origin = source.resolve()
-                    os.replace(origin, target)
-                    moved.append((target, origin))
-                    mode = "move"
-                    continue
+                    try:
+                        os.replace(origin, target)
+                    except OSError:
+                        pass
+                    else:
+                        moved.append((target, origin))
+                        mode = "move"
+                        continue
                 # Do not overwrite an existing path, especially a shared inode.
                 with source.open("rb") as reader, target.open("xb") as writer:
                     shutil.copyfileobj(reader, writer, length=1024 * 1024)

@@ -34,7 +34,6 @@ from .frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
 from .generation_cast_runtime import moved_markup
 from .generation_controls import get_generation_controls, merge_character_proposals
 from .performance_annotations import performance_batches as _batches
-from .performance_annotations import plan_annotations as _annotations
 from .performance_read_projections import (
     PERFORMANCE_PLAN_VIEWS,
     annotation_unit,
@@ -799,7 +798,7 @@ def create_plan(
     if adopted and signature_matches(
         session, adopted.plan_revision_id, adopted.base_signature, live=signature
     ):
-        candidates = _annotations(session, adopted)
+        candidates = performance_entries.annotations(session, adopted)
     elif adopted and not request.copy_from_id:
         candidates = {
             key: entry["annotation"]
@@ -843,7 +842,7 @@ def create_plan(
     copied_from: dict[str, Any] | None = None
     if request.copy_from_id:
         previous = get_plan(session, session_id, request.copy_from_id)
-        source_annotations = _annotations(session, previous)
+        source_annotations = performance_entries.annotations(session, previous)
         if previous.plan_revision_id == selected.active_revision_id:
             # A stale plan on this same revision was edited in place: keep
             # the entries that still fit their block and its context.
@@ -955,6 +954,8 @@ def create_plan(
         chars += estimate
     if group:
         groups.append(group)
+    # A manual draft has them too: an assistant may claim them, or have the rest
+    # analysed, after a person has begun.
     for index, ids in enumerate(groups):
         session.add(
             m.PerformanceBatch(
@@ -1047,7 +1048,7 @@ def describe_plan(
         # Deciding these two needs each unit's parsed markup, so they read
         # every unit and every record and filter in Python. No SQL test can
         # answer them without parsing, and they are rarely used.
-        annotations: dict[str, dict[str, Any]] = _annotations(session, plan)
+        annotations: dict[str, dict[str, Any]] = performance_entries.annotations(session, plan)
         filtered_units = []
         for unit in _units(session, plan):
             if selected_ids is not None and str(unit["id"]) not in selected_ids:
@@ -1329,7 +1330,6 @@ def submit_batch(
     token: str,
     items: list[dict[str, Any]],
     *,
-    usage: dict[str, Any] | None = None,
     character_proposals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     _assert_current(session, plan, editable=True)
@@ -1387,12 +1387,9 @@ def submit_batch(
                     "version": plan.version,
                 }
             raise RevisionConflict("This batch already has a different accepted result.")
-        batch.status, batch.annotations_json, batch.response_hash = (
-            "completed", annotations, digest,
-        )
-        batch.usage_json = deepcopy(usage or {})
+        batch.status, batch.response_hash = "completed", digest
         # The plan's entries carry the accepted records from now on, and a
-        # manual record is left as it is. The batch keeps its own copy.
+        # manual record is left as it is.
         performance_entries.set_annotations(
             session, plan, annotations, manual=False
         )
@@ -1491,7 +1488,7 @@ def adopt_plan(
         # Drafts made before their creation was refused can still be here.
         _refuse_dropped_speakers(
             _holding_records(session, adopted, plan.base_signature),
-            _annotations(session, plan),
+            performance_entries.annotations(session, plan),
         )
     if missing:
         units = _unit_map(session, plan, missing)
@@ -2284,19 +2281,12 @@ def rename_blocks(
                 batch.segment_ids_json = [
                     renamed.get(value, value) for value in listed
                 ]
-            annotations = dict(batch.annotations_json or {})
-            if any(key in renamed for key in annotations):
-                batch.annotations_json = {
-                    renamed.get(key, key): value for key, value in annotations.items()
-                }
 
 
 def _batch_mentions(batch: m.PerformanceBatch, renamed: Mapping[str, str]) -> bool:
-    """Whether a batch names any of these blocks, in its selection or results."""
+    """Whether a batch names any of these blocks in its selection."""
 
-    return any(value in renamed for value in batch.segment_ids_json or []) or any(
-        key in renamed for key in dict(batch.annotations_json or {})
-    )
+    return any(value in renamed for value in batch.segment_ids_json or [])
 
 
 def adopted_plan_fits(session, revision_id: str) -> bool | None:
@@ -2528,7 +2518,7 @@ def ancestor_adopted_plan(
             select(m.PerformancePlan.plan_revision_id, m.PerformancePlan.id)
             .join(revisions, revisions.id == m.PerformancePlan.plan_revision_id)
             .where(revisions.plan_id == plan_id, m.PerformancePlan.status == "adopted")
-        ).tuples().all()
+        ).all()
     )
     if not adopted or revision_id in adopted:
         return None
@@ -2656,7 +2646,7 @@ def freeze_performance_snapshot(
     else:
         if annotations is None:
             annotations = (
-                _annotations(session, plan)
+                performance_entries.annotations(session, plan)
                 if scope is None
                 else performance_entries.annotations(session, plan, scope)
             )
@@ -2942,7 +2932,10 @@ def preview_segment(
 
 def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
     """Checkpoint each validated batch. No database transaction spans an LLM call."""
-    from pandrator.logic.llm_handler import chat_completion_with_metadata
+    from pandrator.logic.llm_handler import (
+        LLMRequestError,
+        chat_completion_with_metadata,
+    )
 
     from .provider_settings import build_llm_settings
     from .speech_planning import _extract_json
@@ -2998,23 +2991,29 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
             for attempt in range(2):
                 if cancel_event.is_set():
                     return {"performance_plan_id": plan_id, "cancelled": True}
-                response = chat_completion_with_metadata(
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": claimed["batch"].get(
-                                "instructions", PLANNER_INSTRUCTIONS
-                            ),
-                        },
-                        {
-                            "role": "user",
-                            "content": json.dumps(claimed["batch"], ensure_ascii=False),
-                        },
-                    ],
-                    model_name=model_name,
-                    llm_settings=llm_settings,
-                    cancel_event=cancel_event,
-                )
+                try:
+                    response = chat_completion_with_metadata(
+                        messages=[
+                            {
+                                "role": "system",
+                                "content": claimed["batch"].get(
+                                    "instructions", PLANNER_INSTRUCTIONS
+                                ),
+                            },
+                            {
+                                "role": "user",
+                                "content": json.dumps(claimed["batch"], ensure_ascii=False),
+                            },
+                        ],
+                        model_name=model_name,
+                        llm_settings=llm_settings,
+                        cancel_event=cancel_event,
+                    )
+                except (LLMRequestError, InterruptedError) as error:
+                    partial = getattr(error, "result", None)
+                    if partial is not None and usage is not None:
+                        usage.add(partial)
+                    raise
                 usage.add(response)
                 raw = (
                     response
@@ -3035,12 +3034,6 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
                                 item.model_dump(mode="json", by_alias=True)
                                 for item in result.items
                             ],
-                            usage={
-                                "model": model_name,
-                                "cost": usage.cost,
-                                "usage": usage.usage,
-                                "response_count": usage.response_count,
-                            },
                             character_proposals=result.character_proposals,
                         )
                     break

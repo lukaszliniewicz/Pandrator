@@ -40,7 +40,6 @@ def run_reviewable_generation(
     cancel_event: threading.Event,
     *,
     resolved_snapshot: Any = None,
-    settings_hash: str | None = None,
     job_id: str | None = None,
 ) -> dict[str, Any]:
     """Create/resolve the segment plan and generate takes without assembly.
@@ -202,15 +201,6 @@ def run_reviewable_generation(
     # A workflow run always voices the whole plan, so a later "Continue
     # unfinished audio" completes one voiceover and gets its timing repair.
     snapshot["generation_selection_scope"] = "plan"
-    frozen_hash = hashlib.sha256(
-        json.dumps(
-            snapshot,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
     if expected_revision_id and expected_revision_id != plan_revision_id:
         raise RevisionConflict(
             "The selected speech plan revision changed before workflow generation could start."
@@ -258,7 +248,7 @@ def run_reviewable_generation(
             operation="generate",
             status="queued",
             settings_snapshot_json=snapshot,
-            settings_hash=frozen_hash or settings_hash,
+            settings_hash=frozen_hash,
         )
         session.add(run)
         session.flush()

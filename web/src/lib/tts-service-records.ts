@@ -1,4 +1,5 @@
 import type { TtsDiscovery, TtsService } from './api-models';
+import { withChanges } from './service-changes';
 
 // Saved speech services are told apart by their id alone. Several services use
 // one address by default (XTTS, VoxCPM and FishS2 all use 127.0.0.1:8020), so
@@ -33,7 +34,7 @@ const cloning = (candidate: Partial<TtsService>): Partial<TtsService> => ({
   supports_voice_deletion: candidate.supports_voice_deletion
 });
 
-export function recordFrom(
+function recordFrom(
   candidate: Partial<TtsService>,
   existing: Partial<TtsService> = {}
 ): TtsService {
@@ -63,7 +64,6 @@ export function recordFrom(
     manager_endpoint_read_only: candidate.manager_endpoint_read_only,
     manager_service: candidate.manager_service,
     auth_mode: candidate.auth_mode ?? existing.auth_mode,
-    direct_http: candidate.direct_http ?? existing.direct_http,
     vertex_project: candidate.vertex_project ?? existing.vertex_project,
     vertex_location: candidate.vertex_location ?? existing.vertex_location,
     models: candidate.models ?? [],
@@ -141,8 +141,8 @@ export function removeRecord<T extends Identified>(
     : [...records];
 }
 
-// The profile is saved under its own id; a saved record with that id keeps its
-// key reference.
+// The profile is saved under its own id. Using it again starts from the profile
+// and keeps nothing of the saved record but where its key is.
 export function profileRecord(
   records: readonly TtsService[],
   profile: TtsService
@@ -150,8 +150,37 @@ export function profileRecord(
   const existing = recordById(records, profile.id);
   return recordFrom(profile, {
     ...cloning(profile),
-    ...(existing ?? { id: profile.id })
+    id: existing?.id ?? profile.id,
+    secret_ref: existing?.secret_ref,
+    api_key_env: existing?.api_key_env,
+    credential_configured: existing?.credential_configured,
+    credential_source: existing?.credential_source
   });
+}
+
+/**
+ * The saved record with what was changed in its settings. What the catalogue
+ * says about the service is not sent back: saved, it would outlive its release.
+ */
+export function editedRecord(
+  records: readonly TtsService[],
+  service: TtsService,
+  changes: Partial<TtsService>
+): TtsService {
+  const saved: TtsService = recordById(records, service.id) ?? {
+    id: service.id,
+    name: service.name,
+    kind: service.kind,
+    provider: service.provider,
+    adapter: service.adapter,
+    api_base: service.api_base,
+    connection_mode: service.connection_mode ?? 'external'
+  };
+  // The server takes saved settings as a whole, so the first ones are complete.
+  const base = changes.settings
+    ? { ...saved, settings: saved.settings ?? service.settings }
+    : saved;
+  return withChanges<TtsService>(base, changes);
 }
 
 // The record that a switch between external and managed-local writes for one

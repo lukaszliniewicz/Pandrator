@@ -3,7 +3,6 @@
 import copy
 import hashlib
 import json
-import logging
 import re
 import threading
 from collections import OrderedDict
@@ -537,6 +536,53 @@ FIRST_CLASS_SERVICE_ORDER = [
 FIRST_CLASS_SERVICE_IDS = set(FIRST_CLASS_SERVICE_ORDER)
 
 
+# An explicit price override stored in settings carries this mark. A price
+# without it is a copy of a release's list price, unless it matches none.
+TTS_OWN_PRICE_FIELD = "own_price"
+
+
+# Catalogue-derived fields of a built-in service. They are rebuilt from this
+# version's facts; only people's own connection, defaults and overrides persist.
+TTS_CATALOGUE_FIELDS = frozenset(
+    {
+        "model_catalog",
+        "voice_metadata",
+        "voice_catalogues",
+        "model_voice_modes",
+        "expressive_capabilities",
+        "generation_prompt_models",
+    }
+)
+
+
+def strip_stored_tts_service_fields(record: dict[str, object]) -> None:
+    """Drop catalogue copies from a built-in service before it is stored."""
+
+    service_id = _normalize_service_id(
+        str(record.get("id") or record.get("name") or record.get("provider") or "")
+    )
+    if service_id not in FIRST_CLASS_SERVICE_IDS:
+        return
+    for field in TTS_CATALOGUE_FIELDS:
+        record.pop(field, None)
+    pricing = record.get("pricing")
+    if isinstance(pricing, dict):
+        provider = str(record.get("provider") or service_id)
+        own_pricing: dict[str, dict[str, object]] = {}
+        for model_id, entry in pricing.items():
+            if not isinstance(entry, dict):
+                continue
+            kept = _kept_tts_price_entry(provider, str(model_id), entry)
+            if kept is not None:
+                own_pricing[model_id] = kept
+        if own_pricing:
+            record["pricing"] = own_pricing
+        else:
+            record.pop("pricing", None)
+    elif "pricing" in record:
+        record.pop("pricing", None)
+
+
 FIRST_CLASS_SERVICE_NAMES = {
     "audio_cpp": "audio.cpp",
     "xtts": "XTTS",
@@ -680,7 +726,6 @@ def _normalize_adapter_config(raw_config) -> dict[str, object]:
         "request_fields": normalized_fields,
         "request_defaults": normalized_defaults,
         "auth_mode": str(config.get("auth_mode") or "bearer").strip().lower(),
-        "direct_http": _coerce_bool(config.get("direct_http"), False),
         "credential_required": _coerce_bool(config.get("credential_required"), False),
         "voice_reference_text": str(
             config.get("voice_reference_text") or "ignored"
@@ -847,7 +892,6 @@ def _default_service_config_templates() -> list[dict[str, object]]:
                     "models_path": "/v1/models",
                     "voices_path": "/v1/audio/voices",
                     "auth_mode": "none",
-                    "direct_http": True,
                     "credential_required": False,
                     "supports_dynamic_catalog": True,
                     "supports_voice_cloning": True,
@@ -981,19 +1025,54 @@ def get_first_class_service_name(raw_value: str | None) -> str:
     return FIRST_CLASS_SERVICE_NAMES.get(service_id, "")
 
 
+def _tts_release_pricing_snapshots(provider: str) -> list[dict[str, dict[str, float]]]:
+    dates = (
+        date(2026, 10, 12),
+        date(2026, 10, 13),
+        date(2026, 12, 31),
+        date(2027, 1, 1),
+        date.today(),
+    )
+    return [
+        _default_tts_pricing(provider, as_of=day)
+        for day in dict.fromkeys(dates)
+    ]
+
+
+def _tts_pricing_matches_release(
+    provider: str, model_id: str, entry: Mapping[str, object]
+) -> bool:
+    values = {key: value for key, value in entry.items() if key != TTS_OWN_PRICE_FIELD}
+    return any(
+        isinstance(known := snapshot.get(model_id), dict) and values == known
+        for snapshot in _tts_release_pricing_snapshots(provider)
+    )
+
+
+def _kept_tts_price_entry(
+    provider: str, model_id: str, entry: Mapping[str, object]
+) -> dict[str, object] | None:
+    declared_own = entry.get(TTS_OWN_PRICE_FIELD) is True
+    if not declared_own and _tts_pricing_matches_release(provider, model_id, entry):
+        return None
+    kept: dict[str, object] = copy.deepcopy(dict(entry))
+    kept[TTS_OWN_PRICE_FIELD] = True
+    return kept
+
+
 def _merge_service_config(
     base_record: dict[str, object],
     raw_record: dict,
 ) -> dict[str, object]:
-    if isinstance(raw_record.get("model_catalog"), (dict, list)):
-        # This field is independently cloned from raw_record below; do not
-        # copy the potentially large base catalogue only to discard it.
-        record = copy.deepcopy({
-            key: value for key, value in base_record.items() if key != "model_catalog"
-        })
-    else:
-        record = copy.deepcopy(base_record)
+    record = copy.deepcopy(base_record)
     service_id = str(record["id"])
+    first_class = service_id in FIRST_CLASS_SERVICE_IDS
+    custom_adapter_override = (
+        first_class
+        and bool(str(raw_record.get("adapter") or "").strip())
+        and _normalize_custom_adapter(raw_record.get("adapter"))
+        != _normalize_custom_adapter(record.get("adapter"))
+    )
     api_base = _normalize_base_url(
         raw_record.get("api_base") or raw_record.get("base_url") or "",
         "",
@@ -1025,8 +1104,6 @@ def _merge_service_config(
     ):
         if str(raw_record.get(key) or "").strip():
             record[key] = str(raw_record[key]).strip()
-    if "direct_http" in raw_record:
-        record["direct_http"] = _coerce_bool(raw_record.get("direct_http"), False)
     if "credential_required" in raw_record:
         record["credential_required"] = _coerce_bool(
             raw_record.get("credential_required"),
@@ -1043,13 +1120,12 @@ def _merge_service_config(
         builtin_defaults = record.get("default_voices")
         raw_catalogues = raw_record.get("voice_catalogues")
         raw_defaults = raw_record.get("default_voices")
-        merged_catalogues, merged_defaults = merge_audio_cpp_voice_catalogues(
+        _catalogues, merged_defaults = merge_audio_cpp_voice_catalogues(
             builtin_catalogues if isinstance(builtin_catalogues, dict) else {},
             builtin_defaults if isinstance(builtin_defaults, dict) else {},
             raw_catalogues if isinstance(raw_catalogues, dict) else {},
             raw_defaults if isinstance(raw_defaults, dict) else {},
         )
-        record["voice_catalogues"] = merged_catalogues
         record["default_voices"] = merged_defaults
     for key in (
         "settings",
@@ -1058,6 +1134,8 @@ def _merge_service_config(
         "default_voices",
         "default_voices_by_language",
     ):
+        if first_class and key in {"voice_catalogues", "voice_metadata"}:
+            continue
         if service_id == "audio_cpp" and key in {
             "voice_catalogues",
             "default_voices",
@@ -1068,7 +1146,30 @@ def _merge_service_config(
     raw_pricing = raw_record.get("pricing")
     if isinstance(raw_pricing, dict):
         current_pricing = record.get("pricing")
-        if isinstance(current_pricing, dict):
+        if first_class:
+            merged_pricing = (
+                copy.deepcopy(current_pricing)
+                if isinstance(current_pricing, dict)
+                else {}
+            )
+            provider = str(record.get("provider") or service_id)
+            for model_id, override in raw_pricing.items():
+                if not isinstance(override, dict):
+                    continue
+                entry = _kept_tts_price_entry(provider, str(model_id), override)
+                if entry is None:
+                    continue
+                current_model_pricing = merged_pricing.get(model_id)
+                if isinstance(current_model_pricing, dict):
+                    merged_pricing[model_id] = {
+                        **current_model_pricing,
+                        **entry,
+                    }
+                else:
+                    merged_pricing[model_id] = entry
+            if merged_pricing or isinstance(current_pricing, dict):
+                record["pricing"] = merged_pricing
+        elif isinstance(current_pricing, dict):
             merged_pricing = copy.deepcopy(current_pricing)
             for model_id, override in raw_pricing.items():
                 current_model_pricing = merged_pricing.get(model_id)
@@ -1090,6 +1191,8 @@ def _merge_service_config(
         "supports_voice_cloning",
         "supports_voice_deletion",
     ):
+        if first_class and key in TTS_CATALOGUE_FIELDS:
+            continue
         if key in raw_record:
             value = raw_record[key]
             if key in {"supports_voice_cloning", "supports_voice_deletion"}:
@@ -1101,7 +1204,9 @@ def _merge_service_config(
 
     models = _parse_model_list(raw_record.get("models", []), provider_key)
     if models:
-        if service_id in {GEMINI_PROVIDER, VERTEX_PROVIDER}:
+        # What audio.cpp offers depends on what is installed beside it, so its
+        # saved list stands; the others also get the models of this version.
+        if first_class and service_id != "audio_cpp" and not custom_adapter_override:
             current_models = record.get("models")
             if isinstance(current_models, list):
                 models = _dedupe_ordered([*current_models, *models])
@@ -1141,7 +1246,6 @@ def _merge_service_config(
 # over exactly these inputs stays correct while distinct voices share one
 # catalogue build.
 _CATALOGUE_INPUT_KEYS = (
-    "openai_audio_endpoints_json",
     "provider_configs",
     "service_configs",
 )
@@ -1328,22 +1432,6 @@ def _shared_service_configs(
     services = {str(item["id"]): item for item in templates}
     replaced_service_ids: set[str] = set()
 
-    legacy_raw_json = str(
-        _read_setting(tts_settings, "openai_audio_endpoints_json", "") or ""
-    )
-    if services:
-        for legacy_record in _legacy_endpoints_to_provider_configs(legacy_raw_json):
-            service_id = _normalize_service_id(
-                str(legacy_record.get("id") or legacy_record.get("name") or "")
-            )
-            if service_id not in services:
-                continue
-            services[service_id] = _merge_service_config(
-                services[service_id],
-                legacy_record,
-            )
-            replaced_service_ids.add(service_id)
-
     raw_sources = [
         _read_setting(tts_settings, "provider_configs", []),
         _read_setting(tts_settings, "service_configs", []),
@@ -1470,75 +1558,6 @@ def get_service_config(
     return None
 
 
-def _legacy_endpoints_to_provider_configs(raw_json: str) -> list[dict[str, object]]:
-    raw_text = str(raw_json or "").strip()
-    if not raw_text:
-        return []
-
-    is_valid, error = validate_openai_audio_endpoints_json(raw_text)
-    if not is_valid:
-        logging.warning("Skipping legacy OpenAI-compatible audio endpoints: %s", error)
-        return []
-
-    payload = json.loads(raw_text)
-    providers: list[dict[str, object]] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-
-        display_name = str(item.get("name", "")).strip()
-        provider_id = _normalize_provider_id(display_name)
-        if not provider_id:
-            continue
-
-        api_base = str(item.get("base_url", item.get("api_base", ""))).strip()
-        if not api_base:
-            continue
-
-        provider_key = _infer_audio_provider(
-            name=display_name,
-            base_url=api_base,
-            raw_provider=str(item.get("provider", "") or "").strip(),
-        )
-
-        models = _parse_model_list(item.get("models", []), provider_key)
-        default_model = _normalize_model_for_provider(
-            str(item.get("default_model", "")).strip(),
-            provider_key,
-        )
-        if default_model and default_model not in models:
-            models.insert(0, default_model)
-
-        voices = _parse_voice_list(item.get("voices", []), provider_key)
-        default_voice = _normalize_voice_for_provider(
-            str(item.get("default_voice", "")).strip(),
-            provider_key,
-        )
-        if default_voice and default_voice not in voices:
-            voices.insert(0, default_voice)
-
-        providers.append(
-            {
-                "id": provider_id,
-                "name": display_name or provider_id,
-                "provider": provider_key,
-                "api_base": api_base,
-                "api_key_env": str(item.get("api_key_env", "")).strip(),
-                "api_key": str(item.get("api_key", "")).strip(),
-                "secret_ref": str(item.get("secret_ref", "")).strip(),
-                "is_custom": provider_id not in FIRST_CLASS_SERVICE_IDS,
-                "models": models,
-                "default_model": default_model,
-                "voices": voices,
-                "default_voice": default_voice,
-                PREBUILT_VOICE_PROVIDER_FIELD: _coerce_bool(
-                    item.get(PREBUILT_VOICE_PROVIDER_FIELD),
-                    True,
-                ),
-            }
-        )
-
-    return providers
 
 
 def get_provider_configs(
@@ -1710,21 +1729,6 @@ def get_provider_configs(
 
             _refresh_legacy_azure_mai_catalogue(record)
             custom_configs[provider_id] = record
-
-    legacy_raw_json = str(
-        _read_setting(tts_settings, "openai_audio_endpoints_json", "") or ""
-    )
-    for legacy_provider in _legacy_endpoints_to_provider_configs(legacy_raw_json):
-        provider_id = str(legacy_provider.get("id") or "")
-        if not provider_id:
-            continue
-        if selected_provider_id is not None and provider_id != selected_provider_id:
-            continue
-        if _normalize_service_id(provider_id) in FIRST_CLASS_SERVICE_IDS:
-            continue
-
-        if provider_id not in custom_configs:
-            custom_configs[provider_id] = dict(legacy_provider)
 
     return sorted(
         custom_configs.values(),
@@ -1903,37 +1907,6 @@ def _normalize_voice_for_provider(voice_name: str, provider: str) -> str:
     return voice_map.get(normalized.lower(), normalized)
 
 
-def validate_openai_audio_endpoints_json(raw_json: str) -> tuple[bool, str]:
-    raw_text = (raw_json or "").strip()
-    if not raw_text:
-        return True, ""
-
-    try:
-        payload = json.loads(raw_text)
-    except json.JSONDecodeError as e:
-        return False, f"Invalid JSON: {e}"
-
-    if not isinstance(payload, list):
-        return False, "Audio endpoint config must be a JSON list."
-
-    names: set[str] = set()
-    for idx, item in enumerate(payload, start=1):
-        if not isinstance(item, dict):
-            return False, f"Endpoint #{idx} must be a JSON object."
-
-        name = str(item.get("name", "")).strip()
-        base_url = str(item.get("base_url", item.get("api_base", ""))).strip()
-
-        if not name:
-            return False, f"Endpoint #{idx} is missing 'name'."
-        if name in names:
-            return False, f"Endpoint name '{name}' is duplicated."
-        names.add(name)
-
-        if not base_url:
-            return False, f"Endpoint '{name}' is missing 'base_url'."
-
-    return True, ""
 
 
 def _audio_cpp_model_metadata(model: str, endpoint: dict) -> dict[str, object]:
@@ -2008,7 +1981,6 @@ def _service_audio_endpoint(tts_settings, provider: str, _cache=None) -> dict[st
         "models_path": str(service.get("models_path") or ""),
         "voices_path": str(service.get("voices_path") or ""),
         "auth_mode": str(service.get("auth_mode") or "bearer"),
-        "direct_http": bool(service.get("direct_http")),
         "model_catalog": service.get("model_catalog") or FrozenList(),
         "model_voice_modes": service.get("model_voice_modes") or {},
         # Shared with the lookup, like model_catalog; the other maps below are
@@ -2073,7 +2045,6 @@ def _parse_openai_audio_endpoints(tts_settings: dict) -> dict[str, dict[str, obj
                 request_defaults := provider_record.get("request_defaults"), dict
             ) else {},
             "auth_mode": str(provider_record.get("auth_mode") or "bearer"),
-            "direct_http": _coerce_bool(provider_record.get("direct_http"), False),
             "model_catalog": copy.deepcopy(provider_record.get("model_catalog") or []),
             "voice_catalogues": copy.deepcopy(
                 provider_record.get("voice_catalogues") or {}

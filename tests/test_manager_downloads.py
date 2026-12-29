@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import ssl
 import sys
 import threading
@@ -16,8 +17,10 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
+import psutil
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -25,12 +28,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from pandrator_manager.application import create_application
+from pandrator_manager.artifacts import download as download_module
 from pandrator_manager.artifacts.download import ArtifactDownloader, ArtifactSpec
 from pandrator_manager.components import kept_downloads
-from pandrator_manager.components.audiocpp import MODEL_PACKAGES
+from pandrator_manager.components.audiocpp import MODEL_PACKAGES, resolve_assets
 from pandrator_manager.components.slots import active_component_path
 from pandrator_manager.context import CancellationToken
 from pandrator_manager.errors import CancellationRequested
+from pandrator_manager.failures import IncompleteDownload
 from pandrator_manager.file_lock import FileLock
 from pandrator_manager.models import (
     ComputeVariant,
@@ -53,6 +58,11 @@ class _Server:
         self.request_headers: list[dict[str, str]] = []
         self.support_range = False
         self.break_after: int | None = None
+        self.etag: str | None = None
+        self.changed_payload: bytes | None = None
+        self.rate_limit_remaining = 0
+        self.rate_limit_retry_after = "0"
+        self.stall_bytes = 200_000
         self.behave = lambda path: "serve"
         self.release = threading.Event()
         server = self
@@ -67,6 +77,46 @@ class _Server:
                     return
                 if how == "broken":
                     self.send_error(503)
+                    return
+                if how == "rate_limited" and server.rate_limit_remaining > 0:
+                    server.rate_limit_remaining -= 1
+                    self.send_response(429)
+                    self.send_header("Retry-After", server.rate_limit_retry_after)
+                    self.end_headers()
+                    return
+                if how == "etag_changed" and server.changed_payload is not None:
+                    server.payload = server.changed_payload
+                    server.etag = "v2"
+                if how == "silent" or how == "stall":
+                    start = 0
+                    status = 200
+                    range_headers: dict[str, str] = {}
+                    whole = len(server.payload)
+                    if how == "stall" and self.headers.get("Range", "").startswith("bytes="):
+                        requested = self.headers["Range"].removeprefix("bytes=").split("-", 1)[0]
+                        if requested.isdigit():
+                            start = int(requested)
+                        status = 206
+                        range_headers["Content-Range"] = (
+                            f"bytes {start}-{whole - 1}/{whole}"
+                        )
+                    # Declare the whole remaining length, send only a part,
+                    # then say nothing at all.
+                    self.send_response(status)
+                    for name, value in range_headers.items():
+                        self.send_header(name, value)
+                    if server.etag:
+                        self.send_header("ETag", server.etag)
+                    self.send_header("Content-Length", str(whole - start))
+                    self.end_headers()
+                    chunk = min(
+                        server.stall_bytes if how == "stall" else 100,
+                        whole - start,
+                    )
+                    self.wfile.write(server.payload[start : start + chunk])
+                    self.wfile.flush()
+                    server.release.wait(120)
+                    self.close_connection = True
                     return
                 if how == "compressed":
                     packed = gzip.compress(server.payload)
@@ -83,6 +133,7 @@ class _Server:
                 range_header = self.headers.get("Range")
                 if (
                     server.support_range
+                    and how != "etag_changed"
                     and range_header
                     and range_header.startswith("bytes=")
                 ):
@@ -102,6 +153,8 @@ class _Server:
                 self.send_response(status)
                 for name, value in range_headers.items():
                     self.send_header(name, value)
+                if server.etag:
+                    self.send_header("ETag", server.etag)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 if server.break_after is not None and len(body) > server.break_after:
@@ -109,13 +162,13 @@ class _Server:
                     self.wfile.flush()
                     self.close_connection = True
                     return
-                if how == "serve":
+                if how in {"serve", "etag_changed"}:
                     self.wfile.write(body)
                     return
                 self.wfile.write(body[:100])
                 self.wfile.flush()
                 if how == "stop":
-                    server.release.wait(30)
+                    server.release.wait(120)
                 self.close_connection = True
 
             def log_message(self, *_args):
@@ -244,7 +297,7 @@ def _part_for(destination: Path, spec: ArtifactSpec) -> Path:
 
 def test_a_drop_after_a_third_is_continued_three_times(https, tmp_path):
     server, environment = https
-    server.payload = b"speech again" * 400
+    server.payload = b"speech again" * 40_000
     server.support_range = True
     attempts = 0
 
@@ -455,6 +508,114 @@ def test_two_downloads_of_one_file_at_once_do_not_share_a_part(https, tmp_path):
     assert not list(tmp_path.glob(".*.part"))
 
 
+def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monkeypatch):
+    server, environment = https
+    server.payload = b"held by a scanner" * 100
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    move = os.replace
+    refusals = [PermissionError(13, "Access is denied")] * 2
+
+    def busy(source, destination):
+        if refusals:
+            raise refusals.pop()
+        move(source, destination)
+
+    monkeypatch.setattr(download_module.os, "replace", busy)
+    monkeypatch.setattr(download_module, "_BUSY_FILE_DELAYS", (0, 0))
+    downloader = ArtifactDownloader(environment=environment, retry_delays=())
+    destination = tmp_path / "program"
+    assert downloader.download(spec, destination).read_bytes() == server.payload
+    assert len(server.requests) == 1
+
+    # A second download that was first leaves nothing to do.
+    other = tmp_path / "other"
+
+    def taken(_source, target):
+        other.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    monkeypatch.setattr(download_module.os, "replace", taken)
+    assert downloader.download(spec, other).read_bytes() == server.payload
+
+    # A scanner that holds this part as well ends nothing: the file is there.
+    held_part = tmp_path / "held-part"
+    discard = ArtifactDownloader._discard_part
+    refusals = [PermissionError(13, "Access is denied")] * 2
+
+    def taken_as_well(_source, target):
+        held_part.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def discard_later(part):
+        if refusals:
+            raise refusals.pop()
+        discard(part)
+
+    monkeypatch.setattr(download_module.os, "replace", taken_as_well)
+    monkeypatch.setattr(ArtifactDownloader, "_discard_part", staticmethod(discard_later))
+    assert downloader.download(spec, held_part).read_bytes() == server.payload
+    assert not _part_for(held_part, spec).exists()
+    refusals = [PermissionError(13, "Access is denied")] * 9
+    held_part.unlink()
+    assert downloader.download(spec, held_part).read_bytes() == server.payload
+    monkeypatch.setattr(ArtifactDownloader, "_discard_part", staticmethod(discard))
+
+    # Somebody who never lets go ends in an error, and the bytes are kept.
+    def held(_source, _target):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(download_module.os, "replace", held)
+    with pytest.raises(PermissionError):
+        downloader.download(spec, tmp_path / "third")
+    assert _part_for(tmp_path / "third", spec).read_bytes() == server.payload
+
+
+def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(
+    https, tmp_path, monkeypatch, caplog
+):
+    """Two downloads of one file at once: the second writes a part with a name of its own."""
+    server, environment = https
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    part = _part_for(destination, spec)
+    other_download = FileLock(part.with_name(part.name + ".lock"))
+    assert other_download.acquire()
+    unlink = Path.unlink
+    held = []
+
+    def taken(_source, target):
+        destination.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def refuse(path, missing_ok=False):
+        if path.suffix == ".part":
+            held.append(path)
+            raise PermissionError(13, "Access is denied", str(path))
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(download_module, "_BUSY_FILE_DELAYS", (0, 0))
+    monkeypatch.setattr(download_module.os, "replace", taken)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    try:
+        downloader = ArtifactDownloader(environment=environment, retry_delays=())
+        assert downloader.download(spec, destination).read_bytes() == server.payload
+        assert held and part not in held
+        assert str(held[-1]) in caplog.text
+    finally:
+        monkeypatch.undo()
+        other_download.release()
+
+
 def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(
     https, tmp_path
 ):
@@ -539,13 +700,16 @@ def test_an_old_part_whose_lock_is_held_is_left_alone(tmp_path):
         held.release()
 
 
-def test_an_old_part_without_a_lock_is_left_alone(tmp_path):
+def test_an_old_part_that_ended_in_an_error_is_cleared_away(tmp_path):
+    """The lock goes with the download, so only the age tells of such a part."""
     part = tmp_path / ".fallback.0123456789abcdef.part"
-    part.write_bytes(b"old")
+    recent = tmp_path / ".recent.0123456789abcdef.part"
+    for path in (part, part.with_name(part.name + ".etag"), recent):
+        path.write_bytes(b"old")
     aged = time.time() - 15 * 24 * 60 * 60
     os.utime(part, (aged, aged))
     ArtifactDownloader._cleanup_stale_parts(tmp_path / "program")
-    assert part.is_file()
+    assert list(tmp_path.iterdir()) == [recent]
 
 
 def test_a_part_is_checked_for_age_again_while_its_lock_is_held(tmp_path):
@@ -568,6 +732,238 @@ def test_a_part_is_checked_for_age_again_while_its_lock_is_held(tmp_path):
     assert part.is_file()
 
 
+def test_an_etag_guards_a_continued_download(https, tmp_path):
+    server, environment = https
+    old = b"A" * 4000
+    new = b"B" * 4000
+    server.payload = old
+    server.changed_payload = new
+    server.etag = "v1"
+    server.support_range = True
+    answers = iter(["drop", "etag_changed"])
+    server.behave = lambda _path: next(answers)
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(new).hexdigest(),
+        size_bytes=len(new),
+        filename="program",
+    )
+    path = ArtifactDownloader(
+        environment=environment,
+        retry_delays=(0, 0),
+    ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == new
+    assert len(server.requests) == 2
+    assert server.request_headers[1].get("Range") == "bytes=100-"
+    assert server.request_headers[1].get("If-Range") == "v1"
+    assert not list(tmp_path.glob("*.etag"))
+
+
+def test_a_429_is_tried_again_after_the_time_the_server_names(https, tmp_path):
+    server, environment = https
+    server.rate_limit_remaining = 1
+    server.rate_limit_retry_after = "2"
+    answers = iter(["rate_limited", "serve"])
+    server.behave = lambda _path: next(answers)
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        filename="program",
+    )
+    waits: list[float] = []
+    with mock.patch.object(
+        ArtifactDownloader, "_wait", lambda _self, seconds: waits.append(seconds)
+    ):
+        path = ArtifactDownloader(
+            environment=environment,
+            retry_delays=(0, 0),
+        ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == server.payload
+    assert waits == [2.0]
+    assert len(server.requests) == 2
+
+
+def test_a_silent_line_ends_and_the_next_attempt_goes_on(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    server.payload = b"speech data" * 100_000
+    answers = iter(["stall", "serve"])
+    server.behave = lambda _path: next(answers)
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    resumed: list[tuple[int, int | None]] = []
+    with mock.patch("pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 0.2):
+        path = ArtifactDownloader(
+            environment=environment,
+            retry_delays=(0, 0),
+            on_resume=lambda saved, total: resumed.append((saved, total)),
+        ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 2
+    assert [headers.get("Range") for headers in server.request_headers] == [
+        None,
+        f"bytes={server.stall_bytes}-",
+    ]
+    assert resumed == [(server.stall_bytes, len(server.payload))]
+
+
+def test_four_breaks_with_new_data_each_still_succeed_with_two_delays(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    server.payload = b"speech data" * 100_000
+    answers = iter(["stall"] * 4 + ["serve"])
+    server.behave = lambda _path: next(answers)
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    with mock.patch("pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 0.2):
+        path = ArtifactDownloader(
+            environment=environment,
+            retry_delays=(0, 0),
+        ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == server.payload
+    assert len(server.requests) == 5
+    assert [headers.get("Range") for headers in server.request_headers] == [
+        None,
+        f"bytes={server.stall_bytes}-",
+        f"bytes={server.stall_bytes * 2}-",
+        f"bytes={server.stall_bytes * 3}-",
+        f"bytes={server.stall_bytes * 4}-",
+    ]
+
+
+def test_a_server_without_ranges_that_breaks_at_the_same_place_ends_after_three_requests(
+    https, tmp_path
+):
+    server, environment = https
+    server.support_range = False
+    server.behave = lambda _path: "drop"
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    with pytest.raises(IncompleteDownload):
+        ArtifactDownloader(
+            environment=environment,
+            retry_delays=(0, 0),
+        ).download(spec, tmp_path / "program")
+    assert len(server.requests) == 3
+    assert _part_for(tmp_path / "program", spec).stat().st_size == 100
+
+
+def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    server.etag = "W/weak"
+    server.stall_bytes = 8_000
+    answers = iter(["stall", "serve"])
+    server.behave = lambda _path: next(answers)
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    with mock.patch("pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 0.2):
+        path = ArtifactDownloader(
+            environment=environment,
+            retry_delays=(0, 0),
+        ).download(spec, tmp_path / "program")
+    assert path.read_bytes() == server.payload
+    assert len(server.request_headers) == 2
+    assert server.request_headers[1].get("Range") == "bytes=8000-"
+    assert all(
+        "If-Range" not in headers for headers in server.request_headers
+    )
+
+
+def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    token = CancellationToken()
+    cancelled: list[float] = []
+
+    def cancel() -> None:
+        cancelled.append(time.monotonic())
+        token.request()
+
+    timer = threading.Timer(0.5, cancel)
+
+    def fall_silent(_path: str) -> str:
+        # Reaching the server can take a while on a busy computer.
+        timer.start()
+        return "silent"
+
+    server.behave = fall_silent
+    try:
+        with mock.patch(
+            "pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 30
+        ), pytest.raises(CancellationRequested):
+            ArtifactDownloader(
+                environment=environment,
+                cancellation=token,
+                retry_delays=(0,),
+            ).download(spec, tmp_path / "program")
+    finally:
+        timer.cancel()
+    assert time.monotonic() - cancelled[0] < 1.0
+    assert _part_for(tmp_path / "program", spec).stat().st_size == 100
+
+
+def test_resume_counts_what_was_already_there_and_says_so_once(https, tmp_path):
+    server, environment = https
+    server.support_range = True
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    _part_for(destination, spec).write_bytes(server.payload[:1000])
+    progress: list[int] = []
+    resumed: list[tuple[int, int | None]] = []
+    path = ArtifactDownloader(
+        environment=environment,
+        on_progress=lambda done, _total: progress.append(done),
+        on_resume=lambda saved, total: resumed.append((saved, total)),
+    ).download(spec, destination)
+    assert path.read_bytes() == server.payload
+    assert resumed == [(1000, len(server.payload))]
+    assert progress[0] >= 1000
+
+    class Capture:
+        messages: list[tuple[float | None, str]] = []
+
+        def report_progress(self, fraction: float | None, message: str) -> None:
+            self.messages.append((fraction, message))
+
+    capture = Capture()
+    from pandrator_manager.operations.staging_tasks import _going_on_progress
+
+    _going_on_progress(capture, 340 * 1_000_000, 525 * 1_000_000)
+    _going_on_progress(capture, 950, 1000, before=0, total=11000)
+    assert capture.messages == [
+        (340 / 525, "Going on at 324 MB of 501 MB"),
+        (950 / 11000, "Going on at 950 B of 1000 B"),
+    ]
+
+
 # Stands in for audio.cpp's model manager: like it, it writes into a hidden
 # folder beside the destination and renames it when every byte has arrived.
 _INSTALLER = """
@@ -575,7 +971,7 @@ import shutil, sys, tempfile, urllib.request
 from pathlib import Path
 package, root = sys.argv[2], Path(sys.argv[4])
 sys.path.insert(0, {source!r})
-from pandrator_manager.components.audiocpp import MODEL_PACKAGES
+from pandrator_manager.components.audiocpp import MODEL_PACKAGES, resolve_assets
 target = MODEL_PACKAGES[package].required_paths(root)[0]
 root.mkdir(parents=True, exist_ok=True)
 prefix = "." + MODEL_PACKAGES[package].target_directory.replace("/", "_") + "."
@@ -714,7 +1110,12 @@ def test_the_second_attempt_downloads_only_what_is_missing(install):
         for model in install.application.registry.definition("audio_cpp").models
         if model.id == third
     )
-    assert stage.estimated_download_bytes == third_size + 1024**3
+    definition = install.application.registry.definition("audio_cpp")
+    runtime_assets, _effective = resolve_assets(
+        install.application.context, ComputeVariant.CPU, definition
+    )
+    runtime_download = sum(asset.size_bytes for asset in runtime_assets)
+    assert stage.estimated_download_bytes == third_size + runtime_download
 
     install.server.behave = lambda path: "serve"
     install.server.requests.clear()
@@ -906,4 +1307,55 @@ def test_the_packages_of_python_do_not_count_as_a_model_that_stands_still(instal
         operation = install.run(install.plan())
     assert operation.state == OperationState.SUCCEEDED, operation.error_message
     assert install.asked() == MODELS
-    assert "Downloading Pandrator's Python packages, which happens once" in said
+    # A quick computer may have written a megabyte before the first look.
+    assert any(
+        "Downloading Pandrator's Python packages, which happens once" in detail
+        for detail in said
+    )
+
+
+def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
+    from pandrator_manager.operations.staging_tasks import ComponentStagingTasks
+
+    application = create_application(tmp_path / "workspace")
+    layout = application.context.layout
+    script = tmp_path / "pixi.py"
+    script.write_text("import time\ntime.sleep(0.35)\n", encoding="utf-8")
+    said: list[tuple[float | None, str]] = []
+    execution = SimpleNamespace(
+        context=SimpleNamespace(layout=layout, environment={}),
+        cancellation=CancellationToken(),
+        check_cancelled=lambda: None,
+        report_progress=lambda fraction, detail: said.append((fraction, detail)),
+    )
+    counters = SimpleNamespace(write_bytes=345_000_000)
+
+    def walked(*_args, **_kwargs):
+        raise AssertionError("the package cache was walked")
+
+    with (
+        mock.patch.object(
+            staging_tasks,
+            "python_command",
+            lambda _layout: [sys.executable, str(script)],
+        ),
+        mock.patch.object(staging_tasks, "_MODEL_TICK_SECONDS", 0.05),
+        mock.patch.object(
+            psutil.Process, "io_counters", lambda _process: counters, create=True
+        ),
+        # On Windows Python can be a process that starts another one.
+        mock.patch.object(psutil.Process, "children", lambda _process, **_k: []),
+        mock.patch.object(os, "scandir", side_effect=walked),
+        mock.patch.object(os, "walk", side_effect=walked),
+    ):
+        ComponentStagingTasks()._prepare_python(execution, {}, 0.5)
+
+    details = [detail for _fraction, detail in said]
+    assert "Downloading Pandrator's Python packages, which happens once" in details
+    written = re.fullmatch(
+        r"Downloading Pandrator's Python packages, which happens once "
+        r"\(([\d,]+) MB written so far\)",
+        details[-1],
+    )
+    # Looked at several times, counted once.
+    assert written and written[1] == "345"

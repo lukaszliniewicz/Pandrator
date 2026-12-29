@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import sqlite3
-import tempfile
-from collections.abc import Callable
+from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 
 from ..context import WorkspaceLayout
+from ..control_files import atomic_json as _atomic_json
+from ..control_files import durable_replace as _durable_replace
 from ..state import ManagerStore
 from .trust import VerifiedReleaseManifest
 
@@ -20,103 +22,157 @@ class ReleaseActivationError(RuntimeError):
     pass
 
 
-def _durable_replace_windows(source: Path, destination: Path) -> None:
-    """Replace a path with write-through semantics on Windows."""
-
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    move_file_ex = kernel32.MoveFileExW
-    move_file_ex.argtypes = (
-        wintypes.LPCWSTR,
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-    )
-    move_file_ex.restype = wintypes.BOOL
-    flags = 0x00000001 | 0x00000008  # REPLACE_EXISTING | WRITE_THROUGH
-    if not move_file_ex(str(source), str(destination), flags):
-        error = ctypes.get_last_error()
-        raise OSError(
-            error,
-            "MoveFileExW failed while replacing a release path.",
-            str(source),
-            str(destination),
-        )
-
-
-def _durable_replace_posix(source: Path, destination: Path) -> None:
-    """Replace a path and persist each affected parent directory on POSIX."""
-
-    os.replace(source, destination)
-    flags = os.O_RDONLY
-    for flag_name in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"):
-        flags |= getattr(os, flag_name, 0)
-    seen: set[str] = set()
-    for parent in (source.parent, destination.parent):
-        real_parent = os.path.realpath(parent)
-        if real_parent in seen:
-            continue
-        seen.add(real_parent)
-        descriptor = os.open(real_parent, flags)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-
-
-def _durable_replace(source: Path, destination: Path) -> None:
-    """Replace a path and make the rename durable before returning."""
-
-    if os.name == "nt":
-        _durable_replace_windows(source, destination)
-    else:
-        _durable_replace_posix(source, destination)
-
-
-def _atomic_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-        text=True,
-    )
-    temporary = Path(name)
+def _sqlite_identity_connection(
+    connection: sqlite3.Connection,
+) -> tuple[int, str | None]:
+    pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, sort_keys=True, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        _durable_replace(temporary, path)
-    finally:
+        row = connection.execute(
+            "SELECT version_num FROM alembic_version LIMIT 1"
+        ).fetchone()
+    except sqlite3.DatabaseError:
+        row = None
+    return pages, (str(row[0]) if row else None)
+
+
+def _sqlite_file_identity(path: Path) -> tuple[int, str | None]:
+    with closing(
+        sqlite3.connect(
+            f"{path.resolve().as_uri()}?mode=ro&immutable=1",
+            uri=True,
+            timeout=5,
+        )
+    ) as connection:
+        return _sqlite_identity_connection(connection)
+
+
+def _unlink_sqlite_sidecars(path: Path) -> None:
+    for suffix in ("-wal", "-shm"):
         try:
-            temporary.unlink()
-        except FileNotFoundError:
+            Path(f"{path}{suffix}").unlink(missing_ok=True)
+        except OSError:
             pass
+
+
+def _readable_sqlite_connection(
+    source: Path, *, timeout: float = 30
+) -> sqlite3.Connection:
+    """Open a database for reading, letting SQLite recover a hot journal."""
+
+    uri = source.resolve().as_uri()
+    modes = (
+        ("rw", "ro")
+        if source.with_name(f"{source.name}-journal").is_file()
+        else ("ro",)
+    )
+    for mode in modes:
+        try:
+            return sqlite3.connect(f"{uri}?mode={mode}", uri=True, timeout=timeout)
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            if mode == "rw" and isinstance(code, int) and (
+                code & 0xFF
+            ) in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN}:
+                continue
+            raise
+    raise AssertionError("unreachable")
+
+
+def _database_schema_revision(database: Path) -> str | None:
+    """The library's schema revision; empty without one, None if unknown."""
+    if not database.is_file():
+        return ""
+    try:
+        with closing(
+            _readable_sqlite_connection(database, timeout=1)
+        ) as connection:
+            table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+            ).fetchone()
+            if table is None:
+                return ""
+            row = connection.execute(
+                "SELECT version_num FROM alembic_version LIMIT 1"
+            ).fetchone()
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    return str(row[0] or "") if row is not None else ""
+
+
+def _database_upgrade_applied(journal: Mapping[str, object]) -> bool:
+    if "database_revision" not in journal:
+        return False
+    database_value = journal.get("database")
+    if not isinstance(database_value, str):
+        return False
+    before = journal.get("database_revision")
+    if not isinstance(before, str):
+        return True
+    if not Path(database_value).is_file():
+        return False
+    after = _database_schema_revision(Path(database_value))
+    return after is None or after != before
 
 
 def _snapshot_sqlite(source: Path, destination: Path) -> bool:
     if not source.is_file():
         return False
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with (
-        closing(sqlite3.connect(source)) as incoming,
-        closing(sqlite3.connect(destination)) as backup,
-    ):
-        incoming.backup(backup)
+    partial = destination.with_name(f"{destination.name}.part")
+    try:
+        partial.unlink(missing_ok=True)
+        with (
+            closing(
+                _readable_sqlite_connection(source, timeout=5)
+            ) as incoming,
+            closing(sqlite3.connect(partial)) as backup,
+        ):
+            original = _sqlite_identity_connection(incoming)
+            incoming.backup(backup)
+            copied = _sqlite_identity_connection(backup)
+        _unlink_sqlite_sidecars(partial)
+        if copied != original:
+            raise ReleaseActivationError(
+                "The database snapshot does not match the original."
+            )
+        os.replace(partial, destination)
+    except BaseException:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _unlink_sqlite_sidecars(partial)
+        raise
     return True
 
 
 def _restore_sqlite(snapshot: Path, destination: Path) -> None:
-    for suffix in ("", "-wal", "-shm"):
-        target = Path(f"{destination}{suffix}")
+    if not snapshot.is_file():
+        raise FileNotFoundError(snapshot)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(
+        f".{destination.name}.restore-{secrets.token_hex(4)}.tmp"
+    )
+    try:
+        shutil.copy2(snapshot, temporary)
+        if temporary.stat().st_size != snapshot.stat().st_size:
+            raise ReleaseActivationError("The restored database copy is incomplete.")
+        if _sqlite_file_identity(temporary) != _sqlite_file_identity(snapshot):
+            raise ReleaseActivationError(
+                "The restored database copy does not match its snapshot."
+            )
+        for suffix in ("-wal", "-shm"):
+            Path(f"{destination}{suffix}").unlink(missing_ok=True)
+        os.replace(temporary, destination)
+    except BaseException:
         try:
-            target.unlink()
-        except FileNotFoundError:
+            temporary.unlink(missing_ok=True)
+        except OSError:
             pass
-    if snapshot.is_file():
-        shutil.copy2(snapshot, destination)
+        _unlink_sqlite_sidecars(temporary)
+        raise
+    finally:
+        _unlink_sqlite_sidecars(temporary)
 
 
 class ReleaseSlotManager:
@@ -210,6 +266,11 @@ class ReleaseSlotManager:
                 "database": str(database) if database is not None else None,
                 "database_backup": str(backup),
                 "database_snapshotted": database_snapshotted,
+                "database_revision": (
+                    _database_schema_revision(database)
+                    if database is not None
+                    else None
+                ),
                 "created_slot": True,
             }
             _atomic_json(journal_path, journal)
@@ -235,18 +296,17 @@ class ReleaseSlotManager:
         )
         return dict(journal)
 
-    def rollback_activation(
+    def _activation_journal_for_rollback(
         self,
-        *,
         operation_id: str,
         product: str,
         result: dict | None = None,
-    ) -> None:
+    ) -> dict | None:
         journal = dict(result or {})
         if not journal:
             path = self.activation_journal(operation_id, product)
             if not path.is_file():
-                return
+                return None
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
@@ -258,6 +318,33 @@ class ReleaseSlotManager:
             journal = loaded
         if journal.get("product") != product:
             raise ReleaseActivationError("Release activation rollback journal has another product.")
+        return journal
+
+    def activation_keeps_upgrade(
+        self,
+        *,
+        operation_id: str,
+        product: str,
+        result: dict | None = None,
+    ) -> bool:
+        """Whether a rollback must leave the release because the upgrade ran."""
+        journal = self._activation_journal_for_rollback(operation_id, product, result)
+        return journal is not None and _database_upgrade_applied(journal)
+
+    def rollback_activation(
+        self,
+        *,
+        operation_id: str,
+        product: str,
+        result: dict | None = None,
+    ) -> bool:
+        journal = self._activation_journal_for_rollback(operation_id, product, result)
+        if journal is None:
+            return False
+        if _database_upgrade_applied(journal):
+            # The new release has already changed the library; the old one
+            # could not open it, so the release and its database stay.
+            return False
         _, pointer = self._target(product)
         previous = journal.get("previous_pointer")
         if isinstance(previous, dict):
@@ -291,55 +378,4 @@ class ReleaseSlotManager:
             )
             if destination.exists():
                 shutil.rmtree(destination)
-
-    def activate(
-        self,
-        manifest: VerifiedReleaseManifest,
-        staged_directory: Path,
-        *,
-        health_check: Callable[[Path], None],
-        migrate: Callable[[Path], None] | None = None,
-        database: Path | None = None,
-    ) -> Path:
-        operation_id = f"direct-{manifest.payload.product}-{manifest.payload.sequence}"
-        journal = self.prepare_activation(
-            manifest,
-            staged_directory,
-            operation_id=operation_id,
-            database=database,
-        )
-        destination = Path(journal["destination"])
-        self.store.save_release_slot(
-            product=manifest.payload.product,
-            version=manifest.payload.version,
-            slot_path=destination,
-            manifest_digest=manifest.digest,
-            active=False,
-            healthy=False,
-        )
-        try:
-            if migrate is not None:
-                migrate(destination)
-            health_check(destination)
-        except Exception as error:
-            self.rollback_activation(
-                operation_id=operation_id,
-                product=manifest.payload.product,
-                result=journal,
-            )
-            self.store.save_release_slot(
-                product=manifest.payload.product,
-                version=manifest.payload.version,
-                slot_path=destination,
-                manifest_digest=manifest.digest,
-                active=False,
-                healthy=False,
-            )
-            raise ReleaseActivationError(
-                "Release activation failed and the previous pointer/database were restored."
-            ) from error
-        self.store.activate_release_slot(
-            product=manifest.payload.product,
-            version=manifest.payload.version,
-        )
-        return destination
+        return True

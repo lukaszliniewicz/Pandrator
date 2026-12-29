@@ -34,7 +34,6 @@ from pandrator.web.models import (
     ResearchCacheEntry,
     SessionRecord,
     UsageEvent,
-    WorkflowRun,
     Workspace,
     utcnow,
 )
@@ -165,7 +164,7 @@ def test_sessionless_preview_accounting_uses_its_job_and_artifact(
 
 @pytest.mark.parametrize(
     "reference",
-    ("session_id", "workflow_run_id", "job_id", "artifact_id", "generation_run_id", "agent_run_id"),
+    ("session_id", "job_id", "artifact_id", "generation_run_id", "agent_run_id"),
 )
 def test_each_typed_root_supplies_the_same_owner(usage_case: UsageCase, reference: str) -> None:
     case = usage_case
@@ -174,9 +173,8 @@ def test_each_typed_root_supplies_the_same_owner(usage_case: UsageCase, referenc
     reusable = case.artifact("alpha_second", bound=False)
     job = JobQueue(case.database).enqueue("synthetic", {}, session_id=record.id)
     with case.database.immediate_session() as session:
-        workflow = WorkflowRun(session_id=record.id, preset="synthetic")
         plan = GenerationPlan(session_id=record.id)
-        session.add_all([workflow, plan])
+        session.add(plan)
         session.flush()
         revision = GenerationPlanRevision(plan_id=plan.id, revision_number=1, content_hash="f" * 64)
         session.add(revision)
@@ -189,7 +187,6 @@ def test_each_typed_root_supplies_the_same_owner(usage_case: UsageCase, referenc
         session.flush()
         ids = dict(
             session_id=record.id,
-            workflow_run_id=workflow.id,
             job_id=job.id,
             artifact_id=artifact.id,
             generation_run_id=generation.id,
@@ -226,7 +223,7 @@ def test_conflicting_inputs_do_not_create_or_overwrite_a_receipt(
     assert (after.workspace_id, after.project_id) == (before.workspace_id, before.project_id)
 
 
-def test_same_agent_request_replay_is_atomic_under_two_writers(usage_case: UsageCase) -> None:
+def test_every_attempt_at_a_unit_adds_to_its_one_row_under_two_writers(usage_case: UsageCase) -> None:
     case = usage_case
     agent = case.agent()
     barrier = threading.Barrier(2)
@@ -241,8 +238,22 @@ def test_same_agent_request_replay_is_atomic_under_two_writers(usage_case: Usage
             result.result(timeout=30)
     case.record(agent_run_id=agent.id, request_key="repeated-unit")
     (event,) = case.rows()
-    assert event.request_key == "repeated-unit" and event.cost_usd == 0.35
+    assert event.request_key == "repeated-unit"
+    assert event.cost_usd == pytest.approx(3 * 0.35)
+    assert (event.input_tokens, event.output_tokens) == (60, 24)
+    assert event.raw_usage_json["response_count"] == 3
     assert event.workspace_id == case.workspaces["alpha"]
+
+
+def test_a_running_total_replaces_the_one_before_it(usage_case: UsageCase) -> None:
+    case = usage_case
+    agent = case.agent()
+    for _ in range(3):
+        case.record(agent_run_id=agent.id, request_key="research", running_total=True)
+    (event,) = case.rows()
+    assert event.cost_usd == 0.35 and event.cost_source == "synthetic"
+    assert (event.input_tokens, event.output_tokens) == (20, 8)
+    assert event.raw_usage_json["response_count"] == 1
 
 
 def test_recording_completed_work_is_allowed_after_archive(usage_case: UsageCase) -> None:
@@ -392,14 +403,7 @@ def test_actual_hard_purge_retains_cost_owner_while_nulling_deleted_links(
     artifact = ArtifactService(case.database, case.paths).register(
         path, kind="text", session_id=record.id
     )
-    with case.database.immediate_session() as session:
-        workflow = WorkflowRun(session_id=record.id, preset="synthetic", status="completed")
-        session.add(workflow)
-        session.flush()
-        workflow_id = workflow.id
-    job = JobQueue(case.database).enqueue(
-        "synthetic", {}, session_id=record.id, workflow_run_id=workflow_id
-    )
+    job = JobQueue(case.database).enqueue("synthetic", {}, session_id=record.id)
     with case.database.immediate_session() as session:
         plan = GenerationPlan(session_id=record.id)
         session.add(plan)
@@ -431,7 +435,6 @@ def test_actual_hard_purge_retains_cost_owner_while_nulling_deleted_links(
     event = case.rows()[0]
     with case.database.immediate_session() as session:
         stored = session.get_one(UsageEvent, event.id)
-        stored.workflow_run_id = workflow_id
         bind_usage_ownership(session, stored)
         session.add(
             ResearchCacheEntry(

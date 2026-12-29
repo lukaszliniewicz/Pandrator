@@ -11,10 +11,9 @@ from .settings import migrate_dubbing_payload
 STAGE_MODEL_FIELDS = {
     "correction": "correction_model",
     "translation": "translation_model",
-    "zoom": "correction_model",
 }
 
-DUBBING_LLM_MIN_REQUEST_TIMEOUT_SECONDS = 600
+DUBBING_LLM_DEFAULT_REQUEST_TIMEOUT_SECONDS = 600
 
 
 @dataclass(frozen=True)
@@ -42,10 +41,13 @@ def resolve_dubbing_llm_settings(
 
     try:
         configured_timeout = int(
-            settings.get("request_timeout_seconds", DUBBING_LLM_MIN_REQUEST_TIMEOUT_SECONDS)
+            settings.get(
+                "request_timeout_seconds",
+                DUBBING_LLM_DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            )
         )
     except (TypeError, ValueError):
-        configured_timeout = DUBBING_LLM_MIN_REQUEST_TIMEOUT_SECONDS
+        configured_timeout = DUBBING_LLM_DEFAULT_REQUEST_TIMEOUT_SECONDS
 
     request_settings = {
         "default_model": str(
@@ -54,10 +56,7 @@ def resolve_dubbing_llm_settings(
             or llm_handler.DEFAULT_LITELLM_MODEL
         ).strip(),
         "provider_configs": provider_configs,
-        "request_timeout_seconds": max(
-            DUBBING_LLM_MIN_REQUEST_TIMEOUT_SECONDS,
-            configured_timeout,
-        ),
+        "request_timeout_seconds": max(1, configured_timeout),
     }
     reasoning_effort = str(settings.get("reasoning_effort") or "").strip()
     if reasoning_effort:

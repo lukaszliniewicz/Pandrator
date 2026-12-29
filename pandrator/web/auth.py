@@ -178,8 +178,6 @@ class BootstrapTokenStore:
             return None
         return record
 
-    def consume(self, raw: str) -> bool:
-        return self.consume_grant(raw) is not None
 
 
 def issue_manager_browser_token(
@@ -396,17 +394,12 @@ class AuthService:
                 session, user_id=user_id, encoded=encoded, updated_at=now
             )
 
-    def verify_password(self, password: str) -> bool:
-        """Compatibility for owner-only adapters such as local CLI setup."""
-        return self.authenticate_initial_password(password) is not None
 
     def authenticate_initial_password(self, password: str) -> AccountState | None:
         return self._authenticate("owner", password, initial_administrator=True)
 
     def collaboration_enabled(self, *, db_session: Session | None = None) -> bool:
         """Read the installation policy in the caller's snapshot when provided."""
-        if not installation_mode.COLLABORATION_AVAILABLE:
-            return False
         if db_session is not None:
             return installation_mode.installation_mode_in_session(db_session).enabled
         with self.database.snapshot_session() as session:
@@ -505,10 +498,7 @@ class AuthService:
         if user_id is None or auth_revision is None:
             return False
         initial = and_(User.legacy_subject == "owner", User.is_instance_admin.is_(True))
-        admission = (
-            or_(initial, installation_mode.collaboration_enabled_clause())
-            if installation_mode.COLLABORATION_AVAILABLE else initial
-        )
+        admission = or_(initial, installation_mode.collaboration_enabled_clause())
         with self.database.session() as session:
             return session.scalar(
                 select(User.id)
@@ -878,17 +868,6 @@ class AuthService:
                 raise
             _LOGGER.debug("API token activity update skipped: database busy")
 
-    def verify_api_token(self, raw: str) -> bool:
-        """Compatibility helper for non-request callers."""
-
-        return (
-            self.resolve_api_token(
-                raw,
-                network_zone="loopback",
-                target_instance_id=None,
-            )
-            is not None
-        )
 
     def list_tokens(self, *, actor: UserActor | None = None) -> list[ApiToken]:
         with self.database.session() as session:
@@ -911,20 +890,3 @@ class AuthService:
             if token is None:
                 raise KeyError(token_id)
             token.revoked_at = utcnow()
-
-    def cleanup_expired_tokens(self, *, grace_days: int = 30) -> int:
-        cutoff = utcnow() - timedelta(days=max(1, int(grace_days)))
-        removed = 0
-        with self.database.session() as session:
-            tokens = list(
-                session.scalars(
-                    select(ApiToken).where(ApiToken.expires_at.is_not(None))
-                ).all()
-            )
-            for token in tokens:
-                expires_at = _aware(token.expires_at)
-                if expires_at is not None and expires_at < cutoff:
-                    session.delete(token)
-                    removed += 1
-        return removed
-

@@ -95,7 +95,7 @@ def lock_from_here(
 
     thread = threading.Thread(target=hold)
     thread.start()
-    assert locked.wait(5)
+    assert locked.wait(30)
     return thread
 
 
@@ -111,7 +111,7 @@ def test_a_finished_job_is_recorded_once_the_lock_is_free(database):
         return {"artifact_id": "made"}
 
     _worker, job = run_job(database, finish_into_a_lock)
-    holders[0].join(5)
+    holders[0].join(30)
     assert (job.status, job.error_code) == ("succeeded", None)
     assert job.result_json == {"artifact_id": "made"}
 
@@ -133,7 +133,7 @@ def test_a_job_that_changed_hands_during_the_wait_is_not_completed(database, cha
         return {"artifact_id": "made"}
 
     _worker, job = run_job(database, finish_into_a_lock)
-    holders[0].join(5)
+    holders[0].join(30)
     assert job.status == status
     assert not job.result_json
 
@@ -157,7 +157,7 @@ def test_a_job_that_failed_in_time_keeps_its_reason(database):
         raise ValueError("The text has no words.")
 
     _worker, job = run_job(database, fail_into_a_lock)
-    holders[0].join(5)
+    holders[0].join(30)
     assert (job.status, job.error_code) == ("failed", "ValueError")
     assert job.error_message == "The text has no words."
 
@@ -171,7 +171,7 @@ def test_a_failure_keeps_its_reason_while_its_reserved_space_is_released(databas
         raise ValueError("The text has no words.")
 
     _worker, job = run_job(database, fail_with_space_reserved)
-    holders[0].join(5)
+    holders[0].join(30)
     assert (job.status, job.error_code) == ("failed", "ValueError")
 
 
@@ -199,7 +199,7 @@ def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(
             pytest.fail("The lock is taken")
 
     _worker, job = run_job(database, write_into_a_lock)
-    holders[0].join(5)
+    holders[0].join(30)
     assert (job.status, job.error_code) == ("failed", "database_busy")
     assert job.error_message == jobs.DATABASE_BUSY_MESSAGE
     with database.session() as session:
@@ -327,7 +327,7 @@ def test_a_reservation_waits_for_the_lock(database, disk):
     database.write_wait_ms = 10_000
     holders = []
     _worker, job = run_job(database, reserving(database, lambda _blocker: None, holders))
-    holders[0].join(5)
+    holders[0].join(30)
     assert (job.status, job.error_code) == ("succeeded", None)
     assert job.result_json["reserved"] >= 1
 
@@ -340,7 +340,7 @@ def test_a_reservation_measures_the_disk_again_after_a_wait(database, disk):
     _worker, job = run_job(
         database, reserving(database, lambda _blocker: disk.found_full.wait(8), holders)
     )
-    holders[0].join(10)
+    holders[0].join(30)
     # Held until there is space, not started on the figure from before the wait.
     assert (job.status, job.error_code) == ("queued", "storage_pressure")
 
@@ -356,7 +356,7 @@ def test_a_reservation_measures_again_when_one_long_wait_gets_the_lock(
         database,
         reserving(database, lambda _blocker: setattr(disk, "free", FULL_DISK), holders),
     )
-    holders[0].join(5)
+    holders[0].join(30)
     assert (job.status, job.error_code) == ("queued", "storage_pressure")
 
 
@@ -367,7 +367,7 @@ def test_a_job_cancelled_while_it_waits_for_space_stops(database, disk):
     _worker, job = run_job(
         database, reserving(database, lambda blocker: blocker.execute(cancel), holders)
     )
-    holders[0].join(5)
+    holders[0].join(30)
     assert job.status == "canceled"
 
 

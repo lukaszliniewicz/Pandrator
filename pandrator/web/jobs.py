@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
+from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.tts_service_identity import normalize_service_id
 from pandrator.runtime.service_logging import configure_service_logging
 from pandrator.runtime.windows_paths import explain_long_path_error
@@ -73,7 +74,6 @@ from .review_holds import (
 )
 from .storage_admission import StoragePressure
 from .training_state import reconcile_training_runs_in_session
-from .update_maintenance import update_maintenance_active
 
 _ATOMIC_COMPLETION_JOB_KINDS = frozenset({PROJECT_COPY_JOB_KIND, "subtitle.evidence"})
 
@@ -319,8 +319,6 @@ class JobQueue:
             entities.add("output")
         if kind.startswith(("voice.", "tts.preview")):
             entities.add("voices")
-        if kind.startswith("training."):
-            entities.add("training")
         return sorted(entities)
 
     def _event(
@@ -356,40 +354,6 @@ class JobQueue:
         )
         session.add(event)
         return event
-
-    def log(
-        self,
-        job_id: str,
-        level: str,
-        message: str,
-        *,
-        logger: str = "",
-        trace: str = "",
-        worker_id: str | None = None,
-        lease_generation: int | None = None,
-    ) -> None:
-        """Persist a worker log record beside the durable job timeline."""
-        with self.database.session() as session:
-            job = session.get(Job, job_id)
-            if job is None:
-                return
-            if worker_id is not None and (
-                lease_generation is None
-                or job.lease_owner != worker_id
-                or job.lease_generation != lease_generation
-            ):
-                return
-            self._event(
-                session,
-                job_id,
-                "job.log",
-                {
-                    "level": str(level or "INFO").upper(),
-                    "message": self.secret_redactor.redact(message),
-                    "logger": str(logger or ""),
-                    **({"trace": self.secret_redactor.redact(trace)} if trace else {}),
-                },
-            )
 
     @staticmethod
     def _stale_candidate_filter(now):
@@ -1189,7 +1153,6 @@ class JobQueue:
             ownership = job_creation_ownership(
                 session,
                 session_id=session_id,
-                workflow_run_id=workflow_run_id,
                 project_id=project_id,
                 workspace_id=workspace_id,
             )
@@ -1511,11 +1474,6 @@ class JobQueue:
             session.expunge(job)
             return job
 
-    def waiting_for_jobs(self, records: list[Job]) -> dict[str, dict[str, Any]]:
-        """Return blockers for trusted internal callers."""
-        with self.database.session() as session:
-            return self.waiting_for_jobs_in_session(session, records)
-
     def waiting_for_jobs_in_session(
         self, session: Session, records: list[Job], *,
         visibility: ColumnElement[bool] | None = None,
@@ -1716,8 +1674,6 @@ class JobQueue:
         Without ``kinds`` quick jobs go first; with them, the oldest.
         """
         kind_filter = frozenset(kinds) if kinds is not None else None
-        if update_maintenance_active(self.database.path.parent):
-            return None
         # A worker's own polls retry a parent release its queue could not
         # make, even while it finds nothing to claim.
         self._retry_unreleased_resumes()
@@ -1775,8 +1731,6 @@ class JobQueue:
         resumes: list[str],
     ) -> Job | None:
         """Reconcile, then lease the oldest runnable job, in one write."""
-        if update_maintenance_active(self.database.path.parent):
-            return None
         now = utcnow()
         resumes.extend(self._reconcile_stale_locked(session, kind_filter))
         session.flush()
@@ -1900,30 +1854,6 @@ class JobQueue:
             if payload:
                 self._event(session, job.id, "job.progress", payload)
             return True
-
-    def owns_lease(
-        self,
-        job_id: str,
-        worker_id: str,
-        *,
-        lease_generation: int,
-    ) -> bool:
-        with self.database.session() as session:
-            return self._owns_lease(
-                session.get(Job, job_id),
-                worker_id,
-                lease_generation,
-            )
-
-    def is_current_generation(
-        self,
-        job_id: str,
-        *,
-        lease_generation: int,
-    ) -> bool:
-        with self.database.session() as session:
-            job = session.get(Job, job_id)
-            return bool(job and job.lease_generation == lease_generation)
 
     def should_cancel(
         self,
@@ -2202,31 +2132,6 @@ class JobQueue:
                 return False
             self._finish_owned_cancellation_locked(session, job)
             return True
-
-    def events_after(self, event_id: int = 0, limit: int = 250) -> list[JobEvent]:
-        with self.database.session() as session:
-            events = list(
-                session.scalars(
-                    select(JobEvent)
-                    .where(JobEvent.id > max(0, event_id))
-                    .order_by(JobEvent.id.asc())
-                    .limit(limit)
-                ).all()
-            )
-            for event in events:
-                session.expunge(event)
-            return events
-
-    def event_bounds(self) -> dict[str, int]:
-        """Return the retained event window without loading event payloads."""
-        with self.database.session() as session:
-            oldest, latest = session.execute(
-                select(func.min(JobEvent.id), func.max(JobEvent.id))
-            ).one()
-        return {
-            "oldest": int(oldest or 0),
-            "latest": int(latest or 0),
-        }
 
     def events_for(self, job_id: str, limit: int = 1000) -> list[JobEvent]:
         with self.database.session() as session:
@@ -2961,6 +2866,15 @@ class Worker:
                         if long_path_message
                         else safe_message
                     )
+                    # A code of its own says that the message was written for people.
+                    known = (
+                        explain_job_failure(error)
+                        if failure_code == type(error).__name__ and not long_path_message
+                        else None
+                    )
+                    if known is not None:
+                        failure_code = known.code
+                        failure_message = self.queue.secret_redactor.redact(known.message)
                 failure_details = getattr(error, "details", None)
                 self._record_failure(
                     job,

@@ -15,7 +15,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,12 +24,9 @@ import requests
 
 from pandrator_manager import __version__
 from pandrator_manager.api import create_api
-from pandrator_manager.api.app import (
-    RECOVERY_COOKIE,
-    _browser_handoff_url,
-    _scoped_recovery_cookie_name,
-)
+from pandrator_manager.api.app import _scoped_recovery_cookie_name
 from pandrator_manager.application import create_application
+from pandrator_manager.application_runtime import ApplicationRuntime, browser_handoff_url
 from pandrator_manager.auth import (
     RecoverySessionManager,
     derive_browser_session_keys,
@@ -383,7 +380,9 @@ class SupervisorIntegrationTests(unittest.TestCase):
                 }
             )
             supervisor.register(spec)
-            with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
+            with self.assertRaisesRegex(
+                RuntimeError, "did not answer within 0.5 seconds of its start"
+            ):
                 supervisor.start(spec.service_id)
             self.assertIsNone(supervisor.snapshot()[0].process)
 
@@ -422,7 +421,7 @@ class SupervisorIntegrationTests(unittest.TestCase):
                     supervisor_runtime, "capture_identity", capture_then_release
                 ),
                 self.assertRaisesRegex(
-                    RuntimeError, r"stopped while .* \(exit code 3\).*\.log"
+                    RuntimeError, r"stopped during its start \(exit code 3\)"
                 ) as raised,
             ):
                 supervisor.start(spec.service_id)
@@ -805,38 +804,41 @@ class SupervisorIntegrationTests(unittest.TestCase):
 
 class RecoverySessionManagerTests(unittest.TestCase):
     def test_transient_and_remembered_expiry_are_enforced_and_sliding(self):
-        now = [1_000.0]
-        sessions = RecoverySessionManager(
-            token_ttl_seconds=10,
-            session_ttl_seconds=60,
-            remembered_idle_ttl_seconds=120,
-            remembered_absolute_ttl_seconds=300,
-            touch_interval_seconds=30,
-            clock=lambda: now[0],
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            now = [1_000.0]
+            sessions = RecoverySessionManager(
+                store=application.store,
+                token_ttl_seconds=10,
+                session_ttl_seconds=60,
+                remembered_idle_ttl_seconds=120,
+                remembered_absolute_ttl_seconds=300,
+                touch_interval_seconds=30,
+                clock=lambda: now[0],
+            )
 
-        transient = sessions.exchange(
-            sessions.mint_launch_token(),
-            remember=False,
-        )
-        self.assertIsNotNone(transient)
-        now[0] += 61
-        self.assertFalse(sessions.validate(transient.session_id))
+            transient = sessions.exchange(
+                sessions.mint_launch_token(),
+                remember=False,
+            )
+            self.assertIsNotNone(transient)
+            now[0] += 61
+            self.assertIsNone(sessions.authenticate(transient.session_id))
 
-        now[0] = 2_000
-        remembered = sessions.exchange(
-            sessions.mint_launch_token(),
-            remember=True,
-        )
-        self.assertIsNotNone(remembered)
-        now[0] = 2_100
-        touched = sessions.authenticate(remembered.session_id)
-        self.assertIsNotNone(touched)
-        self.assertEqual(2_220, touched.expires_at)
-        now[0] = 2_210
-        self.assertTrue(sessions.validate(remembered.session_id))
-        now[0] = 2_301
-        self.assertFalse(sessions.validate(remembered.session_id))
+            now[0] = 2_000
+            remembered = sessions.exchange(
+                sessions.mint_launch_token(),
+                remember=True,
+            )
+            self.assertIsNotNone(remembered)
+            now[0] = 2_100
+            touched = sessions.authenticate(remembered.session_id)
+            self.assertIsNotNone(touched)
+            self.assertEqual(2_220, touched.expires_at)
+            now[0] = 2_210
+            self.assertIsNotNone(sessions.authenticate(remembered.session_id))
+            now[0] = 2_301
+            self.assertIsNone(sessions.authenticate(remembered.session_id))
 
     def test_foreign_security_context_does_not_delete_session(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -868,7 +870,7 @@ class ApiContractTests(unittest.TestCase):
             manager_instance_id="api-test",
         )
         self.secret = "s" * 43
-        self.sessions = RecoverySessionManager()
+        self.sessions = RecoverySessionManager(store=self.application.store)
         self.api = create_api(
             self.application,
             self.supervisor,
@@ -944,6 +946,166 @@ class ApiContractTests(unittest.TestCase):
             {"managerAutomationBearer": ["manager.read"]},
             operation["security"],
         )
+
+    def test_planning_and_recovery_do_not_wait_for_a_running_start(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def hold_start(_runtime):
+            started.set()
+            self.assertTrue(release.wait(120))
+            return {}
+
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        with (
+            mock.patch.object(ApplicationRuntime, "start", hold_start),
+            # A graphics card of this computer that answers late is not what is measured.
+            mock.patch("pandrator_manager.components.host._rocm_report", return_value=""),
+        ):
+            starting = threading.Thread(
+                target=lambda: self.client.post(
+                    "/v1/application/start",
+                    headers={**self.auth, "Idempotency-Key": "start-that-waits"},
+                    json={},
+                ),
+                daemon=True,
+            )
+            starting.start()
+            self.addCleanup(release.set)
+            self.addCleanup(starting.join, 10)
+            self.assertTrue(started.wait(30))
+            began = time.monotonic()
+            plan = self.client.post(
+                "/v1/plans",
+                headers={**self.auth, "Idempotency-Key": "plan-while-starting"},
+                json=body,
+            )
+            recovery = self.client.post(
+                "/v1/recovery-sessions",
+                headers={**self.auth, "Idempotency-Key": "recovery-while-starting"},
+                json={},
+            )
+            revoke = self.client.delete(
+                "/v1/automation/clients/" + str(uuid.uuid4()),
+                headers={**self.auth, "Idempotency-Key": "revoke-while-starting"},
+            )
+            elapsed = time.monotonic() - began
+            release.set()
+            starting.join(30)
+        self.assertEqual(201, plan.status_code)
+        self.assertEqual(200, recovery.status_code)
+        self.assertEqual(404, revoke.status_code)
+        self.assertLess(elapsed, 2.0)
+
+    def test_two_plan_requests_with_one_key_are_served_one_after_the_other(self):
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[dict] = []
+        original = self.application.plan
+
+        def slow_plan(**kwargs):
+            calls.append(kwargs)
+            entered.set()
+            self.assertTrue(release.wait(120))
+            return original(**kwargs)
+
+        answers: list[tuple[int, dict]] = []
+        with mock.patch.object(self.application, "plan", side_effect=slow_plan):
+            def post():
+                response = self.api.test_client().post(
+                    "/v1/plans",
+                    headers={**self.auth, "Idempotency-Key": "same-plan-key"},
+                    json=body,
+                )
+                answers.append((response.status_code, response.get_json()))
+
+            self.addCleanup(release.set)
+            first = threading.Thread(target=post, daemon=True)
+            first.start()
+            self.addCleanup(first.join, 10)
+            self.assertTrue(entered.wait(30))
+            second = threading.Thread(target=post, daemon=True)
+            second.start()
+            self.addCleanup(second.join, 10)
+            time.sleep(0.2)
+            release.set()
+            first.join(30)
+            second.join(30)
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([201, 201], sorted(code for code, _ in answers))
+        self.assertEqual(answers[0][1]["id"], answers[1][1]["id"])
+
+    def test_one_key_is_not_run_in_two_lock_groups_at_once(self):
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        entered = threading.Event()
+        release = threading.Event()
+        start_calls: list[str] = []
+        from pandrator_manager.application_runtime import ApplicationRuntime
+
+        original_plan = self.application.plan
+        original_start = ApplicationRuntime.start
+
+        def slow_plan(**kwargs):
+            entered.set()
+            self.assertTrue(release.wait(120))
+            return original_plan(**kwargs)
+
+        def counted_start(runtime):
+            start_calls.append("called")
+            return original_start(runtime)
+
+        answers: list[tuple[str, int, dict]] = []
+        with (
+            mock.patch.object(self.application, "plan", side_effect=slow_plan),
+            mock.patch.object(ApplicationRuntime, "start", counted_start),
+        ):
+            def post(path, payload):
+                response = self.api.test_client().post(
+                    path,
+                    headers={**self.auth, "Idempotency-Key": "one-key"},
+                    json=payload,
+                )
+                answers.append((path, response.status_code, response.get_json()))
+
+            self.addCleanup(release.set)
+            first = threading.Thread(
+                target=post, args=("/v1/plans", body), daemon=True
+            )
+            first.start()
+            self.addCleanup(first.join, 10)
+            self.assertTrue(entered.wait(30))
+            post("/v1/application/start", {})
+            second = threading.Thread(
+                target=post, args=("/v1/plans", body), daemon=True
+            )
+            second.start()
+            self.addCleanup(second.join, 10)
+            time.sleep(0.2)
+            release.set()
+            first.join(30)
+            second.join(30)
+
+        self.assertEqual(start_calls, [])
+        refused = next(item for item in answers if item[0] == "/v1/application/start")
+        self.assertEqual(refused[1], 409)
+        self.assertEqual(
+            refused[2]["error"]["message"],
+            "Idempotency key was already used for a different request.",
+        )
+        plans = [item for item in answers if item[0] == "/v1/plans"]
+        self.assertEqual([item[1] for item in plans], [201, 201])
+        self.assertEqual(plans[0][2]["id"], plans[1][2]["id"])
 
     def test_plans_and_operations_are_exact_and_idempotent(self):
         body = {
@@ -1188,6 +1350,17 @@ class ApiContractTests(unittest.TestCase):
         )
         self.assertEqual(exchange.status_code, 200)
         exchanged_csrf = exchange.get_json()["csrf_token"]
+        with closing(
+            sqlite3.connect(self.application.context.layout.database)
+        ) as database:
+            stored = database.execute(
+                "SELECT 1 FROM api_idempotency WHERE idempotency_key=?",
+                ("recovery-key",),
+            ).fetchone()
+        self.assertIsNone(stored)
+        document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
+        scheme = document["components"]["securitySchemes"]["managerBrowserSession"]
+        self.assertIsNotNone(self.client.get_cookie(scheme["name"]))
         resumed = self.client.get("/v1/session")
         self.assertEqual(resumed.status_code, 200)
         self.assertEqual(exchanged_csrf, resumed.get_json()["csrf_token"])
@@ -1254,8 +1427,6 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("Authorization required", source)
         self.assertIn('fetch("/v1/session"', source)
         self.assertIn("Browser remembered", source)
-        self.assertIn('typeof crypto.randomUUID === "function"', source)
-        self.assertIn("crypto.getRandomValues", source)
         self.assertIn("buildComponentDetails", source)
         self.assertIn("function openSoftwareMaintenance()", source)
         self.assertIn("function renderMcpAccess()", source)
@@ -1265,7 +1436,16 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('"voice_design"', source)
         self.assertIn('"emotion_steering"', source)
         self.assertIn('"/v1/diagnostics/bundle"', source)
-        self.assertIn("operation.error_message", source)
+        request_script = self.client.get("/recovery/request.js")
+        self.addCleanup(request_script.close)
+        self.assertEqual(request_script.status_code, 200)
+        request_source = request_script.get_data(as_text=True)
+        self.assertIn('typeof crypto.randomUUID === "function"', request_source)
+        self.assertIn("crypto.getRandomValues", request_source)
+        operations_script = self.client.get("/recovery/operations.js")
+        self.addCleanup(operations_script.close)
+        self.assertEqual(operations_script.status_code, 200)
+        self.assertIn("operation.error_message", operations_script.get_data(as_text=True))
         self.assertIn("Copy issue summary", html)
         self.assertIn("Save a report for support", html)
         self.assertNotIn('"gpu_required", "GPU required"', source)
@@ -1286,7 +1466,7 @@ class ApiContractTests(unittest.TestCase):
     def test_legacy_application_launch_falls_back_to_owner_login(self):
         legacy = mock.Mock(status_code=405)
         self.assertEqual(
-            _browser_handoff_url(
+            browser_handoff_url(
                 legacy,
                 "http://192.168.1.164:8097",
             ),
@@ -1295,7 +1475,7 @@ class ApiContractTests(unittest.TestCase):
         current = mock.Mock(status_code=200)
         current.json.return_value = {"token": "one-use-token"}
         self.assertEqual(
-            _browser_handoff_url(
+            browser_handoff_url(
                 current,
                 "https://pandrator.example/",
             ),
@@ -1344,7 +1524,7 @@ class ApiContractTests(unittest.TestCase):
                 return_value=[api_service, mcp_service, worker_service],
             ),
             mock.patch(
-                "pandrator_manager.api.app.requests.Session"
+                "pandrator_manager.application_runtime.requests.Session"
             ) as session_factory,
         ):
             outbound = session_factory.return_value.__enter__.return_value
@@ -1374,6 +1554,58 @@ class ApiContractTests(unittest.TestCase):
             "http://127.0.0.1:8097/api/v1/auth/manager-browser-bootstrap",
             headers={"Authorization": f"Bearer {self.secret}"},
             timeout=(3, 10),
+        )
+
+    def test_opening_a_running_application_takes_no_maintenance_guard(self):
+        api_service = mock.Mock(
+            id="pandrator.api",
+            process=mock.Mock(),
+            endpoint="http://127.0.0.1:8097",
+        )
+        api_service.health.state.value = "healthy"
+        api_service.model_dump.return_value = {"id": "pandrator.api"}
+        worker_service = mock.Mock(id="pandrator.worker", process=mock.Mock())
+        worker_service.model_dump.return_value = {"id": "pandrator.worker"}
+        handoff = mock.Mock(status_code=200)
+        handoff.json.return_value = {"token": "browser-token"}
+        # An operation or another change holds the lifecycle lock.
+        self.application.lifecycle_lock = threading.Lock()
+        self.application.lifecycle_lock.acquire()
+        self.addCleanup(self.application.lifecycle_lock.release)
+        with (
+            mock.patch.object(
+                self.application,
+                "list_components",
+                return_value=[
+                    {
+                        "definition": {"id": "pandrator"},
+                        "inspection": {"state": "present"},
+                    }
+                ],
+            ),
+            mock.patch.object(
+                self.supervisor,
+                "snapshot",
+                return_value=[api_service, worker_service],
+            ),
+            mock.patch(
+                "pandrator_manager.application_runtime.requests.Session"
+            ) as session_factory,
+        ):
+            session_factory.return_value.__enter__.return_value.post.return_value = handoff
+            response = self.client.post(
+                "/v1/application/launch",
+                headers={
+                    **self.auth,
+                    "Idempotency-Key": "launch-no-maintenance-guard",
+                },
+                json={},
+            )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(
+            "http://127.0.0.1:8097/#bootstrap=browser-token",
+            response.get_json()["launch_url"],
         )
 
     def test_launch_does_not_start_an_application_that_is_only_slow(self):
@@ -1406,7 +1638,7 @@ class ApiContractTests(unittest.TestCase):
             # Known services: a start would reach the supervisor.
             mock.patch.object(self.supervisor, "spec", return_value=mock.Mock()),
             mock.patch.object(self.supervisor, "start") as start,
-            mock.patch("pandrator_manager.api.app.requests.Session") as session_factory,
+            mock.patch("pandrator_manager.application_runtime.requests.Session") as session_factory,
         ):
             session_factory.return_value.__enter__.return_value.post.return_value = handoff
             response = self.client.post(
@@ -1417,6 +1649,64 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(200, response.status_code)
         start.assert_not_called()
+
+    def test_launch_failure_while_pandrator_is_being_updated_or_stopped(self):
+        running_api = mock.Mock(
+            id="pandrator.api",
+            process=mock.Mock(),
+            endpoint="http://127.0.0.1:8097",
+        )
+        running_api.health.state.value = "healthy"
+        running_api.model_dump.return_value = {"id": "pandrator.api"}
+        running_worker = mock.Mock(id="pandrator.worker", process=mock.Mock())
+        running_worker.model_dump.return_value = {"id": "pandrator.worker"}
+        stopped_api = mock.Mock(
+            id="pandrator.api",
+            process=None,
+            endpoint="http://127.0.0.1:8097",
+        )
+        stopped_api.health.state.value = "stopped"
+        stopped_api.model_dump.return_value = {"id": "pandrator.api"}
+        stopped_worker = mock.Mock(id="pandrator.worker", process=None)
+        stopped_worker.model_dump.return_value = {"id": "pandrator.worker"}
+        with (
+            mock.patch.object(
+                self.application,
+                "list_components",
+                return_value=[
+                    {
+                        "definition": {"id": "pandrator"},
+                        "inspection": {"state": "present"},
+                    }
+                ],
+            ),
+            mock.patch.object(
+                self.supervisor,
+                "snapshot",
+                side_effect=[
+                    [running_api, running_worker],
+                    [stopped_api, stopped_worker],
+                ],
+            ),
+            mock.patch(
+                "pandrator_manager.application_runtime.requests.Session"
+            ) as session_factory,
+        ):
+            outbound = session_factory.return_value.__enter__.return_value
+            outbound.post.side_effect = requests.ConnectionError("connection refused")
+            response = self.client.post(
+                "/v1/application/launch",
+                headers={**self.auth, "Idempotency-Key": "launch-while-changing"},
+                json={},
+            )
+        self.assertEqual(409, response.status_code)
+        error = response.get_json()["error"]
+        self.assertEqual("application_changing", error["code"])
+        self.assertEqual(
+            "Pandrator is being updated or stopped at the moment. "
+            "Try again shortly.",
+            error["message"],
+        )
 
     def test_services_report_the_last_restart_nobody_asked_for(self):
         spec = ManagedProcessSpec(
@@ -1529,27 +1819,8 @@ class ApiContractTests(unittest.TestCase):
         restarts = store.latest_service_events("service.restarted", since=since)
         self.assertEqual({"fake.service"}, set(restarts))
         self.assertEqual(kept.cursor, restarts["fake.service"].cursor)
-        # A client that stopped reading there has missed deleted events.
         first, last = store.event_bounds()
         self.assertEqual(100, last - first + 1)
-        response = self.client.get(
-            f"/v1/events?after={kept.cursor}", headers=self.auth
-        )
-        self.assertEqual(409, response.status_code)
-
-    def test_event_retention_reports_when_a_snapshot_is_required(self):
-        self.application.store.event_retention = 100
-        for index in range(105):
-            self.application.store.append_event(
-                "test.event",
-                {"index": index},
-            )
-        response = self.client.get(
-            "/v1/events?after=1",
-            headers=self.auth,
-        )
-        self.assertEqual(response.status_code, 409)
-        self.assertTrue(response.get_json()["error"]["snapshot_required"])
 
     def test_unknown_routes_and_unexpected_errors_use_redacted_json(self):
         missing = self.client.get("/v1/not-a-route", headers=self.auth)
@@ -1845,65 +2116,18 @@ class DurableBrowserSessionTests(unittest.TestCase):
             self.assertEqual(200, client_b.get("/v1/session").status_code)
             self.assertIsNotNone(client_b.get_cookie(cookie_b))
 
-    def test_valid_legacy_cookie_migrates_without_deleting_legacy_cookie(self):
+    def test_invalid_scoped_cookie_is_deleted(self):
         with tempfile.TemporaryDirectory() as directory:
             api, _application = self._api(directory)
-            authorized, _payload = self._authorize(api, key="legacy-source")
             scoped_cookie = self._cookie_name()
-            raw_cookie = authorized.get_cookie(scoped_cookie).value
-
-            migrated = api.test_client()
-            migrated.set_cookie(RECOVERY_COOKIE, raw_cookie)
-            resumed = migrated.get("/v1/session")
-
-            self.assertEqual(200, resumed.status_code)
-            self.assertIsNotNone(migrated.get_cookie(RECOVERY_COOKIE))
-            self.assertEqual(raw_cookie, migrated.get_cookie(scoped_cookie).value)
-            self.assertNotIn(
-                f"{RECOVERY_COOKIE}=;",
-                resumed.headers.get("Set-Cookie", ""),
-            )
-
-    def test_invalid_foreign_legacy_cookie_is_not_deleted_or_revoked(self):
-        exposure_a = EndpointExposure(port=18111)
-        exposure_b = EndpointExposure(port=18112)
-        with tempfile.TemporaryDirectory() as directory:
-            api_a, _application_a = self._api(directory, exposure=exposure_a)
-            api_b, _application_b = self._api(directory, exposure=exposure_b)
-            client_a, _payload = self._authorize(api_a, key="foreign-source")
-            raw_cookie = client_a.get_cookie(
-                self._cookie_name(exposure=exposure_a)
-            ).value
-
-            foreign = api_b.test_client()
-            foreign.set_cookie(RECOVERY_COOKIE, raw_cookie)
-            rejected = foreign.get("/v1/session")
-
-            self.assertEqual(401, rejected.status_code)
-            self.assertIsNotNone(foreign.get_cookie(RECOVERY_COOKIE))
-            self.assertEqual(200, client_a.get("/v1/session").status_code)
-
-    def test_invalid_scoped_cookie_does_not_fall_back_to_legacy_cookie(self):
-        with tempfile.TemporaryDirectory() as directory:
-            api, _application = self._api(directory)
-            authorized, _payload = self._authorize(api, key="scoped-source")
-            scoped_cookie = self._cookie_name()
-            raw_cookie = authorized.get_cookie(scoped_cookie).value
-
             mixed = api.test_client()
-            mixed.set_cookie(RECOVERY_COOKIE, raw_cookie)
             mixed.set_cookie(scoped_cookie, "x" * 32)
             rejected = mixed.get("/v1/session")
 
             self.assertEqual(401, rejected.status_code)
             self.assertIsNone(mixed.get_cookie(scoped_cookie))
-            self.assertIsNotNone(mixed.get_cookie(RECOVERY_COOKIE))
             self.assertIn(
                 f"{scoped_cookie}=;",
-                rejected.headers.get("Set-Cookie", ""),
-            )
-            self.assertNotIn(
-                f"{RECOVERY_COOKIE}=;",
                 rejected.headers.get("Set-Cookie", ""),
             )
 
@@ -1944,33 +2168,6 @@ class ManagerLockTests(unittest.TestCase):
 
 
 class DaemonClientIntegrationTests(unittest.TestCase):
-    def test_manager_stops_with_a_connected_event_stream(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-            client = ManagerClient.ensure_running(directory, timeout_seconds=20)
-            owner = psutil.Process(client.descriptor.pid)
-            response = None
-            try:
-                application = create_application(client.layout.workspace)
-                application.context.event_sink.emit("fixture.ready", {})
-                response = client.request(
-                    "GET", "/v1/events", stream=True, timeout=(3, 5)
-                )
-                first_line = next(response.iter_lines(chunk_size=1))
-                self.assertTrue(first_line.startswith(b"id: "))
-                client.stop_manager()
-                owner.wait(timeout=10)
-                self.assertFalse(client.layout.descriptor.exists())
-                self.assertFalse(client.layout.instance_lock.exists())
-                content = (client.layout.logs / "manager.log").read_text(encoding="utf-8")
-                self.assertNotIn("Bad file descriptor", content)
-                self.assertNotIn("Traceback", content)
-            finally:
-                if response is not None:
-                    response.close()
-                if client.layout.descriptor.exists():
-                    client.stop_manager()
-                owner.wait(timeout=10)
-
     def test_a_newer_download_takes_over_from_a_running_manager(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             client = ManagerClient.ensure_running(directory, timeout_seconds=20)
@@ -2031,7 +2228,9 @@ class DaemonClientIntegrationTests(unittest.TestCase):
             client = ManagerClient.ensure_running(directory, timeout_seconds=20)
             descriptor = client.layout.descriptor
             self.assertTrue(client.status()["ready"])
-            self.assertFalse(client.capabilities()["tray_required"])
+            self.assertFalse(
+                client.request("GET", "/v1/capabilities").json()["tray_required"]
+            )
             self.assertTrue(descriptor.is_file())
             original_request = client.request
 
@@ -2093,20 +2292,59 @@ class OptionalDesktopIntegrationTests(unittest.TestCase):
         )
 
     def test_autostart_files_are_per_user_explicit_and_shell_payload_is_bounded(self):
+        class _Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        class _Registry(ModuleType):
+            HKEY_CURRENT_USER = 1
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+            REG_DWORD = 4
+
+            def __init__(self):
+                super().__init__("winreg")
+                self.values = {}
+
+            def CreateKeyEx(self, *_args):
+                return _Key()
+
+            def SetValueEx(self, _key, name, _reserved, _kind, value):
+                self.values[name] = value
+
+            def DeleteValue(self, _key, name):
+                self.values.pop(name, None)
+
+            def OpenKey(self, *_args):
+                return _Key()
+
+            def QueryValueEx(self, _key, name):
+                if name not in self.values:
+                    raise FileNotFoundError(name)
+                return self.values[name], 1
+
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(Path(directory) / "workspace")
             integrations = Path(directory) / "integrations"
-            windows = WindowsAutostart(
-                application.context.layout,
-                startup_directory=integrations / "startup",
-            )
-            windows_status = windows.install()
-            content = Path(windows_status.path).read_text(encoding="utf-8")
-            self.assertIn("pandrator_manager.cli", content)
-            self.assertIn("start-manager", content)
-            self.assertIn(str(application.context.layout.workspace), content)
-            self.assertNotIn("Users:", content)
-            self.assertFalse(windows.remove().installed)
+            registry = _Registry()
+            with mock.patch.dict(sys.modules, {"winreg": registry}):
+                windows = WindowsAutostart(
+                    application.context.layout,
+                    startup_directory=integrations / "startup",
+                )
+                windows_status = windows.install()
+                command = next(iter(registry.values.values()))
+                self.assertIn("pandrator_manager.cli", command)
+                self.assertIn("start-manager", command)
+                self.assertIn(str(application.context.layout.workspace), command)
+                self.assertNotIn("Users:", command)
+                self.assertTrue(windows_status.path.startswith("HKCU\\"))
+                self.assertFalse(integrations.exists())
+                self.assertFalse(windows.remove().installed)
+            self.assertEqual({}, registry.values)
 
             linux = LinuxSystemdAutostart(
                 application.context.layout,
@@ -2118,7 +2356,10 @@ class OptionalDesktopIntegrationTests(unittest.TestCase):
             self.assertIn("ExecStart=", unit)
             self.assertIn("pandrator_manager.cli", unit)
             self.assertIn("start-manager", unit)
-            self.assertIn("Restart=on-failure", unit)
+            self.assertIn("Type=oneshot", unit)
+            self.assertIn("RemainAfterExit=yes", unit)
+            self.assertIn("KillMode=process", unit)
+            self.assertNotIn("Restart=", unit)
             self.assertNotIn("WantedBy=multi-user.target", unit)
 
     def test_linux_tray_autostart_targets_the_stable_launcher_command(self):

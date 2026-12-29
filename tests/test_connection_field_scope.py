@@ -39,7 +39,6 @@ from pandrator.web.connection_fields import (
     HostFieldDenied,
     HostFieldRefused,
     WorkspaceManagerRequired,
-    connection_field_paths,
     reach_fields,
     require_inline_reach,
     require_stored_reach,
@@ -51,6 +50,12 @@ from tests.test_audio_cpp_contract_fixes import _inventory_path_option_names
 from tests.test_evidence_access_routes import body
 from tests.test_provider_workspace_access import promote, scoped_token
 from tests.test_settings_workspace_access import put as put_setting
+
+
+def connection_field_paths(value):
+    found = reach_fields(value)
+    return found.connection + found.host
+
 
 CREDENTIALS = "app.credentials.write"
 PLAIN_SCOPES = frozenset({"app.read", "app.write", "app.run"})
@@ -1729,25 +1734,6 @@ def test_rvc_convert_connection_fields_need_the_workspace_manage_role(case, monk
     assert calls == []
     with pytest.raises(Reached):
         members.owner.post("/api/v1/rvc/convert", json=payload, headers=members.oh)
-    assert len(calls) == 1
-
-
-def test_training_connection_fields_need_the_workspace_manage_role(case, monkeypatch):
-    shared = _shared(case, monkeypatch)
-    members = shared.members
-    api = case.app.test_client()
-    calls = _reach(monkeypatch, shared.services.training, "start")
-    payload = {
-        "model_name": "narrator",
-        "source_artifact_id": str(uuid.uuid4()),
-        "settings": {"api_base": "https://team.invalid"},
-    }
-    for client, headers in ((members.alice, members.ah), (api, shared.token)):
-        response = client.post("/api/v1/training", json=payload, headers=headers)
-        assert response.status_code == 403, response.get_json()
-    assert calls == []
-    with pytest.raises(Reached):
-        members.owner.post("/api/v1/training", json=payload, headers=members.oh)
     assert len(calls) == 1
 
 

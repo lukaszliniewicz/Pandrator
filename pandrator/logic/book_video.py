@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,10 @@ from .cancellable_process import ProcessCancelled, run_cancellable
 from .dubbing.text_units import subtitle_units
 from .dubbing.video_muxing import escape_ffmpeg_subtitles_filter_path
 from .media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+
+logger = logging.getLogger(__name__)
+
+FONT_SEARCH_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +105,9 @@ def _parse_font_match(output: str) -> tuple[Path, int, str] | None:
     return path, int(index) if index.isdecimal() else 0, family
 
 
-def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
+def _font_choice(
+    settings: dict, language: str, cancel_event: threading.Event | None = None
+) -> tuple[Path, int, str]:
     supplied = str(settings.get("book_font_path") or "").strip()
     if supplied:
         path = Path(supplied).expanduser()
@@ -112,18 +119,24 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
         code = _fontconfig_language(language)
         pattern = f":lang={code}" if code else "Noto Sans"
         # The Windows build of fc-match reads no options: "-f" would be a font's name.
-        result = subprocess.run(
-            [matcher, pattern, "family", "file", "index"],
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-        )
-        match = _parse_font_match(result.stdout)
-        if match is not None:
-            return match
+        # Its first call on a computer reads every font there and can take a minute.
+        try:
+            result = run_cancellable(
+                [matcher, pattern, "family", "file", "index"],
+                cancel_event=cancel_event,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=FONT_SEARCH_SECONDS,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning("Fontconfig named no font (%s); a common one is used.", type(error).__name__)
+        else:
+            match = _parse_font_match(result.stdout)
+            if match is not None:
+                return match
     candidates = (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
@@ -138,15 +151,17 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
     )
 
 
-def _font_path(settings: dict, language: str) -> Path:
-    return _font_choice(settings, language)[0]
-
-
-def prepare_book_layout(settings: dict, text: str, language: str) -> BookLayout:
+def prepare_book_layout(
+    settings: dict,
+    text: str,
+    language: str,
+    *,
+    cancel_event: threading.Event | None = None,
+) -> BookLayout:
     validate_book_settings(settings)
     options = {**BOOK_DEFAULTS, **settings}
     width, height = (1280, 720) if options["book_resolution"] == "720p" else (1920, 1080)
-    path, face_index, matched_family = _font_choice(options, language)
+    path, face_index, matched_family = _font_choice(options, language, cancel_event)
     font_index = face_index & 0xFFFF
     size = round(options["book_font_size"] * height / 1080)
     try:
@@ -290,7 +305,7 @@ def render_book_video(
     cancel_event: threading.Event,
     before_io: Callable[[], None] | None = None,
 ) -> None:
-    from .dubbing_handler import resolve_ffmpeg_for_burned_subtitles
+    from .ffmpeg_subtitles import resolve_ffmpeg_for_burned_subtitles
 
     validate_book_settings(settings)
     if cancel_event.is_set():
@@ -318,7 +333,10 @@ def render_book_video(
         if before_io is not None:
             before_io()
         write_book_ass(cues, ass, options, layout, title)
-        filter_value = f"subtitles=filename='{escape_ffmpeg_subtitles_filter_path(str(ass))}':fontsdir='{escape_ffmpeg_subtitles_filter_path(str(fonts))}'"
+        filter_value = (
+            f"subtitles=filename={escape_ffmpeg_subtitles_filter_path(str(ass))}"
+            f":fontsdir={escape_ffmpeg_subtitles_filter_path(str(fonts))}"
+        )
         duration = f"{duration_ms / 1000:.3f}"
         command = [
             ffmpeg,

@@ -47,10 +47,8 @@ from pandrator.web.workflow_plans import (
 )
 from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
 from pandrator.web.workflows import ResolvedWorkflowStage, WorkflowService
-from pandrator.web.workspace import (
-    WorkspaceSettingsService,
-    output_assembly_settings_hash,
-)
+from pandrator.web.workspace import output_assembly_settings_hash
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -349,12 +347,11 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         changed = False
 
         def replace_after_settings(
-            service, db_session, target, section, workspace_id, *,
-            _read_context=None, _service_config_cache=None,
+            *args, _read_context=None, _service_config_cache=None,
         ):
+            db_session, target, section, workspace_id = args[-4:]
             nonlocal changed
             result = original_get(
-                service,
                 db_session,
                 target,
                 section,
@@ -460,11 +457,11 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             ))
 
         def replace_after_text(
-            service, db_session, target, section, workspace_id, *,
-            _read_context=None, _service_config_cache=None,
+            *args, _read_context=None, _service_config_cache=None,
         ):
+            db_session, target, section, workspace_id = args[-4:]
             result = original_get(
-                service, db_session, target, section, workspace_id,
+                db_session, target, section, workspace_id,
                 _read_context=_read_context,
                 _service_config_cache=_service_config_cache,
             )
@@ -530,12 +527,11 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         changed = False
 
         def update_once(
-            service, db_session, target, section, workspace_id, *,
-            _read_context=None, _service_config_cache=None,
+            *args, _read_context=None, _service_config_cache=None,
         ):
+            db_session, target, section, workspace_id = args[-4:]
             nonlocal changed
             result = original_get(
-                service,
                 db_session,
                 target,
                 section,
@@ -2142,7 +2138,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def test_export_plan_measures_the_tail_against_the_rendered_recording(self):
         """A cut session renders its edited media, which is shorter than the source."""
 
-        from pandrator.web import workflows as workflows_module
+        from pandrator.web import workflow_resolution as resolution_module
 
         session_id, source_id, _asset_id = self._ready_session(
             workflow_kind="voiceover",
@@ -2159,7 +2155,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             role="media_edit_media",
             session_id=session_id,
         )
-        build_contract = workflows_module.build_export_contract
+        build_contract = resolution_module.build_export_contract
 
         def contract_for_the_render(*, workflow_kind, settings, source):
             contract = build_contract(
@@ -2178,7 +2174,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             "video_tail_extension_policy": "ask",
         }
         with patch.object(
-            workflows_module, "build_export_contract", contract_for_the_render
+            resolution_module, "build_export_contract", contract_for_the_render
         ):
             run_id = self._assembly_for_plan(session_id, output, duration_ms=1_900)
             with patch(
@@ -3802,38 +3798,6 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(before, after)
         response = self._execute(plan, key="export-artifact-ignored")
         self.assertEqual(202, response.status_code, response.get_json())
-
-    def test_a_plan_stored_before_the_variant_compares_with_all_state(self):
-        session_id, _artifact_id, _asset_id = self._ready_session(
-            workflow_kind="subtitles", suffix="srt",
-        )
-        plan = self._sibling_export_plan(session_id, "srt")
-        database = self.extension["database"]
-        # An earlier release stored no variant marker and hashed every row.
-        with database.immediate_session() as db_session:
-            record = db_session.get(WorkflowExecutionPlan, plan["plan_id"])
-            execution = dict(record.plan_json["_execution"])
-            execution.pop("fingerprint_variant", None)
-            record.plan_json = {**record.plan_json, "_execution": execution}
-            record.state_fingerprint = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id
-            )
-        response = self._execute(plan, key="pre-upgrade-export-plan")
-        self.assertEqual(202, response.status_code, response.get_json())
-
-        stored = self._sibling_export_plan(session_id, "vtt")
-        with database.immediate_session() as db_session:
-            record = db_session.get(WorkflowExecutionPlan, stored["plan_id"])
-            execution = dict(record.plan_json["_execution"])
-            execution.pop("fingerprint_variant", None)
-            record.plan_json = {**record.plan_json, "_execution": execution}
-            record.state_fingerprint = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id
-            )
-        self._export_artifact(session_id)
-        stale = self._execute(stored, key="pre-upgrade-export-stale")
-        self.assertEqual(409, stale.status_code, stale.get_json())
-        self.assertEqual("plan_stale", stale.get_json()["error"]["code"])
 
     def test_digest_confirmation_expiry_and_inline_url_credentials(self):
         session_id, _artifact_id, _asset_id = self._ready_session()

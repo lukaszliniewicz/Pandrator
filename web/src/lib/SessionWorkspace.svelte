@@ -6,9 +6,10 @@
     Play,
     Sparkles
   } from '@lucide/svelte';
+  import { remember, remembered } from './browser-storage';
   import StageInputPicker from './StageInputPicker.svelte';
   import SessionSourceCard from './SessionSourceCard.svelte';
-  import TranslationVersions from './TranslationVersions.svelte';
+  import ProjectLanguageBoundary from './ProjectLanguageBoundary.svelte';
   import VoiceSetupCard from './VoiceSetupCard.svelte';
   import SpeechPlanCard from './SpeechPlanCard.svelte';
   import WorkflowStageCard from './WorkflowStageCard.svelte';
@@ -52,6 +53,8 @@
   import type SubtitleReview from './SubtitleReview.svelte';
   import type TextOptimizationReview from './TextOptimizationReview.svelte';
   import type { StageArtifact } from './stage-artifacts';
+  import TranscriptionStart from './TranscriptionStart.svelte';
+  import type { TranscriptionAnswer } from './transcription-readiness-api';
 
   const projectContext = useSessionContext();
 
@@ -274,6 +277,13 @@
   let outcome = $derived(initialOutcome);
 
   let error = $state('');
+  let errorBox = $state<HTMLElement>();
+  // The button that was pressed may be far down the page.
+  $effect(() => {
+    if (error) errorBox?.scrollIntoView({ block: 'nearest' });
+  });
+  // The stage whose start is being checked and sent.
+  let startingStage = $state('');
   // The refusal that a link to the voice settings answers.
   let voiceChoiceError = $state('');
 
@@ -421,7 +431,18 @@
     };
   }
 
-  async function run(
+  async function run(...choices: Parameters<typeof startStage>) {
+    if (startingStage === choices[0].key) return;
+    error = '';
+    startingStage = choices[0].key;
+    try {
+      await startStage(...choices);
+    } finally {
+      startingStage = '';
+    }
+  }
+
+  async function startStage(
     stage: Stage,
     confirmed = false,
     reuseStages: string[] | null = null,
@@ -487,7 +508,6 @@
         /* the settings check is advisory; continue with the run */
       }
     }
-    error = '';
     try {
       const body =
         stage.key === 'generate_audio'
@@ -591,6 +611,34 @@
       ['transcribe', 'prepare_text', 'edit_media'].includes(stage.key)
     )?.key
   );
+
+  let transcriptionAnswer = $state<TranscriptionAnswer | null>(null);
+  let transcriptionChecking = $state(true);
+  let settingsSaved = $state(0);
+
+  /** Before the first transcription, while it can still be prepared. */
+  function asksForTranscription(stage: Stage) {
+    return (
+      stage.included &&
+      !stage.selected_artifact_id &&
+      stage.status !== 'running' &&
+      !hasAttachedCaptions &&
+      !appState.projectLink
+    );
+  }
+
+  async function chooseEngine(id: string) {
+    error = '';
+    try {
+      await persistSection('stt', { stt_engine: id });
+      // The settings dialog keeps what it read, and the run would send that.
+      delete stageSettings.transcribe;
+      settingsSaved += 1;
+      await load({ initial: false });
+    } catch (caught) {
+      error = errorMessage(caught);
+    }
+  }
 
   const timedInputs = $derived(
     ['voiceover', 'subtitles', 'media_edit'].includes(session.workflow_kind)
@@ -853,7 +901,6 @@
     try {
       await persistSection('text', {
         llm_tts_optimization: generationEnabled,
-        llm_processing_enabled: generationEnabled,
         llm_tts_document_optimization: documentEnabled
       });
       await updateOutcomeTransformations({
@@ -946,8 +993,7 @@
   onMount(async () => {
     if (manageMode)
       workspaceMode =
-        localStorage.getItem(`pandrator:workspace-mode:${session.id}`) ===
-        'automatic'
+        remembered(`pandrator:workspace-mode:${session.id}`) === 'automatic'
           ? 'automatic'
           : 'review';
     if (scope !== 'language') await load({ initial: true });
@@ -977,11 +1023,8 @@
   });
 
   $effect(() => {
-    if (manageMode && typeof localStorage !== 'undefined')
-      localStorage.setItem(
-        `pandrator:workspace-mode:${session.id}`,
-        workspaceMode
-      );
+    if (manageMode)
+      remember(`pandrator:workspace-mode:${session.id}`, workspaceMode);
   });
 
   $effect(() => {
@@ -991,8 +1034,16 @@
     )
       return;
     if (appState.eventsHealthy) return;
-    const timer = window.setTimeout(() => load({ initial: false }), 5000);
-    return () => window.clearTimeout(timer);
+    // Again and again, as one failed request must not end it, but only after
+    // the last answer: a new request discards the one before it.
+    let asking = false;
+    const timer = window.setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      await load({ initial: false });
+      asking = false;
+    }, 5000);
+    return () => window.clearInterval(timer);
   });
 
   let stageSettingsDialog = $state<{
@@ -1133,7 +1184,9 @@
   {/if}
 
   {#if error || workflowStore.error}<div
-      class="mb-5 flex items-start gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+      bind:this={errorBox}
+      role="alert"
+      class="mb-5 flex scroll-my-24 items-start gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
     >
       <CircleAlert class="mt-0.5 shrink-0" size={17} /><span
         >{error || workflowStore.error}{#if error && error === voiceChoiceError}
@@ -1199,7 +1252,7 @@
         </p>{/if}
       {#if scope !== 'language' && (simpleMode || !sourceCardStage)}{@render sessionSource()}{/if}
       {#if scope === 'all' && session.workflow_kind !== 'audiobook' && !session.included_stages_json.includes('translate')}
-        <TranslationVersions sessionId={session.id} plannedOnly />
+        <ProjectLanguageBoundary plannedOnly />
       {/if}
       {#snippet voiceSetup()}
         {#if session.workflow_kind === 'audiobook' || (session.workflow_kind === 'voiceover' && session.included_stages_json.includes('generate_audio'))}
@@ -1237,7 +1290,6 @@
               {planNotice}
             </p>{/if}
           <SpeechPlanCard
-            showCasting={false}
             workflowKind={session.workflow_kind}
             multiVoice={speechMultiVoice}
             sessionId={session.id}
@@ -1268,9 +1320,15 @@
           outputsOnly={outputHasInputPicker(stage.key)}
           onpreviewversion={previewVersion}
           {workspaceMode}
-          runDisabled={stage.key === 'generate_audio' &&
+          starting={startingStage === stage.key}
+          runDisabled={(stage.key === 'generate_audio' &&
             workspaceMode === 'review' &&
-            (planBusy || (!simpleMode && !speechPlan?.can_generate))}
+            (planBusy || (!simpleMode && !speechPlan?.can_generate))) ||
+            (stage.key === 'transcribe' &&
+              session.workflow_kind !== 'media_edit' &&
+              asksForTranscription(stage) &&
+              (transcriptionChecking ||
+                transcriptionAnswer?.state === 'missing'))}
           runLabel={stage.key === 'generate_audio' && workspaceMode === 'review'
             ? simpleMode && !speechPlan?.selected_revision_id
               ? 'Prepare speech'
@@ -1308,9 +1366,18 @@
           ondelete={(artifact) => deleteStageArtifact(stage, artifact)}
           onloadmore={() => loadMoreStageArtifacts(stage)}
         >
-          {#snippet languageVersions()}
+          {#snippet extra()}
+            {#if stage.key === 'transcribe' && asksForTranscription(stage)}
+              <TranscriptionStart
+                sessionId={session.id}
+                version={settingsSaved}
+                onuse={(id) => void chooseEngine(id)}
+                bind:answer={transcriptionAnswer}
+                bind:checking={transcriptionChecking}
+              />
+            {/if}
             {#if scope === 'all' && stage.key === 'translate' && stage.included && session.workflow_kind !== 'audiobook'}
-              <TranslationVersions sessionId={session.id} />
+              <ProjectLanguageBoundary />
             {/if}
           {/snippet}
           {#snippet inputControls()}
@@ -1480,7 +1547,10 @@
   {workflowStore}
   bind:stageSettings
   bind:error
-  onrefresh={load}
+  onrefresh={(options) => {
+    settingsSaved += 1;
+    return load(options);
+  }}
   onrun={run}
   ontransform={updateOutcomeTransformations}
 />

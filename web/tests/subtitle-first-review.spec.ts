@@ -698,12 +698,12 @@ test('Source card attaches independent media and keeps timed text after reopenin
     card.getByRole('button', { name: 'Align words', exact: true })
   ).toBeEnabled();
   const status = await (
-    await page.request.get(`${endpoint}/sources/subtitle-status`)
+    await page.request.get(`${endpoint}/sources/status`)
   ).json();
-  expect(status.subtitle_revision_id).toBe(
+  expect(status.subtitle.subtitle_revision_id).toBe(
     source.attachment.subtitle_revision.revision_id
   );
-  expect(status.adoption_required).toBe(false);
+  expect(status.subtitle.adoption_required).toBe(false);
 });
 
 test('preparing and reviewing a speech plan does not start TTS; Generate pins the selected plan', async ({

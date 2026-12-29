@@ -16,7 +16,6 @@ from pydub import AudioSegment
 from sqlalchemy import event, func, select
 
 from pandrator.logic import rvc_handler
-from pandrator.logic import xtts_trainer_handler as trainer
 from pandrator.web import models as m
 from pandrator.web import workflow_voice
 from pandrator.web.access.artifact_policy import ArtifactNotFound
@@ -41,9 +40,6 @@ from pandrator.web.auth import ALL_SCOPES
 from pandrator.web.job_execution import current_job_lease
 from pandrator.web.jobs import Worker
 from pandrator.web.model_base import new_id
-from pandrator.web.schemas import TrainingCreateRequest
-from pandrator.web.training_lifecycle import TrainingNotFound
-from pandrator.web.training_publication import require_training_execution_access
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_collaboration_authentication import new_account
 from tests.test_evidence_access_routes import body, headers
@@ -53,46 +49,6 @@ from tests.test_google_design_workspace_http import no_network as no_network  # 
 from tests.test_project_sharing_routes import login
 from tests.test_provider_workspace_access import scoped_token
 from tests.test_voice_lifecycle_idempotency import silent_wav
-
-
-def test_named_user_training_list_denies_before_original_run_body(design, tmp_path):
-    f, users = design, design.users
-    actor = actor_from_principal(current_browser_principal(replace(f.case, client=users.alice)))
-    assert actor is not None
-    with f.case.database.immediate_session() as session:
-        owner = initial_personal_workspace(session)
-        session.add(
-            m.TrainingRun(
-                workspace_id=owner.id,
-                model_name="private-original-owner-model",
-                settings_json={"private": "protected owner training body"},
-            )
-        )
-    statements = []
-
-    def observe(_c, _cu, sql, _p, _co, _e):
-        statements.append(sql)
-
-    event.listen(f.case.database.engine, "before_cursor_execute", observe)
-    denied = False
-    items = []
-    try:
-        with execution_actor_scope(actor):
-            try:
-                items = f.services.training.list()
-            except (AccessDenied, WorkspaceNotFound):
-                denied = True
-    finally:
-        event.remove(f.case.database.engine, "before_cursor_execute", observe)
-    bodies = sum("training_runs.settings_json" in sql for sql in statements)
-    (tmp_path / "training-list-boundary.json").write_text(
-        json.dumps(
-            {"denied": denied, "training_body_queries": bodies, "returned_rows": len(items)},
-            indent=2,
-        )
-    )
-    assert denied
-    assert bodies == 0 and items == []
 
 
 def capture_sql(database, operation):
@@ -161,7 +117,7 @@ def tools(design):
             )
 
     audio = register("local-source.wav", silent_wav(), "audio")
-    text = register("local-source.txt", b"Synthetic training transcript.", "text")
+    text = register("local-source.txt", b"Synthetic transcript.", "text")
     weights = register("local-model.pth", b"synthetic weights", "model")
     index = register("local-model.index", b"synthetic index", "model")
     other = register("foreign.wav", silent_wav(), "audio", foreign)
@@ -199,33 +155,6 @@ def tools(design):
     )
 
 
-def training_payload(t, name="local-narrator"):
-    return TrainingCreateRequest(
-        model_name=name,
-        source_artifact_id=t.audio.id,
-        source_text_artifact_id=t.text.id,
-        voice_id=t.voice_id,
-        settings={"epochs": 1},
-    )
-
-
-def seed_training(t, status="failed"):
-    request = training_payload(t, "seed-" + new_id())
-    with t.f.case.database.immediate_session() as session:
-        row = m.TrainingRun(
-            workspace_id=t.workspace,
-            model_name=request.model_name,
-            voice_id=t.voice_id,
-            source_artifact_id=t.audio.id,
-            source_text_artifact_id=t.text.id,
-            status=status,
-            settings_json={"private": "protected run snapshot"},
-        )
-        session.add(row)
-        session.flush()
-        return row.id
-
-
 def forbidden(*_a, **_k):
     pytest.fail("Denied local-tool operation crossed a protected effect boundary")
 
@@ -237,7 +166,6 @@ def protected_body_queries(sql):
         if any(
             column in statement
             for column in (
-                "training_runs.settings_json",
                 "artifacts.metadata_json",
                 "voices.metadata_json",
             )
@@ -251,9 +179,6 @@ def test_policy_owner_positive_scopes_resources_and_exact_operation_type(tools):
         Op.RVC_READ: {"app.read"},
         Op.RVC_CONVERT: {"app.read", "app.run"},
         Op.RVC_MODEL_WRITE: {"app.admin", "app.read", "app.write"},
-        Op.TRAINING_READ: {"app.admin", "app.read"},
-        Op.TRAINING_RUN: {"app.admin", "app.read", "app.run"},
-        Op.TRAINING_CANCEL: {"app.admin", "app.read", "app.cancel"},
     }
     actor, token = api_owner(t)
     for operation, scopes in expected.items():
@@ -285,8 +210,6 @@ def test_user_and_unrelated_admin_http_denials_precede_bodies_probe_queue_and_re
     tools, monkeypatch
 ):
     t, f = tools, tools.f
-    failed = seed_training(t)
-    active = seed_training(t, "queued")
     monkeypatch.setattr(rvc_handler, "is_rvc_available", forbidden)
     monkeypatch.setattr(rvc_handler, "get_rvc_models", forbidden)
     monkeypatch.setattr(f.services.jobs, "enqueue_in_session", forbidden)
@@ -312,10 +235,6 @@ def test_user_and_unrelated_admin_http_denials_precede_bodies_probe_queue_and_re
                     "/api/v1/rvc/convert",
                     {"source_artifact_id": t.audio.id, "settings": {"rvc_model": "local"}},
                 ),
-                ("GET", "/api/v1/training", None),
-                ("POST", "/api/v1/training", training_payload(t).model_dump()),
-                ("POST", f"/api/v1/training/{failed}/retry", {}),
-                ("POST", f"/api/v1/training/{active}/cancel", {}),
             ]:
                 response = client.open(
                     path,
@@ -323,56 +242,22 @@ def test_user_and_unrelated_admin_http_denials_precede_bodies_probe_queue_and_re
                     json=payload,
                     headers={**auth, "Idempotency-Key": "denied-local-tool"},
                 )
-                assert response.status_code in {403, 404}, (path, response.get_json())
+                assert response.status_code in {403, 404, 405}, (path, response.get_json())
 
     _result, sql = capture_sql(f.case.database, requests)
     assert protected_body_queries(sql) == []
     with f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, active).status == "queued"
         assert all(
             session.scalar(select(func.count()).select_from(model)) == count
             for model, count in before_counts.items()
         )
 
 
-def test_training_lifecycle_gate_is_before_resolver_bodies_and_effects(tools, monkeypatch):
-    t, f = tools, tools.f
-    failed = seed_training(t)
-    active = seed_training(t, "queued")
-    monkeypatch.setattr(f.services.jobs, "enqueue_in_session", forbidden)
-    monkeypatch.setattr(f.services.jobs, "request_cancel_in_session", forbidden)
-
-    def denied_calls():
-        for actor in (t.user, t.admin):
-            for operation in (
-                lambda: f.services.training.list(),
-                lambda: f.services.training.start(training_payload(t)),
-                lambda: f.services.training.retry(failed),
-                lambda: f.services.training.cancel(active),
-            ):
-                with execution_actor_scope(actor), pytest.raises((AccessDenied, WorkspaceNotFound)):
-                    operation()
-        with f.case.database.immediate_session() as session:
-            session.get_one(m.User, t.owner.user_id).is_active = False
-        with execution_actor_scope(t.admin), pytest.raises(WorkspaceNotFound):
-            f.services.training.list()
-
-    _result, sql = capture_sql(f.case.database, denied_calls)
-    assert protected_body_queries(sql) == []
-
-
-def test_original_owner_training_admission_list_retry_cancel_and_rvc_discovery(tools, monkeypatch):
-    t, f = tools, tools.f
-    with execution_actor_scope(t.owner):
-        created, job = f.services.training.start(training_payload(t))
-        assert f.services.training.list()[0]["id"] == created.id
-        assert f.services.training.cancel(created.id)["status"] == "canceled"
-        retried, retry_job = f.services.training.retry(created.id)
-        assert retried.id != created.id and retry_job.id != job.id
-        assert f.services.training.cancel(retried.id)["status"] == "canceled"
+def test_the_owner_sees_the_rvc_models(tools, monkeypatch):
+    f = tools.f
     health = []
     monkeypatch.setattr(rvc_handler, "is_rvc_available", lambda: health.append(True) or True)
-    monkeypatch.setattr(rvc_handler, "get_rvc_models", lambda _root: ["synthetic-local-model"])
+    monkeypatch.setattr(rvc_handler, "get_rvc_models", lambda: ["synthetic-local-model"])
     response = f.users.owner.get("/api/v1/rvc/models")
     assert response.status_code == 200 and response.get_json()["items"] == ["synthetic-local-model"]
     assert health == [True]
@@ -427,18 +312,11 @@ def test_direct_user_workers_and_actorless_record_borrowing_deny_before_bodies_i
     tools, monkeypatch
 ):
     t, f = tools, tools.f
-    identifier = seed_training(t, "queued")
     context = replace(
         f.case.app.extensions["pandrator"]["workflow_handlers"]._voice_workflow_context(),
         _resolve_input=forbidden,
     )
     monkeypatch.setattr(rvc_handler, "is_rvc_available", forbidden)
-    monkeypatch.setattr(trainer, "start_training", forbidden)
-    payload = {
-        **training_payload(t).model_dump(),
-        "training_id": identifier,
-        "workspace_id": t.workspace,
-    }
 
     def direct():
         with execution_actor_scope(t.owner):
@@ -448,7 +326,6 @@ def test_direct_user_workers_and_actorless_record_borrowing_deny_before_bodies_i
                     workflow_voice.upload_rvc_model,
                     {"pth_artifact_id": t.weights.id, "index_artifact_id": t.index.id},
                 ),
-                (workflow_voice.train_xtts, payload),
             ):
                 with pytest.raises(AccessDenied):
                     function(context, data, lambda *_a: None, threading.Event())
@@ -476,8 +353,8 @@ def test_direct_user_workers_and_actorless_record_borrowing_deny_before_bodies_i
         current_job_lease.reset(marker)
 
 
-def fake_local_services(t, monkeypatch, *, health=None, conversion=None, before_publish=None):
-    calls = {"health": 0, "upload": 0, "conversion": 0, "trainer": 0}
+def fake_local_services(t, monkeypatch, *, health=None, conversion=None):
+    calls = {"health": 0, "upload": 0, "conversion": 0}
 
     def available():
         calls["health"] += 1
@@ -498,22 +375,9 @@ def fake_local_services(t, monkeypatch, *, health=None, conversion=None, before_
             conversion()
         return audio
 
-    def train(settings, **kwargs):
-        calls["trainer"] += 1
-        root = t.f.services.paths.models / "xtts"
-        staging = root / ".downloads" / (".training-" + new_id())
-        staging.mkdir(parents=True)
-        for name in trainer.XTTS_MODEL_BUNDLE_FILENAMES:
-            (staging / name).write_bytes(b"synthetic training bundle")
-        if before_publish:
-            before_publish()
-        kwargs["publish_callback"](staging, root / settings["model_name"])
-        return True, "Synthetic training completed"
-
     monkeypatch.setattr(rvc_handler, "is_rvc_available", available)
     monkeypatch.setattr(rvc_handler, "upload_rvc_model", upload)
     monkeypatch.setattr(rvc_handler, "process_with_rvc", convert)
-    monkeypatch.setattr(trainer, "start_training", train)
     return calls
 
 
@@ -554,30 +418,27 @@ def assert_unpublished(t, role):
         )
 
 
-def test_registered_owner_rvc_upload_conversion_training_survive_browser_logout(tools, monkeypatch):
+def test_registered_owner_rvc_jobs_survive_browser_logout(tools, monkeypatch):
     t = tools
     calls = fake_local_services(t, monkeypatch)
     upload = enqueue_rvc(t, "rvc.model.upload", t.owner)
     conversion = enqueue_rvc(t, "rvc.convert", t.owner)
-    with execution_actor_scope(t.owner):
-        run, training = t.f.services.training.start(training_payload(t))
     assert t.f.users.owner.post("/api/v1/auth/logout", headers=t.f.users.oh).status_code == 200
-    for _job in (upload, conversion, training):
+    for _job in (upload, conversion):
         run_one(t)
-    for queued in (upload, conversion, training):
+    for queued in (upload, conversion):
         actual = t.f.services.jobs.get(queued.id)
         assert actual.status == "succeeded", actual.error_message
-    assert calls["upload"] == calls["conversion"] == calls["trainer"] == 1
+    assert calls["upload"] == calls["conversion"] == 1
     with t.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, run.id).status == "succeeded"
         outputs = list(
             session.scalars(
                 select(m.Artifact).where(
-                    m.Artifact.role.in_(["rvc_model", "rvc_audio", "xtts_model"])
+                    m.Artifact.role.in_(["rvc_model", "rvc_audio"])
                 )
             )
         )
-        assert len(outputs) == 3 and all(row.workspace_id == t.workspace for row in outputs)
+        assert len(outputs) == 2 and all(row.workspace_id == t.workspace for row in outputs)
     with execution_actor_scope(t.owner), t.f.case.database.snapshot_session() as session:
         with pytest.raises(AccessDenied):
             require_local_tool_workspace(session, Op.RVC_READ)
@@ -669,21 +530,16 @@ def test_repeated_rvc_conversion_never_rewrites_a_registered_file(tools, monkeyp
     assert (unchanged.st_ino, unchanged.st_mtime_ns) == (first.st_ino, first.st_mtime_ns)
 
 
-def test_registered_token_natural_expiry_preserves_conversion_and_training(tools, monkeypatch):
+def test_registered_token_natural_expiry_preserves_conversion(tools, monkeypatch):
     t = tools
     actor, token = api_owner(t)
     calls = fake_local_services(t, monkeypatch)
     conversion = enqueue_rvc(t, "rvc.convert", actor)
-    with execution_actor_scope(actor):
-        _run, training = t.f.services.training.start(training_payload(t))
     with t.f.case.database.immediate_session() as session:
         session.get_one(m.ApiToken, token.id).expires_at = m.utcnow() - timedelta(seconds=1)
     run_one(t)
-    run_one(t)
-    for queued in (conversion, training):
-        actual = t.f.services.jobs.get(queued.id)
-        assert actual.status == "succeeded", actual.error_message
-    assert calls["conversion"] == calls["trainer"] == 1
+    assert t.f.services.jobs.get(conversion.id).status == "succeeded"
+    assert calls["conversion"] == 1
     with execution_actor_scope(actor), t.f.case.database.snapshot_session() as session:
         with pytest.raises(AccessDenied):
             require_local_tool_workspace(session, Op.RVC_READ)
@@ -739,104 +595,6 @@ def test_late_rvc_conversion_account_loss_blocks_export_and_registration(tools, 
     assert t.f.services.jobs.get(queued.id).status == "failed"
     assert calls["conversion"] == 1 and exports == []
     assert_unpublished(t, "rvc_audio")
-
-
-def test_training_late_role_loss_before_trainer_and_publication_keeps_failure_bookkeeping(
-    tools, monkeypatch
-):
-    t = tools
-    calls = fake_local_services(t, monkeypatch)
-    with execution_actor_scope(t.owner):
-        run, queued = t.f.services.training.start(training_payload(t, "trainer-gate"))
-
-    def before_trainer(message):
-        if message == "Validating XTTS trainer":
-            with t.f.case.database.immediate_session() as session:
-                session.get_one(m.User, t.owner.user_id).is_instance_admin = False
-
-    run_one(t, kind="training.xtts", progress_hook=before_trainer)
-    assert t.f.services.jobs.get(queued.id).status == "failed" and calls["trainer"] == 0
-    with t.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, run.id).status == "failed"
-    with t.f.case.database.immediate_session() as session:
-        session.get_one(m.User, t.owner.user_id).is_instance_admin = True
-
-    def before_publish():
-        with t.f.case.database.immediate_session() as session:
-            session.get_one(m.User, t.owner.user_id).is_instance_admin = False
-
-    calls = fake_local_services(t, monkeypatch, before_publish=before_publish)
-    with execution_actor_scope(t.owner):
-        second, job = t.f.services.training.start(training_payload(t, "publication-gate"))
-    run_one(t)
-    assert t.f.services.jobs.get(job.id).status == "failed" and calls["trainer"] == 1
-    with t.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.TrainingRun, second.id).status == "failed"
-    assert not (t.f.services.paths.models / "xtts" / "publication-gate").exists()
-    assert_unpublished(t, "xtts_model")
-
-
-def test_training_execution_header_refuses_deleted_input_before_any_body(tools):
-    t = tools
-    with execution_actor_scope(t.owner):
-        run, queued = t.f.services.training.start(training_payload(t))
-    claimed = t.f.services.jobs.claim("local-gate-header", lease_seconds=300)
-    assert claimed is not None and claimed.id == queued.id
-    payload = {
-        **claimed.payload_json,
-        "_job_id": claimed.id,
-        "_lease_generation": claimed.lease_generation,
-    }
-    marker = current_job_lease.set(
-        {
-            "job_id": claimed.id,
-            "owner_id": "local-gate-header",
-            "lease_generation": claimed.lease_generation,
-        }
-    )
-    try:
-        with t.f.case.database.immediate_session() as session:
-            session.get_one(m.Artifact, t.audio.id).state = "deleted"
-
-        def proof():
-            with execution_actor_scope(t.owner), t.f.case.database.snapshot_session() as session:
-                with pytest.raises(ArtifactNotFound):
-                    require_training_execution_access(session, payload)
-
-        _result, sql = capture_sql(t.f.case.database, proof)
-        assert protected_body_queries(sql) == []
-    finally:
-        current_job_lease.reset(marker)
-
-
-def test_original_owner_foreign_training_id_is_sql_scoped_before_hydration(tools):
-    t = tools
-    with t.f.case.database.immediate_session() as session:
-        foreign = m.TrainingRun(
-            workspace_id=t.foreign,
-            model_name="foreign-private-run",
-            source_artifact_id=t.other.id,
-            settings_json={"private": "must not hydrate"},
-            status="failed",
-        )
-        session.add(foreign)
-        session.flush()
-        identifier = foreign.id
-    loaded = []
-
-    def body_loaded(row, _context):
-        loaded.append(row.id)
-
-    event.listen(m.TrainingRun, "load", body_loaded)
-    try:
-        with execution_actor_scope(t.owner):
-            with pytest.raises(TrainingNotFound):
-                t.f.services.training.retry(identifier)
-            with pytest.raises(TrainingNotFound):
-                t.f.services.training.cancel(identifier)
-    finally:
-        event.remove(m.TrainingRun, "load", body_loaded)
-    assert loaded == []
 
 
 def test_actorless_model_upload_denies_before_workspace_queries_or_effects(monkeypatch, tmp_path):

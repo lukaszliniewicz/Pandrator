@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import atexit
+import json
 import shutil
 import tempfile
 import threading
 from copy import deepcopy
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
+
 from pandrator.runtime import DataPaths
 from pandrator.web import models as m
+from pandrator.web.accounts.commands import (
+    AccountCommandError,
+)
+from pandrator.web.accounts.commands import (
+    AccountCommands as _BaseAccountCommands,
+)
 from pandrator.web.database import upgrade_database
+from pandrator.web.subtitle_review import SubtitleReviewService as _BaseSubtitleReviewService
 
 _TEMPLATE_DIRECTORY = tempfile.TemporaryDirectory(prefix="pandrator-web-test-schema-")
 atexit.register(_TEMPLATE_DIRECTORY.cleanup)
@@ -116,3 +126,251 @@ def placed_test_sounds(database, session_id: str, cue_ids) -> list[tuple[str, st
             (cues[key]["placement_status"], cues[key]["anchor_json"].get("segment_id"))
             for key in cue_ids
         ]
+
+def append_job_log(queue, job_id, message, *, level="INFO", logger="", trace=""):
+    with queue.database.session() as session:
+        queue._event(
+            session,
+            job_id,
+            "job.log",
+            {
+                "level": str(level or "INFO").upper(),
+                "message": str(message),
+                "logger": str(logger or ""),
+                **({"trace": str(trace)} if trace else {}),
+            },
+        )
+
+
+def latest_event_id(database) -> int:
+    from sqlalchemy import func, select
+
+    with database.snapshot_session() as session:
+        return int(session.scalar(select(func.max(m.JobEvent.id))) or 0)
+
+
+def waiting_for_jobs(queue, records):
+    with queue.database.session() as session:
+        return queue.waiting_for_jobs_in_session(session, records)
+
+
+def prepare_agent_resume(store, run_id):
+    with store.database.immediate_session() as session:
+        run, job = store.prepare_resume_in_session(session, run_id)
+        session.expunge(run)
+        session.expunge(job)
+        return run, job
+
+
+def save_review(
+    service,
+    session_id,
+    stage,
+    expected_revision,
+    values,
+    *,
+    dry_run=False,
+    source_artifact_id=None,
+    expected_source_hash=None,
+    db_session=None,
+    published_paths=None,
+    attribution=None,
+    reviewed_override=None,
+    _prepared_canonical=None,
+    _prepared_composition_settings=None,
+    _prepared_composition_hash=None,
+):
+    from pandrator.web.subtitle_review import (
+        _SessionContext,
+        cleanup_review_publications,
+    )
+
+    prepared = service.prepare_review(
+        session_id, stage, expected_revision, values, dry_run=dry_run,
+        source_artifact_id=source_artifact_id, expected_source_hash=expected_source_hash,
+        db_session=db_session, attribution=attribution, reviewed_override=reviewed_override,
+        _prepared_canonical=_prepared_canonical,
+        _prepared_composition_settings=_prepared_composition_settings,
+        _prepared_composition_hash=_prepared_composition_hash,
+    )
+    if isinstance(prepared, dict):
+        return prepared
+    owned_paths = []
+    try:
+        with (
+            service.database.immediate_session()
+            if db_session is None
+            else _SessionContext(db_session)
+        ) as session:
+            result = service.publish_prepared_review_in_session(session, prepared, owned_paths)
+        if published_paths is not None:
+            published_paths.extend(owned_paths)
+        return result
+    except BaseException:
+        cleanup_review_publications(owned_paths)
+        raise
+    finally:
+        prepared.cleanup()
+
+
+def save_passage_review(
+    service,
+    session_id,
+    stage,
+    expected_revision,
+    values,
+    *,
+    dry_run=False,
+    source_artifact_id,
+    expected_source_hash,
+    expected_composition_hash,
+    attribution=None,
+    reviewed_override=None,
+):
+    from pandrator.web.subtitle_review import cleanup_review_publications
+
+    prepared = service.prepare_passage_review(
+        session_id, stage, expected_revision, values, dry_run=dry_run,
+        source_artifact_id=source_artifact_id,
+        expected_source_hash=expected_source_hash,
+        expected_composition_hash=expected_composition_hash,
+        attribution=attribution, reviewed_override=reviewed_override,
+    )
+    if isinstance(prepared, dict):
+        return prepared
+    paths = []
+    try:
+        with service.database.immediate_session() as session:
+            return service.publish_prepared_review_in_session(session, prepared, paths)
+    except BaseException:
+        cleanup_review_publications(paths)
+        raise
+    finally:
+        prepared.cleanup()
+
+
+class SubtitleReviewService(_BaseSubtitleReviewService):
+    def save_review(
+        self, session_id, stage, expected_revision, values, *, dry_run=False,
+        source_artifact_id=None, expected_source_hash=None, db_session=None,
+        published_paths=None, attribution=None, reviewed_override=None,
+        _prepared_canonical=None, _prepared_composition_settings=None,
+        _prepared_composition_hash=None,
+    ):
+        return save_review(
+            self, session_id, stage, expected_revision, values, dry_run=dry_run,
+            source_artifact_id=source_artifact_id,
+            expected_source_hash=expected_source_hash, db_session=db_session,
+            published_paths=published_paths, attribution=attribution,
+            reviewed_override=reviewed_override,
+            _prepared_canonical=_prepared_canonical,
+            _prepared_composition_settings=_prepared_composition_settings,
+            _prepared_composition_hash=_prepared_composition_hash,
+        )
+
+    def save_passage_review(
+        self, session_id, stage, expected_revision, values, *, dry_run=False,
+        source_artifact_id, expected_source_hash, expected_composition_hash,
+        attribution=None, reviewed_override=None,
+    ):
+        return save_passage_review(
+            self, session_id, stage, expected_revision, values, dry_run=dry_run,
+            source_artifact_id=source_artifact_id,
+            expected_source_hash=expected_source_hash,
+            expected_composition_hash=expected_composition_hash,
+            attribution=attribution, reviewed_override=reviewed_override,
+        )
+
+
+class AccountCommands(_BaseAccountCommands):
+    def list_users(self, actor):
+        with self.database.immediate_session() as session:
+            return self.list_users_in_session(session, actor)
+
+    def create_user(self, actor, *, login_name, display_name, role="user"):
+        try:
+            with self.database.immediate_session() as session:
+                return self.create_user_in_session(
+                    session,
+                    actor,
+                    login_name=login_name,
+                    display_name=display_name,
+                    role=role,
+                )
+        except IntegrityError:
+            raise AccountCommandError(
+                "login_name_taken", "That login name is already in use.", 409
+            ) from None
+
+    def update_user(
+        self,
+        actor,
+        target_user_id,
+        *,
+        expected_auth_revision,
+        display_name=None,
+        role=None,
+        is_active=None,
+    ):
+        with self.database.immediate_session() as session:
+            return self.update_user_in_session(
+                session,
+                actor,
+                target_user_id,
+                expected_auth_revision=expected_auth_revision,
+                display_name=display_name,
+                role=role,
+                is_active=is_active,
+            )
+
+    def issue_password_reset(
+        self, actor, target_user_id, *, expected_auth_revision, ttl_seconds=1800
+    ):
+        with self.database.immediate_session() as session:
+            return self.issue_password_reset_in_session(
+                session,
+                actor,
+                target_user_id,
+                expected_auth_revision=expected_auth_revision,
+                ttl_seconds=ttl_seconds,
+            )
+
+def import_sound(services_or_domain, path, display_name, *, workspace_id=None):
+    from pandrator.web import sound_imports
+
+    owner = services_or_domain.sounds
+    prepared = sound_imports.prepare_import(owner.paths, owner.artifacts, path, display_name)
+    try:
+        with owner.database.immediate_session() as session:
+            return sound_imports.import_in_session(
+                session,
+                owner.paths,
+                owner.artifacts,
+                prepared,
+                workspace_id=workspace_id,
+            )
+    finally:
+        sound_imports.cleanup_prepared_import(prepared)
+
+
+def kept_speech_plan(messages):
+    """The planner's answer that leaves the text as it is."""
+    user = next(row["content"] for row in messages if row["role"] == "user")
+    payload = json.loads(user[user.index("{") :])
+    case = payload.get("case", payload)
+    return json.dumps(
+        {
+            "case_id": case["case_id"],
+            **(
+                {"speech_template": case["protected_speech_template"]}
+                if "protected_speech_template" in case
+                else {}
+            ),
+            "decisions": [
+                {"span_id": row["id"], "action": "keep", "confidence": "high"}
+                for row in case.get("unresolved_candidates", [])
+            ],
+            "discoveries": [],
+            "prosody": [],
+        }
+    )

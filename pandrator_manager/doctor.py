@@ -7,13 +7,14 @@ import os
 import shutil
 import sqlite3
 import threading
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .autostart import autostart_adapter
+from .autostart import autostart_adapter, read_start_at_login_preference
 from .components import ComponentRegistry
 from .components.slots import active_component_path
 from .context import ManagerContext
@@ -39,6 +40,7 @@ from .state import ManagerStore
 from .state.migrations import MIGRATIONS
 from .supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 from .tls import CA_ENVIRONMENT_KEYS, select_ca_bundle
+from .tray_autostart import tray_autostart_status
 
 _STALE_TRANSACTION_SECONDS = 24 * 60 * 60
 _STALE_OPERATION_SECONDS = 60 * 60
@@ -82,13 +84,14 @@ _STOP_CHECK_STEPS = 10_000
 
 
 def _sqlite_health(
-    path: Path, stop: threading.Event | None = None
+    path: Path,
+    stop: threading.Event | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Inspect an existing database through SQLite's read-only URI.
+    """Inspect the Manager's own database through SQLite's read-only URI.
 
-    ``quick_check`` reads the whole file, minutes for a library of several
-    gigabytes on a busy disk. When ``stop`` is set the check is abandoned, so a
-    Manager that is shutting down does not wait for it.
+    ``quick_check`` reads the whole file, so only the Manager's small state
+    database is checked here. The application library has its own route. When
+    ``stop`` is set a full check is abandoned on shutdown.
     """
 
     if not path.is_file():
@@ -111,7 +114,7 @@ def _sqlite_health(
         return "error", {
             "path": str(path),
             "error_type": type(error).__name__,
-            "message": str(error),
+            "error": str(error),
         }
     return (
         ("ok" if quick_check == ["ok"] else "error"),
@@ -121,6 +124,102 @@ def _sqlite_health(
             "user_version": user_version,
         },
     )
+
+
+def _alembic_revision(path: Path) -> tuple[str, dict[str, Any]]:
+    """Read Pandrator's Alembic revision without comparing it to Manager's schema."""
+
+    if not path.is_file():
+        return "missing", {"path": str(path)}
+    uri = path.resolve(strict=False).as_uri() + "?mode=ro"
+    deadline = time.monotonic() + 2
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
+            connection.set_progress_handler(
+                lambda: 1 if time.monotonic() >= deadline else 0,
+                10_000,
+            )
+            row = connection.execute(
+                "SELECT version_num FROM alembic_version LIMIT 1"
+            ).fetchone()
+    except (OSError, sqlite3.Error) as error:
+        if "no such table" in str(error).casefold():
+            return "missing", {"path": str(path), "reason": "no_revision_table"}
+        return "error", {
+            "path": str(path),
+            "error_type": type(error).__name__,
+            "error": str(error)[:200],
+        }
+    revision = str(row[0] or "") if row is not None else ""
+    if not revision:
+        return "missing", {"path": str(path)}
+    return "ok", {"path": str(path), "alembic_revision": revision}
+
+
+_STEPS_PER_PAGE_ESTIMATE = 20
+_PROGRESS_STEP_COUNT = 10_000
+
+
+def _full_library_check(
+    path: Path,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    stop: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Run SQLite's own integrity check, reporting pages and steps to callers."""
+
+    if not path.is_file():
+        return {
+            "status": "missing",
+            "path": str(path),
+            "quick_check": ["database is missing"],
+        }
+    uri = path.resolve(strict=False).as_uri() + "?mode=ro"
+    steps = 0
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
+            total_pages = int(
+                connection.execute("PRAGMA page_count").fetchone()[0]
+            )
+
+            def handler() -> int:
+                nonlocal steps
+                if stop is not None and stop.is_set():
+                    return 1
+                steps += _PROGRESS_STEP_COUNT
+                if progress is not None:
+                    progress(steps, total_pages)
+                return 0
+
+            connection.set_progress_handler(handler, _PROGRESS_STEP_COUNT)
+            quick_check = [
+                str(row[0])
+                for row in connection.execute("PRAGMA quick_check").fetchall()
+            ]
+            user_version = int(
+                connection.execute("PRAGMA user_version").fetchone()[0]
+            )
+    except (OSError, sqlite3.Error) as error:
+        if stop is not None and stop.is_set():
+            return {"status": "stopped", "path": str(path)}
+        # The primary code is the last byte of SQLite's extended one.
+        code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+        if code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            return {"status": "damaged", "path": str(path), "quick_check": [str(error)]}
+        return {
+            "status": "error",
+            "path": str(path),
+            "error_type": type(error).__name__,
+            "message": str(error),
+        }
+    return {
+        "status": "ok" if quick_check == ["ok"] else "damaged",
+        "path": str(path),
+        "quick_check": quick_check,
+        "user_version": user_version,
+        "pages_total": total_pages,
+        "steps": steps,
+    }
 
 
 class ManagerDoctor:
@@ -134,12 +233,14 @@ class ManagerDoctor:
         *,
         supervisor: ProcessSupervisor | None = None,
         stop: threading.Event | None = None,
+        library_check: dict[str, Any] | None = None,
     ) -> None:
         self.context = context
         self.store = store
         self.registry = registry
         self.supervisor = supervisor
         self.stop = stop
+        self.library_check = library_check
         self.planner = Planner(context, registry)
 
     def inspect(self) -> DoctorReport:
@@ -294,19 +395,19 @@ class ManagerDoctor:
             **details,
         )
         app_database = layout.data / "pandrator.sqlite3"
-        app_state, app_details = _sqlite_health(app_database, self.stop)
-        if app_state == "missing":
-            status = "warning"
-            message = "Pandrator application database is not present."
-        elif app_state == "stopped":
-            status = "warning"
-            message = "The Manager stopped before the application database was checked."
-        elif app_state == "ok":
+        app_state, app_details = _alembic_revision(app_database)
+        if app_state == "ok":
             status = "pass"
-            message = "Pandrator application database passed SQLite integrity checks."
+            message = (
+                "Pandrator application database is at revision "
+                f"{app_details['alembic_revision']}."
+            )
+        elif app_state == "missing":
+            status = "warning"
+            message = "Pandrator application database revision is not present yet."
         else:
-            status = "error"
-            message = "Pandrator application database failed SQLite integrity checks."
+            status = "warning"
+            message = "Pandrator application database could not be read."
         yield _check(
             "database.pandrator",
             "database",
@@ -315,6 +416,46 @@ class ManagerDoctor:
             repairable=False,
             **app_details,
         )
+        last = self.library_check
+        if last is None or not last.get("finished_at"):
+            yield _check(
+                "database.pandrator.full_check",
+                "database",
+                "pass",
+                "The full library check has not run yet.",
+                repairable=False,
+            )
+        else:
+            result = last.get("result") or {}
+            outcome = result.get("status")
+            if outcome == "ok":
+                check_status = "pass"
+                detail = "the library passed SQLite integrity checks."
+            elif outcome == "stopped":
+                check_status = "warning"
+                detail = "it was stopped before it finished."
+            elif outcome == "missing":
+                check_status = "warning"
+                detail = "no application database was found."
+            elif outcome == "error":
+                check_status = "warning"
+                detail = "the database could not be opened or read; try again."
+            else:
+                check_status = "error"
+                detail = "it reported a damaged database."
+            yield _check(
+                "database.pandrator.full_check",
+                "database",
+                check_status,
+                (
+                    f"The last full library check ran at {last['finished_at']}; "
+                    + detail
+                ),
+                repairable=False,
+                checked_at=last["finished_at"],
+                status_of_check=outcome,
+                quick_check=result.get("quick_check"),
+            )
 
     def _release_checks(self) -> Iterable[DoctorCheck]:
         layout = self.context.layout
@@ -741,23 +882,50 @@ class ManagerDoctor:
                 reason=str(error),
             )
             return
+        # A systemd unit that is written but not enabled starts nothing.
+        manager_starts = status.installed and status.enabled is not False
+        preference = read_start_at_login_preference(layout)
+        tray = tray_autostart_status(layout)
+        tray_installed = bool(tray.get("installed"))
+        start_enabled = (
+            preference if preference is not None else tray_installed
+        )
+        if preference is True and not (tray_installed or manager_starts):
+            check_status = "warning"
+            message = (
+                "Pandrator is set to start when you log in, but the login "
+                "entry is missing."
+            )
+            repairable = True
+        elif start_enabled and tray_installed:
+            check_status = "pass"
+            message = "Pandrator starts when you log in."
+            repairable = False
+        elif manager_starts:
+            check_status = "pass"
+            message = "Per-user manager autostart is installed."
+            repairable = False
+        else:
+            check_status = "pass"
+            message = "Pandrator does not start when you log in."
+            repairable = False
         yield _check(
             "integration.autostart",
             "integration",
-            "pass" if status.installed else "warning",
-            (
-                "Per-user manager autostart is installed."
-                if status.installed
-                else "Per-user manager autostart is not installed."
-            ),
-            repairable=not status.installed and status.supported,
-            repair_target="autostart",
+            check_status,
+            message,
+            repairable=repairable,
+            repair_target="autostart" if repairable else None,
             supported=status.supported,
             installed=status.installed,
             enabled=status.enabled,
             active=status.active,
             path=status.path,
             platform_message=status.message,
+            start_at_login=start_enabled,
+            start_at_login_saved=preference,
+            tray_installed=tray_installed,
+            tray_path=tray.get("path"),
         )
 
     def _transaction_checks(self) -> Iterable[DoctorCheck]:

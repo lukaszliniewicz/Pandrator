@@ -160,9 +160,9 @@ def test_each_missing_file_requires_a_fresh_grant_and_pins_config_to_model_snaps
 
     assert authorization_calls == [None, None, None]
     assert downloads == [
-        (MODEL_REPOSITORY, MODEL_FILENAME, None),
+        (MODEL_REPOSITORY, MODEL_FILENAME, assets._COMMITS[MODEL_REPOSITORY]),
         (MODEL_REPOSITORY, "config.json", MODEL_COMMIT),
-        (TOKENIZER_REPOSITORY, TOKENIZER_FILENAME, None),
+        (TOKENIZER_REPOSITORY, TOKENIZER_FILENAME, assets._COMMITS[TOKENIZER_REPOSITORY]),
     ]
     assert resolved.model_directory == model_directory
     assert resolved.tokenizer_path == tokenizer_path
@@ -191,7 +191,7 @@ def test_revocation_after_first_fetch_denies_the_next_missing_file(
         cache_dir: Path | None = None,
     ) -> str:
         downloads.append((repo_id, filename))
-        assert revision is None
+        assert revision == assets._COMMITS[MODEL_REPOSITORY]
         allowed[0] = False
         return str(_write(model_directory / MODEL_FILENAME))
 
@@ -382,12 +382,12 @@ def test_transient_acquisition_denial_does_not_poison_loader_or_reload_model(
     monkeypatch.setattr(sentence_segmenter, "resolve_sentence_segmenter_assets", resolve)
 
     with model_acquisition_scope(None):
-        assert sentence_segmenter.is_available() is False
+        assert sentence_segmenter._get_segmenter() is None
     assert sentence_segmenter._SEGMENTER_FAILED_AT is None
 
     with model_acquisition_scope(lambda: None):
-        assert sentence_segmenter.is_available() is True
-        assert sentence_segmenter.is_available() is True
+        assert sentence_segmenter._get_segmenter() is not None
+        assert sentence_segmenter._get_segmenter() is not None
         assert sentence_segmenter.split_text("One sentence.") == ["One sentence."]
 
     assert resolve.call_count == 2

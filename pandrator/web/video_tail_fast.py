@@ -40,6 +40,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import (
     CONCAT_MEMBER_OPTIONS,
     GENERATED_CONCAT_INPUT_OPTIONS,
@@ -207,7 +208,7 @@ def _run_probe(
             "ffprobe read failed: " + (detail[-1][-200:] if detail else "non-zero exit status.")
         )
     try:
-        payload = json.loads(completed.stdout or "{}")
+        payload = read_ffprobe_json(completed.stdout or "{}")
     except json.JSONDecodeError as error:
         raise _Ineligible("ffprobe returned invalid JSON.") from error
     if not isinstance(payload, dict):

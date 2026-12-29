@@ -371,7 +371,11 @@ test('a lost or stale speaker plan can be copied, keeping unchanged blocks', asy
         if (suffix) {
           const id = decodeURIComponent(suffix.slice(1));
           const found = plans.find((item) => item.id === id);
-          await route.fulfill({ json: { ...found, items: units } });
+          await route.fulfill(
+            found
+              ? { json: { ...found, items: units } }
+              : { status: 404, json: { detail: 'Plan not found.' } }
+          );
         } else
           await route.fulfill({
             json: {

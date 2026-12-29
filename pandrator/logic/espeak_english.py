@@ -29,7 +29,6 @@ _ABBREVIATIONS = (
     (re.compile(r"\bi\.\s?e\.,?"), "that is,"),
     (re.compile(r"\bviz\.,?"), "namely,"),
     (re.compile(r"\b[Nn]os\.\s?(?=\d)"), "numbers "),
-    (re.compile(r"\b[Nn]o\.\s?(?=\d)"), "number "),
     (re.compile(r"\bpp\.\s?(?=\d)"), "pages "),
     (re.compile(r"\bp\.\s?(?=\d)"), "page "),
     (re.compile(r"\b[Vv]ol\.\s?(?=[\dIVX])"), "Volume "),
@@ -73,6 +72,11 @@ _NOT_A_YEAR = re.compile(
     r"horses|ships|guns|houses|acres|barrels|bottles|books|letters|members|others|per\b|percent)\b",
     re.IGNORECASE,
 )
+
+# "no. 5" is the issue, but "The answer is no. 5 men stayed." is a refusal and a new sentence.
+_NO = re.compile(r"\b([Nn])o\.\s?(\d+)")
+_REFUSAL_BEFORE = re.compile(r"\b(?:said|says|answered|replied|is|was)\s*$", re.IGNORECASE)
+_OPENING_QUOTES = "“\"'‘"
 
 _ROMAN_DIGITS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 _ROMAN = r"(?=[IVXLC])(?:C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
@@ -201,6 +205,21 @@ def _roman_value(numeral: str) -> int:
     )
 
 
+def _no(match: re.Match[str]) -> str:
+    if match[1] == "n":
+        before = match.string[: match.start()]
+        if _REFUSAL_BEFORE.search(before) or (before and before[-1] in _OPENING_QUOTES):
+            # "5 people came" and "1 in 5 people" begin a new sentence; "no. 8
+            # in the table" and "no. 1 in 2019" do not.  The number itself can
+            # go on: "3.5 seconds", "1,000 people".
+            if re.match(
+                r"(?:[.,]\d+)*\s*(?:(?!(?:in|on|at)\b)[a-z]|in (?!(?:1\d|20)\d\d\b)\d)",
+                match.string[match.end() :],
+            ):
+                return match[0]
+    return f"number {match[2]}"
+
+
 def _division(match: re.Match[str]) -> str:
     word, space, numeral, stop = match.groups()
     following = match.string[match.end() :]
@@ -218,6 +237,8 @@ def _division(match: re.Match[str]) -> str:
 def _ruler(match: re.Match[str]) -> str:
     name = match[1] or match[3]
     numeral = match[2] or match[4]
+    if name == "Malcolm" and numeral == "X":
+        return match[0]  # Malcolm X is a name, not a regnal numeral.
     following = match.string[match.end() :]
     if numeral == "I" and not re.match(r"[,;:.!?)]|\s*$|\s+of\b|\s+and\b|\s+was\b|\s+had\b|[’']s\b", following):
         return match[0]
@@ -262,6 +283,7 @@ def prepare_english_for_espeak(text: str) -> str:
     result = _TITLE.sub(_title, text)
     result = _BARE_TITLE.sub(lambda match: _TITLES[match[1]], result)
     result = _CLOSING_ABBREVIATION.sub(_closing_abbreviation, result)
+    result = _NO.sub(_no, result)
     for pattern, word in _ABBREVIATIONS:
         result = pattern.sub(word, result)
     result = _MONEY.sub(_money, result)

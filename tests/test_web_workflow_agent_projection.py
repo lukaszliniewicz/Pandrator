@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import workflows
+from pandrator.web import workflow_stages
 from pandrator.web.database import Database
 from pandrator.web.job_identity import job_creation_ownership
 from pandrator.web.jobs import JobQueue
@@ -25,7 +25,7 @@ from pandrator.web.models import (
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflows import WorkflowService
-from scripts.phase0_baseline import QueryCounter
+from tests.support.phase0 import QueryCounter
 from tests.web_test_support import prepare_web_test_data_root
 
 BASE = datetime(2026, 10, 1, tzinfo=UTC)
@@ -73,7 +73,7 @@ def projection_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
             job.workspace_id = ownership.workspace_id
             job.project_id = ownership.project_id
             session.add(job)
-        monkeypatch.setattr(workflows, "utcnow", lambda: METRIC_NOW)
+        monkeypatch.setattr(workflow_stages, "utcnow", lambda: METRIC_NOW)
         yield ProjectionCase(
             database, WorkflowService(database, JobQueue(database)), record.id, job_id
         )

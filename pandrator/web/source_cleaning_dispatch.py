@@ -47,7 +47,7 @@ from .models import (
 )
 from .review_holds import require_no_live_review_holds
 from .source_narration_settings import validate_source_narration_settings
-from .workspace import resolve_primary_source
+from .source_resolution import resolve_primary_source
 from .workspace_settings import WorkspaceSettingsService
 
 _PHASE_ALLOWED_OPERATIONS: dict[str, tuple[str, ...]] = {

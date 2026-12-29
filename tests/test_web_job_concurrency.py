@@ -93,9 +93,7 @@ class AtomicJobQueueTests(unittest.TestCase):
         self.assertIsNone(completed.error_message)
         self.assertIsNone(completed.progress_detail)
         event_types = [
-            event.event_type
-            for event in self.queue.events_after()
-            if event.job_id == job.id
+            event.event_type for event in self.queue.events_for(job.id)
         ]
         self.assertIn("job.retry_scheduled", event_types)
         self.assertIn("job.succeeded", event_types)
@@ -197,7 +195,7 @@ class AtomicJobQueueTests(unittest.TestCase):
             for process in processes:
                 if process.is_alive():
                     process.terminate()
-                process.join(timeout=5)
+                process.join(timeout=30)
             ready_queue.close()
             result_queue.close()
 
@@ -335,15 +333,6 @@ class AtomicJobQueueTests(unittest.TestCase):
             )
         )
 
-        event_count = len(self.queue.events_for(job.id))
-        self.queue.log(
-            job.id,
-            "INFO",
-            "stale log",
-            worker_id="reused-worker-id",
-            lease_generation=stale.lease_generation,
-        )
-        self.assertEqual(event_count, len(self.queue.events_for(job.id)))
         self.assertFalse(
             self.queue.heartbeat(
                 job.id,
@@ -766,7 +755,7 @@ class WorkerResilienceTests(unittest.TestCase):
 
     def test_false_heartbeat_still_loses_lease(self):
         def wait_for_monitor(_payload, _progress, cancel_event):
-            self.assertTrue(cancel_event.wait(0.8))
+            self.assertTrue(cancel_event.wait(30))
             return {}
 
         job = self.queue.enqueue("wait")

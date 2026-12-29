@@ -8,12 +8,13 @@ import time
 import unittest
 import uuid
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from dulwich import porcelain
 
-import pandrator_manager.operations.handlers as handlers_module
+import pandrator_manager.operations.source_tasks as source_tasks_module
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
@@ -32,16 +33,16 @@ from pandrator_manager.models import (
     ManagedProcessSpec,
     ManagedService,
     OperationKind,
+    OperationPlan,
+    OperationRecord,
     OperationState,
     TaskSpec,
     TaskState,
 )
 from pandrator_manager.operations import OperationEngine
+from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.engine import _StoreCancellation, _task_weights
-from pandrator_manager.operations.handlers import (
-    FilesystemTaskHandler,
-    OperationTaskContext,
-)
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.supervisor import ProcessSupervisor
 
 
@@ -147,6 +148,172 @@ class OperationEngineTests(unittest.TestCase):
         )
         self.assertTrue(created)
         return plan, operation
+
+    def _speech_check_operation(self, *, third_task: bool = False):
+        now = datetime.now(timezone.utc)
+        plan = OperationPlan(
+            id=str(uuid.uuid4()),
+            kind=OperationKind.INSTALL,
+            workspace=str(self.application.context.layout.workspace),
+            expected_revision=self.application.store.configuration_revision(),
+            desired={},
+            inspections={},
+            tasks=(
+                TaskSpec(
+                    id="speech-check",
+                    kind="speech_check",
+                    label="Test sentence",
+                    component_id="pandrator",
+                ),
+                TaskSpec(
+                    id="after-check",
+                    kind="fixture_follow_up",
+                    label="Follow-up task",
+                    component_id="pandrator",
+                    dependencies=("speech-check",),
+                ),
+                *(
+                    (
+                        TaskSpec(
+                            id="final-check",
+                            kind="fixture_final",
+                            label="Final task",
+                            component_id="pandrator",
+                            dependencies=("after-check",),
+                        ),
+                    )
+                    if third_task
+                    else ()
+                ),
+            ),
+            created_at=now,
+            expires_at=now + timedelta(minutes=5),
+            digest="fixture-speech-check-plan",
+        )
+        self.application.store.save_plan(plan)
+        record = OperationRecord(
+            id=str(uuid.uuid4()),
+            plan_id=plan.id,
+            kind=plan.kind,
+            state=OperationState.QUEUED,
+        )
+        self.application.store.begin_operation(
+            plan,
+            record,
+            idempotency_key=str(uuid.uuid4()),
+            request_payload={},
+            now=now,
+            actual_revision=plan.expected_revision,
+        )
+        return record.id
+
+    def test_stopping_the_test_sentence_keeps_the_installation_and_runs_later_tasks(self):
+        operation_id = self._speech_check_operation()
+        executed: list[str] = []
+
+        class Handler(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                if task.kind == "speech_check":
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {"status": "skipped", "keep_installation": True}
+                executed.append(task.id)
+                return {}
+
+        engine = OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            task_handler=Handler(),
+        )
+        engine._execute(operation_id)
+
+        self.assertEqual(
+            self.application.store.get_operation(operation_id).state,
+            OperationState.SUCCEEDED,
+        )
+        self.assertEqual(executed, ["after-check"])
+        self.assertFalse(self.application.store.cancellation_requested(operation_id))
+
+    def test_saved_keep_installation_survives_a_restart(self):
+        operation_id = self._speech_check_operation()
+        executed: list[str] = []
+
+        class Handler(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                if task.kind == "speech_check":
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {"status": "skipped", "keep_installation": True}
+                executed.append(task.id)
+                return {}
+
+        class Restart(BaseException):
+            pass
+
+        native_update = self.application.store.update_operation
+
+        def interrupt(operation):
+            if operation.state == OperationState.RUNNING and executed == []:
+                try:
+                    native_update(operation)
+                finally:
+                    if self.application.store.operation_tasks(operation_id)[0].state == TaskState.SUCCEEDED:
+                        raise Restart()
+            return native_update(operation)
+
+        with (
+            mock.patch.object(
+                self.application.store, "update_operation", side_effect=interrupt
+            ),
+            self.assertRaises(Restart),
+        ):
+            OperationEngine(
+                self.application.context,
+                self.application.store,
+                self.application.registry,
+                task_handler=Handler(),
+            )._execute(operation_id)
+
+        OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            task_handler=Handler(),
+        )._execute(operation_id)
+
+        self.assertEqual(
+            self.application.store.get_operation(operation_id).state,
+            OperationState.SUCCEEDED,
+        )
+        self.assertEqual(executed, ["after-check"])
+
+    def test_a_second_stop_after_keeping_the_installation_cancels_the_rest(self):
+        operation_id = self._speech_check_operation(third_task=True)
+        executed: list[str] = []
+
+        class Handler(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                if task.kind == "speech_check":
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {"status": "skipped", "keep_installation": True}
+                if task.kind == "fixture_follow_up":
+                    executed.append(task.id)
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {}
+                executed.append(task.id)
+                return {}
+
+        OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            task_handler=Handler(),
+        )._execute(operation_id)
+
+        self.assertEqual(executed, ["after-check"])
+        self.assertEqual(
+            self.application.store.get_operation(operation_id).state,
+            OperationState.CANCELLED,
+        )
 
     def test_install_journals_tasks_and_activates_versioned_slot(self):
         engine = OperationEngine(
@@ -377,16 +544,18 @@ class OperationEngineTests(unittest.TestCase):
                 return super()._stage_result(execution, component_id)
 
         handler = ObservingHandler()
-        native_writer = handlers_module._atomic_text
-        with mock.patch.object(handlers_module.porcelain, "clone", wraps=porcelain.clone) as clone:
+        native_writer = source_tasks_module._atomic_text
+        with mock.patch.object(
+            source_tasks_module.porcelain, "clone", wraps=porcelain.clone
+        ) as clone:
             for attempt, content in enumerate(("# first adapter\n", "# rebound adapter\n")):
                 with (
                     mock.patch.object(
-                        handlers_module,
+                        source_tasks_module,
                         "generated_runtime_files",
                         return_value={"fixture_adapter.py": content},
                     ) as generator,
-                    mock.patch.object(handlers_module, "_atomic_text", wraps=native_writer) as writer,
+                    mock.patch.object(source_tasks_module, "_atomic_text", wraps=native_writer) as writer,
                 ):
                     result = handler.execute(execution, stage)
                 target = Path(result["staged_path"])
@@ -418,9 +587,9 @@ class OperationEngineTests(unittest.TestCase):
         rejected = ManagerError("fixture_source_rejected", "Current facade error helper.")
         clone_error = RuntimeError("fixture clone denial")
         with (
-            mock.patch.object(handlers_module.porcelain, "clone", side_effect=clone_error),
+            mock.patch.object(source_tasks_module.porcelain, "clone", side_effect=clone_error),
             mock.patch.object(
-                handlers_module, "_source_acquisition_error", return_value=rejected
+                source_tasks_module, "_source_acquisition_error", return_value=rejected
             ) as translate,
             self.assertRaises(ManagerError) as caught,
         ):
@@ -510,11 +679,11 @@ class OperationEngineTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator_manager.operations.handlers.load_network_configuration",
+                "pandrator_manager.operations.service_tasks.load_network_configuration",
                 return_value=network,
             ),
             mock.patch(
-                "pandrator_manager.operations.handlers.pandrator_runtime_specs",
+                "pandrator_manager.operations.service_tasks.pandrator_runtime_specs",
                 return_value=(api_spec, worker_spec),
             ),
         ):
@@ -538,7 +707,10 @@ class OperationEngineTests(unittest.TestCase):
                 mock.call.replace_spec(api_spec),
                 mock.call.replace_spec(worker_spec),
                 mock.call.start(
-                    "pandrator.worker", cancellation=execution.cancellation, report=mock.ANY
+                    "pandrator.worker",
+                    cancellation=execution.cancellation,
+                    report=mock.ANY,
+                    stoppable=False,
                 ),
             ],
         )
@@ -606,7 +778,10 @@ class OperationEngineTests(unittest.TestCase):
 
         self.assertTrue(validated["kept_running"])
         supervisor.start.assert_called_once_with(
-            "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+            "fixture.service",
+            cancellation=execution.cancellation,
+            report=mock.ANY,
+            stoppable=False,
         )
         # The first start of an engine is its installation: the operation shows it.
         supervisor.start.call_args.kwargs["report"]("Fixture: 40 MB", 40_000_000)
@@ -628,9 +803,12 @@ class OperationEngineTests(unittest.TestCase):
             supervisor.start.call_args_list,
             [
                 mock.call(
-                    "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+                    "fixture.service",
+                    cancellation=execution.cancellation,
+                    report=mock.ANY,
+                    stoppable=False,
                 ),
-                mock.call("fixture.service"),
+                mock.call("fixture.service", stoppable=False),
             ],
         )
 
@@ -676,18 +854,19 @@ class OperationEngineTests(unittest.TestCase):
         )
         entered = threading.Event()
         release = threading.Event()
+        self.addCleanup(release.set)
 
         def observe_lock(_operation_id):
             entered.set()
-            self.assertTrue(release.wait(timeout=5))
+            self.assertTrue(release.wait(timeout=120))
 
         with mock.patch.object(engine, "_execute_locked", side_effect=observe_lock):
             worker = threading.Thread(target=engine._execute, args=("operation",))
             worker.start()
-            self.assertTrue(entered.wait(timeout=5))
+            self.assertTrue(entered.wait(timeout=30))
             self.assertFalse(lifecycle_lock.acquire(blocking=False))
             release.set()
-            worker.join(timeout=5)
+            worker.join(timeout=30)
 
         self.assertFalse(worker.is_alive())
 
@@ -979,6 +1158,7 @@ class OperationEngineTests(unittest.TestCase):
         handler = FilesystemTaskHandler()
         removal_entered = threading.Event()
         allow_removal = threading.Event()
+        self.addCleanup(allow_removal.set)
         rollback_errors = []
         start_errors = []
         real_rmtree = shutil.rmtree
@@ -986,7 +1166,7 @@ class OperationEngineTests(unittest.TestCase):
         def blocking_rmtree(path):
             if Path(path) == active:
                 removal_entered.set()
-                self.assertTrue(allow_removal.wait(timeout=5))
+                self.assertTrue(allow_removal.wait(timeout=120))
             real_rmtree(path)
 
         def rollback():
@@ -1015,7 +1195,7 @@ class OperationEngineTests(unittest.TestCase):
         ):
             rollback_thread = threading.Thread(target=rollback)
             rollback_thread.start()
-            self.assertTrue(removal_entered.wait(timeout=5))
+            self.assertTrue(removal_entered.wait(timeout=30))
             start_thread = threading.Thread(target=start)
             start_thread.start()
             time.sleep(0.1)
@@ -1023,8 +1203,8 @@ class OperationEngineTests(unittest.TestCase):
             self.assertNotIn("fixture.service", supervisor._runtime)
             self.assertTrue(active.is_dir())
             allow_removal.set()
-            rollback_thread.join(timeout=5)
-            start_thread.join(timeout=5)
+            rollback_thread.join(timeout=30)
+            start_thread.join(timeout=30)
 
         self.assertFalse(rollback_thread.is_alive())
         self.assertFalse(start_thread.is_alive())

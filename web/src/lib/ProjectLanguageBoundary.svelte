@@ -300,7 +300,10 @@
         This language uses an earlier source version.
       </p>
     {/if}
-    {#if store.error || error}<p class="mt-3 text-sm text-red-500" role="alert">
+    {#if store.error || error}<p
+        class="mt-3 text-sm text-[var(--danger)]"
+        role="alert"
+      >
         {error || store.error}
       </p>{/if}
     {#if adding}

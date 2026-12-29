@@ -6,12 +6,11 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from pandrator.web.tts_providers import (
-    ElevenLabsAdapter,
-    SileroAdapter,
+from pandrator.web.tts_catalogue_projection import (
     _decorate_model_language_support,
     _slim_model_catalog,
 )
+from pandrator.web.tts_providers import ElevenLabsAdapter, SileroAdapter
 
 
 def _models_by_id(service: dict) -> dict[str, dict]:

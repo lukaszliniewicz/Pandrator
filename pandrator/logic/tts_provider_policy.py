@@ -17,11 +17,6 @@ DEFAULT_TTS_SERVICE_ID: str = _POLICY["default_service_id"]
 PROVIDER_POLICIES: dict[str, dict[str, Any]] = {
     item["service_id"]: item for item in _POLICY["providers"]
 }
-PRIMARY_LOCAL_SERVICE_IDS = tuple(
-    key
-    for key, value in PROVIDER_POLICIES.items()
-    if value["catalogue_role"] == "primary"
-)
 COMPATIBILITY_SERVICE_IDS = frozenset(
     key
     for key, value in PROVIDER_POLICIES.items()

@@ -5,7 +5,7 @@
     canonicalLanguageTag,
     languageSearchMatches
   } from './language-registry';
-  import { translationLanguageName } from './translation-project-display';
+  import { languageLabel } from './language-registry';
 
   let {
     value = $bindable<string[]>([]),
@@ -91,9 +91,9 @@
             type="button"
             onclick={() => toggle(code)}
             class="flex items-center gap-1.5 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 text-xs font-semibold"
-            aria-label={`Remove ${translationLanguageName(code)}`}
+            aria-label={`Remove ${languageLabel(code)}`}
           >
-            {translationLanguageName(code)}<X size={13} />
+            {languageLabel(code)}<X size={13} />
           </button>
         </li>
       {/each}
@@ -143,8 +143,8 @@
   <p class="muted mt-2 text-xs" role="status">
     {value.length} of {limit} languages selected.
   </p>
-  {#if invalid.length}<p role="alert" class="mt-2 text-xs text-red-500">
-      Remove {invalid.map(translationLanguageName).join(', ')}: a target cannot
-      repeat the source or an existing language.
+  {#if invalid.length}<p role="alert" class="mt-2 text-xs text-[var(--danger)]">
+      Remove {invalid.map(languageLabel).join(', ')}: a target cannot repeat the
+      source or an existing language.
     </p>{/if}
 </fieldset>

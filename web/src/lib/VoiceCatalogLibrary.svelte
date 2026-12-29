@@ -32,6 +32,7 @@
     type VoiceProfile
   } from './voice-library-api';
   import ChoiceDialog from './ChoiceDialog.svelte';
+  import DialogError from './DialogError.svelte';
   import { guardEditorNavigation } from './editor-navigation';
   import VoiceManager from './VoiceManager.svelte';
   import VoiceProfileEditor from './VoiceProfileEditor.svelte';
@@ -163,6 +164,7 @@
     action: () => void;
     // The sample tools stay open, so what is unsaved there is not at stake.
     keepsSamples?: boolean;
+    error?: string;
   } | null>(null);
   let sampleTools = $state<VoiceManager>();
   let initialized = $state(false);
@@ -879,14 +881,16 @@
                         {binding.catalogue.error}{/if}
                     </p>{/if}
                 </div>
-                {#if ['needs_reference', 'needs_transcript', 'needs_link'].includes(binding.status)}<button
+                {#if ['needs_reference', 'needs_transcript', 'needs_link', 'too_long'].includes(binding.status)}<button
                     class="btn btn-sm"
                     onclick={() => (samplesOpen = true)}
                     >{binding.status === 'needs_reference'
                       ? 'Add a sample'
                       : binding.status === 'needs_transcript'
                         ? 'Review transcript'
-                        : 'Prepare reference'}</button
+                        : binding.status === 'too_long'
+                          ? 'Crop the sample'
+                          : 'Prepare reference'}</button
                   >
                 {:else if !binding.ready}<a
                     class="btn btn-sm"
@@ -1575,6 +1579,7 @@
       <p class="muted mt-2 text-sm">
         Save the voice profile or discard the draft before leaving.
       </p>
+      <DialogError message={pendingClose.error ?? ''} />
       <div class="mt-5 flex flex-wrap justify-end gap-2">
         <button class="btn btn-secondary" onclick={() => (pendingClose = null)}
           >Keep editing</button
@@ -1588,8 +1593,10 @@
           class="btn btn-primary"
           disabled={saving}
           onclick={async () => {
-            await save();
+            if (pendingClose) pendingClose.error = '';
+            const saved = await save();
             if (!dirty) profileSettled();
+            else if (!saved && pendingClose) pendingClose.error = error;
           }}>Save and continue</button
         >
       </div>
@@ -1612,17 +1619,6 @@
   />{/if}
 
 <style>
-  .catalog-library :global(.input) {
-    min-width: 0;
-    max-width: 100%;
-    min-height: 2.65rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    padding: 0.55rem 0.7rem;
-    font-size: 0.875rem;
-    font-weight: 400;
-  }
   .catalog-library .catalog-mobile-only {
     display: none;
   }

@@ -27,11 +27,23 @@ async function signIn(page: Page) {
 
 async function connectSpeechService(page: Page) {
   await page.goto('/providers?speech=external');
-  await page.getByRole('button', { name: 'Connect endpoint' }).click();
-  await page.getByLabel('Base URL').fill(speech);
-  await page.getByRole('button', { name: /Detect/ }).click();
-  await page.getByRole('button', { name: 'Save connection' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add a speech service' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a speech service' });
+  await dialog.getByLabel('Address').fill(speech);
+  await dialog.getByRole('button', { name: 'Try it' }).click();
+  await dialog.getByRole('button', { name: 'Hear a sample' }).click();
+  await expect
+    .poll(() =>
+      dialog
+        .getByLabel('Sample', { exact: true })
+        .evaluate((audio: HTMLAudioElement) => audio.duration)
+    )
+    .toBeGreaterThan(0.5);
+  await dialog.getByRole('button', { name: /^(Add|Replace)/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole('article', { name: connection }).getByText('Answered at')
+  ).toBeVisible();
 }
 
 async function createBook(page: Page) {

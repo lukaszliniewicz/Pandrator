@@ -90,19 +90,6 @@ def _processing_stopped(record: SubtitleEvidence, job: Job | None) -> bool:
     )
 
 
-EVIDENCE_STATUSES = frozenset(
-    {
-        "queued",
-        "running",
-        "completed",
-        "failed",
-        "resolved",
-        "uncertain",
-        "dismissed",
-    }
-)
-
-
 def evidence_stt_routes() -> list[str]:
     """Return the stable engine IDs from the canonical STT backend registry."""
 
@@ -215,7 +202,6 @@ def _language_supported(route: str, language: str | None) -> bool | None:
 
 
 def evidence_route_catalog(
-    session,
     language: str | None = None,
     *,
     database: Database | None = None,
@@ -231,13 +217,8 @@ def evidence_route_catalog(
     routes are considered ready when the canonical STT runtime probe says
     their executable is available; models may still be downloaded on demand.
     Remote STT readiness reflects the existing provider credential catalogue.
-    The opaque
-    ``session`` parameter is retained for caller compatibility; callers may
-    also pass ``database`` and ``paths`` directly to enable discovery.
     """
 
-    database = database or getattr(session, "database", None)
-    paths = paths or getattr(session, "paths", None)
     discovered_local: dict[str, Any] = {}
     discovered_remote: dict[str, Any] = {}
     configured_remote: dict[str, Any] = {}
@@ -689,44 +670,6 @@ class SubtitleEvidenceService:
         evidence.updated_at = utcnow()
         session.flush()
         return self._projection(evidence, job)
-
-    def list(
-        self, session_id: str, source_artifact_id: str | None = None
-    ) -> dict[str, Any]:
-        with self.database.session() as session:
-            statement = select(SubtitleEvidence).where(
-                SubtitleEvidence.session_id == session_id
-            )
-            if source_artifact_id:
-                statement = statement.where(
-                    SubtitleEvidence.source_artifact_id == source_artifact_id
-                )
-            records = list(
-                session.scalars(
-                    statement.order_by(
-                        SubtitleEvidence.created_at.desc(), SubtitleEvidence.id.desc()
-                    )
-                ).all()
-            )
-            jobs = {
-                job.id: job
-                for job in session.scalars(
-                    select(Job).where(
-                        Job.id.in_(
-                            [record.job_id for record in records if record.job_id]
-                        )
-                    )
-                ).all()
-            }
-            return {
-                "session_id": session_id,
-                "items": [
-                    self._projection(
-                        item, jobs.get(item.job_id) if item.job_id is not None else None
-                    )
-                    for item in records
-                ],
-            }
 
     def get(self, evidence_id: str) -> dict[str, Any]:
         with self.database.session() as session:
@@ -1683,10 +1626,11 @@ class SubtitleEvidenceService:
         clip_artifact_id: str | None,
         *,
         _execution: EvidenceExecution | None = None,
+        allow_cancelled: bool = False,
     ) -> None:
         with self.database.immediate_session() as session:
             if _execution is not None:
-                _execution.check_in_session(session)
+                _execution.check_in_session(session, allow_cancelled=allow_cancelled)
             evidence = session.get(SubtitleEvidence, evidence_id)
             if evidence is None:
                 raise KeyError(evidence_id)
@@ -1753,7 +1697,10 @@ class SubtitleEvidenceService:
         except Exception as error:
             _execution.failure_metadata()
             _execution.cleanup_attempt()
-            if isinstance(error, (AccessDenied, ActorAuthorizationDenied, ProcessCancelled)):
+            if isinstance(
+                error,
+                (AccessDenied, ActorAuthorizationDenied, ProcessCancelled, InterruptedError),
+            ):
                 raise error from None
             raise RuntimeError("Subtitle evidence execution failed.") from None
 
@@ -2322,26 +2269,40 @@ class SubtitleEvidenceService:
                     if _execution is not None:
                         if isinstance(error, (AccessDenied, ActorAuthorizationDenied)):
                             raise
-                        _execution.check()
-                    candidates.append(
-                        {
-                            "id": self._candidate_id("audio_llm"),
-                            "route": "audio_llm",
-                            "status": "failed",
-                            "model": (
-                                str(runtime["model_id"]) if runtime is not None else model_record_id
-                            ),
-                            "provider": (
-                                str(runtime["provider_label"]) if runtime is not None else None
-                            ),
-                            "error": "Evidence route failed."
-                            if _execution is not None
-                            else self._safe_error(error, self.jobs),
-                        }
-                    )
+                        _execution.check_receipt()
+                    failed_candidate: dict[str, Any] = {
+                        "id": self._candidate_id("audio_llm"),
+                        "route": "audio_llm",
+                        "status": "failed",
+                        "model": (
+                            str(runtime["model_id"]) if runtime is not None else model_record_id
+                        ),
+                        "provider": (
+                            str(runtime["provider_label"]) if runtime is not None else None
+                        ),
+                        "error": "Evidence route failed."
+                        if _execution is not None
+                        else self._safe_error(error, self.jobs),
+                    }
+                    partial = getattr(error, "result", None)
+                    if partial is not None:
+                        failed_candidate["usage"] = deepcopy(
+                            getattr(partial, "usage", {}) or {}
+                        )
+                        failed_candidate["cost"] = self._safe_llm_cost(
+                            getattr(partial, "cost", None),
+                            getattr(partial, "cost_source", None),
+                        )
+                    candidates.append(failed_candidate)
                     self._persist_candidates(
-                        evidence_id, candidates, clip_artifact.id, _execution=_execution
+                        evidence_id,
+                        candidates,
+                        clip_artifact.id,
+                        _execution=_execution,
+                        allow_cancelled=True,
                     )
+                    if isinstance(error, InterruptedError):
+                        raise
                     continue
                 candidates.append(candidate)
                 self._persist_candidates(
@@ -2388,7 +2349,7 @@ class SubtitleEvidenceService:
                 raise
             message = (
                 "Evidence transcription was canceled."
-                if isinstance(error, ProcessCancelled)
+                if isinstance(error, (ProcessCancelled, InterruptedError))
                 else self._safe_error(error, self.jobs)
             )
             self._set_failure(

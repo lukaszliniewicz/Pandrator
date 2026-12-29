@@ -1,5 +1,9 @@
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -125,22 +129,18 @@ GPU1:
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
         )
 
-    def test_windows_probe_ignores_virtual_display_adapters(self):
-        payload = (
-            '[{"Name":"Parsec Virtual Display Adapter","PNPDeviceID":"ROOT\\\\PARSEC","AdapterRAM":0},'
-            '{"Name":"AMD Radeon RX 480","PNPDeviceID":"PCI\\\\VEN_1002&DEV_67DF","AdapterRAM":4293918720}]'
-        )
-        completed = mock.Mock(stdout=payload)
+    def test_windows_probe_does_not_fall_back_to_cim_queries(self):
         with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
             graphics_card, "_probe_windows_display_devices", return_value=[]
         ), mock.patch.object(
+            graphics_card, "_probe_windows_registry_display_devices", return_value=[]
+        ), mock.patch.object(
             graphics_card.shutil, "which", return_value="powershell"
-        ), mock.patch.object(graphics_card.subprocess, "run", return_value=completed):
+        ), mock.patch.object(graphics_card.subprocess, "run") as run:
             devices = graphics_card._probe_windows_video_controllers()
 
-        self.assertEqual(1, len(devices))
-        self.assertEqual("AMD Radeon RX 480", devices[0]["name"])
-        self.assertEqual("AMD", devices[0]["vendor"])
+        self.assertEqual([], devices)
+        run.assert_not_called()
 
 
 class CapabilityCacheTests(unittest.TestCase):
@@ -165,6 +165,64 @@ class CapabilityCacheTests(unittest.TestCase):
             "transcribe_voice": False,
         },
     }
+
+    def test_probe_and_store_returns_its_own_generation_timestamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            service = capabilities.CapabilityService(paths, ttl_seconds=60)
+            probe_count = [0]
+
+            def probe(_paths):
+                probe_count[0] += 1
+                return {**self.STABLE_CAPABILITIES, "probe": probe_count[0]}
+
+            class Clock:
+                second = 0
+
+                def now(self, tz):
+                    self.second += 1
+                    return datetime(2026, 1, 1, 0, 0, self.second, tzinfo=tz)
+
+            with (
+                mock.patch.object(
+                    capabilities, "probe_stable_capabilities", side_effect=probe
+                ),
+                mock.patch.object(capabilities, "datetime", Clock()),
+            ):
+                snapshot, generated_at = service._probe_and_store()
+                # Another forced probe finishes before the first read uses its timestamp.
+                later = service.get(local_mode=True, force=True)
+
+            self.assertEqual(1, snapshot["probe"])
+            self.assertEqual("2026-01-01T00:00:01+00:00", generated_at)
+            self.assertEqual(2, later["probe"])
+            self.assertEqual("2026-01-01T00:00:02+00:00", later["_meta"]["generated_at"])
+
+    def test_concurrent_cold_reads_reuse_the_first_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            service = capabilities.CapabilityService(paths, ttl_seconds=60)
+            calls = [0]
+            barrier = threading.Barrier(4)
+
+            def probe(_paths):
+                calls[0] += 1
+                time.sleep(0.05)
+                return dict(self.STABLE_CAPABILITIES)
+
+            def read(_index):
+                barrier.wait(timeout=5)
+                return service.get(local_mode=True)
+
+            with mock.patch.object(
+                capabilities, "probe_stable_capabilities", side_effect=probe
+            ):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(read, range(4)))
+
+        self.assertEqual(1, calls[0])
+        self.assertEqual(4, len(results))
+        self.assertTrue(all(result["_meta"] for result in results))
 
     def test_an_engine_the_manager_installed_counts_as_installed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -223,6 +281,104 @@ class CapabilityCacheTests(unittest.TestCase):
             finally:
                 database.dispose()
 
+    def test_capabilities_table_is_never_read_or_written_and_restarts_probe_afresh(self):
+        from pandrator.web.models import CapabilitySnapshot
+
+        with tempfile.TemporaryDirectory() as directory:
+            prepare_web_test_data_root(directory)
+            bootstrap = BootstrapTokenStore()
+            token = bootstrap.issue()
+            app = create_app(
+                data_root=directory,
+                testing=True,
+                bootstrap_tokens=bootstrap,
+                capability_ttl_seconds=60,
+            )
+            database = app.extensions["pandrator"]["database"]
+            try:
+                with database.session() as session:
+                    session.add(
+                        CapabilitySnapshot(payload_json={"stale_marker": "old process"})
+                    )
+                client = app.test_client()
+                client.post("/api/v1/auth/bootstrap", json={"token": token})
+                with mock.patch.object(
+                    capabilities,
+                    "probe_stable_capabilities",
+                    return_value=self.STABLE_CAPABILITIES,
+                ) as probe:
+                    first = client.get("/api/v1/capabilities").get_json()
+                    self.assertFalse(first["_meta"]["cache_hit"])
+                    self.assertEqual(1, probe.call_count)
+                    self.assertNotIn("stale_marker", first)
+                with database.session() as session:
+                    rows = session.query(CapabilitySnapshot).all()
+                    self.assertEqual(1, len(rows))
+                    self.assertEqual({"stale_marker": "old process"}, rows[0].payload_json)
+            finally:
+                database.dispose()
+
+            with tempfile.TemporaryDirectory() as second_directory:
+                paths = prepare_web_test_data_root(Path(second_directory) / "data")
+                with mock.patch.object(
+                    capabilities,
+                    "probe_stable_capabilities",
+                    return_value={"marker": "first"},
+                ) as first_probe:
+                    capabilities.CapabilityService(paths, ttl_seconds=60).get(
+                        local_mode=True
+                    )
+                with mock.patch.object(
+                    capabilities,
+                    "probe_stable_capabilities",
+                    return_value={"marker": "second"},
+                ) as second_probe:
+                    payload = capabilities.CapabilityService(paths, ttl_seconds=60).get(
+                        local_mode=True
+                    )
+                self.assertEqual(1, first_probe.call_count)
+                self.assertEqual(1, second_probe.call_count)
+                self.assertEqual("second", payload["marker"])
+                self.assertFalse(payload["_meta"]["cache_hit"])
+
+    def test_expired_capabilities_are_served_while_a_new_probe_is_made(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            clock = [100.0]
+            calls: list[int] = []
+            background_started = threading.Event()
+            release = threading.Event()
+
+            def probe(_paths):
+                if not calls:
+                    calls.append(1)
+                    return {"marker": "old"}
+                background_started.set()
+                release.wait(120)
+                return {"marker": "new"}
+
+            service = capabilities.CapabilityService(paths, ttl_seconds=60)
+            with mock.patch.object(
+                capabilities, "probe_stable_capabilities", side_effect=probe
+            ), mock.patch.object(capabilities, "monotonic", side_effect=lambda: clock[0]):
+                first = service.get(local_mode=True)
+                self.assertEqual("old", first["marker"])
+                self.assertFalse(first["_meta"]["cache_hit"])
+                clock[0] = 161.0
+                stale = service.get(local_mode=True)
+                self.assertEqual("old", stale["marker"])
+                self.assertTrue(stale["_meta"]["cache_hit"])
+                self.assertTrue(background_started.wait(30))
+                self.assertEqual("old", service.get(local_mode=True)["marker"])
+                release.set()
+                thread = service._refresh_thread
+                assert thread is not None
+                thread.join(timeout=30)
+                self.assertFalse(thread.is_alive())
+                fresh = service.get(local_mode=True)
+                self.assertEqual("new", fresh["marker"])
+                self.assertTrue(fresh["_meta"]["cache_hit"])
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -246,7 +402,7 @@ class SttRoutingCapabilityTests(unittest.TestCase):
                 mock.patch.object(capabilities, "crispasr_install_preferences", return_value={"configured": True, "engine": "parakeet", "quantization": "q4_k"}),
                 mock.patch.object(qwen_asr, "capabilities", return_value={"cached_assets": {}, "word_timing": "native_or_canary"}),
                 mock.patch.object(qwen_alignment, "capabilities", return_value={"id": "qwen3-forced-aligner", "available": False}),
-                mock.patch.object(audio_cpp_assets, "availability", return_value={"models": {"htdemucs": {"available": True}}}),
+                mock.patch.object(audio_cpp_assets, "availability", return_value={"runtime": {"available": True, "executable": "fake", "reason": ""}}),
             ):
                 return capabilities.probe_stable_capabilities(paths)["stt"]
 
@@ -262,7 +418,7 @@ class SttRoutingCapabilityTests(unittest.TestCase):
         self.assertNotIn("installed", policy)
         self.assertFalse(policy["recognition_failure_fallback"])
         self.assertTrue(all(not model["installed"] for model in stt["models"].values()))
-        self.assertIn("htdemucs", stt["audio_cpp_tools"]["models"])
+        self.assertTrue(stt["audio_cpp_tools"]["runtime"]["available"])
         self.assertFalse(self._stt(installed=False)["policies"]["auto"]["available"])
 
     def test_recognizer_and_aligner_support_are_distinct_operations(self):

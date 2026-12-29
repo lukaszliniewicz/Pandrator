@@ -4,50 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from threading import Event, Lock
 from typing import Any
 
 from pandrator.logic.dubbing.text_units import clean_text
-from pandrator.logic.llm_handler import (
-    ChatCompletionResult,
-    chat_completion_with_metadata,
-)
+from pandrator.logic.llm_handler import ChatCompletionResult, merge_failed_worker_usage
 
 UnitCompletedCallback = Callable[[str, dict[str, Any]], None]
-
-
-# Language-neutral defaults. Display text and reviewed spellings remain authoritative.
-DEFAULT_PROMPT = """Prepare each supplied text item for speech in its own declared language.
-Expand unambiguous abbreviations, titles, numbers and Roman numerals into natural spoken forms in that same language. Correct clear punctuation/OCR mistakes without removing meaningful content.
-Preserve Japanese kana/kanji, Chinese script variants and Korean Hangul and word spacing. Do not translate, romanize, or rewrite text for an English voice by default. Apply pronunciation respellings only when explicitly requested or supplied as reviewed readings; preserve uncertain names.
-Return every complete item without changing its meaning, language, order or identity. Leave an item unchanged when no safe adjustment is needed.
-"""
-
-DEFAULT_FIRST_PROMPT = """Expand unambiguous abbreviations, titles, numbers and Roman numerals into natural spoken forms in each item's own declared language. Preserve meaning, names, writing system and all other wording. English examples do not imply English output for other languages. Leave uncertain forms unchanged.
-"""
-
-DEFAULT_SECOND_PROMPT = """Correct clear punctuation, spelling and OCR mistakes in each supplied text item using its own language's conventions. Do not change meaning, translate, romanize, or remove meaningful numbers. Preserve uncertain wording and all text not requiring correction.
-"""
-
-DEFAULT_THIRD_PROMPT = """Apply only explicitly requested or reviewed pronunciation readings suitable for the declared voice language. Keep ordinary native-language words and the original writing system. Do not invent readings of Japanese or Chinese names, and do not impose English phonetic spellings. Leave text unchanged where no approved pronunciation adjustment is supplied.
-"""
-
-# Exact fingerprints of shipped pre-CJK defaults. Custom prompts are untouched.
-_LEGACY_BUILTIN_PROMPTS = {
-    "328cac65bce9008ba83fbbf3f4f37eb8be653d8419d1b2f4826a73ee85b2e723": DEFAULT_PROMPT,
-    "060b0a87b204b654b0dbd157d76d2694eb02b57c2fb2c8dfd54ef0b3af045a20": DEFAULT_FIRST_PROMPT,
-    "f93eb56f55a4814565b1308a0674adff1f49202894242a987a7b26a26a7a0487": DEFAULT_SECOND_PROMPT,
-    "51a2261d881c31b59c1f87fabb6d5ded4f75927b362d5103f81ddf0b69e7e590": DEFAULT_THIRD_PROMPT,
-}
-
-
-def _normalize_builtin_prompt(value: str) -> str:
-    return _LEGACY_BUILTIN_PROMPTS.get(hashlib.sha256(value.strip().encode("utf-8")).hexdigest(), value)
 
 
 @dataclass(slots=True)
@@ -58,13 +25,19 @@ class OptimizationUsage:
     cost_sources: list[str] = field(default_factory=list)
 
     def add(self, result: ChatCompletionResult) -> None:
-        self.response_count += 1
+        raw_usage = result.usage if isinstance(result.usage, dict) else {}
+        try:
+            count = int(raw_usage.get("provider_response_count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        self.response_count += count if count > 0 else 1
         self.cost += float(result.cost or 0.0)
-        for key, value in (result.usage or {}).items():
+        for key, value in raw_usage.items():
             if isinstance(value, (int, float)):
                 self.usage[key] = self.usage.get(key, 0) + int(value)
-        if result.cost_source:
-            self.cost_sources.append(result.cost_source)
+        for source in str(result.cost_source or "").split(","):
+            if source and source not in self.cost_sources:
+                self.cost_sources.append(source)
 
     def merge(self, other: OptimizationUsage) -> None:
         self.response_count += other.response_count
@@ -72,6 +45,100 @@ class OptimizationUsage:
         for key, value in other.usage.items():
             self.usage[key] = self.usage.get(key, 0) + int(value)
         self.cost_sources.extend(other.cost_sources)
+
+
+def own_words_message(count: int) -> str:
+    """Plain wording for passages left in their own words by the model."""
+    if count == 1:
+        return (
+            "1 passage keeps its own words: the model's answer for it "
+            "could not be used"
+        )
+    return (
+        f"{count} passages keep their own words: the model's answer for them "
+        "could not be used"
+    )
+
+
+def replan_passages_message(count: int) -> str:
+    """Plain wording for a pass that plans failed passages again."""
+    return (
+        f"Planning {count} passage{'s' if count != 1 else ''} again "
+        "that the model could not plan before"
+    )
+
+
+def _run_batch_pool(
+    batches: list[list[tuple[int, str]]],
+    *,
+    workers: int,
+    completion_func: Callable[..., ChatCompletionResult] | None,
+    process: Callable[[list[tuple[int, str]]], Any],
+    on_result: Callable[[Any], None],
+    thread_name_prefix: str,
+) -> None:
+    """Keep at most one batch per worker in flight and stop at the first error."""
+    executor = ThreadPoolExecutor(
+        max_workers=max(1, workers), thread_name_prefix=thread_name_prefix
+    )
+    pending: dict[Any, list[tuple[int, str]]] = {}
+    batch_iterator = iter(batches)
+
+    def submit_next() -> bool:
+        try:
+            batch = next(batch_iterator)
+        except StopIteration:
+            return False
+        if completion_func is None:
+            future = executor.submit(process, batch)
+        else:
+            future = executor.submit(copy_context().run, process, batch)
+        pending[future] = batch
+        return True
+
+    try:
+        for _ in range(min(max(1, workers), len(batches))):
+            submit_next()
+        while pending:
+            done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            # Several can fail at once, and each may have been paid for.
+            errors: list[BaseException] = []
+            for future in done:
+                pending.pop(future, None)
+                try:
+                    on_result(future.result())
+                except BaseException as error:
+                    errors.append(error)
+            if errors:
+                first_error, *failed_workers = errors
+                for future in [item for item in pending if item.done()]:
+                    pending.pop(future, None)
+                    if future.cancelled():
+                        continue
+                    try:
+                        on_result(future.result())
+                    except BaseException as worker_error:
+                        failed_workers.append(worker_error)
+                merge_failed_worker_usage(first_error, failed_workers)
+                raise first_error
+            while len(pending) < max(1, workers):
+                if not submit_next():
+                    break
+    except BaseException as error:
+        for future in pending:
+            future.cancel()
+        executor.shutdown(wait=True, cancel_futures=True)
+        failed_workers = []
+        for future in list(pending):
+            if future.done() and not future.cancelled():
+                try:
+                    on_result(future.result())
+                except BaseException as worker_error:
+                    failed_workers.append(worker_error)
+        merge_failed_worker_usage(error, failed_workers)
+        raise
+    else:
+        executor.shutdown(wait=True)
 
 
 def optimization_unit_key(indexes: list[int], *, stage: int = 0) -> str:
@@ -112,7 +179,7 @@ def _restore_optimization_unit(
             raise ValueError(
                 f"Speech-optimization checkpoint {key} has an invalid index."
             ) from error
-        text = _clean_response(str(item.get("text") or ""))
+        text = clean_text(str(item.get("text") or ""))
         if index not in indexes or index in restored or not text:
             raise ValueError(f"Speech-optimization checkpoint {key} has invalid items.")
         restored[index] = text
@@ -141,66 +208,10 @@ def _restore_optimization_unit(
     return restored, unit_usage
 
 
-def _clean_response(value: str) -> str:
-    text = str(value or "").strip()
-    text = re.sub(r"^```(?:text)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
-        text = text[1:-1].strip()
-    return clean_text(text)
-
-
-def _parse_batch_response(value: str, expected_indexes: list[int]) -> dict[int, str]:
-    text = str(value or "").strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as error:
-        # Keep compatibility with older local endpoints that ignored JSON
-        # instructions for a single item. Multi-item calls must be structured
-        # because otherwise segment identity cannot be proven.
-        if len(expected_indexes) == 1:
-            cleaned = _clean_response(text)
-            if cleaned:
-                return {expected_indexes[0]: cleaned}
-        raise RuntimeError(
-            "LLM speech optimization did not return valid JSON."
-        ) from error
-    rows = payload.get("items") if isinstance(payload, dict) else payload
-    if not isinstance(rows, list):
-        raise TypeError("LLM speech optimization JSON must contain an items list.")
-    parsed: dict[int, str] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            raise TypeError("Every optimized item must be a JSON object.")
-        try:
-            index = int(str(row.get("index")))
-        except (TypeError, ValueError) as error:
-            raise RuntimeError(
-                "Every optimized item must retain its numeric index."
-            ) from error
-        revised = _clean_response(str(row.get("text") or ""))
-        if index in parsed or index not in expected_indexes or not revised:
-            raise RuntimeError(
-                "LLM speech optimization returned missing, duplicate, or unexpected items."
-            )
-        parsed[index] = revised
-    if set(parsed) != set(expected_indexes):
-        raise RuntimeError(
-            "LLM speech optimization changed the number or identity of text items."
-        )
-    return parsed
-
-
-def prompt_sequence(settings: dict[str, Any]) -> list[str]:
-    if bool(settings.get("llm_multi_stage")):
-        prompts = [
-            _normalize_builtin_prompt(str(settings.get(key) or "").strip())
-            for key in ("first_prompt", "second_prompt", "third_prompt")
-        ]
-        prompts = [prompt for prompt in prompts if prompt]
-        if prompts:
-            return prompts
-    return [_normalize_builtin_prompt(str(settings.get("combined_prompt") or "").strip() or DEFAULT_PROMPT)]
+def speech_optimization_mode(settings: Mapping[str, Any]) -> str:
+    """The speech-planning mode; a stored legacy mode reads as guarded."""
+    mode = str(settings.get("speech_optimization_mode") or "").strip().lower()
+    return "flexible" if mode == "flexible" else "guarded"
 
 
 def optimize_texts(
@@ -223,221 +234,24 @@ def optimize_texts(
     completion_func: Callable[..., ChatCompletionResult] | None = None,
 ) -> tuple[list[str], OptimizationUsage]:
     """Optimize indexed text units in JSON batches while retaining order and count."""
-    speech_mode = str(settings.get("speech_optimization_mode") or "").strip().lower()
-    if speech_mode in {"guarded", "flexible"}:
-        if completion_func is None:
-            return _optimize_with_speech_plans(
-                texts,
-                settings,
-                llm_settings,
-                model_name,
-                cancel_event,
-                progress,
-                mode=speech_mode,
-                on_batch=on_batch,
-                on_plan_batch=on_plan_batch,
-                known_pronunciation_resolver=known_pronunciation_resolver,
-                languages=languages,
-                voice_languages=voice_languages,
-                completed_units=completed_units,
-                on_unit_completed=on_unit_completed,
-            )
-        return _optimize_with_speech_plans(
-            texts,
-            settings,
-            llm_settings,
-            model_name,
-            cancel_event,
-            progress,
-            mode=speech_mode,
-            on_batch=on_batch,
-            on_plan_batch=on_plan_batch,
-            known_pronunciation_resolver=known_pronunciation_resolver,
-            languages=languages,
-            voice_languages=voice_languages,
-            completed_units=completed_units,
-            on_unit_completed=on_unit_completed,
-            completion_func=completion_func,
-        )
-    prompts = prompt_sequence(settings)
-    workers = max(1, min(16, int(settings.get("llm_concurrent_calls") or 1)))
-    batch_size = max(1, min(64, int(settings.get("llm_tts_batch_size") or 3)))
-    try:
-        structured_attempts = max(
-            1,
-            min(
-                5,
-                int(
-                    settings.get("tts_structured_max_attempts")
-                    or settings.get("llm_structured_max_attempts")
-                    or 3
-                ),
-            ),
-        )
-    except (TypeError, ValueError):
-        structured_attempts = 3
-    output = list(texts)
-    usage = OptimizationUsage()
-    populated = [(index, text) for index, text in enumerate(texts) if text.strip()]
-    batches = [
-        populated[index : index + batch_size]
-        for index in range(0, len(populated), batch_size)
-    ]
-    if not populated:
-        progress(1.0, "No non-empty text units require speech optimization")
-        return output, usage
 
-    total_requests = len(batches) * len(prompts)
-    completed_requests = 0
-    progress_lock = Lock()
-    progress(
-        0.0,
-        (
-            f"Preparing {total_requests} speech optimization "
-            f"request{'s' if total_requests != 1 else ''}"
-        ),
+    return _optimize_with_speech_plans(
+        texts,
+        settings,
+        llm_settings,
+        model_name,
+        cancel_event,
+        progress,
+        mode=speech_optimization_mode(settings),
+        on_batch=on_batch,
+        on_plan_batch=on_plan_batch,
+        known_pronunciation_resolver=known_pronunciation_resolver,
+        languages=languages,
+        voice_languages=voice_languages,
+        completed_units=completed_units,
+        on_unit_completed=on_unit_completed,
+        completion_func=completion_func,
     )
-
-    def report_completed_request(batch_length: int) -> None:
-        nonlocal completed_requests
-        # Worker completions can arrive concurrently. Serialize both the
-        # counter and callback so persisted job progress never moves backward.
-        with progress_lock:
-            completed_requests += 1
-            progress(
-                completed_requests / total_requests,
-                (
-                    f"Completed speech optimization request "
-                    f"{completed_requests} of {total_requests} "
-                    f"for {batch_length} text unit"
-                    f"{'s' if batch_length != 1 else ''}"
-                ),
-            )
-
-    checkpoint_lock = Lock()
-
-    def process(
-        batch: list[tuple[int, str]],
-    ) -> tuple[list[tuple[int, str]], OptimizationUsage]:
-        current = {index: original for index, original in batch}
-        batch_usage = OptimizationUsage()
-        for prompt_index, prompt in enumerate(prompts):
-            if cancel_event.is_set():
-                return list(current.items()), batch_usage
-            indexes = list(current)
-            restored = _restore_optimization_unit(
-                indexes,
-                stage=prompt_index,
-                completed_units=completed_units,
-            )
-            if restored is not None:
-                current, unit_usage = restored
-                batch_usage.merge(unit_usage)
-                report_completed_request(len(batch))
-                continue
-            request_payload = {
-                "items": [
-                    {"index": index, "text": current[index],
-                     "language": str(languages[index] if languages and index < len(languages)
-                                     else settings.get("language") or settings.get("target_language") or "auto")}
-                    for index in indexes
-                ]
-            }
-            last_error: RuntimeError | None = None
-            unit_usage = OptimizationUsage()
-            for attempt in range(1, structured_attempts + 1):
-                if cancel_event.is_set():
-                    return list(current.items()), batch_usage
-                system_prompt = (
-                    "You optimize text for speech synthesis without changing meaning. "
-                    'Return valid JSON only as {"items":[{"index":0,"text":"..."}]}. '
-                    "Preserve every supplied index exactly once and never merge or split items."
-                )
-                if last_error is not None:
-                    system_prompt += (
-                        " Your previous response was rejected because "
-                        f"{last_error}. Return a complete corrected response with every "
-                        "required index and no explanation."
-                    )
-                messages = [
-                        {"role": "system", "content": system_prompt},
-                        {
-                            "role": "user",
-                            "content": (
-                                f"{prompt.rstrip()}\n\nInput JSON:\n"
-                                f"{json.dumps(request_payload, ensure_ascii=False)}"
-                            ),
-                        },
-                    ]
-                if completion_func is None:
-                    result = chat_completion_with_metadata(
-                        messages=messages,
-                        model_name=model_name,
-                        llm_settings=llm_settings,
-                        cancel_event=cancel_event,
-                    )
-                else:
-                    result = completion_func(
-                        messages=messages,
-                        model_name=model_name,
-                        llm_settings=llm_settings,
-                    )
-                unit_usage.add(result)
-                try:
-                    current = _parse_batch_response(result.content, indexes)
-                except RuntimeError as error:
-                    last_error = error
-                    if attempt >= structured_attempts:
-                        raise RuntimeError(
-                            "LLM speech optimization failed structured validation "
-                            f"after {structured_attempts} attempts: {error}"
-                        ) from error
-                    continue
-                if on_unit_completed is not None:
-                    payload = {
-                        "version": 1,
-                        "kind": "tts_optimization",
-                        "stage": prompt_index,
-                        "original_indices": indexes,
-                        "items": [
-                            {"index": index, "text": current[index]}
-                            for index in indexes
-                        ],
-                        "cost": unit_usage.cost,
-                        "response_count": unit_usage.response_count,
-                        "usage": unit_usage.usage,
-                        "cost_sources": unit_usage.cost_sources,
-                    }
-                    with checkpoint_lock:
-                        on_unit_completed(
-                            optimization_unit_key(indexes, stage=prompt_index),
-                            payload,
-                        )
-                batch_usage.merge(unit_usage)
-                report_completed_request(len(batch))
-                break
-        return list(current.items()), batch_usage
-
-    with ThreadPoolExecutor(
-        max_workers=workers, thread_name_prefix="tts-optimize"
-    ) as executor:
-        if completion_func is None:
-            futures = {executor.submit(process, batch): batch for batch in batches}
-        else:
-            futures = {
-                executor.submit(copy_context().run, process, batch): batch
-                for batch in batches
-            }
-        for future in as_completed(futures):
-            revised_items, batch_usage = future.result()
-            for index, revised in revised_items:
-                output[index] = revised
-            usage.merge(batch_usage)
-            if on_batch:
-                on_batch(revised_items)
-    if not cancel_event.is_set():
-        progress(1.0, f"Optimized {len(populated)} of {len(populated)} text units")
-    return output, usage
 
 
 def _optimize_with_speech_plans(
@@ -506,6 +320,7 @@ def _optimize_with_speech_plans(
         if not (
             isinstance(raw_plan, Mapping)
             and raw_plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
+            and raw_plan.get("status") != "safe_fallback"
         ):
             return None
         restored = _restore_optimization_unit(
@@ -662,35 +477,35 @@ def _optimize_with_speech_plans(
         populated[offset : offset + batch_size]
         for offset in range(0, len(populated), batch_size)
     ]
-    with ThreadPoolExecutor(
-        max_workers=workers,
+
+    def handle_plan_result(result) -> None:
+        nonlocal completed
+        revised_items, batch_usage = result
+        public_items = [
+            (index, revised) for index, revised, _plan, _usage in revised_items
+        ]
+        plan_items = [
+            (index, revised, plan) for index, revised, plan, _usage in revised_items
+        ]
+        for index, revised in public_items:
+            output[index] = revised
+        usage.merge(batch_usage)
+        if on_batch:
+            on_batch(public_items)
+        if on_plan_batch:
+            on_plan_batch(plan_items)
+        completed += len(revised_items)
+        progress(
+            completed / max(1, len(populated)),
+            f"Planned speech for {completed} of {len(populated)} text units",
+        )
+
+    _run_batch_pool(
+        batches,
+        workers=workers,
+        completion_func=completion_func,
+        process=process,
+        on_result=handle_plan_result,
         thread_name_prefix="speech-plan",
-    ) as executor:
-        if completion_func is None:
-            futures = {executor.submit(process, batch): batch for batch in batches}
-        else:
-            futures = {
-                executor.submit(copy_context().run, process, batch): batch
-                for batch in batches
-            }
-        for future in as_completed(futures):
-            revised_items, batch_usage = future.result()
-            public_items = [
-                (index, revised) for index, revised, _plan, _usage in revised_items
-            ]
-            plan_items = [
-                (index, revised, plan) for index, revised, plan, _usage in revised_items
-            ]
-            for index, revised in public_items:
-                output[index] = revised
-            usage.merge(batch_usage)
-            if on_batch:
-                on_batch(public_items)
-            if on_plan_batch:
-                on_plan_batch(plan_items)
-            completed += len(revised_items)
-            progress(
-                completed / max(1, len(populated)),
-                f"Planned speech for {completed} of {len(populated)} text units",
-            )
+    )
     return output, usage

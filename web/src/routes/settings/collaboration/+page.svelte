@@ -74,36 +74,29 @@
           <strong class="text-[var(--ink)]"
             >Collaboration cannot be switched off again.</strong
           > From then on everybody signs in with a name and a password, on this computer
-          too.
+          too. Stop Pandrator and copy its data folder first if you may want to go
+          back.
         </p>
       </div>
-      {#if !appState.collaborationAvailable}
-        <p class="mt-5 rounded-xl border border-[var(--line)] p-3 text-sm">
-          Collaboration is awaiting release qualification in this build.
-        </p>
-      {:else}
-        {#if !appState.administratorPasswordConfigured}<p class="mt-5 text-sm">
-            First, <a class="underline" href="/settings/users"
-              >set an Administrator password in Manage users</a
-            >, then sign in with it and return here.
-          </p>{/if}
-        <label class="mt-5 flex items-start gap-3 text-sm"
-          ><input
-            class="mt-1"
-            type="checkbox"
-            bind:checked={understood}
-          />Enable named accounts and the shared workspace workflow on this
-          installation.</label
-        >
-        <button
-          class="btn btn-primary mt-5"
-          disabled={busy ||
-            !understood ||
-            !appState.administratorPasswordConfigured}
-          onclick={enable}>{busy ? 'Enabling…' : 'Enable collaboration'}</button
-        >
-      {/if}
+      {#if !appState.administratorPasswordConfigured}<p class="mt-5 text-sm">
+          First, <a class="underline" href="/settings/users"
+            >set an Administrator password in Manage users</a
+          >, then sign in with it and return here.
+        </p>{/if}
+      <label class="mt-5 flex items-start gap-3 text-sm"
+        ><input class="mt-1" type="checkbox" bind:checked={understood} />Enable
+        named accounts and the shared workspace workflow on this installation.</label
+      >
+      <button
+        class="btn btn-primary mt-5"
+        disabled={busy ||
+          !understood ||
+          !appState.administratorPasswordConfigured}
+        onclick={enable}>{busy ? 'Enabling…' : 'Enable collaboration'}</button
+      >
     </section>
   {/if}
-  {#if error}<p role="alert" class="mt-4 text-sm text-red-500">{error}</p>{/if}
+  {#if error}<p role="alert" class="mt-4 text-sm text-[var(--danger)]">
+      {error}
+    </p>{/if}
 </div>

@@ -146,7 +146,7 @@ def test_rows_probe_closes_before_native_output_directory_fallback(
     held.assert_closed()
 
 
-@pytest.mark.parametrize("schema", [SCHEMA_HEAD, "fixture-old-schema", None])
+@pytest.mark.parametrize("schema", [SCHEMA_HEAD, "0099_speech_plan_status_indexes", None])
 def test_existing_marker_probe_closes_before_backup_and_upgrade_effects(
     tmp_path: Path, held: HeldConnections, schema: str | None
 ) -> None:

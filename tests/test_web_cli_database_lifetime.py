@@ -9,7 +9,6 @@ import os
 import secrets
 import sqlite3
 import threading
-import wave
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
@@ -24,15 +23,12 @@ from sqlalchemy.pool import Pool
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
 from pandrator.web.models import (
     ApiToken,
-    Artifact,
     Job,
     JobEvent,
     SessionRecord,
-    TrainingRun,
 )
 from pandrator.web.process_guard import worker_is_alive, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
@@ -55,13 +51,6 @@ COMMANDS = {
     "command_job_enqueue": (["job", "enqueue", "noop"], "JobQueue.enqueue"),
     "command_job_show": (["job", "show", "fixture-id"], "JobQueue.get"),
     "command_job_cancel": (["job", "cancel", "fixture-id"], "JobQueue.request_cancel"),
-    "command_training_list": (["training", "list"], "TrainingService.list"),
-    "command_training_start": (
-        ["training", "start", "narrator", "fixture-id"], "TrainingService.start"
-    ),
-    "command_training_cancel": (
-        ["training", "cancel", "fixture-id"], "TrainingService.cancel"
-    ),
     "command_doctor": (["doctor"], "ArtifactService.reconcile"),
 }
 
@@ -197,14 +186,12 @@ def test_worker_setup_failure_retires_native_pool(
     with (
         patch.object(cli, "_database", return_value=(owner.paths, owner.database)),
         patch(f"pandrator.web.cli.{boundary}", side_effect=sentinel),
-        patch.object(cli, "WorkerPresence") as presence,
         patch.object(cli, "TtsProviderRegistry") as providers,
         patch.object(cli, "WorkflowHandlers") as handlers,
     ):
         with pytest.raises(failure_type) as caught:
             args.handler(args)
         assert caught.value is sentinel
-        presence.assert_not_called()
         providers.assert_not_called()
         handlers.assert_not_called()
     owner.assert_retired()
@@ -259,7 +246,7 @@ def test_worker_once_completes_native_job_before_retiring_pool(owner: HeldDataba
         assert args.handler(args) == 0
     owner.assert_retired()
     assert len(closed) == 1
-    assert not owner.paths.worker_presence.exists()
+    assert not list(worker_liveness_dir(owner.paths.database).glob("*.json"))
     completed = queue.get(job.id)
     assert (completed.status, completed.attempts, completed.result_json) == (
         "succeeded",
@@ -350,70 +337,6 @@ def test_a_one_shot_worker_that_could_not_poll_reports_an_error(tmp_path: Path) 
     assert checkpoint_threads() == []
 
 
-@pytest.mark.parametrize("state", ["present", "deleted", "missing"])
-def test_worker_hash_rechecks_artifact_after_reading_file(owner: HeldDatabase, state: str) -> None:
-    path = owner.paths.uploads / "hash-fixture.txt"
-    path.write_text("native hash fixture", encoding="utf-8")
-    artifact = cli.ArtifactService(owner.database, owner.paths).register(
-        path, kind="text", calculate_hash=False
-    )
-    queue = cli.JobQueue(owner.database)
-    job = queue.enqueue("artifact.hash", {"artifact_id": artifact.id})
-    args = cli.build_parser().parse_args(
-        ["worker", "--once", "--worker-id", "hash-lifetime-fixture"]
-    )
-    native_hash = cli.sha256_file
-    digest = native_hash(path)
-
-    def hash_file(value: Path) -> str:
-        assert value == path
-        result = native_hash(value)
-        if state != "present":
-            with owner.database.session() as session:
-                managed = session.get(Artifact, artifact.id)
-                assert managed is not None
-                if state == "missing":
-                    session.delete(managed)
-                else:
-                    managed.state = "deleted"
-        return result
-
-    with (
-        patch.object(cli, "_database", return_value=(owner.paths, owner.database)),
-        patch.object(cli, "sha256_file", side_effect=hash_file),
-    ):
-        assert args.handler(args) == 0
-    owner.assert_retired()
-    assert path.read_text(encoding="utf-8") == "native hash fixture"
-    assert not owner.paths.worker_presence.exists()
-    completed = queue.get(job.id)
-    with owner.database.session() as session:
-        stored = session.get(Artifact, artifact.id)
-        if state == "present":
-            assert stored is not None and stored.content_hash == digest
-            assert (completed.status, completed.result_json, completed.error_code) == (
-                "succeeded",
-                {"artifact_id": artifact.id, "sha256": digest},
-                None,
-            )
-        else:
-            assert (
-                completed.status,
-                completed.result_json,
-                completed.error_code,
-                completed.error_message,
-            ) == (
-                "failed",
-                None,
-                "KeyError",
-                repr(artifact.id),
-            )
-            if state == "missing":
-                assert stored is None
-            else:
-                assert (
-                    stored is not None and stored.state == "deleted" and stored.content_hash is None
-                )
 
 
 def test_mkdir_failure_retires_pool_without_undoing_committed_session(owner: HeldDatabase) -> None:
@@ -539,59 +462,21 @@ def test_native_fifteen_command_round_trip_disposes_before_every_output(
     assert invoke("command_job_show", job_id=job_id)["status"] == "queued"
     assert invoke("command_job_cancel", job_id=job_id)["status"] == "canceled"
 
-    voice_path = paths.uploads / "voice-reference.wav"
-    paths.uploads.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(voice_path), "wb") as voice_file:
-        voice_file.setnchannels(1)
-        voice_file.setsampwidth(2)
-        voice_file.setframerate(16_000)
-        voice_file.writeframes(b"\0\0" * 320)
-    artifact_database = Database(paths.database)
-    try:
-        voice_reference = ArtifactService(artifact_database, paths).register(
-            voice_path,
-            kind="audio",
-            role="voice_reference",
-            session_id=session_id,
-        )
-    finally:
-        artifact_database.dispose()
-
-    training = invoke("command_training_start", artifact_id=voice_reference.id)
-    training_id = training["training_id"]
-    training_job_id = training["id"]
-    assert training["kind"] == "training.xtts"
-    assert training["status"] == "queued"
-    trainings = invoke("command_training_list")
-    assert [item["id"] for item in trainings] == [training_id]
-    assert trainings[0]["source_artifact_id"] == voice_reference.id
-    assert trainings[0]["model_name"] == "narrator"
-    canceled_training = invoke("command_training_cancel", training_id=training_id)
-    assert canceled_training["status"] == "canceled"
-
     assert invoke("command_doctor") == {
         "ok": True,
         "data_root": str(paths.root),
         "artifact_issues": [],
     }
-    assert len(observed) == 15 and set(observed) == set(COMMANDS)
+    assert len(observed) == 12 and set(observed) == set(COMMANDS)
     database = Database(paths.database)
     try:
         with database.session() as session:
             token = session.get(ApiToken, token_id)
             record = session.get(SessionRecord, session_id)
             job = session.get(Job, job_id)
-            training_run = session.get(TrainingRun, training_id)
-            training_job = session.get(Job, training_job_id)
             assert token is not None and token.revoked_at is not None
             assert record is not None and (paths.sessions / record.storage_key).is_dir()
             assert job is not None and job.status == "canceled"
-            assert training_run is not None
-            assert training_run.source_artifact_id == voice_reference.id
-            assert training_run.model_name == "narrator"
-            assert training_run.status == "canceled"
-            assert training_job is not None and training_job.kind == "training.xtts"
-            assert training_job.status == "canceled"
             assert list(
                 session.scalars(
                     select(JobEvent.event_type)

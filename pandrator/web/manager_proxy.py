@@ -13,9 +13,11 @@ import json
 import os
 import uuid
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,12 +26,10 @@ import requests
 from flask import g, has_request_context, jsonify, request
 
 from .schemas import (
-    ManagerLegacyImportRequest,
     ManagerOperationRequest,
     ManagerPlanRequest,
     ManagerReleasePlanRequest,
     ManagerRuntimeRequest,
-    ManagerUninstallPlanRequest,
 )
 
 
@@ -76,6 +76,8 @@ class ManagerConnection:
 class LocalManagerProxy:
     """Discover and validate the manager without importing its Python package."""
 
+    INVENTORY_TTL_SECONDS = 5.0
+
     def __init__(
         self,
         *,
@@ -105,6 +107,10 @@ class LocalManagerProxy:
         self._session_lock = RLock()
         self._closed = False
         self._session_retired = False
+        self._inventory_lock = Lock()
+        self._inventory_cache: tuple[float, dict[str, Any], int] | None = None
+        self._inventory_generation = 0
+        self._inventory_read_seq = 0
 
     def close(self) -> None:
         with self._session_lock:
@@ -210,6 +216,11 @@ class LocalManagerProxy:
             secret=secret,
         )
 
+    def _invalidate_inventory_cache(self) -> None:
+        with self._inventory_lock:
+            self._inventory_cache = None
+            self._inventory_generation += 1
+
     def request_json(
         self,
         method: str,
@@ -224,28 +235,34 @@ class LocalManagerProxy:
         with self._session_lock:
             if self._closed:
                 raise RuntimeError("Manager proxy is closed.")
-            connection = self.discover()
-            headers = {
-                "Accept": "application/json",
-                "Authorization": f"Bearer {connection.secret}",
-            }
-            if has_request_context():
-                request_id = str(
-                    getattr(g, "request_id", "") or ""
-                )
-                traceparent = str(
-                    getattr(g, "traceparent", "") or ""
-                )
-                if request_id:
-                    headers["X-Request-ID"] = request_id[:120]
-                if traceparent:
-                    headers["traceparent"] = traceparent[:160]
-            if method.upper() not in {"GET", "HEAD"}:
-                headers["Idempotency-Key"] = (
-                    idempotency_key or str(uuid.uuid4())
-                )
+        connection = self.discover()
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {connection.secret}",
+        }
+        if has_request_context():
+            request_id = str(
+                getattr(g, "request_id", "") or ""
+            )
+            traceparent = str(
+                getattr(g, "traceparent", "") or ""
+            )
+            if request_id:
+                headers["X-Request-ID"] = request_id[:120]
+            if traceparent:
+                headers["traceparent"] = traceparent[:160]
+        mutation = method.upper() not in {"GET", "HEAD"}
+        if mutation:
+            headers["Idempotency-Key"] = (
+                idempotency_key or str(uuid.uuid4())
+            )
+        # One session per request: a slow Manager call must not hold up others.
+        request_session = requests.Session() if self._owns_session else self.session
+        if self._owns_session:
+            request_session.trust_env = False
+        try:
             try:
-                response = self.session.request(
+                response = request_session.request(
                     method.upper(),
                     f"{connection.base_url}{path}",
                     headers=headers,
@@ -300,10 +317,22 @@ class LocalManagerProxy:
                 return payload, response.status_code
             finally:
                 response.close()
+        finally:
+            if self._owns_session:
+                request_session.close()
+            if mutation:
+                self._invalidate_inventory_cache()
 
     def inventory(self) -> dict[str, Any]:
         """Return one bounded manager projection for application services."""
 
+        with self._inventory_lock:
+            cached = self._inventory_cache
+            if cached is not None and monotonic() - cached[0] < self.INVENTORY_TTL_SECONDS:
+                return deepcopy(cached[1])
+            generation = self._inventory_generation
+            self._inventory_read_seq += 1
+            read_seq = self._inventory_read_seq
         try:
             payload, _ = self.request_json(
                 "GET",
@@ -331,12 +360,18 @@ class LocalManagerProxy:
                 "components": components.get("items"),
                 "services": services.get("items"),
             }
-        return {
+        result = {
             "health": payload.get("health"),
             "status": payload.get("status"),
             "components": list(payload.get("components") or []),
             "services": list(payload.get("services") or []),
         }
+        with self._inventory_lock:
+            cached = self._inventory_cache
+            newer_cached = cached is not None and cached[2] > read_seq
+            if self._inventory_generation == generation and not newer_cached:
+                self._inventory_cache = (monotonic(), deepcopy(result), read_seq)
+        return result
 
     def managed_service(self, service_id: str) -> dict[str, Any]:
         payload, _ = self.request_json(
@@ -435,33 +470,10 @@ def register_manager_routes(
     def manager_doctor():
         return forward("GET", "/v1/doctor", timeout=120)
 
-    @app.get("/api/v1/manager/legacy")
-    @require_auth
-    def manager_legacy():
-        return forward("GET", "/v1/legacy", timeout=120)
-
-    @app.post("/api/v1/manager/legacy/import")
-    @require_auth
-    def manager_legacy_import():
-        payload = ManagerLegacyImportRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
-        return forward(
-            "POST",
-            "/v1/legacy/import",
-            body=payload.model_dump(mode="json"),
-            timeout=120,
-        )
-
     @app.get("/api/v1/manager/services")
     @require_auth
     def manager_services():
         return forward("GET", "/v1/services")
-
-    @app.get("/api/v1/manager/computer")
-    @require_auth
-    def manager_computer():
-        return forward("GET", "/v1/computer")
 
     @app.get("/api/v1/manager/updates")
     @require_auth
@@ -484,18 +496,6 @@ def register_manager_routes(
         return forward(
             "POST",
             "/v1/releases/plans",
-            body=payload.model_dump(mode="json", exclude_none=True),
-        )
-
-    @app.post("/api/v1/manager/uninstall/plans")
-    @require_auth
-    def manager_uninstall_plans():
-        payload = ManagerUninstallPlanRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
-        return forward(
-            "POST",
-            "/v1/uninstall/plans",
             body=payload.model_dump(mode="json", exclude_none=True),
         )
 

@@ -83,18 +83,12 @@ def test_allowlist_pins_existing_assets_with_immutable_sources():
         "deepfilternet2",
         "htdemucs_q8_0",
         "mel_band_roformer",
-        "qwen3_asr_0_6b",
-        "qwen3_asr_1_7b",
-        "stable_audio_3_small_sfx_q8_0",
     ]
     for _model_id, spec in MODELS.items():
         assert spec["size_bytes"] > 0
         assert spec["sha256"] is not None and len(spec["sha256"]) == 64
         assert spec["url"].startswith("https://")
         assert spec["revision"] in spec["url"]  # immutable pin, HF or git commit
-    assert MODELS["stable_audio_3_small_sfx_q8_0"]["sha256"].startswith("5bb1ec65")
-    assert MODELS["qwen3_asr_0_6b"]["sha256"].startswith("6c44ec2f")
-    assert MODELS["qwen3_asr_1_7b"]["sha256"].startswith("da4fc2ac")
     assert MODELS["bs_roformer"]["sha256"].startswith("9a55a8ca")
     assert MODELS["mel_band_roformer"]["sha256"].startswith("2dd898ce")
     # Existing model pins are unchanged; HTDemucs has a separate immutable
@@ -158,7 +152,7 @@ def test_unknown_model_is_rejected_without_network(settings):
     opener.assert_not_called()
 
 
-def test_availability_is_readonly_and_reports_minimum_version(
+def test_availability_is_readonly_and_reports_the_runtime(
     settings, workspace, monkeypatch
 ):
     opener = Mock(side_effect=AssertionError("status must not download"))
@@ -168,16 +162,13 @@ def test_availability_is_readonly_and_reports_minimum_version(
         lambda _settings: Path("/fake/audiocpp_cli"),
     )
     result = availability(settings)
-    assert result["runtime"]["minimum_version"] == "0.9.0"
-    assert result["runtime"]["observed_version"] is None
-    assert result["runtime"]["version_verified"] is False
-    assert set(result["models"]) == set(MODELS)
-    for model_id, row in result["models"].items():
-        assert row["download_bytes"] == MODELS[model_id]["size_bytes"]
-        assert row["cached"] is False
-        assert row["source_url"] == MODELS[model_id]["url"]
-        assert row["sha256_verified"] is False
-        assert row["download_on_demand"] is True
+    assert result == {
+        "runtime": {
+            "executable": str(Path("/fake/audiocpp_cli")),
+            "available": True,
+            "reason": "",
+        }
+    }
     opener.assert_not_called()
     assert not (Path(settings["audio_cpp_cache_dir"])).exists()
     assert list(workspace.rglob("*")) == []
@@ -243,7 +234,7 @@ def test_cancellation_prevents_download(settings):
     event.set()
     opener = Mock(side_effect=AssertionError("must not download"))
     with pytest.raises(Exception, match="[Cc]ancel"):
-        ensure_model("qwen3_asr_0_6b", settings, cancel_event=event, opener=opener)
+        ensure_model("htdemucs_q8_0", settings, cancel_event=event, opener=opener)
     opener.assert_not_called()
 
 
@@ -273,8 +264,6 @@ def test_manager_asset_is_detected_and_reused_without_download(
     )
     managed.parent.mkdir(parents=True)
     managed.write_bytes(payload)
-    result = availability(settings)
-    assert result["models"]["probe"]["manager_asset_detected"] is True
     opener = Mock(side_effect=AssertionError("must reuse, not download"))
     path = ensure_model("probe", settings, opener=opener)
     assert path.read_bytes() == payload
@@ -307,7 +296,6 @@ def test_missing_runtime_reports_reason_without_downloading(settings, monkeypatc
     result = availability(settings)
     assert result["runtime"]["available"] is False
     assert "audiocpp_cli" in result["runtime"]["reason"]
-    assert result["runtime"]["observed_version"] is None
 
 
 def test_resolve_executable_prefers_workspace_pointer(workspace, tmp_path):

@@ -5,9 +5,10 @@ from __future__ import annotations
 from .._version import __version__
 
 
-def build_openapi() -> dict:
+def build_openapi(*, session_cookie: str) -> dict:
     resources = {
         "/v1/status": ("get", "getManagerStatus"),
+        "/v1/autostart": ("get", "getStartAtLogin"),
         "/v1/inventory": ("get", "getManagerInventory"),
         "/v1/capabilities": ("get", "getManagerCapabilities"),
         "/v1/components": ("get", "listManagerComponents"),
@@ -34,11 +35,14 @@ def build_openapi() -> dict:
         "/v1/operations": ("get", "listManagerOperations"),
         "/v1/operations/{operation_id}": ("get", "getManagerOperation"),
         "/v1/operations/{operation_id}/tasks": ("get", "getManagerOperationTasks"),
+        "/v1/operations/{operation_id}/speech-check.wav": (
+            "get",
+            "getOperationSpeechCheck",
+        ),
         "/v1/operations/{operation_id}/cancel": ("post", "cancelManagerOperation"),
         "/v1/operations/{operation_id}/retry": ("post", "retryManagerOperation"),
         "/v1/computer": ("get", "getManagerComputer"),
         "/v1/updates": ("get", "getManagerUpdates"),
-        "/v1/events": ("get", "streamManagerEvents"),
         "/v1/activity": ("get", "listManagerActivity"),
         "/v1/logs": ("get", "getManagerLogs"),
         "/v1/runtime/start": ("post", "startManagedServices"),
@@ -90,6 +94,8 @@ def build_openapi() -> dict:
         ("get", "/v1/capabilities"): "manager.read",
         ("get", "/v1/components"): "manager.read",
         ("get", "/v1/doctor"): "manager.read",
+        ("get", "/v1/doctor/library"): "manager.read",
+        ("post", "/v1/doctor/library"): "manager.read",
         ("get", "/v1/services"): "manager.read",
         ("get", "/v1/application"): "manager.read",
         ("get", "/v1/releases"): "manager.read",
@@ -102,6 +108,10 @@ def build_openapi() -> dict:
         (
             "get",
             "/v1/operations/{operation_id}/tasks",
+        ): "manager.read",
+        (
+            "get",
+            "/v1/operations/{operation_id}/speech-check.wav",
         ): "manager.read",
         ("get", "/v1/activity"): "manager.read",
         ("get", "/v1/computer"): "manager.read",
@@ -189,6 +199,19 @@ def build_openapi() -> dict:
             },
         },
     }
+    paths["/v1/autostart"]["put"] = {
+        "operationId": "updateStartAtLogin",
+        "security": [
+            {"managerLocalBearer": []},
+            {"managerBrowserSession": []},
+        ],
+        "responses": {
+            "200": {"description": "Success"},
+            "400": {"description": "Invalid request"},
+            "401": {"description": "Authentication required"},
+            "409": {"description": "The computer refused the change"},
+        },
+    }
     paths["/v1/session"]["delete"] = {
         "operationId": "signOutBrowserSession",
         "security": [{"managerBrowserSession": []}],
@@ -203,6 +226,36 @@ def build_openapi() -> dict:
         "responses": {
             "200": {"description": "Browser sessions revoked"},
             "401": {"description": "Browser session required"},
+        },
+    }
+    paths["/v1/doctor/library"] = {
+        "get": {
+            "operationId": "getManagerLibraryCheck",
+            "security": [
+                {"managerLocalBearer": []},
+                {"managerBrowserSession": []},
+                {"managerAutomationBearer": ["manager.read"]},
+            ],
+            "responses": {
+                "200": {"description": "Progress or last dated library check"},
+                "401": {"description": "Authentication required"},
+                "403": {"description": "Scope or route denied"},
+                "429": {"description": "Automation client request rate exceeded"},
+            },
+        },
+        "post": {
+            "operationId": "startManagerLibraryCheck",
+            "security": [
+                {"managerLocalBearer": []},
+                {"managerBrowserSession": []},
+                {"managerAutomationBearer": ["manager.read"]},
+            ],
+            "responses": {
+                "200": {"description": "Full library check started or shared"},
+                "401": {"description": "Authentication required"},
+                "403": {"description": "Scope or route denied"},
+                "429": {"description": "Automation client request rate exceeded"},
+            },
         },
     }
     return {
@@ -226,7 +279,7 @@ def build_openapi() -> dict:
                 "managerBrowserSession": {
                     "type": "apiKey",
                     "in": "cookie",
-                    "name": "pandrator_manager_session",
+                    "name": session_cookie,
                     "description": (
                         "Human recovery session; non-read operations also "
                         "require the session CSRF token."

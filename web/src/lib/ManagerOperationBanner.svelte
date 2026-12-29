@@ -105,6 +105,6 @@
         ></div>
       </div>
     {/if}
-    {#if error}<p class="mt-2 text-xs text-red-600">{error}</p>{/if}
+    {#if error}<p class="mt-2 text-xs text-[var(--danger)]">{error}</p>{/if}
   </aside>
 {/if}

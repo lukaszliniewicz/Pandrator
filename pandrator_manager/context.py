@@ -95,6 +95,32 @@ def _resolved(path: str | os.PathLike[str]) -> Path:
     return Path(path).expanduser().resolve(strict=False)
 
 
+def folder_holds_installation(path: str | os.PathLike[str]) -> bool:
+    """Whether this folder is itself a Pandrator installation."""
+
+    return (_resolved(path) / "state" / "manager.sqlite3").is_file()
+
+
+def workspace_for_folder_choice(path: str | os.PathLike[str]) -> Path:
+    """The workspace a chosen folder means.
+
+    An empty folder called Pandrator, or one that itself holds an installation,
+    is taken as the installation itself, so the workspace is its parent.
+    """
+
+    selected = _resolved(path)
+    if selected == selected.parent or selected.name.casefold() != "pandrator":
+        return selected
+    if folder_holds_installation(selected):
+        return selected.parent
+    try:
+        if selected.is_dir() and next(selected.iterdir(), None) is None:
+            return selected.parent
+    except OSError:
+        pass
+    return selected
+
+
 @dataclass(frozen=True, slots=True)
 class WorkspaceLayout:
     """All manager paths derive from one canonical user-selected workspace."""
@@ -225,8 +251,12 @@ class WorkspaceLayout:
 
     @staticmethod
     def contains(root: Path, candidate: Path) -> bool:
-        root = _resolved(root)
-        candidate = _resolved(candidate)
+        try:
+            root = _resolved(root)
+            candidate = _resolved(candidate)
+        except (OSError, RuntimeError):
+            # A link that only leads back to itself leads nowhere.
+            return False
         try:
             return os.path.commonpath((str(root), str(candidate))) == str(root)
         except ValueError:

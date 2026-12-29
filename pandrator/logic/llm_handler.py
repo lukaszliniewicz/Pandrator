@@ -1,15 +1,19 @@
 import copy
-import json
 import logging
+import math
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable, cast
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .litellm_word_lists import prepare_litellm_import
 from .retry_utils import (
+    MAX_HONOURED_RETRY_AFTER_SECONDS,
+    is_timeout_error,
+    rate_limit_wait_sentence,
     retry_after_seconds,
     retry_delay_seconds,
     retryable_error,
@@ -230,6 +234,43 @@ _litellm_import_error: BaseException | None = None
 _litellm_import_lock = Lock()
 
 
+class LLMRequestError(RuntimeError):
+    """No answer came from the language model provider; the message says why."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 0,
+        result: "ChatCompletionResult | None" = None,
+    ):
+        super().__init__(message)
+        self.status_code = int(status_code or 0)
+        self.result = result
+
+
+_SECRET_TOKEN_PATTERNS = (
+    re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{16,}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+)
+
+
+def _redact_error_message(message: Any, request_payload: dict[str, Any]) -> str:
+    text = str(message or "")
+    secrets: list[str] = []
+    for key in ("api_key", "vertex_credentials"):
+        value = request_payload.get(key)
+        if isinstance(value, str) and value and value != PLACEHOLDER_API_KEY:
+            secrets.append(value)
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        if len(secret) >= 4:
+            text = text.replace(secret, "[REDACTED]")
+    for pattern in _SECRET_TOKEN_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text or "The language model provider did not answer."
+
+
 @dataclass
 class ChatCompletionResult:
     content: str = ""
@@ -241,24 +282,194 @@ class ChatCompletionResult:
     finish_reason: str = ""
     assistant_message: dict[str, Any] = field(default_factory=dict)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    # Why no answer came back, when the request failed (empty otherwise).
-    error_message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-@dataclass(frozen=True)
-class LLMCredentialStatus:
-    ok: bool
-    model: str = ""
-    provider_id: str = ""
-    provider_name: str = ""
-    provider: str = ""
-    api_key_env: str = ""
-    api_base: str = ""
-    needs_api_key: bool = False
-    message: str = ""
+def usage_response_count(usage: Any) -> int:
+    """Return the physical number of provider responses a usage record reports."""
+    values = usage if isinstance(usage, dict) else {}
+    try:
+        count = int(values.get("provider_response_count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    return count if count > 0 else 1
+
+
+def _result_response_count(result: ChatCompletionResult | str) -> int:
+    return usage_response_count(getattr(result, "usage", None))
+
+
+def _result_usage_tokens(usage: Any) -> dict[str, Any]:
+    if not isinstance(usage, dict):
+        return {}
+    tokens: dict[str, Any] = {}
+    for key, value in usage.items():
+        if key == "provider_response_count":
+            continue
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(value, float) and not value.is_integer():
+                tokens[key] = float(tokens.get(key) or 0.0) + value
+            else:
+                tokens[key] = int(tokens.get(key) or 0) + int(value)
+    return tokens
+
+
+def _result_cost_sources(result: ChatCompletionResult) -> list[str]:
+    sources: list[str] = []
+    for item in getattr(result, "cost_sources", ()) or ():
+        for source in str(item or "").split(","):
+            if source and source not in sources:
+                sources.append(source)
+    for source in str(result.cost_source or "").split(","):
+        if source and source not in sources:
+            sources.append(source)
+    return sources
+
+
+def _normalize_usage_totals(tokens: dict[str, Any]) -> None:
+    if "prompt_tokens" in tokens:
+        prompt = int(tokens.get("prompt_tokens") or 0)
+        cached = max(0, int(tokens.get("cached_prompt_tokens") or 0))
+        tokens["cached_prompt_tokens"] = min(cached, prompt)
+        tokens["uncached_prompt_tokens"] = max(0, prompt - tokens["cached_prompt_tokens"])
+    if "completion_tokens" in tokens or "prompt_tokens" in tokens:
+        tokens["total_tokens"] = int(tokens.get("prompt_tokens") or 0) + int(
+            tokens.get("completion_tokens") or 0
+        )
+
+
+def completion_result_summary(
+    *,
+    model: str = "",
+    cost: float = 0.0,
+    response_count: int = 0,
+    cost_sources: Any = (),
+    usage: Any = None,
+) -> ChatCompletionResult | None:
+    """Build a partial result from spent totals local to one model call."""
+    try:
+        total_cost = float(cost or 0.0)
+    except (TypeError, ValueError):
+        total_cost = 0.0
+    if not math.isfinite(total_cost):
+        total_cost = 0.0
+    try:
+        total_count = int(response_count or 0)
+    except (TypeError, ValueError):
+        total_count = 0
+    sources: list[str] = []
+    for item in cost_sources or ():
+        for source in str(item or "").split(","):
+            if source and source not in sources:
+                sources.append(source)
+    tokens = _result_usage_tokens(usage)
+    _normalize_usage_totals(tokens)
+    if total_count <= 0 and total_cost == 0.0 and not tokens:
+        return None
+    return ChatCompletionResult(
+        content="",
+        model=model,
+        usage={**tokens, "provider_response_count": max(0, total_count)},
+        cost=total_cost if (sources or total_cost != 0.0) else None,
+        cost_source=",".join(sources),
+    )
+
+
+def sum_completion_results(
+    results: Any,
+    *,
+    model: str = "",
+) -> ChatCompletionResult | None:
+    """Sum spent usage and cost from several provider results."""
+    tokens: dict[str, Any] = {}
+    cost = 0.0
+    count = 0
+    sources: list[str] = []
+    resolved_model = model
+    for item in results or ():
+        if not isinstance(item, ChatCompletionResult):
+            continue
+        resolved_model = item.model or resolved_model
+        count += _result_response_count(item)
+        try:
+            cost += float(item.cost or 0.0)
+        except (TypeError, ValueError):
+            pass
+        for key, value in _result_usage_tokens(item.usage).items():
+            previous = tokens.get(key)
+            if isinstance(value, float) or isinstance(previous, float):
+                tokens[key] = float(previous or 0.0) + float(value)
+            else:
+                tokens[key] = int(previous or 0) + int(value)
+        for source in _result_cost_sources(item):
+            if source not in sources:
+                sources.append(source)
+    _normalize_usage_totals(tokens)
+    if count <= 0 and cost == 0.0 and not tokens:
+        return None
+    return ChatCompletionResult(
+        content="",
+        model=resolved_model,
+        usage={**tokens, "provider_response_count": count},
+        cost=cost if (sources or cost != 0.0) else None,
+        cost_source=",".join(sources),
+    )
+
+
+def carry_completion_usage(
+    error: BaseException,
+    summary: ChatCompletionResult | None,
+) -> ChatCompletionResult | None:
+    """Attach the spent totals, including an already carried partial result."""
+    current = getattr(error, "result", None)
+    if current is not None and not isinstance(current, ChatCompletionResult):
+        current = None
+    if summary is None:
+        return current
+    if current is None:
+        combined = summary
+    else:
+        combined = sum_completion_results([summary, current])
+    if combined is not None:
+        try:
+            setattr(error, "result", combined)  # noqa: B010
+        except Exception:
+            pass
+    return combined
+
+
+def merge_failed_worker_usage(
+    primary: BaseException,
+    failures: Iterable[BaseException],
+) -> BaseException:
+    """Fold each failed worker's partial result into the error that propagates."""
+    primary_result = getattr(primary, "result", None)
+    partials: list[ChatCompletionResult] = []
+    seen: set[int] = set()
+    for error in failures:
+        partial = getattr(error, "result", None)
+        if (
+            isinstance(partial, ChatCompletionResult)
+            and partial is not primary_result
+            and id(partial) not in seen
+        ):
+            seen.add(id(partial))
+            partials.append(partial)
+    if partials:
+        carry_completion_usage(primary, sum_completion_results(partials))
+    return primary
+
+
+def interrupted_error(
+    result: ChatCompletionResult | None,
+    message: str = "The language model request was cancelled.",
+) -> InterruptedError:
+    """An interruption that carries usage already spent by provider answers."""
+    error = InterruptedError(message)
+    setattr(error, "result", result)  # noqa: B010
+    return error
 
 
 @dataclass(frozen=True)
@@ -525,72 +736,6 @@ def normalize_model_records(raw_models: Any, provider: str) -> list[dict[str, An
     return list(records_by_id.values())
 
 
-def model_ids(raw_models: Any, provider: str) -> list[str]:
-    return [record["id"] for record in normalize_model_records(raw_models, provider)]
-
-
-def _merge_model_records(existing: Any, discovered: Any, provider: str) -> list[dict[str, Any]]:
-    merged = {record["id"]: record for record in normalize_model_records(existing, provider)}
-    for model_id in _parse_models(discovered, provider):
-        merged.setdefault(model_id, default_model_record(model_id))
-    return list(merged.values())
-
-
-def _parse_legacy_custom_endpoints(raw_json: str) -> list[dict[str, Any]]:
-    raw_text = str(raw_json or "").strip()
-    if not raw_text:
-        return []
-
-    try:
-        payload = json.loads(raw_text)
-    except json.JSONDecodeError as e:
-        logging.warning("Could not parse legacy custom endpoint JSON: %s", e)
-        return []
-
-    if not isinstance(payload, list):
-        return []
-
-    converted: list[dict[str, Any]] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-
-        name = str(item.get("name", "")).strip()
-        provider_id = _normalize_provider_id(name)
-        if not provider_id or provider_id in BUILTIN_PROVIDER_CONFIGS:
-            continue
-
-        api_base = _normalize_base_url(
-            item.get("base_url")
-            or item.get("api_base")
-            or ""
-        )
-        if not api_base:
-            continue
-
-        raw_models = item.get("models")
-        if not raw_models and item.get("default_model"):
-            raw_models = [item.get("default_model")]
-
-        converted.append(
-            {
-                "id": provider_id,
-                "name": name or provider_id,
-                "provider": "openai",
-                "api_base": api_base,
-                "api_key_env": str(item.get("api_key_env", "")).strip(),
-                "api_key": str(item.get("api_key", "")).strip(),
-                "is_custom": True,
-                "models": normalize_model_records(raw_models, "openai"),
-                "request_options": strip_output_limit_options(
-                    item.get("request_options")
-                ),
-            }
-        )
-
-    return converted
-
-
 def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
@@ -671,12 +816,6 @@ def get_provider_configs(llm_settings: Any | None = None) -> list[dict[str, Any]
             elif provider_id not in builtins:
                 custom_configs[provider_id] = record
 
-    legacy_raw_json = _read_setting(llm_settings, "custom_openai_endpoints_json", "")
-    for legacy_record in _parse_legacy_custom_endpoints(str(legacy_raw_json or "")):
-        provider_id = legacy_record["id"]
-        if provider_id not in custom_configs:
-            custom_configs[provider_id] = legacy_record
-
     ordered_providers: list[dict[str, Any]] = [
         builtins[provider_id]
         for provider_id in BUILTIN_PROVIDER_ORDER
@@ -719,29 +858,6 @@ def normalize_default_model(model_name: str | None) -> str:
     return normalized
 
 
-def normalize_llm_settings(llm_settings: Any | None):
-    if llm_settings is None:
-        return
-
-    normalized_configs = get_provider_configs(llm_settings)
-    if _read_setting(llm_settings, "provider_configs", []) != normalized_configs:
-        llm_settings.provider_configs = normalized_configs
-
-    normalized_default_model = normalize_default_model(
-        _read_setting(llm_settings, "default_model", DEFAULT_LITELLM_MODEL)
-    )
-    if _read_setting(llm_settings, "default_model", "") != normalized_default_model:
-        llm_settings.default_model = normalized_default_model
-
-
-def list_custom_provider_configs(llm_settings: Any | None = None) -> list[dict[str, Any]]:
-    return [
-        provider
-        for provider in get_provider_configs(llm_settings)
-        if provider.get("is_custom", False)
-    ]
-
-
 def _resolve_api_key(provider_config: dict[str, Any]) -> str:
     """Prefer the key that was saved for this provider to the computer's own."""
     explicit = str(provider_config.get("api_key") or "").strip()
@@ -751,16 +867,6 @@ def _resolve_api_key(provider_config: dict[str, Any]) -> str:
     return os.getenv(api_key_env, "").strip() if api_key_env else ""
 
 
-def _is_local_base_url(api_base: str | None) -> bool:
-    normalized = _normalize_base_url(api_base).lower()
-    if not normalized:
-        return False
-    return any(
-        normalized.startswith(f"http://{host}") or normalized.startswith(f"https://{host}")
-        for host in LOCAL_BASE_URL_HOSTS
-    )
-
-
 def _common_provider_env(provider_key: str) -> str:
     return COMMON_PROVIDER_API_KEY_ENVS.get(_normalize_provider_key(provider_key), "")
 
@@ -768,23 +874,6 @@ def _common_provider_env(provider_key: str) -> str:
 def _common_provider_api_key(provider_key: str) -> str:
     env_name = _common_provider_env(provider_key)
     return os.getenv(env_name, "").strip() if env_name else ""
-
-
-def _provider_requires_api_key(provider_config: dict[str, Any] | None, provider_key: str) -> bool:
-    normalized_provider = _normalize_provider_key(provider_key)
-    if normalized_provider in KEYLESS_PROVIDER_KEYS:
-        return False
-
-    if provider_config:
-        if _is_local_base_url(provider_config.get("api_base")):
-            return False
-        if provider_config.get("is_custom", False) and normalized_provider == "openai":
-            return False
-        provider_id = str(provider_config.get("id") or "").strip()
-        if provider_id in BUILTIN_PROVIDER_CONFIGS:
-            return True
-
-    return normalized_provider in CLOUD_API_KEY_PROVIDER_KEYS
 
 
 def _is_text_model(model_id: str) -> bool:
@@ -819,6 +908,49 @@ def _models_endpoint(api_base: str, provider: str = "") -> str:
     if normalized.lower().endswith("/models"):
         return normalized
     return f"{normalized}/models"
+
+
+def _with_query_params(url: str, params: dict[str, str]) -> str:
+    parts = urlsplit(url)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in params
+    ]
+    query.extend(params.items())
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+    )
+
+
+def _first_models_page_url(endpoint: str, provider: str) -> str:
+    if provider == "anthropic":
+        return _with_query_params(endpoint, {"limit": "1000"})
+    if provider == "gemini":
+        return _with_query_params(endpoint, {"pageSize": "1000"})
+    return endpoint
+
+
+def _next_models_page_url(
+    endpoint: str, provider: str, payload: Any
+) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    if provider == "gemini":
+        token = payload.get("nextPageToken")
+        if isinstance(token, str) and token.strip():
+            return _with_query_params(
+                endpoint, {"pageSize": "1000", "pageToken": token.strip()}
+            )
+        return ""
+    if provider == "anthropic":
+        if payload.get("has_more") is True:
+            last_id = payload.get("last_id")
+            if isinstance(last_id, str) and last_id.strip():
+                return _with_query_params(
+                    endpoint, {"limit": "1000", "after_id": last_id.strip()}
+                )
+    return ""
 
 
 def _model_discovery_headers(provider: str, api_key: str) -> dict[str, str]:
@@ -877,26 +1009,35 @@ def _discover_models_at_configured_endpoint(
     if client is None:
         raise RuntimeError(_litellm_unavailable_message("HTTP"))
 
-    response = client.get(
-        url=endpoint,
-        headers=_model_discovery_headers(provider, api_key),
-        follow_redirects=True,
-        timeout=30,
-    )
-    status_code = int(getattr(response, "status_code", 0) or 0)
-    if status_code < 200 or status_code >= 300:
-        content_type = str(
-            (getattr(response, "headers", {}) or {}).get("content-type", "")
-        ).split(";", 1)[0]
-        detail = f"HTTP {status_code}" if status_code else "an invalid HTTP response"
-        if content_type:
-            detail += f" ({content_type})"
-        raise RuntimeError(detail)
-    try:
-        payload = response.json()
-    except Exception as error:
-        raise ValueError("the response was not valid JSON") from error
-    return _models_from_endpoint_payload(payload), endpoint
+    models: list[str] = []
+    page_url = _first_models_page_url(endpoint, provider)
+    seen_urls: set[str] = set()
+    for _page in range(100):
+        if not page_url or page_url in seen_urls:
+            break
+        seen_urls.add(page_url)
+        response = client.get(
+            url=page_url,
+            headers=_model_discovery_headers(provider, api_key),
+            follow_redirects=True,
+            timeout=30,
+        )
+        status_code = int(getattr(response, "status_code", 0) or 0)
+        if status_code < 200 or status_code >= 300:
+            content_type = str(
+                (getattr(response, "headers", {}) or {}).get("content-type", "")
+            ).split(";", 1)[0]
+            detail = f"HTTP {status_code}" if status_code else "an invalid HTTP response"
+            if content_type:
+                detail += f" ({content_type})"
+            raise RuntimeError(detail)
+        try:
+            payload = response.json()
+        except Exception as error:
+            raise ValueError("the response was not valid JSON") from error
+        models.extend(_models_from_endpoint_payload(payload))
+        page_url = _next_models_page_url(endpoint, provider, payload)
+    return models, endpoint
 
 
 def discover_provider_models(
@@ -1011,243 +1152,6 @@ def discover_provider_models(
     )
 
 
-def _detect_models_for_builtin_provider(provider_config: dict[str, Any]) -> list[str]:
-    """Compatibility wrapper for callers that only need model IDs."""
-    return list(discover_provider_models(provider_config).models)
-
-
-def refresh_builtin_provider_models(
-    llm_settings: Any | None = None,
-) -> tuple[list[dict[str, Any]], list[str]]:
-    provider_configs = get_provider_configs(llm_settings)
-    status_lines: list[str] = []
-
-    for provider in provider_configs:
-        if provider.get("is_custom", False):
-            continue
-
-        detected_models = _detect_models_for_builtin_provider(provider)
-        if detected_models:
-            provider["models"] = _merge_model_records(
-                provider.get("models", []), detected_models, str(provider.get("provider") or "")
-            )
-            status_lines.append(
-                f"{provider['name']}: loaded {len(detected_models)} model(s)."
-            )
-        else:
-            status_lines.append(f"{provider['name']}: no models detected.")
-
-    return provider_configs, status_lines
-
-
-def save_custom_provider(
-    llm_settings: Any | None,
-    provider_name: str,
-    provider_key: str,
-    api_base: str,
-    api_key: str = "",
-    models: Any = None,
-) -> tuple[bool, list[dict[str, Any]], str, str]:
-    display_name = str(provider_name or "").strip()
-    if not display_name:
-        return False, get_provider_configs(llm_settings), "", "Provider name is required."
-
-    provider_id = _normalize_provider_id(display_name)
-    if not provider_id:
-        return False, get_provider_configs(llm_settings), "", "Provider name must include letters or numbers."
-
-    if provider_id in BUILTIN_PROVIDER_CONFIGS:
-        return (
-            False,
-            get_provider_configs(llm_settings),
-            "",
-            f"'{display_name}' is reserved for a built-in provider.",
-        )
-
-    normalized_provider_key = _normalize_provider_key(provider_key)
-    if not normalized_provider_key:
-        return False, get_provider_configs(llm_settings), "", "LiteLLM provider is required."
-
-    normalized_api_base = _normalize_base_url(api_base)
-    if normalized_provider_key == "openai" and not normalized_api_base:
-        return False, get_provider_configs(llm_settings), "", "API base URL is required."
-
-    provider_configs = get_provider_configs(llm_settings)
-    existing_custom = next(
-        (
-            record for record in provider_configs
-            if record.get("id") == provider_id and record.get("is_custom", False)
-        ),
-        None,
-    )
-    normalized_models = (
-        normalize_model_records(models, normalized_provider_key)
-        if isinstance(models, list) and any(isinstance(item, dict) for item in models)
-        else _merge_model_records(
-            (existing_custom or {}).get("models", []), models or [], normalized_provider_key
-        )
-    )
-
-    custom_record = {
-        "id": provider_id,
-        "name": display_name,
-        "provider": normalized_provider_key,
-        "api_base": normalized_api_base,
-        "api_key_env": "",
-        "api_key": str(api_key or "").strip(),
-        "is_custom": True,
-        "models": normalized_models,
-        "models_explicit": True,
-    }
-
-    custom_updated = False
-    updated_configs: list[dict[str, Any]] = []
-    for record in provider_configs:
-        if record.get("id") == provider_id and record.get("is_custom", False):
-            updated_configs.append(custom_record)
-            custom_updated = True
-        else:
-            updated_configs.append(record)
-
-    if not custom_updated:
-        updated_configs.append(custom_record)
-
-    builtins = [item for item in updated_configs if not item.get("is_custom", False)]
-    customs = [item for item in updated_configs if item.get("is_custom", False)]
-    customs = sorted(customs, key=lambda item: str(item.get("name") or "").lower())
-
-    return True, builtins + customs, provider_id, ""
-
-
-def update_provider(
-    llm_settings: Any | None,
-    provider_id: str,
-    provider_name: str,
-    provider_key: str,
-    api_base: str,
-    api_key: str,
-    models: Any,
-) -> tuple[bool, list[dict[str, Any]], str]:
-    normalized_provider_id = _normalize_provider_id(provider_id)
-    if not normalized_provider_id:
-        return False, get_provider_configs(llm_settings), "Provider id is required."
-
-    provider_configs = get_provider_configs(llm_settings)
-    existing = next(
-        (
-            provider
-            for provider in provider_configs
-            if str(provider.get("id") or "") == normalized_provider_id
-        ),
-        None,
-    )
-
-    is_builtin = normalized_provider_id in BUILTIN_PROVIDER_CONFIGS
-    if existing is None and not is_builtin:
-        return False, provider_configs, f"Provider '{provider_id}' was not found."
-
-    if is_builtin:
-        normalized_provider_key = _normalize_provider_key(provider_key) or BUILTIN_PROVIDER_CONFIGS[normalized_provider_id]["provider"]
-    else:
-        normalized_provider_key = _normalize_provider_key(provider_key)
-        if not normalized_provider_key:
-            return False, provider_configs, "LiteLLM provider is required."
-
-    normalized_api_base = _normalize_base_url(api_base)
-    if not is_builtin and normalized_provider_key == "openai" and not normalized_api_base:
-        return False, provider_configs, "API base URL is required for OpenAI-compatible providers."
-
-    if is_builtin:
-        updated_record = copy.deepcopy(BUILTIN_PROVIDER_CONFIGS[normalized_provider_id])
-        if existing is not None:
-            updated_record.update(existing)
-    else:
-        updated_record = copy.deepcopy(existing or {})
-
-    display_name = str(provider_name or "").strip()
-    if not display_name:
-        display_name = str(updated_record.get("name") or normalized_provider_id)
-
-    parsed_models = (
-        normalize_model_records(models, normalized_provider_key)
-        if isinstance(models, list) and any(isinstance(item, dict) for item in models)
-        else _merge_model_records(
-            updated_record.get("models", []), models or [], normalized_provider_key
-        )
-    )
-    if not parsed_models:
-        if is_builtin:
-            parsed_models = copy.deepcopy(BUILTIN_PROVIDER_CONFIGS[normalized_provider_id]["models"])
-        else:
-            parsed_models = normalize_model_records(updated_record.get("models", []), normalized_provider_key)
-
-    updated_record.update(
-        {
-            "id": normalized_provider_id,
-            "name": display_name,
-            "provider": normalized_provider_key,
-            "api_base": normalized_api_base or str(updated_record.get("api_base") or "").strip(),
-            "api_key_env": str(updated_record.get("api_key_env") or "").strip(),
-            "api_key": str(api_key or "").strip(),
-            "is_custom": not is_builtin,
-            "models": parsed_models,
-            "models_explicit": True,
-        }
-    )
-
-    updated_configs: list[dict[str, Any]] = []
-    replaced = False
-    for provider in provider_configs:
-        if str(provider.get("id") or "") == normalized_provider_id:
-            updated_configs.append(updated_record)
-            replaced = True
-        else:
-            updated_configs.append(provider)
-
-    if not replaced:
-        updated_configs.append(updated_record)
-
-    builtins = [item for item in updated_configs if not item.get("is_custom", False)]
-    customs = [item for item in updated_configs if item.get("is_custom", False)]
-    customs = sorted(customs, key=lambda item: str(item.get("name") or "").lower())
-
-    builtins_by_id = {
-        str(item.get("id") or ""): item
-        for item in builtins
-    }
-    ordered_builtins = [
-        builtins_by_id[provider_id]
-        for provider_id in BUILTIN_PROVIDER_ORDER
-        if provider_id in builtins_by_id
-    ]
-
-    return True, ordered_builtins + customs, ""
-
-
-def remove_custom_provider(
-    llm_settings: Any | None,
-    provider_name_or_id: str,
-) -> tuple[bool, list[dict[str, Any]], str]:
-    provider_id = _normalize_provider_id(provider_name_or_id)
-    if not provider_id:
-        return False, get_provider_configs(llm_settings), "Select a custom provider first."
-
-    if provider_id in BUILTIN_PROVIDER_CONFIGS:
-        return False, get_provider_configs(llm_settings), "Built-in providers cannot be removed."
-
-    provider_configs = get_provider_configs(llm_settings)
-    updated_configs = [
-        provider
-        for provider in provider_configs
-        if not (provider.get("is_custom", False) and provider.get("id") == provider_id)
-    ]
-
-    if len(updated_configs) == len(provider_configs):
-        return False, provider_configs, f"Custom provider '{provider_name_or_id}' was not found."
-
-    return True, updated_configs, ""
-
-
 def _provider_models_for_catalog(provider_config: dict[str, Any]) -> list[str]:
     provider = provider_config.get("provider") or "openai"
     models = _parse_models(provider_config.get("models", []), provider)
@@ -1270,43 +1174,6 @@ def _find_model_record(provider_config: dict[str, Any] | None, model_id: str) ->
         if record["id"] == normalized_id:
             return record
     return None
-
-
-def list_models(llm_settings: Any | None = None) -> list[str]:
-    """Returns model suggestions for LiteLLM usage."""
-    normalize_llm_settings(llm_settings)
-    suggestions: list[str] = ["default"]
-
-    default_model = normalize_default_model(
-        _read_setting(llm_settings, "default_model", DEFAULT_LITELLM_MODEL)
-    )
-    if default_model not in suggestions:
-        suggestions.append(default_model)
-
-    for provider in get_provider_configs(llm_settings):
-        provider_models = _provider_models_for_catalog(provider)
-        provider_id = str(provider.get("id") or "").strip()
-        if provider.get("is_custom", False):
-            if provider_models:
-                suggestions.extend(
-                    [
-                        f"custom:{provider_id}/{model_id}"
-                        for model_id in provider_models
-                    ]
-                )
-            elif provider_id:
-                suggestions.append(f"custom:{provider_id}/<model-id>")
-            continue
-
-        provider_name = str(provider.get("provider") or "openai")
-        suggestions.extend(
-            [
-                _to_litellm_model_name(provider_name, model_id)
-                for model_id in provider_models
-            ]
-        )
-
-    return _dedupe_ordered(suggestions)
 
 
 def _infer_provider_for_unprefixed_model(
@@ -1501,75 +1368,6 @@ def _resolve_model_request_details(
         "provider_key": provider_key,
         "is_custom": False,
     }
-
-
-def _resolve_model_request(
-    model_name: str | None,
-    llm_settings: Any | None,
-) -> tuple[str, dict[str, Any]]:
-    details = _resolve_model_request_details(model_name, llm_settings)
-    return str(details["model"]), dict(details.get("request_overrides") or {})
-
-
-def validate_model_credentials(
-    model_name: str | None,
-    llm_settings: Any | None = None,
-) -> LLMCredentialStatus:
-    """Validate local model/provider configuration and required API key presence."""
-    try:
-        details = _resolve_model_request_details(model_name, llm_settings)
-    except ValueError as error:
-        return LLMCredentialStatus(ok=False, message=str(error))
-
-    resolved_model = str(details.get("model") or "")
-    request_overrides = dict(details.get("request_overrides") or {})
-    provider_config = details.get("provider_config")
-    provider_config = provider_config if isinstance(provider_config, dict) else None
-    provider_key = _normalize_provider_key(details.get("provider_key")) or _provider_key_for_resolved_model(resolved_model)
-
-    provider_id = str(provider_config.get("id") or "") if provider_config else provider_key
-    provider_name = str(provider_config.get("name") or "") if provider_config else provider_key
-    api_base = str(provider_config.get("api_base") or "") if provider_config else ""
-    api_key_env = str(provider_config.get("api_key_env") or "") if provider_config else ""
-    if not api_key_env and provider_config is None:
-        api_key_env = _common_provider_env(provider_key)
-
-    resolved_api_key = ""
-    override_api_key = request_overrides.get("api_key")
-    if isinstance(override_api_key, str) and override_api_key != PLACEHOLDER_API_KEY:
-        resolved_api_key = override_api_key.strip()
-    if not resolved_api_key and provider_config:
-        resolved_api_key = _resolve_api_key(provider_config)
-    if not resolved_api_key and api_key_env:
-        resolved_api_key = os.getenv(api_key_env, "").strip()
-
-    needs_api_key = _provider_requires_api_key(provider_config, provider_key)
-    if needs_api_key and not resolved_api_key:
-        label = provider_name or provider_id or provider_key or resolved_model
-        env_hint = f" Save an API key in Connections or set {api_key_env}." if api_key_env else ""
-        return LLMCredentialStatus(
-            ok=False,
-            model=resolved_model,
-            provider_id=provider_id,
-            provider_name=provider_name,
-            provider=provider_key,
-            api_key_env=api_key_env,
-            api_base=api_base,
-            needs_api_key=True,
-            message=f"{label} requires an API key before this LLM request can run.{env_hint}",
-        )
-
-    return LLMCredentialStatus(
-        ok=True,
-        model=resolved_model,
-        provider_id=provider_id,
-        provider_name=provider_name,
-        provider=provider_key,
-        api_key_env=api_key_env,
-        api_base=api_base,
-        needs_api_key=needs_api_key,
-        message="LLM provider configuration is valid.",
-    )
 
 
 def _extract_choice_content(response_data: Any) -> str:
@@ -1798,11 +1596,11 @@ def chat_completion_with_metadata(
         request_overrides = dict(details.get("request_overrides") or {})
     except ValueError as e:
         logging.error("Could not resolve LLM model '%s': %s", model_name, e)
-        return ChatCompletionResult(error_message=str(e))
+        raise LLMRequestError(_redact_error_message(e, {})) from e
 
     timeout_setting = _read_setting(llm_settings, "request_timeout_seconds", 180)
     try:
-        request_timeout = max(10, int(timeout_setting))
+        request_timeout = max(1, int(timeout_setting))
     except (TypeError, ValueError):
         request_timeout = 180
 
@@ -1812,6 +1610,8 @@ def chat_completion_with_metadata(
         "timeout": request_timeout,
     }
     request_payload.update(request_overrides)
+    # LiteLLM and its OpenAI client must not add hidden retries of their own.
+    request_payload["max_retries"] = 0
     if tools:
         request_payload["tools"] = copy.deepcopy(tools)
         if tool_choice is not None:
@@ -1850,17 +1650,26 @@ def chat_completion_with_metadata(
     accumulated_usage: dict[str, Any] = {}
     provider_response_count = 0
     last_error: BaseException | None = None
+    timeout_failures = 0
+
+    def partial_result() -> ChatCompletionResult | None:
+        if provider_response_count <= 0:
+            return None
+        return completion_result_summary(
+            model=resolved_model,
+            cost=accumulated_cost,
+            response_count=provider_response_count,
+            cost_sources=accumulated_cost_sources,
+            usage=accumulated_usage,
+        )
+
     logging.info("LiteLLM chat request model=%s max_attempts=%d", resolved_model, max_attempts)
     for attempt in range(1, max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
             logging.info("LiteLLM chat request canceled before attempt %d/%d", attempt, max_attempts)
-            return ChatCompletionResult(
-                model=resolved_model,
-                usage={**accumulated_usage, "provider_response_count": provider_response_count},
-                cost=accumulated_cost if accumulated_cost_sources else None,
-                cost_source=",".join(accumulated_cost_sources),
-            )
+            raise interrupted_error(partial_result())
         error: BaseException | None = None
+        cancelled_result: ChatCompletionResult | None = None
         if before_request is not None:
             before_request()
         try:
@@ -1891,42 +1700,72 @@ def chat_completion_with_metadata(
                     }
                     result.cost = accumulated_cost if accumulated_cost_sources else result.cost
                     result.cost_source = ",".join(accumulated_cost_sources) or result.cost_source
-                    return result
-                completion_details = result.usage.get("completion_tokens_details")
-                reasoning_tokens = (
-                    _usage_int(completion_details.get("reasoning_tokens"))
-                    if isinstance(completion_details, dict)
-                    else 0
-                )
-                diagnostic = (
-                    f"finish_reason={result.finish_reason or 'unknown'}, "
-                    f"completion_tokens={_usage_int(result.usage.get('completion_tokens'))}, "
-                    f"reasoning_tokens={reasoning_tokens}"
-                )
-                error = RuntimeError(
-                    "LiteLLM returned neither visible content nor a tool call "
-                    f"({diagnostic})."
-                )
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled_result = partial_result()
+                    else:
+                        return result
+                else:
+                    completion_details = result.usage.get("completion_tokens_details")
+                    reasoning_tokens = (
+                        _usage_int(completion_details.get("reasoning_tokens"))
+                        if isinstance(completion_details, dict)
+                        else 0
+                    )
+                    diagnostic = (
+                        f"finish_reason={result.finish_reason or 'unknown'}, "
+                        f"completion_tokens={_usage_int(result.usage.get('completion_tokens'))}, "
+                        f"reasoning_tokens={reasoning_tokens}"
+                    )
+                    error = RuntimeError(
+                        "LiteLLM returned neither visible content nor a tool call "
+                        f"({diagnostic})."
+                    )
             except Exception as caught:
                 error = caught
 
+        if cancelled_result is not None:
+            raise interrupted_error(cancelled_result)
         assert error is not None
         last_error = error
         status = status_code_from_error(error)
         retryable = retryable_error(error)
+        if is_timeout_error(error):
+            timeout_failures += 1
+            if timeout_failures > 1:
+                retryable = False
         logging.warning(
             "LiteLLM chat attempt %d/%d failed%s: %s",
             attempt,
             max_attempts,
             f" (HTTP {status})" if status else "",
-            error,
+            _redact_error_message(error, request_payload),
         )
         if not retryable or attempt >= max_attempts:
-            logging.error("LiteLLM chat request failed after %d attempt(s): %s", attempt, error)
+            logging.error(
+                "LiteLLM chat request failed after %d attempt(s): %s",
+                attempt,
+                _redact_error_message(error, request_payload),
+            )
+            break
+        retry_after = retry_after_seconds(error)
+        if retry_after > MAX_HONOURED_RETRY_AFTER_SECONDS:
+            subject = "rate limit" if status == 429 else "Retry-After request"
+            last_error = LLMRequestError(
+                _redact_error_message(
+                    rate_limit_wait_sentence(
+                        retry_after,
+                        MAX_HONOURED_RETRY_AFTER_SECONDS,
+                        subject=subject,
+                    ),
+                    request_payload,
+                ),
+                status_code=status,
+                result=partial_result(),
+            )
             break
         delay = retry_delay_seconds(
             attempt,
-            retry_after=retry_after_seconds(error),
+            retry_after=retry_after,
             base_delay=base_retry_delay,
             maximum_delay=maximum_retry_delay,
         )
@@ -1940,179 +1779,18 @@ def chat_completion_with_metadata(
         )
         if not wait_for_retry(delay, cancel_event):
             logging.info("LiteLLM chat retry wait was canceled.")
-            break
+            raise interrupted_error(partial_result())
 
-    return ChatCompletionResult(
-        model=resolved_model,
-        usage={**accumulated_usage, "provider_response_count": provider_response_count},
-        cost=accumulated_cost if accumulated_cost_sources else None,
-        cost_source=",".join(accumulated_cost_sources),
-        error_message=(
-            (str(last_error) or type(last_error).__name__) if last_error is not None else ""
-        ),
-    )
-
-
-def chat_completion(
-    messages: list[dict[str, Any]],
-    model_name: str | None = None,
-    llm_settings: Any | None = None,
-) -> str:
-    """Runs a LiteLLM chat completion using Pandrator's configured providers."""
-    result = chat_completion_with_metadata(
-        messages=messages,
-        model_name=model_name,
-        llm_settings=llm_settings,
-    )
-    return result.content
-
-
-def load_model(model_name: str, llm_settings: Any | None = None) -> bool:
-    """LiteLLM calls are stateless; this validates model configuration only."""
-    try:
-        normalize_llm_settings(llm_settings)
-        _resolve_model_request(model_name, llm_settings)
-        return True
-    except ValueError as e:
-        logging.error("Invalid LiteLLM model configuration '%s': %s", model_name, e)
-        return False
-
-
-def unload_model() -> bool:
-    """Compatibility no-op for stateless LiteLLM calls."""
-    return True
-
-
-def _make_api_request(
-    text: str,
-    user_prompt: str,
-    model_name: str | None = None,
-    llm_settings: Any | None = None,
-) -> str:
-    """Makes a single LiteLLM chat completion request."""
-    completion, _ = _get_litellm_clients()
-    if completion is None:
-        raise RuntimeError(_litellm_unavailable_message())
-
-    sanitized_text = text.replace("\n", " ").replace("\t", " ")
-    try:
-        details = _resolve_model_request_details(model_name, llm_settings)
-        resolved_model = str(details["model"])
-        _introduce_newer_claude_model(resolved_model)
-        request_overrides = dict(details.get("request_overrides") or {})
-    except ValueError as e:
-        logging.error("Could not resolve LLM model '%s': %s", model_name, e)
-        return ""
-
-    timeout_setting = _read_setting(llm_settings, "request_timeout_seconds", 180)
-    try:
-        request_timeout = max(10, int(timeout_setting))
-    except (TypeError, ValueError):
-        request_timeout = 180
-
-    request_payload: dict[str, Any] = {
-        "model": resolved_model,
-        "messages": [{"role": "user", "content": f"{user_prompt}{sanitized_text}"}],
-        "timeout": request_timeout,
-    }
-    request_payload.update(request_overrides)
-    model_record = details.get("model_record")
-    if isinstance(model_record, dict):
-        temperature = _model_optional_float(model_record.get("default_temperature"))
-        if temperature is not None and temperature <= 2.0:
-            request_payload["temperature"] = temperature
-        reasoning_effort = _request_reasoning_effort(model_record, llm_settings)
-        if reasoning_effort:
-            request_payload["reasoning_effort"] = reasoning_effort
-    request_payload = strip_output_limit_options(request_payload)
-    logging.info("LiteLLM request model=%s", resolved_model)
-    logging.debug("LiteLLM request payload: %s", request_payload)
-
-    try:
-        response = completion(**request_payload)
-        content = _extract_choice_content(response)
-        if not content:
-            logging.warning("LiteLLM returned an empty response body.")
-        return content
-    except Exception as e:
-        logging.error("LiteLLM request failed: %s", e)
-        return ""
-
-
-def _evaluate_and_choose(
-    original_text: str,
-    original_prompt: str,
-    result1: str,
-    result2: str,
-    model_name: str | None = None,
-    llm_settings: Any | None = None,
-) -> str:
-    """Asks the LLM to evaluate which of two results is better."""
-    cleaned_prompt = original_prompt.replace("This is your text:", "").strip()
-    evaluation_prompt = (
-        f"A language model was asked to perform this task twice: '{cleaned_prompt}'. "
-        f"This was the text to process: '{original_text}'. "
-        f"This was result 1: '{result1}'. This was result 2: '{result2}' "
-        "Which is better? Output ONLY the digit 1 or 2 and nothing else. "
-        "No explanations, acknowledgments, notes, comments."
-    )
-
-    evaluation_result = _make_api_request(
-        evaluation_prompt,
-        "",
-        model_name=model_name,
-        llm_settings=llm_settings,
-    )
-
-    first_20_chars = evaluation_result.strip()[:20]
-    if "1" in first_20_chars and "2" not in first_20_chars:
-        return result1
-    if "2" in first_20_chars and "1" not in first_20_chars:
-        return result2
-
-    # Default to result1 if evaluation is ambiguous
-    return result1
-
-
-def process_text(
-    text: str,
-    prompt: str,
-    evaluate: bool = False,
-    model_name: str | None = None,
-    llm_settings: Any | None = None,
-) -> str:
-    """
-    Processes a given text using an LLM with a specified prompt.
-    Optionally evaluates two runs to choose the better result.
-    """
-    if not text or not prompt:
-        return ""
-
-    if not evaluate:
-        return _make_api_request(
-            text,
-            prompt,
-            model_name=model_name,
-            llm_settings=llm_settings,
-        )
-
-    result1 = _make_api_request(
-        text,
-        prompt,
-        model_name=model_name,
-        llm_settings=llm_settings,
-    )
-    result2 = _make_api_request(
-        text,
-        prompt,
-        model_name=model_name,
-        llm_settings=llm_settings,
-    )
-    return _evaluate_and_choose(
-        text,
-        prompt,
-        result1,
-        result2,
-        model_name=model_name,
-        llm_settings=llm_settings,
-    )
+    assert last_error is not None
+    result = partial_result()
+    if cancel_event is not None and cancel_event.is_set():
+        raise interrupted_error(result)
+    if isinstance(last_error, LLMRequestError):
+        last_error.result = result
+        raise last_error
+    message = _redact_error_message(last_error, request_payload)
+    raise LLMRequestError(
+        message,
+        status_code=status_code_from_error(last_error),
+        result=result,
+    ) from last_error

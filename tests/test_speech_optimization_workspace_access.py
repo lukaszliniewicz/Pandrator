@@ -25,7 +25,7 @@ from pandrator.web.access.source_preparation_policy import (
     require_speech_optimization_access,
     source_processing_child_scope,
 )
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import (
     HostActor,
@@ -61,7 +61,7 @@ from pandrator.web.workflow_speech_optimization import (
     optimize_tts,
     save_speech_plan_proposals,
 )
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, kept_speech_plan, prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.write", "app.run", "app.workspaces.enroll"})
 SRT = "1\n00:00:00,000 --> 00:00:01,000\nHello there.\n"
@@ -712,10 +712,13 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
     def transport(**kwargs):
         assert kwargs["cancel_event"] is cancel
         kwargs["before_request"]()
-        response = ChatCompletionResult(
-            content='{"items":[]}'
+        content = (
+            json.dumps({"case_id": "wrong"})
             if after_response == "invalid"
-            else '{"items":[{"index":0,"text":"Hello there."}]}',
+            else kept_speech_plan(kwargs["messages"])
+        )
+        response = ChatCompletionResult(
+            content=content,
             model="MODEL_SENTINEL",
             usage={"prompt_tokens": 4, "completion_tokens": 2, "RAW_SENTINEL": "secret"},
             cost=0.5,
@@ -736,11 +739,24 @@ def test_incurred_receipt_survives_post_response_failure_without_arbitrary_field
     f.transport.side_effect = transport
     with (
         execution_actor_scope(f.actor),
-        pytest.raises((AccessDenied, PermissionError, KeyError, RuntimeError)),
+        pytest.raises(
+            (
+                AccessDenied,
+                PermissionError,
+                KeyError,
+                RuntimeError,
+                InterruptedError,
+                json.JSONDecodeError,
+            )
+        ),
     ):
         optimize_tts(
             f.context,
-            _payload(f, source, settings={"tts_structured_max_attempts": 1}),
+            _payload(
+                f,
+                source,
+                settings={"speech_plan_structured_max_attempts": 1},
+            ),
             Mock(),
             cancel,
         )
@@ -915,7 +931,7 @@ def test_preexisting_output_collision_and_uncertain_committed_bytes_are_preserve
 def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     speech, monkeypatch, host
 ):
-    from pandrator.web import tts_optimization
+    from pandrator.web import speech_planning, tts_optimization
 
     f = speech
     source, _path = _source(f)
@@ -923,11 +939,12 @@ def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     original = tts_optimization.optimize_texts
     engine = Mock(wraps=original)
     monkeypatch.setattr(tts_optimization, "optimize_texts", engine)
+    monkeypatch.setattr(
+        speech_planning,
+        "chat_completion_with_metadata",
+        lambda **kwargs: ChatCompletionResult(content=kept_speech_plan(kwargs["messages"])),
+    )
 
-    def completion(**_kwargs):
-        return ChatCompletionResult(content='{"items":[{"index":0,"text":"Hello there."}]}')
-
-    monkeypatch.setattr(tts_optimization, "chat_completion_with_metadata", completion)
     snapshots = Mock(wraps=f.database.snapshot_session)
     if not host:
         snapshots.side_effect = AssertionError("legacy snapshot")

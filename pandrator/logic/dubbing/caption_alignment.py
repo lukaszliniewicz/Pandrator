@@ -63,10 +63,7 @@ class AlignmentDiagnostics:
     model_session_count: int = 0
     first_pass_batch_count: int = 0
     overlap_cluster_count: int = 0
-    oversized_cluster_count: int = 0
     oversized_cue_count: int = 0
-    cluster_retries: int = 0
-    individual_retries: int = 0
     failed_cue_ids: dict[str, list[str]] = field(default_factory=dict)
     outside_media_count: int = 0
     cue_count: int = 0
@@ -105,10 +102,7 @@ class AlignmentDiagnostics:
             "alignment_model": self.ctc_model,
             "first_pass_batch_count": self.first_pass_batch_count,
             "overlap_cluster_count": self.overlap_cluster_count,
-            "oversized_cluster_count": self.oversized_cluster_count,
             "oversized_cue_count": self.oversized_cue_count,
-            "cluster_retries": self.cluster_retries,
-            "individual_retries": self.individual_retries,
             "failed_cue_ids": {key: list(value) for key, value in self.failed_cue_ids.items()},
             "final_rejected_cue_count": len(self.failed_cue_ids),
             "final_rejected_cue_ids": list(self.failed_cue_ids),
@@ -830,7 +824,6 @@ def align_caption_cues(
         resolved_language=resolved_language,
         language_resolution=language_resolution,
         overlap_cluster_count=len(clusters),
-        oversized_cluster_count=0,
         oversized_cue_count=len(oversized_cues),
         ctc_request_count=0,
         first_pass_batch_count=len(batches),
@@ -1016,14 +1009,3 @@ def write_diagnostics(result: CaptionAlignmentResult, path: str | Path) -> Path:
     target = Path(path)
     target.write_text(json.dumps(result.metrics, ensure_ascii=False, indent=2), encoding="utf-8")
     return target
-
-
-# Stable descriptive aliases used by integrations and focused tests.
-normalize_caption_alignment_settings = normalize_alignment_settings
-cluster_overlapping_cues = build_overlap_clusters
-plan_first_pass_batches = build_alignment_batches
-parse_vad_segments = parse_vad_export
-validate_ctc_words = validate_cue_words
-VADSegment = SpeechSpan
-CaptionAlignmentDiagnostics = AlignmentDiagnostics
-align_media_captions = align_caption_cues

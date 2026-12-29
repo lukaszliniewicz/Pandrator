@@ -4,15 +4,36 @@
 // No ports, no server, no build.
 /*global console */
 import assert from 'node:assert/strict';
-import {
+import { Buffer } from 'node:buffer';
+import { fileURLToPath, URL } from 'node:url';
+import { build } from 'esbuild';
+
+const bundle = await build({
+  stdin: {
+    contents:
+      "export * from './tts-service-records'; export * from './service-changes';",
+    resolveDir: fileURLToPath(new URL('../src/lib', import.meta.url)),
+    loader: 'ts'
+  },
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'browser'
+});
+const {
   connectionModeRecord,
   discoveredRecordFrom,
+  editedRecord,
   profileRecord,
   recordById,
   removeRecord,
   replacedDiscoveryRecord,
-  saveRecord
-} from '../src/lib/tts-service-records.ts';
+  saveRecord,
+  changedFields,
+  withChanges
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
 
 const ADDRESS = 'http://127.0.0.1:8020';
 
@@ -62,17 +83,84 @@ function testTheFirstSaveKeepsVoiceCloning() {
   const first = profileRecord([], profile);
   assert.equal(first.supports_voice_cloning, true);
   assert.equal(first.voice_reference_text, 'optional');
-  // What was saved before wins over what the profile says now.
+  // Set up again, it starts from the profile: only where the key is stays.
   const again = profileRecord(
-    [{ ...first, supports_voice_cloning: false }],
+    [
+      {
+        ...first,
+        api_base: 'http://moved.test',
+        supports_voice_cloning: false,
+        default_model: 'old',
+        settings: { speed: 2 },
+        secret_ref: 'keyring:experimental'
+      }
+    ],
     profile
   );
-  assert.equal(again.supports_voice_cloning, false);
+  assert.equal(again.supports_voice_cloning, true);
+  assert.equal(again.api_base, ADDRESS);
+  assert.equal(again.default_model, undefined);
+  assert.deepEqual(again.settings, {});
+  assert.equal(again.secret_ref, 'keyring:experimental');
   const found = discoveredRecordFrom(
     [],
     service('found', { supports_voice_cloning: true })
   );
   assert.equal(found.supports_voice_cloning, true);
+}
+
+function testAnEditedServiceSendsNoCopyOfTheCatalogue() {
+  const shown = service('openai', {
+    kind: 'commercial',
+    model_catalog: [{ id: 'gpt-4o-mini-tts' }],
+    voice_metadata: { alloy: {} },
+    pricing: { 'gpt-4o-mini-tts': {} },
+    manager_available: false
+  });
+  const first = editedRecord([], shown, { api_key: 'k' });
+  assert.deepEqual(Object.keys(first).sort(), [
+    'adapter',
+    'api_base',
+    'api_key',
+    'connection_mode',
+    'id',
+    'kind',
+    'name',
+    'provider'
+  ]);
+  const kept = saved('openai', { settings: { speed: 1.1 } });
+  assert.deepEqual(editedRecord([kept], shown, { default_model: 'tts-1' }), {
+    ...kept,
+    default_model: 'tts-1'
+  });
+}
+
+function testOnlyWhatWasChangedGoesIntoWhatIsSavedNow() {
+  const opened = saved('xtts', { settings: { top_p: 0.8, temperature: 0.7 } });
+  const edited = {
+    ...opened,
+    default_model: 'v2',
+    settings: { top_p: 0.8, temperature: 0.9 }
+  };
+  const changes = changedFields(opened, edited);
+  assert.deepEqual(changes, {
+    default_model: 'v2',
+    settings: { temperature: 0.9 }
+  });
+  assert.deepEqual(changedFields(opened, { ...opened }), {});
+  // Meanwhile somebody else has moved the server and set another value.
+  const now = saved('xtts', {
+    api_base: 'http://127.0.0.1:9000',
+    settings: { top_p: 0.5, temperature: 0.7 }
+  });
+  assert.deepEqual(withChanges(now, changes), {
+    ...now,
+    default_model: 'v2',
+    settings: { top_p: 0.5, temperature: 0.9 }
+  });
+  // The first settings that are saved are complete.
+  const first = editedRecord([saved('xtts')], opened, changes);
+  assert.deepEqual(first.settings, { top_p: 0.8, temperature: 0.9 });
 }
 
 function testSavingOneServiceKeepsTheOtherAndItsKey() {
@@ -281,6 +369,8 @@ const tests = [
   testOneServiceHoweverItsIdIsWritten,
   testLookupIgnoresTheAddress,
   testTheFirstSaveKeepsVoiceCloning,
+  testAnEditedServiceSendsNoCopyOfTheCatalogue,
+  testOnlyWhatWasChangedGoesIntoWhatIsSavedNow,
   testSavingOneServiceKeepsTheOtherAndItsKey,
   testSavingAgainReplacesOnlyTheSameId,
   testUsingAProfileAtAKnownAddressAddsItsOwnRecord,

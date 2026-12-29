@@ -21,7 +21,7 @@ from .models import SessionRecord, SourceAsset
 from .route_context import RouteContext
 from .schemas import SourceAttachRequest, SourceReuseRequest, SourceUpdateRequest, SourceUrlRequest
 from .settings_policy import RevisionConflict as WorkspaceRevisionConflict
-from .source_document_reads import list_revision_words, list_session_documents
+from .source_document_reads import list_session_documents
 from .source_urls import parse_source_url
 from .subtitle_sources import SubtitleValidationError
 
@@ -391,21 +391,6 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
         except KeyError:
             return error_response("not_found", "Session not found.", 404)
         return jsonify(result)
-
-    @app.get("/api/v1/document-revisions/<revision_id>/words")
-    @require_auth
-    def revision_words(revision_id: str):
-        try:
-            cursor = max(0, int(request.args.get("cursor") or 0))
-            limit = max(1, min(1000, int(request.args.get("limit") or 500)))
-        except ValueError:
-            return error_response("validation_error", "Invalid pagination value.", 422)
-        try:
-            result = list_revision_words(database, revision_id, cursor=cursor, limit=limit)
-        except KeyError:
-            return error_response("not_found", "Document revision not found.", 404)
-        return jsonify(result)
-
 
 def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContext) -> None:
     database = context.services.database

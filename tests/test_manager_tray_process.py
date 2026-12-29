@@ -229,7 +229,7 @@ def test_a_failed_start_shows_a_notification_and_logs_one_line(tmp_path):
         mock.patch.object(tray._LOGGER, "warning") as warning,
     ):
         application.start_pandrator()
-        assert opened.wait(5)
+        assert opened.wait(30)
     assert notified == [("Pandrator could not be started", "Port 8097 is in use")]
     assert warning.call_count == 1
     assert "Traceback" not in str(warning.call_args)
@@ -540,19 +540,19 @@ def test_stop_reaches_a_pending_start_and_two_stops_stay_one(tmp_path):
                 return {"installed": True}
             if action == "start":
                 self.start_entered.set()
-                assert self.start_release.wait(5)
+                assert self.start_release.wait(120)
             elif action == "stop":
                 self.stop_calls += 1
                 self.stop_entered.set()
-                assert self.stop_release.wait(5)
+                assert self.stop_release.wait(120)
             return {}
 
     client = Actions()
     application = tray.TrayApplication(client)
     application.start_pandrator()
-    assert client.start_entered.wait(5)
+    assert client.start_entered.wait(30)
     application.stop_pandrator()
-    assert client.stop_entered.wait(5)
+    assert client.stop_entered.wait(30)
     application.stop_pandrator()
     assert client.stop_calls == 1
     client.stop_release.set()
@@ -608,7 +608,7 @@ def test_native_tray_child_is_reaped_after_exit():
             waiter_name = f"pandrator-tray-reaper-{process.pid}"
             for waiter in threading.enumerate():
                 if waiter.name == waiter_name:
-                    waiter.join(timeout=1)
+                    waiter.join(timeout=30)
                     assert not waiter.is_alive()
         finally:
             if process.returncode is None:

@@ -10,8 +10,7 @@ from pandrator.logic.dubbing import subtitle_finalization
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
-    compose_from_crispasr_json,
-    compose_transcript_segments,
+    compose_from_transcript_json,
     compose_transcript_segments_with_ownership,
     diagnose_srt_content,
     finalize_srt_content,
@@ -100,7 +99,7 @@ class SubtitleFinalizationTests(unittest.TestCase):
                 "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
                 return_value=None,
             ):
-                return parse_srt(compose_from_crispasr_json(path, settings))
+                return parse_srt(compose_from_transcript_json(path, settings))
 
     def test_default_is_two_lines_and_more_permissive_than_netflix_42(self):
         config = SubtitleFinalizationConfig()
@@ -145,7 +144,7 @@ This is a deliberately long meeting subtitle containing enough words to require 
             path = Path(temp_dir) / "words.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
             segments = parse_srt(
-                compose_from_crispasr_json(
+                compose_from_transcript_json(
                     path,
                     {"subtitle_phrase_gap_ms": 500},
                 )
@@ -183,7 +182,7 @@ This cue contains forty readable characters.
                        {"text": "welcome.", "start_ms": 12100, "end_ms": 13000}]},
         ]}
         with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
-            result = compose_transcript_segments(payload)
+            result = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual((result[0].start_ms, result[0].end_ms), (11320, 12760))
         self.assertEqual(result[0].text, "Co-chair.")
@@ -217,7 +216,7 @@ This cue contains forty readable characters.
             {"start_ms": 0, "end_ms": 500, "text": "First reply.", "speaker": "A"},
             {"start_ms": 600, "end_ms": 1200, "text": "Second reply.", "speaker": "B"},
         ]}
-        result = compose_transcript_segments(payload)
+        result = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual(result[0].end_ms, 520)
         self.assertGreaterEqual(result[1].end_ms, 1200)
@@ -254,7 +253,7 @@ This cue contains forty readable characters.
             "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
             return_value=None,
         ):
-            segments = compose_transcript_segments(payload)
+            segments = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual(1, len(segments))
         self.assertEqual("...one single. Kanon, Kanon.", segments[0].text)
@@ -411,7 +410,7 @@ This cue contains forty readable characters.
             "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
             return_value=None,
         ):
-            segments = compose_transcript_segments(payload)
+            segments = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual(
             "karma yoga, karma marga",
@@ -451,7 +450,7 @@ This cue contains forty readable characters.
             "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
             return_value=None,
         ):
-            segments = compose_transcript_segments(payload)
+            segments = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual(["Timed before.", "Untimed cue.", "Timed after."], [item.text for item in segments])
         self.assertTrue(
@@ -781,7 +780,7 @@ This cue contains forty readable characters.
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "words.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
-            content = compose_from_crispasr_json(path)
+            content = compose_from_transcript_json(path)
             segments = parse_srt(content)
 
         self.assertEqual(len(segments), 2)
@@ -970,7 +969,7 @@ This cue contains forty readable characters.
                 "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
                 return_value=prediction,
             ):
-                segments = parse_srt(compose_from_crispasr_json(path))
+                segments = parse_srt(compose_from_transcript_json(path))
 
         self.assertEqual(len(segments), 2)
         self.assertTrue(segments[0].text.endswith("today"))
@@ -1001,13 +1000,13 @@ This cue contains forty readable characters.
                 side_effect=prediction,
             ):
                 permissive = parse_srt(
-                    compose_from_crispasr_json(
+                    compose_from_transcript_json(
                         path,
                         {"subtitle_sentence_boundary_threshold": 0.25},
                     )
                 )
                 conservative = parse_srt(
-                    compose_from_crispasr_json(
+                    compose_from_transcript_json(
                         path,
                         {"subtitle_sentence_boundary_threshold": 0.99},
                     )

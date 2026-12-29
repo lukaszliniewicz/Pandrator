@@ -133,27 +133,20 @@ def first_request(harness: Harness, operation: str) -> tuple[Any, dict[str, Any]
     return response, value
 
 
-def terminal_and_legacy(harness: Harness, operation: str, job_id: str, *, legacy: bool) -> str:
+def finish_job(harness: Harness, job_id: str) -> None:
     with harness.services["database"].session() as db:
         job = db.get(Job, job_id)
         assert job is not None
         job.status = "succeeded"
-        record = receipt(db, operation)
-        if legacy:
-            record.request_digest = harness.services["idempotency"].request_digest(
-                OPERATIONS[operation][0], copy.deepcopy(job.payload_json)
-            )
-        return record.request_digest
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
 @pytest.mark.parametrize("change", ["revision", "settings"])
-@pytest.mark.parametrize("digest_mode", ["current", "legacy"])
 def test_replay_precedes_mutable_admission(
-    harness: Harness, operation: str, change: str, digest_mode: str
+    harness: Harness, operation: str, change: str
 ) -> None:
     original, value = first_request(harness, operation)
-    digest = terminal_and_legacy(harness, operation, value["id"], legacy=digest_mode == "legacy")
+    finish_job(harness, value["id"])
     settings = harness.services["workspace_settings"]
     if change == "revision":
         harness.plan.update(revision=2, reviewed=False)
@@ -183,9 +176,6 @@ def test_replay_precedes_mutable_admission(
     state.assert_not_called()
     get_settings.assert_not_called()
     assert_counts(harness, 1, 1, 1)
-    if digest_mode == "legacy":
-        with harness.services["database"].session() as db:
-            assert receipt(db, operation).request_digest == digest
 
 
 CONFLICTS = [
@@ -267,23 +257,3 @@ def test_matching_active_job_survives_new_key(harness: Harness, operation: str) 
     assert reused.get_json()["id"] == original["id"]
     assert "Idempotency-Replayed" not in reused.headers
     assert_counts(harness, 1, 1, 2)
-
-
-@pytest.mark.parametrize("operation", OPERATIONS)
-def test_legacy_receipt_without_recorded_job_conflicts(harness: Harness, operation: str) -> None:
-    _, original = first_request(harness, operation)
-    digest = terminal_and_legacy(harness, operation, original["id"], legacy=True)
-    with harness.services["database"].session() as db:
-        job = db.get(Job, original["id"])
-        assert job is not None
-        db.delete(job)
-    assert_counts(harness, 0, 0, 1)
-    response = harness.post(operation)
-    assert response.status_code == 409, response.get_json()
-    assert response.get_json()["error"]["code"] == "idempotency_conflict"
-    assert_counts(harness, 0, 0, 1)
-    with harness.services["database"].session() as db:
-        record = receipt(db, operation)
-        assert record.resource_id == original["id"]
-        assert record.request_digest == digest
-        assert record.response_json == original

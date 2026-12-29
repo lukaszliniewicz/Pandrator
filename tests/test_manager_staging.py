@@ -1,8 +1,10 @@
 """Exercise archive/model staging with native verification and subprocesses."""
 
+import errno
 import hashlib
 import json
 import os
+import shutil
 import socket
 import tempfile
 import threading
@@ -24,10 +26,22 @@ from pandrator_manager.components.audiocpp import (
     ASSETS,
     MODEL_PACKAGES,
     AudioCppAsset,
+    AudioCppModelPackage,
     resolve_assets,
 )
-from pandrator_manager.components.builtin import BUILTIN_COMPONENTS, MarkerComponentDriver
+from pandrator_manager.components.audiocpp_reuse import reuse_verified_package
+from pandrator_manager.components.builtin import (
+    BUILTIN_COMPONENTS,
+    SENTENCE_MODEL_DOWNLOAD_BYTES,
+    MarkerComponentDriver,
+    builtin_registry,
+)
+from pandrator_manager.components.crispasr import ASSETS as CRISPASR_ASSETS
+from pandrator_manager.components.crispasr import (
+    resolve_asset as resolve_crispasr_asset,
+)
 from pandrator_manager.context import CancellationToken
+from pandrator_manager.environments import bootstrap
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.models import (
     ComponentInspection,
@@ -37,7 +51,8 @@ from pandrator_manager.models import (
     OperationKind,
 )
 from pandrator_manager.operations import source_tasks
-from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
+from pandrator_manager.operations.contracts import OperationTaskContext
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
 
 class NativeModelStagingTests(unittest.TestCase):
@@ -168,6 +183,25 @@ class NativeModelStagingTests(unittest.TestCase):
         self.assertEqual(package.sha256[0], hashlib.sha256(model.read_bytes()).hexdigest())
         self.assertEqual(1, len(json.loads(log.read_text())))
         network.assert_not_called()
+
+    def test_reused_audio_cpp_takes_its_backend_and_revision_from_install_json(self) -> None:
+        execution, task, _package, _network = self._fixture()
+        handler = FilesystemTaskHandler()
+        first = handler.execute(execution, task)
+        target = Path(first["staged_path"])
+        receipt = target / "install.json"
+        written = json.loads(receipt.read_text(encoding="utf-8"))
+        written["effective_backend"] = "vulkan"
+        receipt.write_text(json.dumps(written), encoding="utf-8")
+
+        repeated = handler.execute(execution, task)
+        self.assertTrue(repeated["reused"])
+        self.assertIn("-vulkan-", repeated["revision"])
+
+        receipt.unlink()
+        restaged = handler.execute(execution, task)
+        self.assertFalse(restaged["reused"])
+        self.assertIn("-cpu-", restaged["revision"])
 
     def test_native_installer_corrupt_output_is_rejected_before_completion(self) -> None:
         execution, task, _package, network = self._fixture(corrupt_output=True)
@@ -521,3 +555,366 @@ class ReleasedSourceTests(unittest.TestCase):
     def test_http_timeout_is_set_for_git_transfers(self):
         config, _selection = tls.dulwich_config_with_ca({})
         self.assertEqual(config.get(b"http", b"timeout"), str(tls.HTTP_TIMEOUT_SECONDS).encode())
+
+    def test_plan_names_the_sentence_model_and_the_first_start_downloads_it(self):
+        plan = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={
+                "pandrator": DesiredComponentState(
+                    options={"start_after_install": True}
+                )
+            },
+        )
+        self.assertEqual(
+            [
+                {
+                    "id": "sentence-model",
+                    "label": "Finding sentences in 85 languages",
+                    "bytes": SENTENCE_MODEL_DOWNLOAD_BYTES,
+                }
+            ],
+            plan.additional_downloads,
+        )
+        # A client of 0.9.41 refuses a plan with any other field.
+        self.assertLessEqual(
+            set(plan.model_dump(mode="json")),
+            {
+                "id",
+                "api_version",
+                "schema_version",
+                "kind",
+                "workspace",
+                "expected_revision",
+                "desired",
+                "inspections",
+                "tasks",
+                "preflight",
+                "confirmations",
+                "warnings",
+                "impacts",
+                "estimated_download_bytes",
+                "estimated_disk_bytes",
+                "created_at",
+                "expires_at",
+                "digest",
+            },
+        )
+        task = next(
+            task for task in plan.tasks if task.kind == "download_sentence_model"
+        )
+        self.assertEqual("Download the model that finds sentences", task.label)
+        self.assertEqual(("pandrator:start",), task.dependencies)
+        self.assertGreaterEqual(
+            plan.estimated_download_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES
+        )
+        self.assertGreaterEqual(
+            plan.estimated_disk_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES
+        )
+        without_start = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={"pandrator": DesiredComponentState()},
+        )
+        self.assertEqual(plan.additional_downloads, without_start.additional_downloads)
+        self.assertNotIn(
+            "download_sentence_model",
+            {task.kind for task in without_start.tasks},
+        )
+        self.assertGreaterEqual(
+            without_start.estimated_download_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES
+        )
+
+    def test_a_missing_sentence_model_fetch_does_not_fail_the_install(self):
+        plan = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={
+                "pandrator": DesiredComponentState(
+                    options={"start_after_install": True}
+                )
+            },
+        )
+        task = next(
+            task for task in plan.tasks if task.kind == "download_sentence_model"
+        )
+        operation = self._submit(plan)
+        execution = OperationTaskContext(
+            context=self.application.context,
+            store=self.application.store,
+            registry=self.application.registry,
+            supervisor=None,
+            operation=operation,
+            plan=plan,
+            prior_results={},
+            cancellation=CancellationToken(),
+        )
+        with mock.patch(
+            "pandrator_manager.operations.staging_tasks.python_command",
+            side_effect=RuntimeError("no python"),
+        ):
+            result = FilesystemTaskHandler().execute(execution, task)
+        self.assertFalse(result["fetched"])
+        self.assertEqual(
+            "Pandrator fetches it with the first narration.",
+            result["message"],
+        )
+
+    def test_a_cached_sentence_model_is_not_named_again(self):
+        cache = (
+            self.application.context.layout.cache
+            / "huggingface"
+            / "hub"
+        )
+        from pandrator_manager.components.builtin import SENTENCE_MODEL_FILES
+
+        for repository, filename, revision, _size in SENTENCE_MODEL_FILES:
+            path = (
+                cache
+                / ("models--" + repository.replace("/", "--"))
+                / "snapshots"
+                / revision
+                / filename
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        plan = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={"pandrator": DesiredComponentState()},
+        )
+        self.assertEqual([], plan.additional_downloads)
+        self.assertNotIn(
+            "download_sentence_model",
+            {task.kind for task in plan.tasks},
+        )
+
+
+class ArchiveSizeAndMoveTests(unittest.TestCase):
+    def test_every_pinned_archive_has_its_size(self) -> None:
+        expected_audio = {
+            "audio-v0.9.9-bin-ubuntu-x64-cpu-portable.tar.gz": 81_688_095,
+            "audio-v0.9.9-bin-ubuntu-x64-vulkan-portable.tar.gz": 95_517_504,
+            "audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz": 238_870_287,
+            "audio-v0.9.9-bin-windows-x64-cpu-portable.zip": 42_075_187,
+            "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip": 59_411_087,
+            "audio-v0.9.9-bin-windows-x64-cuda12.4.zip": 479_185_945,
+            "audio-v0.9.9-cudart-windows-x64-cuda12.4.zip": 607_273_675,
+        }
+        audio = {
+            asset.name: asset.size_bytes
+            for assets in ASSETS.values()
+            for asset in assets
+        }
+        self.assertEqual(expected_audio, audio)
+        self.assertTrue(all(size > 0 for size in audio.values()))
+
+        expected_crispasr = {
+            "crispasr-windows-x86_64-cpu.zip": 8_864_328,
+            "crispasr-windows-x86_64-cuda.zip": 726_799_695,
+            "crispasr-windows-x86_64-vulkan.zip": 37_857_390,
+            "crispasr-linux-x86_64.tar.gz": 41_270_856,
+            "crispasr-linux-x86_64-cuda.tar.gz": 166_080_468,
+            "crispasr-linux-x86_64-vulkan.tar.gz": 75_195_621,
+            "crispasr-linux-arm64.tar.gz": 34_470_343,
+            "crispasr-macos.tar.gz": 17_162_396,
+        }
+        crispasr = {
+            asset.name: asset.size_bytes
+            for asset in CRISPASR_ASSETS.values()
+        }
+        self.assertEqual(expected_crispasr, crispasr)
+
+        pixi = {
+            asset.filename: asset.size_bytes
+            for asset in bootstrap._PIXI_ASSETS.values()
+        }
+        self.assertEqual(
+            {
+                "pixi-x86_64-pc-windows-msvc.zip": 35_460_068,
+                "pixi-x86_64-unknown-linux-musl.tar.gz": 34_366_042,
+                "pixi-aarch64-unknown-linux-musl.tar.gz": 37_295_076,
+            },
+            pixi,
+        )
+        from pandrator.logic.sentence_segmenter_assets import (
+            SENTENCE_SEGMENTER_DOWNLOAD_BYTES,
+        )
+
+        self.assertEqual(
+            SENTENCE_SEGMENTER_DOWNLOAD_BYTES,
+            SENTENCE_MODEL_DOWNLOAD_BYTES,
+        )
+
+    def test_a_switch_from_the_processor_to_cuda_plans_the_chosen_archives(self) -> None:
+        model_id = "qwen3_tts_1_7b_base_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            application = create_application(root / "workspace")
+            registry = builtin_registry()
+            definition = registry.definition("audio_cpp")
+            driver = registry.driver("audio_cpp")
+            active = (
+                application.context.layout.services
+                / "audio_cpp"
+                / "versions"
+                / "v1"
+            )
+            package = MODEL_PACKAGES[model_id]
+            for path in package.required_paths(active / "models"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x")
+            package.marker_path(active / "models").write_text(
+                json.dumps(
+                    {
+                        "package_id": model_id,
+                        "provenance": {
+                            "digest_verified": True,
+                            "sha256": dict(
+                                zip(package.files, package.sha256, strict=True)
+                            ),
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (active / "server.json").write_text(
+                json.dumps({"backend": "cpu", "models": [{"id": model_id}]}),
+                encoding="utf-8",
+            )
+            (active / "install.json").write_text(
+                json.dumps({"effective_backend": "cpu"}),
+                encoding="utf-8",
+            )
+            (active / "audiocpp_server").write_text("", encoding="utf-8")
+            (active / "tools").mkdir()
+            (active / "tools" / "model_manager_v2.py").write_text(
+                "", encoding="utf-8"
+            )
+            pointer = (
+                application.context.layout.services
+                / "audio_cpp"
+                / "current.json"
+            )
+            pointer.parent.mkdir(parents=True, exist_ok=True)
+            pointer.write_text(
+                json.dumps(
+                    {
+                        "component_id": "audio_cpp",
+                        "path": str(active),
+                        "revision": "audio-cpp-0.9.9-cpu-v1",
+                        "version": "0.9.9",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            desired = DesiredComponentState(
+                compute=ComputeVariant.CUDA,
+                options={"models": [model_id]},
+            )
+            with (
+                mock.patch(
+                    "pandrator_manager.components.host.host_glibc_version",
+                    return_value=(2, 43),
+                ),
+                mock.patch(
+                    "pandrator_manager.components.audiocpp.compute_choices",
+                    return_value=[],
+                ),
+            ):
+                inspection = driver.inspect(
+                    application.context, definition, desired
+                )
+                tasks = driver.plan_update(
+                    application.context,
+                    definition,
+                    desired,
+                    inspection,
+                )
+                assets, effective = resolve_assets(
+                    application.context,
+                    ComputeVariant.CUDA,
+                    definition,
+                )
+            stage = next(task for task in tasks if task.kind == "stage_audio_cpp")
+            self.assertEqual("cuda", effective.value)
+            expected_download = sum(asset.size_bytes for asset in assets)
+            expected_disk = sum(
+                asset.size_bytes + asset.unpacked_bytes for asset in assets
+            )
+            self.assertEqual(expected_download, stage.estimated_download_bytes)
+            self.assertEqual(expected_disk, stage.estimated_disk_bytes)
+            self.assertGreater(stage.estimated_download_bytes, 0)
+            self.assertLessEqual(
+                stage.estimated_disk_bytes,
+                2 * sum(asset.unpacked_bytes for asset in assets),
+            )
+
+    def test_the_crispasr_plan_uses_the_chosen_archive_size(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(Path(directory) / "workspace")
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={
+                    "crispasr": DesiredComponentState(compute=ComputeVariant.CPU)
+                },
+                persist=False,
+            )
+            definition = application.registry.definition("crispasr")
+            asset, _effective = resolve_crispasr_asset(
+                application.context,
+                ComputeVariant.CPU,
+                definition,
+            )
+        stage = next(task for task in plan.tasks if task.kind == "stage_crispasr")
+        self.assertEqual(asset.size_bytes, stage.estimated_download_bytes)
+        self.assertEqual(
+            asset.size_bytes + asset.unpacked_bytes,
+            stage.estimated_disk_bytes,
+        )
+
+    def test_a_link_that_fails_with_einval_gives_a_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = AudioCppModelPackage(
+                id="x",
+                family="qwen3_tts",
+                target_directory="X",
+                files=("m.gguf",),
+                sha256=(hashlib.sha256(b"x").hexdigest(),),
+                task="tts",
+            )
+            (root / "active/models/X").mkdir(parents=True)
+            (root / "active/models/X/m.gguf").write_bytes(b"x")
+            with mock.patch(
+                "os.link",
+                side_effect=OSError(errno.EINVAL, "Incorrect function"),
+            ):
+                mode = reuse_verified_package(
+                    root / "active",
+                    root / "staged/models",
+                    package,
+                    lambda path: hashlib.sha256(path.read_bytes()).hexdigest(),
+                    lambda: None,
+                )
+            self.assertEqual("copy", mode)
+            self.assertEqual(
+                b"x",
+                (root / "staged/models/X/m.gguf").read_bytes(),
+            )
+            self.assertTrue((root / "active/models/X/m.gguf").is_file())
+
+    def test_staging_moves_unpacked_files_instead_of_copying(self) -> None:
+        fixture = NativeModelStagingTests()
+        execution, task, _package, _network = fixture._fixture()
+        self.addCleanup(fixture.doCleanups)
+        with (
+            mock.patch.object(
+                shutil,
+                "copytree",
+                side_effect=AssertionError("unpacked files were copied"),
+            ),
+            mock.patch.object(
+                shutil,
+                "copy2",
+                side_effect=AssertionError("unpacked files were copied"),
+            ),
+        ):
+            result = FilesystemTaskHandler().execute(execution, task)
+        self.assertTrue(Path(result["staged_path"]).is_dir())

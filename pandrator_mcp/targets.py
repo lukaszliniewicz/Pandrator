@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .credentials import CredentialReference
-from .errors import TargetResolutionError
+from .errors import PandratorMcpError, TargetResolutionError
 from .network_policy import (
     NetworkPolicy,
     ResolvedEndpoint,
@@ -57,6 +57,58 @@ class TargetIdentityExpectation(BaseModel):
     @classmethod
     def validate_origin(cls, value: object) -> str | None:
         return normalize_origin(str(value)) if value else None
+
+
+def merge_identity_pin(
+    stored: TargetIdentityExpectation,
+    observed: TargetIdentityExpectation,
+    *,
+    replace: bool = False,
+) -> TargetIdentityExpectation:
+    """Compare an authenticated identity with the stored pin.
+
+    An equal identity succeeds and fills in a missing Manager instance ID.
+    Only a difference fails, unless the caller deliberately replaces the pin.
+    """
+
+    if replace or not stored.application_instance_id:
+        return observed
+    if observed.application_instance_id != stored.application_instance_id:
+        raise PandratorMcpError(
+            "target_identity_mismatch",
+            "Another Pandrator answers at this address than the one this target "
+            "was made for. If that is right, run 'pandrator-mcp target logout "
+            "<name> --yes', repeat the whole 'pandrator-mcp target add' command "
+            "that you made the target with and add --replace, set up recovery "
+            "again if you had it, then sign in.",
+        )
+    if (
+        stored.canonical_application_origin
+        and observed.canonical_application_origin
+        and observed.canonical_application_origin
+        != stored.canonical_application_origin
+    ):
+        raise PandratorMcpError(
+            "target_identity_mismatch",
+            "The Pandrator canonical public origin has changed.",
+        )
+    if stored.manager_instance_id and (
+        observed.manager_instance_id != stored.manager_instance_id
+    ):
+        raise PandratorMcpError(
+            "target_identity_mismatch",
+            "The linked Pandrator Manager instance has changed.",
+        )
+    return TargetIdentityExpectation(
+        application_instance_id=stored.application_instance_id,
+        canonical_application_origin=(
+            observed.canonical_application_origin
+            or stored.canonical_application_origin
+        ),
+        manager_instance_id=(
+            stored.manager_instance_id or observed.manager_instance_id
+        ),
+    )
 
 
 class LocalSourceRoot(BaseModel):

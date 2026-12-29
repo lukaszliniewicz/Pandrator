@@ -22,10 +22,8 @@ from . import audio_cpp_yue2_adapter as yue2_adapter
 
 PROVIDER = "audio_cpp"
 OPERATION = "gen"
-MODEL_ID = assets.STABLE_AUDIO_SFX_MODEL_ID
-MODEL_REVISION = assets.STABLE_AUDIO_SFX_REVISION
-MODEL_SHA256 = assets.STABLE_AUDIO_SFX_SHA256
-MINIMUM_RUNTIME_VERSION = assets.STABLE_AUDIO_SFX_MINIMUM_RUNTIME_VERSION
+MODEL_ID = generation_models.DEFAULT_MODEL_ID
+MINIMUM_RUNTIME_VERSION = "0.9.1"
 SAMPLE_RATE = 44_100
 CHANNELS = 2
 SAMPLE_WIDTH = 2
@@ -169,27 +167,15 @@ def sound_catalogue(settings: dict) -> dict[str, Any]:
     _executable, _stat_key, version, reason = _runtime_status(settings)
     runtime_available = version is not None and reason is None
     compiled_backends = runtime_backends(settings) if runtime_available else ()
-    cached_by_id: dict[str, bool] = {}
-    for model in generation_models.all_models():
-        if model.id == MODEL_ID:
-            # Keep the legacy SFX cache probe wired through the established
-            # public cache_path/model_info APIs (and their exact cache layout).
-            path = assets.cache_path(MODEL_ID, settings)
-            try:
-                cached_by_id[model.id] = (
-                    path.is_file()
-                    and not path.is_symlink()
-                    and path.stat().st_size == assets.MODELS[MODEL_ID]["size_bytes"]
-                )
-            except OSError:
-                cached_by_id[model.id] = False
-        else:
-            cached_by_id[model.id] = generation_assets.is_cached(model.id, settings)
+    cached_by_id = {
+        model.id: generation_assets.is_cached(model.id, settings)
+        for model in generation_models.all_models()
+    }
     model_descriptors = generation_models.model_descriptors(
         cached_by_id=cached_by_id,
         compiled_backends=compiled_backends if runtime_available else None,
     )
-    unavailable = generation_models.unavailable_models()
+    unavailable: list[dict[str, Any]] = []
     for descriptor in model_descriptors:
         if not descriptor["available"]:
             unavailable.append(
@@ -201,18 +187,6 @@ def sound_catalogue(settings: dict) -> dict[str, Any]:
                     "reason": descriptor["reason"],
                 }
             )
-    for descriptor in model_descriptors:
-        if descriptor["id"] == MODEL_ID:
-            # Preserve fields consumed by the established SFX catalogue path.
-            descriptor.update(
-                {
-                    "task": "gen",
-                    "model_revision": MODEL_REVISION,
-                    "model_sha256": MODEL_SHA256,
-                    "minimum_runtime_version": MINIMUM_RUNTIME_VERSION,
-                }
-            )
-            break
 
     return {
         "provider": PROVIDER,
@@ -290,10 +264,6 @@ def runtime_identity(settings: dict, model_id: str = MODEL_ID) -> dict[str, Any]
             identity["model_assets"], sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
         identity["model_sha256"] = hashlib.sha256(manifest).hexdigest()
-    if model_id == MODEL_ID:
-        # Keep the original pinned SFX identity fields byte-for-byte compatible.
-        identity["model_revision"] = MODEL_REVISION
-        identity["model_sha256"] = MODEL_SHA256
     return identity
 
 
@@ -319,11 +289,7 @@ def request_runtime_identity(settings: dict, request: Mapping[str, Any]) -> dict
     """Identify the runtime, base model, and any selected immutable adapter."""
     canonical = validate_request(dict(request), resolved_seed=0)
     model_id = canonical["model_id"]
-    identity = (
-        runtime_identity(settings)
-        if model_id == MODEL_ID
-        else runtime_identity(settings, model_id=model_id)
-    )
+    identity = runtime_identity(settings, model_id=model_id)
     if canonical.get("parameters", {}).get("instrumental") is True:
         adapter = yue2_adapter.identity()
         identity = {
@@ -436,26 +402,15 @@ def generate_sound(
 
     processing.check_cancelled(cancel_event)
     backend = require_request_backend(settings, canonical_request)
-    if model_id == MODEL_ID:
-        runtime_identity(settings)
-        if before_io is not None:
-            before_io()
-        model_path = assets.ensure_model(
-            model_id,
-            dict(settings),
-            cancel_event=cancel_event,
-            progress=progress,
-        )
-    else:
-        runtime_identity(settings, model_id=model_id)
-        if before_io is not None:
-            before_io()
-        model_path = generation_assets.ensure_model(
-            model_id,
-            dict(settings),
-            cancel_event=cancel_event,
-            progress=progress,
-        )
+    runtime_identity(settings, model_id=model_id)
+    if before_io is not None:
+        before_io()
+    model_path = generation_assets.ensure_model(
+        model_id,
+        dict(settings),
+        cancel_event=cancel_event,
+        progress=progress,
+    )
     executable = assets.resolve_executable(settings)
     processing.check_cancelled(cancel_event)
 
@@ -498,8 +453,6 @@ __all__ = [
     "DEFAULT_INFERENCE_STEPS",
     "MINIMUM_RUNTIME_VERSION",
     "MODEL_ID",
-    "MODEL_REVISION",
-    "MODEL_SHA256",
     "generate_sound",
     "generation_fingerprint",
     "runtime_identity",

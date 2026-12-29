@@ -148,10 +148,6 @@ def test_tts_catalogue_discovery_and_preview_use_the_selected_workspace(
         assert (revision, default_revision) == (5, 7)
         assert defaults == {"language": language}
         assert connections["provider_configs"][0]["api_base"] == f"https://{owner}.invalid/v1"
-        assert (
-            catalogue.discovery_api_key("openai", workspace_id=case.workspaces[owner])
-            == f"synthetic-{owner}-tts"
-        )
         preview = catalogue.preview_settings(
             "openai", model=None, voice=None, language=None, workspace_id=case.workspaces[owner]
         )
@@ -202,7 +198,6 @@ def test_stt_catalogue_and_evidence_readiness_do_not_inherit_other_connections(
             assert payload["services"] == []
             assert "alpha-only" not in repr(payload)
         routes = subtitle_evidence.evidence_route_catalog(
-            None,
             database=case.database,
             paths=case.paths,
             session_id=case.sessions[owner].id,

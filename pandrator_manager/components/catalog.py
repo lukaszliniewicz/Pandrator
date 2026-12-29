@@ -941,11 +941,12 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
                 ),
             ),
         ),
-        estimated_download_bytes=80 * MiB,
-        estimated_installed_bytes=250 * MiB,
+        estimated_download_bytes=None,
+        estimated_installed_bytes=None,
         size_note=(
-            "Estimate is for the native CrispASR runtime. The selected model is "
-            "downloaded on first use; its separate estimate is shown above."
+            "The native CrispASR runtime is chosen for this platform and compute "
+            "setting; the plan shows its real archive size. The selected model "
+            "is downloaded on first use; its separate estimate is shown above."
         ),
     ),
     "rvc": ComponentPresentation(

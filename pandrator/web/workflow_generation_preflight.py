@@ -10,14 +10,77 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .models import Artifact, GenerationPlan, GenerationPlanRevision, GenerationSegment
+from .models import (
+    Artifact,
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationSegment,
+    SessionRecord,
+)
 from .speech_plan_source import revision_source_compatibility
+
+
+class GenerationPreflightError(ValueError):
+    """A generation request needs language or speech-plan preparation first."""
 
 
 @dataclass(frozen=True, slots=True)
 class GenerationPreflightContext:
     generation_language_for_source: Callable[[Session, str, Artifact, dict[str, Any]], str]
     preflight_error_type: Callable[[], type[ValueError]]
+
+
+def generation_language_for_source(
+    session: Session,
+    session_id: str,
+    source: Artifact,
+    settings: dict[str, Any],
+) -> str:
+    """Mirror the worker's source-aware language choice without loading media."""
+
+    def usable(value: Any) -> str:
+        language = str(value or "").strip()
+        return "" if language.casefold() in {"", "auto", "und", "unknown"} else language
+
+    metadata = source.metadata_json if isinstance(source.metadata_json, dict) else {}
+    language = usable(metadata.get("language"))
+    role = str(source.role or "")
+    if not language and role == "tts_optimized":
+        parent_id = str(metadata.get("source_artifact_id") or "")
+        parent = session.get(Artifact, parent_id) if parent_id else None
+        if parent is not None:
+            parent_metadata = (
+                parent.metadata_json
+                if isinstance(parent.metadata_json, dict)
+                else {}
+            )
+            language = usable(parent_metadata.get("language"))
+            role = str(parent.role or role)
+
+    record = session.get(SessionRecord, session_id)
+    if not language and role == "translation":
+        language = usable(record.target_language if record else None)
+    if not language and role in {
+        "transcription",
+        "correction",
+        "upload",
+        "prepared_text",
+        "source",
+    }:
+        language = usable(record.source_language if record else None)
+    if not language:
+        language = usable(settings.get("language") or settings.get("target_language"))
+    return language or "en"
+
+
+def validate_generation_language_payload_for_session(
+    session: Session, payload: dict[str, Any]
+) -> None:
+    context = GenerationPreflightContext(
+        generation_language_for_source=generation_language_for_source,
+        preflight_error_type=lambda: GenerationPreflightError,
+    )
+    return validate_generation_language_payload(context, session, payload)
 
 
 def validate_generation_language_payload(

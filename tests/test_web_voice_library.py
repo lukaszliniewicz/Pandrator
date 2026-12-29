@@ -44,6 +44,16 @@ def silent_wav() -> bytes:
     return output.getvalue()
 
 
+def wav_of_seconds(seconds: int, sample_rate: int = 16000) -> bytes:
+    output = io.BytesIO()
+    with wave.open(output, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(b"\0\0" * seconds * sample_rate)
+    return output.getvalue()
+
+
 class VoiceLibraryApiTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -79,6 +89,183 @@ class VoiceLibraryApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.get_json()["kind"], "voice.normalize_recording")
+
+    @execution_actor_scope(HostActor("pandrator-cli"))
+    def test_long_voice_sample_is_refused_for_audio_cpp_in_seconds(self):
+        from pandrator.web.voice_catalog import catalog_entries
+        from pandrator.web.voice_library import voice_payload
+
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(directory)
+            database = Database(paths.database)
+            try:
+                handler = WorkflowHandlers(database, paths)
+
+                def normalized_sample(seconds: int, name: str) -> tuple[str, dict]:
+                    with database.session() as session:
+                        voice = Voice(
+                            workspace_id=initial_personal_workspace(session).id,
+                            name=name,
+                            language="en",
+                        )
+                        session.add(voice)
+                        session.flush()
+                        voice_id = voice.id
+                    source = paths.uploads / f"{name}.wav"
+                    source.write_bytes(wav_of_seconds(seconds))
+                    artifacts = ArtifactService(database, paths)
+                    upload = artifacts.register(
+                        source, kind="audio", role="recording_upload"
+                    )
+                    result = handler.normalize_voice_recording(
+                        {
+                            "voice_id": voice_id,
+                            "source_artifact_id": upload.id,
+                            "ffmpeg_executable": "ffmpeg",
+                        },
+                        lambda *_args: None,
+                        threading.Event(),
+                    )
+                    return voice_id, result
+
+                good_id, _good_sample = normalized_sample(100, "Hundred seconds")
+                linked = handler.publish_voice(
+                    {
+                        "voice_id": good_id,
+                        "service_id": "audio_cpp",
+                        "service": "audio.cpp",
+                    },
+                    lambda *_args: None,
+                    threading.Event(),
+                )
+                self.assertTrue(linked["linked"])
+                prepared = handler.prepare_audio_cpp_voice_reference(
+                    {
+                        "service": "audio_cpp",
+                        "xtts_model": "qwen3_tts_1_7b_base_q8_0",
+                        "speaker": linked["provider_voice_id"],
+                    }
+                )
+                self.assertEqual("base64", prepared["audio_cpp_voice_ref"]["type"])
+
+                long_id, long_sample = normalized_sample(120, "Long sample")
+                service = {
+                    "id": "audio_cpp",
+                    "adapter": "audio_cpp",
+                    "available": True,
+                    "models": ["qwen3_tts_1_7b_base_q8_0"],
+                    "model_catalog": [
+                        {
+                            "id": "qwen3_tts_1_7b_base_q8_0",
+                            "voice_mode": "cloning",
+                        }
+                    ],
+                }
+                with database.session() as session:
+                    voice = session.get(Voice, long_id)
+                    payload = voice_payload(
+                        session, paths, voice, workspace_id=voice.workspace_id
+                    )
+                entry = catalog_entries([payload], {"services": [service]}, [])[0]
+                compatibility = entry["compatibility"][0]
+                self.assertEqual("too_long", compatibility["status"])
+                self.assertFalse(compatibility["prepared"])
+                self.assertFalse(compatibility["ready"])
+
+                with self.assertRaises(ValueError) as refused:
+                    handler.publish_voice(
+                        {
+                            "voice_id": long_id,
+                            "service_id": "audio_cpp",
+                            "service": "audio.cpp",
+                        },
+                        lambda *_args: None,
+                        threading.Event(),
+                    )
+                message = str(refused.exception)
+                self.assertIn("120", message)
+                self.assertIn("109", message)
+                self.assertNotIn("MiB", message)
+                with database.session() as session:
+                    voice = session.get(Voice, long_id)
+                    self.assertNotIn(
+                        "audio_cpp",
+                        (voice.metadata_json or {}).get("providers", {}),
+                    )
+
+                # A sample linked before this check still shows its state and
+                # is refused at use from the file itself.
+                with database.session() as session:
+                    voice = session.get(Voice, long_id)
+                    metadata = dict(voice.metadata_json or {})
+                    providers = dict(metadata.get("providers") or {})
+                    providers["audio_cpp"] = {
+                        "voice_id": "long-linked",
+                        "provider_voice_id": "long-linked",
+                        "status": "ready",
+                        "resource_kind": "linked_reference",
+                        "sample_id": long_sample["sample_id"],
+                    }
+                    metadata["providers"] = providers
+                    voice.metadata_json = metadata
+                    voice.revision += 1
+                with database.session() as session:
+                    voice = session.get(Voice, long_id)
+                    payload = voice_payload(
+                        session, paths, voice, workspace_id=voice.workspace_id
+                    )
+                entry = catalog_entries([payload], {"services": [service]}, [])[0]
+                self.assertEqual("too_long", entry["compatibility"][0]["status"])
+                with self.assertRaises(ValueError) as legacy:
+                    handler.prepare_audio_cpp_voice_reference(
+                        {
+                            "service": "audio_cpp",
+                            "xtts_model": "qwen3_tts_1_7b_base_q8_0",
+                            "speaker": "long-linked",
+                        }
+                    )
+                self.assertIn("120", str(legacy.exception))
+                self.assertIn("109", str(legacy.exception))
+            finally:
+                database.dispose()
+
+    def test_blank_transcript_review_is_refused(self):
+        voice = self.client.post(
+            "/api/v1/voices",
+            json={"name": "Blank transcript", "language": "en"},
+            headers={"X-CSRF-Token": self.csrf},
+        ).get_json()
+        extension = self.app.extensions["pandrator"]
+        database = extension["database"]
+        paths = extension["paths"]
+        sample_path = paths.voices / voice["id"] / "sample.wav"
+        sample_path.parent.mkdir(parents=True, exist_ok=True)
+        sample_path.write_bytes(silent_wav())
+        artifact = extension["artifacts"].register(
+            sample_path, kind="audio", role="voice_sample"
+        )
+        with database.session() as session:
+            sample = VoiceSample(
+                workspace_id=initial_personal_workspace(session).id,
+                voice_id=voice["id"],
+                artifact_id=artifact.id,
+            )
+            session.add(sample)
+            session.flush()
+            sample_id = sample.id
+        response = self.client.patch(
+            f"/api/v1/voices/{voice['id']}/samples/{sample_id}/transcript",
+            json={
+                "transcript": "   ",
+                "expected_voice_revision": voice["revision"],
+            },
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(422, response.status_code)
+        with database.session() as session:
+            stored = session.get(VoiceSample, sample_id)
+            self.assertFalse(stored.transcript_reviewed)
+            self.assertIsNone(stored.transcript)
 
     def test_breeze_preview_promotion_queues_reviewed_design_payload(self):
         voice = self.client.post(
@@ -461,7 +648,8 @@ class VoiceLibraryApiTests(unittest.TestCase):
         target = extension["paths"].voices / BUNDLED_VOICE_KEY / "sample.wav"
         source = (
             Path(__file__).resolve().parents[1]
-            / "tts_voices"
+            / "pandrator"
+            / "web"
             / "sample_male_new.wav"
         )
         with extension["database"].session() as session:

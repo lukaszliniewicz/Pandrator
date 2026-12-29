@@ -24,6 +24,7 @@ from packaging.version import InvalidVersion, Version
 from ._version import __version__
 from .auth import protect_path
 from .context import WorkspaceLayout
+from .control_files import atomic_json, is_link_or_junction
 from .errors import ManagerError
 from .file_lock import FileLock
 from .tray_lifecycle import process_is_workspace_tray
@@ -72,15 +73,10 @@ def launcher_metadata_path(layout: WorkspaceLayout) -> Path:
     return layout.bin / LAUNCHER_METADATA_NAME
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or bool(junction is not None and junction())
-
-
 def _require_real_directory(path: Path, *, create: bool = False) -> Path:
     if create and not os.path.lexists(path):
         path.mkdir(parents=True, mode=0o700)
-    if not os.path.lexists(path) or _is_link_or_junction(path) or not path.is_dir():
+    if not os.path.lexists(path) or is_link_or_junction(path) or not path.is_dir():
         raise ManagerError(
             "unsafe_stable_launcher",
             "The stable launcher directory is missing or redirected.",
@@ -99,7 +95,7 @@ def _require_real_directory(path: Path, *, create: bool = False) -> Path:
 
 
 def _require_regular_file(path: Path, *, description: str) -> None:
-    if not os.path.lexists(path) or _is_link_or_junction(path) or not path.is_file():
+    if not os.path.lexists(path) or is_link_or_junction(path) or not path.is_file():
         raise ManagerError(
             "unsafe_stable_launcher",
             f"The {description} is not a regular file.",
@@ -114,28 +110,6 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _atomic_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-        text=True,
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, sort_keys=True, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def _protect_executable(path: Path) -> None:
@@ -265,9 +239,14 @@ def install_stable_launcher(
 
     ``source`` is injectable for packaging tests.  Production callers omit it;
     a source-mode Python interpreter is never copied and mislabeled as a native
-    launcher.
+    launcher.  An installed launcher recorded by a newer Manager is kept.
     """
 
+    recorded = _recorded_version(layout)
+    if recorded is not None and _newer_than(recorded, __version__):
+        installed = installed_launcher(layout, strict=True)
+        assert installed is not None
+        return installed
     runtime = _install_launcher(layout, source, newer_than_recorded=False)
     assert runtime is not None
     return runtime
@@ -409,7 +388,7 @@ def _put_launcher(
             except FileNotFoundError:
                 pass
     _protect_executable(destination)
-    _atomic_json(
+    atomic_json(
         launcher_metadata_path(layout),
         {
             "schema_version": LAUNCHER_SCHEMA_VERSION,
@@ -441,6 +420,31 @@ def _recorded_version(layout: WorkspaceLayout) -> str | None:
 def _newer_than(version: str, recorded: str) -> bool:
     try:
         return Version(version) > Version(recorded)
+    except InvalidVersion:
+        return False
+
+
+def recorded_launcher_version(layout: WorkspaceLayout) -> str | None:
+    """The Manager version recorded beside the installed launcher, if any."""
+
+    return _recorded_version(layout)
+
+
+def version_is_newer(version: str | None, than: str | None) -> bool:
+    """Whether ``version`` is a later release than ``than``."""
+
+    if not version or not than:
+        return False
+    return _newer_than(version, than)
+
+
+def version_is_same(first: str | None, second: str | None) -> bool:
+    """Whether two recorded release versions name the same release."""
+
+    if not first or not second:
+        return False
+    try:
+        return Version(first) == Version(second)
     except InvalidVersion:
         return False
 

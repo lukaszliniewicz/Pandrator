@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
-import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
@@ -45,8 +44,6 @@ class ResearchAgentConfig:
     max_tool_result_chars: int = 10_000
     preferred_domains: tuple[str, ...] = ()
     blocked_domains: tuple[str, ...] = ()
-    context_window_tokens: int = 262_144
-    context_input_fraction: float = 0.8
 
 
 @dataclass(slots=True)
@@ -66,90 +63,7 @@ class WebResearchResult:
         return asdict(self)
 
 
-@dataclass(frozen=True, slots=True)
-class ResearchSourceBatch:
-    index: int
-    start_char: int
-    end_char: int
-    text: str
-    estimated_tokens: int
-
-
 ResearchCheckpointCallback = Callable[[dict[str, Any]], None]
-
-
-def estimate_research_tokens(value: str) -> int:
-    """Conservatively estimate mixed-language prompt tokens without model imports."""
-    text = str(value or "")
-    if not text:
-        return 0
-    ascii_chars = sum(1 for char in text if ord(char) < 128)
-    non_ascii_chars = len(text) - ascii_chars
-    return max(1, math.ceil(ascii_chars / 4) + non_ascii_chars)
-
-
-def research_source_token_budget(
-    context_window_tokens: int = 262_144,
-    *,
-    input_fraction: float = 0.8,
-    reserved_prompt_tokens: int = 8_192,
-) -> int:
-    """Return the source budget while keeping prompts/tools inside the 80% cap."""
-    context = max(16_384, int(context_window_tokens or 262_144))
-    fraction = max(0.1, min(0.8, float(input_fraction or 0.8)))
-    return max(1_000, int(context * fraction) - max(1_000, reserved_prompt_tokens))
-
-
-def batch_research_source(
-    source_text: str,
-    *,
-    context_window_tokens: int = 262_144,
-    input_fraction: float = 0.8,
-    reserved_prompt_tokens: int = 8_192,
-) -> list[ResearchSourceBatch]:
-    """Partition all source text into deterministic, paragraph-aware context batches."""
-    source = str(source_text or "")
-    if not source:
-        return []
-    budget = research_source_token_budget(
-        context_window_tokens,
-        input_fraction=input_fraction,
-        reserved_prompt_tokens=reserved_prompt_tokens,
-    )
-    batches: list[ResearchSourceBatch] = []
-    cursor = 0
-    source_length = len(source)
-    while cursor < source_length:
-        low = cursor + 1
-        high = source_length
-        best = low
-        while low <= high:
-            midpoint = (low + high) // 2
-            if estimate_research_tokens(source[cursor:midpoint]) <= budget:
-                best = midpoint
-                low = midpoint + 1
-            else:
-                high = midpoint - 1
-        end = best
-        if end < source_length:
-            minimum_boundary = cursor + max(1, int((end - cursor) * 0.6))
-            paragraph_boundary = source.rfind("\n\n", minimum_boundary, end)
-            line_boundary = source.rfind("\n", minimum_boundary, end)
-            chosen = paragraph_boundary if paragraph_boundary >= 0 else line_boundary
-            if chosen > cursor:
-                end = chosen + (2 if chosen == paragraph_boundary else 1)
-        text = source[cursor:end]
-        batches.append(
-            ResearchSourceBatch(
-                index=len(batches),
-                start_char=cursor,
-                end_char=end,
-                text=text,
-                estimated_tokens=estimate_research_tokens(text),
-            )
-        )
-        cursor = end
-    return batches
 
 
 def merge_web_research_results(
@@ -667,6 +581,41 @@ def _merge_usage(target: dict[str, Any], source: dict[str, Any]) -> None:
         target[key] = int(target.get(key) or 0) + int(source.get(key) or 0)
 
 
+def _record_failed_completion(
+    result: WebResearchResult,
+    error: BaseException,
+    cost_sources: list[str],
+) -> None:
+    """Keep usage spent before a model request failed or was cancelled."""
+    partial = getattr(error, "result", None)
+    if not isinstance(partial, llm_handler.ChatCompletionResult):
+        return
+    _content, cost, cost_source, usage = _completion_parts(partial)
+    try:
+        count = int((partial.usage or {}).get("provider_response_count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    result.cost += cost
+    result.response_count += count if count > 0 else 1
+    _merge_usage(result.usage, usage)
+    for source in str(cost_source or "").split(","):
+        if source and source not in cost_sources:
+            cost_sources.append(source)
+    result.cost_sources = tuple(cost_sources)
+
+
+def _research_usage_result(
+    result: WebResearchResult, model_name: str
+) -> llm_handler.ChatCompletionResult | None:
+    return llm_handler.completion_result_summary(
+        model=model_name,
+        cost=result.cost,
+        response_count=result.response_count,
+        cost_sources=result.cost_sources,
+        usage=result.usage,
+    )
+
+
 def _research_system_prompt(stage: str) -> str:
     task_rules = (
         "For correction, research only uncertain spellings, names, titles, institutions, "
@@ -1064,7 +1013,16 @@ def run_web_research_agent(
     start_iteration = int(resume_state.get("iteration") or 0) + 1 if resume_state else 1
     for iteration in range(start_iteration, iterations + 1):
         if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("Web research was canceled.")
+            error = llm_handler.interrupted_error(
+                _research_usage_result(result, model_name),
+                "Web research was canceled.",
+            )
+            if on_checkpoint is not None and getattr(error, "result", None) is not None:
+                try:
+                    setattr(error, "_usage_checkpointed", True)  # noqa: B010
+                except Exception:
+                    pass
+            raise error
         if progress_callback:
             progress_callback(
                 f"Web research turn {iteration}/{iterations} "
@@ -1080,7 +1038,34 @@ def run_web_research_agent(
         }
         if completion_func is None:
             kwargs["cancel_event"] = cancel_event
-        response = completion(**kwargs)
+        try:
+            response = completion(**kwargs)
+        except (llm_handler.LLMRequestError, InterruptedError) as error:
+            _record_failed_completion(result, error, cost_sources)
+            spent = _research_usage_result(result, model_name)
+            if spent is not None:
+                try:
+                    setattr(error, "result", spent)  # noqa: B010
+                except Exception:
+                    pass
+            _emit_research_checkpoint(
+                on_checkpoint,
+                source_hash=source_hash,
+                config=config,
+                iteration=max(0, iteration - 1),
+                conversation=conversation,
+                search_count=search_count,
+                extraction_count=extraction_count,
+                allowed_urls=allowed_urls,
+                result=result,
+                completed=False,
+            )
+            if on_checkpoint is not None and spent is not None:
+                try:
+                    setattr(error, "_usage_checkpointed", True)  # noqa: B010
+                except Exception:
+                    pass
+            raise
         content, cost, cost_source, usage = _completion_parts(response)
         native_calls = _native_tool_calls(response)
         result.cost += cost
@@ -1099,6 +1084,29 @@ def run_web_research_agent(
                 "cost_source": cost_source,
             }
         )
+        if cancel_event is not None and cancel_event.is_set():
+            _emit_research_checkpoint(
+                on_checkpoint,
+                source_hash=source_hash,
+                config=config,
+                iteration=max(0, iteration - 1),
+                conversation=conversation,
+                search_count=search_count,
+                extraction_count=extraction_count,
+                allowed_urls=allowed_urls,
+                result=result,
+                completed=False,
+            )
+            error = llm_handler.interrupted_error(
+                _research_usage_result(result, model_name),
+                "Web research was canceled.",
+            )
+            if on_checkpoint is not None and getattr(error, "result", None) is not None:
+                try:
+                    setattr(error, "_usage_checkpointed", True)  # noqa: B010
+                except Exception:
+                    pass
+            raise error
         if not content.strip() and not native_calls:
             warning = (
                 "Web research stopped because the model returned no usable command "

@@ -112,9 +112,6 @@ def test_queue_and_facade_filter_before_limit(job_case):
     _, services, _, _, target_id, _, ids = job_case
     expected = [ids["newer"], ids["old"]]
     assert _ids(services.jobs.list(session_id=target_id, kind="dubbing.export")) == expected
-    assert (
-        _ids(services.work.diagnostic_list(session_id=target_id, kind="dubbing.export")) == expected
-    )
     assert _ids(services.jobs.list(1, session_id=target_id, kind="dubbing.export")) == expected[:1]
     assert ids["old"] not in _ids(services.jobs.list())
     assert all(job.session_id == target_id for job in services.jobs.list(session_id=target_id))
@@ -127,7 +124,7 @@ def test_http_filter_before_limit_matches_facade(job_case):
         "/api/v1/jobs", query_string={"session_id": target_id, "kind": "dubbing.export"}
     )
     assert response.status_code == 200
-    expected = _ids(services.work.diagnostic_list(session_id=target_id, kind="dubbing.export"))
+    expected = _ids(services.jobs.list(session_id=target_id, kind="dubbing.export"))
     assert [item["id"] for item in response.get_json()["items"]] == expected
     assert all(
         item["kind"] == "dubbing.export" and item["session_id"] == target_id
@@ -143,7 +140,6 @@ def test_http_filter_before_limit_matches_facade(job_case):
 def test_empty_and_unknown_sessions_do_not_fall_back_to_global(job_case, session_id):
     _, services, client, _, _, _, _ = job_case
     assert services.jobs.list(session_id=session_id) == []
-    assert services.work.diagnostic_list(session_id=session_id) == []
     assert (
         client.get("/api/v1/jobs", query_string={"session_id": session_id}).get_json()["items"]
         == []
@@ -171,7 +167,6 @@ def test_unfiltered_shape_order_and_limit_normalization_are_preserved(job_case):
     assert [job.created_at for job in jobs] == sorted(
         (job.created_at for job in jobs), reverse=True
     )
-    assert _ids(services.work.diagnostic_list()) == _ids(jobs)
     response = client.get("/api/v1/jobs")
     assert set(response.get_json()) == {"items"}
     assert [item["id"] for item in response.get_json()["items"]] == _ids(jobs)
@@ -214,9 +209,7 @@ def test_http_authentication_and_stable_private_owner_across_credentials(job_cas
         == 200
     )
     # Distinct credential subjects belong to the same actual account.
-    assert ids["private"] in _ids(
-        services.work.diagnostic_list(kind="transcription.quick")
-    )
+    assert ids["private"] in _ids(services.jobs.list(kind="transcription.quick"))
     assert ids["private"] in [
         item["id"] for item in client.get("/api/v1/jobs", query_string=query).get_json()["items"]
     ]

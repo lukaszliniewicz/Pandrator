@@ -14,7 +14,8 @@ from pandrator.web.models import (
     UsageEvent,
 )
 from pandrator.web.usage_identity import bind_usage_ownership
-from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
+from pandrator.web.workspace import GenerationService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests import test_web_voiceover_repair as repair_fixtures
 
 

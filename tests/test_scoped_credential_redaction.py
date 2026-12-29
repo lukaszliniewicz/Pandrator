@@ -113,3 +113,85 @@ def test_scoped_values_redact_scalar_and_recursive_values(
             "items": ["[REDACTED]", {"details": "[REDACTED]"}],
             "count": 2,
         }
+
+def test_short_placeholder_keys_leave_words_alone_but_hide_sensitive_fields(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from pandrator.web.credentials import SecretRedactor, redact_secret_text
+
+    assert (
+        redact_secret_text("The latest contest and sessions/ab/test.wav", ["test"])
+        == "The latest contest and sessions/ab/test.wav"
+    )
+    assert redact_secret_text("test", ["test"]) == "test"
+    assert redact_secret_text("api_key=test", ["test"]) == "api_key=[REDACTED]"
+    for placeholder in ("sk-placeholder", "lm-studio", "ollama", "none", "test"):
+        assert (
+            redact_secret_text(f"using {placeholder} here", [placeholder])
+            == f"using {placeholder} here"
+        )
+        assert redact_secret_text(placeholder, [placeholder]) == placeholder
+    assert (
+        redact_secret_text("Bearer sk-placeholder", ["sk-placeholder"])
+        == "Bearer sk-placeholder"
+    )
+
+    redactor = object.__new__(SecretRedactor)
+    monkeypatch.setattr(redactor, "values", lambda: ("test",))
+    assert redactor.redact_value(
+        {
+            "title": "The latest contest",
+            "path": "sessions/ab/test.wav",
+            "api_key": "test",
+            "note": "test",
+        }
+    ) == {
+        "title": "The latest contest",
+        "path": "sessions/ab/test.wav",
+        "note": "test",
+    }
+
+
+def test_short_secret_values_are_hidden_as_whole_words_only():
+    from pandrator.web.credentials import redact_secret_text
+
+    assert (
+        redact_secret_text("The latest contest", ["test"]) == "The latest contest"
+    )
+    assert (
+        redact_secret_text("key hunter2 was refused", ["hunter2"])
+        == "key [REDACTED] was refused"
+    )
+    assert (
+        redact_secret_text("wrong password: hunter2", ["hunter2"])
+        == "wrong password: [REDACTED]"
+    )
+    assert (
+        redact_secret_text(
+            "shunter2 hunter2s hunter22 prefix_hunter2_suffix prefix-hunter2-suffix",
+            ["hunter2"],
+        )
+        == "shunter2 hunter2s hunter22 prefix_[REDACTED]_suffix prefix-[REDACTED]-suffix"
+    )
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+        "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+        "gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "sk-or-v1-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+        "hf_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "xai-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        "0123456789abcdef0123456789abcdef",
+    ],
+)
+def test_real_key_forms_are_still_redacted(secret: str):
+    from pandrator.web.credentials import redact_secret_text
+
+    assert secret not in redact_secret_text(f"provider failed with {secret} inside", [secret])
+    if secret.startswith(("sk-", "AIza", "gsk_", "xai-", "hf_")):
+        assert secret not in redact_secret_text(f"provider failed with {secret} inside", [])
+

@@ -240,6 +240,51 @@ test('invalid passage values block saving with inline errors', async ({
   ).toBeEnabled();
 });
 
+test('passages that were read at the second attempt can be changed and saved', async ({
+  page
+}) => {
+  await signIn(page);
+  const sessionId = await createIsolatedSession(page);
+  let readable = false;
+  let saved: { value?: Record<string, unknown> } | null = null;
+  await page.route(
+    `**/api/v1/sessions/${sessionId}/settings/source_passages`,
+    (route) => {
+      if (route.request().method() !== 'GET') {
+        saved = route.request().postDataJSON();
+        return route.fulfill({
+          json: { ...PASSAGE_DEFAULTS_BODY, revision: 8 }
+        });
+      }
+      return route.fulfill(
+        readable
+          ? {
+              json: {
+                ...PASSAGE_DEFAULTS_BODY,
+                effective: {
+                  ...PASSAGE_DEFAULTS_BODY.effective,
+                  preferred_chars: 190
+                }
+              }
+            }
+          : { status: 500, json: { error: { message: 'The disk is slow.' } } }
+      );
+    }
+  );
+  const dialog = await openTranscribeSettings(page, sessionId);
+  await expect(dialog.getByText('The disk is slow.')).toBeVisible();
+  readable = true;
+  await dialog.getByRole('button', { name: 'Read them again' }).click();
+  await expect(dialog.getByText('The disk is slow.')).toHaveCount(0);
+  const preferred = dialog.getByLabel('Preferred passage size (soft)', {
+    exact: true
+  });
+  await expect(preferred).toHaveValue('190');
+  await preferred.fill('200');
+  await dialog.getByRole('button', { name: 'Save settings' }).click();
+  await expect.poll(() => saved?.value?.preferred_chars).toBe(200);
+});
+
 test('passage save sends exactly five keys and surfaces revision conflicts', async ({
   page
 }) => {

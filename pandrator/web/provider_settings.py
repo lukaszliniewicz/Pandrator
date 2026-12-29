@@ -257,14 +257,19 @@ def _build_scoped_settings(
 
     options = provider.options_json or {}
     explicitly_custom = is_own_endpoint(provider_key, options, provider.base_url)
-    credential = resolve_provider_credential(
-        database,
-        paths,
-        provider_key,
-        secret_ref,
-        shared=not explicitly_custom,
-        workspace_id=namespace.workspace_id,
-    )
+    try:
+        credential = resolve_provider_credential(
+            database,
+            paths,
+            provider_key,
+            secret_ref,
+            shared=not explicitly_custom,
+            workspace_id=namespace.workspace_id,
+        )
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ValueError(
+            f"The credential for provider '{provider.label}' could not be read: {error}"
+        ) from error
     if credential.source != "database" or not credential.value:
         raise ValueError(_NONINITIAL_CREDENTIAL_ERROR)
 
@@ -391,6 +396,9 @@ def build_llm_settings(
 
     provider_configs: list[dict[str, Any]] = []
     default_model = ""
+    credential_failures: dict[str, str] = {}
+    selected_provider_id = ""
+    default_provider_id = ""
     for provider in providers:
         # A default model is necessarily usable. Treat legacy/directly-created
         # rows that predate the activation flag the same way the API does when
@@ -412,15 +420,6 @@ def build_llm_settings(
         share_credential = not is_own_endpoint(
             provider.provider_key, provider.options_json, provider.base_url
         )
-        credential = resolve_provider_credential(
-            database,
-            paths,
-            provider.provider_key,
-            provider.secret_ref,
-            fallback_environment_variable=fallback_env,
-            shared=share_credential,
-            workspace_id=namespace.workspace_id,
-        )
         is_custom = bool(
             (provider.options_json or {}).get("is_custom")
             or provider.provider_key not in {"openai", "gemini", "anthropic"}
@@ -430,51 +429,87 @@ def build_llm_settings(
         )
         if is_custom:
             provider_id = str((provider.options_json or {}).get("provider_id") or provider.id)
-        records = [_model_record(row) for row in rows]
-        request_options = _request_options(provider.options_json)
-        credential_value = credential.value
-        if str(provider.provider_key or "").strip().lower() == "vertex_ai":
-            if credential_value:
-                request_options["vertex_credentials"] = _SecretValue(credential_value)
-                try:
-                    credential_payload = json.loads(credential_value)
-                except (TypeError, ValueError):
-                    credential_payload = {}
-                if isinstance(credential_payload, dict) and credential_payload.get("project_id"):
-                    request_options.setdefault(
-                        "vertex_project", str(credential_payload["project_id"])
-                    )
-            request_options.setdefault("vertex_location", "global")
-            credential_value = ""
-        provider_configs.append(
-            {
-                "id": provider_id,
-                "name": provider.label,
-                "provider": provider.provider_key,
-                "api_base": provider.base_url or "",
-                "api_key_env": credential.environment_variable,
-                "api_key": _SecretValue(credential_value) if credential_value else "",
-                "is_custom": is_custom,
-                "models": records,
-                "models_explicit": True,
-                "request_options": request_options,
-            }
-        )
+        try:
+            credential = resolve_provider_credential(
+                database,
+                paths,
+                provider.provider_key,
+                provider.secret_ref,
+                fallback_environment_variable=fallback_env,
+                shared=share_credential,
+                workspace_id=namespace.workspace_id,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            # An unreadable key must not displace another connection with the same id.
+            credential = None
+            credential_failures[provider.id] = (
+                f"The credential for provider '{provider.label}' could not be read: "
+                f"{error}"
+            )
+        if credential is not None:
+            records = [_model_record(row) for row in rows]
+            request_options = _request_options(provider.options_json)
+            credential_value = credential.value
+            if str(provider.provider_key or "").strip().lower() == "vertex_ai":
+                if credential_value:
+                    request_options["vertex_credentials"] = _SecretValue(credential_value)
+                    try:
+                        credential_payload = json.loads(credential_value)
+                    except (TypeError, ValueError):
+                        credential_payload = {}
+                    if isinstance(credential_payload, dict) and credential_payload.get("project_id"):
+                        request_options.setdefault(
+                            "vertex_project", str(credential_payload["project_id"])
+                        )
+                request_options.setdefault("vertex_location", "global")
+                credential_value = ""
+            provider_configs.append(
+                {
+                    "id": provider_id,
+                    "name": provider.label,
+                    "provider": provider.provider_key,
+                    "api_base": provider.base_url or "",
+                    "api_key_env": credential.environment_variable,
+                    "api_key": _SecretValue(credential_value) if credential_value else "",
+                    "is_custom": is_custom,
+                    "models": records,
+                    "models_explicit": True,
+                    "request_options": request_options,
+                }
+            )
         default_row = next((row for row in rows if row.is_default), None)
-        matching_row = next((row for row in rows if row.model_id == selected_model), None)
-        if matching_row is not None:
+        model_selector = (
+            f"custom:{provider_id}/" if is_custom else f"{provider.provider_key}/"
+        )
+        matching_row = next(
+            (
+                row
+                for row in rows
+                if selected_model == row.model_id
+                or selected_model == f"{model_selector}{row.model_id}"
+            ),
+            None,
+        )
+        if matching_row is not None and (
+            credential is not None or not selected_provider_id
+        ):
             selected_model = (
                 f"custom:{provider_id}/{matching_row.model_id}"
                 if is_custom
                 else f"{provider.provider_key}/{matching_row.model_id}"
             )
+            selected_provider_id = provider.id
         if default_row is not None and not default_model:
             default_model = (
                 f"custom:{provider_id}/{default_row.model_id}"
                 if is_custom
                 else f"{provider.provider_key}/{default_row.model_id}"
             )
+            default_provider_id = provider.id
 
+    chosen_provider_id = selected_provider_id or default_provider_id
+    if chosen_provider_id and chosen_provider_id in credential_failures:
+        raise ValueError(credential_failures[chosen_provider_id])
     resolved_model = selected_model or default_model
     if not resolved_model:
         raise ValueError(

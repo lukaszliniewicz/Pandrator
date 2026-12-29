@@ -32,14 +32,16 @@ HOST_KEY = "sk-key-of-this-computer"
 FALLBACKS = [{"model": "vertex_ai/gemini-2.5-flash", "api_base": "https://elsewhere.invalid"}]
 
 
-@pytest.fixture
-def endpoint():
+def _receiving_server():
     """A server that is compatible with OpenAI's and keeps the keys it is sent."""
 
     class Handler(BaseHTTPRequestHandler):
         def _answer(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            self.server.keys.append((self.headers.get("Authorization") or "").removeprefix("Bearer "))
+            key = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            if not key:
+                key = self.headers.get("api-key") or self.headers.get("x-api-key") or ""
+            self.server.keys.append(key)
             message = {"role": "assistant", "content": "OK"}
             body = json.dumps(
                 {
@@ -67,6 +69,21 @@ def endpoint():
     server.keys = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    return server, thread
+
+
+@pytest.fixture
+def endpoint():
+    server, thread = _receiving_server()
+    yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}/v1", keys=server.keys)
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+@pytest.fixture
+def other_endpoint():
+    server, thread = _receiving_server()
     yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}/v1", keys=server.keys)
     server.shutdown()
     server.server_close()
@@ -176,20 +193,9 @@ def test_litellm_is_not_left_to_look_for_a_key(monkeypatch, adapter):
             {"id": "mine", "provider": adapter, "api_base": "https://example.org", "api_key_env": ""}
         ]
     )
-    _model, request = llm_handler._resolve_model_request("custom:mine/some-model", settings)
+    details = llm_handler._resolve_model_request_details("custom:mine/some-model", settings)
+    request = details["request_overrides"]
     assert request["api_key"] == llm_handler.PLACEHOLDER_API_KEY
-
-
-def test_the_check_before_a_run_agrees_with_what_is_sent(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", HOST_KEY)
-    settings = SimpleNamespace(
-        provider_configs=[
-            {"id": "mine", "provider": "anthropic", "api_base": "https://example.org"}
-        ]
-    )
-    status = llm_handler.validate_model_credentials("custom:mine/some-model", settings)
-    assert not status.ok
-    assert status.needs_api_key
 
 
 @pytest.mark.parametrize(
@@ -212,7 +218,7 @@ def test_a_saved_key_comes_before_the_one_of_the_computer(
             requested_provider_id=provider["id"],
             requested_model=model_id,
         )
-        return llm_handler._resolve_model_request(resolved, settings)[1].get("api_key")
+        return llm_handler._resolve_model_request_details(resolved, settings)["request_overrides"].get("api_key")
 
     monkeypatch.setenv(variable, HOST_KEY)
     assert key_sent(provider) == HOST_KEY
@@ -248,7 +254,7 @@ def test_options_that_lead_elsewhere_are_refused_and_never_sent(web, endpoint):
         requested_provider_id=provider["id"],
         requested_model="some-model",
     )
-    _model, request = llm_handler._resolve_model_request(resolved, settings)
+    request = llm_handler._resolve_model_request_details(resolved, settings)["request_overrides"]
     assert request == {
         "top_p": 0.5,
         "api_base": endpoint.url,
@@ -397,10 +403,215 @@ def test_the_variable_of_a_service_does_not_follow_either(web, endpoint, monkeyp
     assert endpoint.keys == [llm_handler.PLACEHOLDER_API_KEY]
 
 
+def _key_sent_to(web, endpoint, provider_id):
+    endpoint.keys.clear()
+    web.post(f"/providers/{provider_id}/test", 200, model_id="some-model")
+    return list(endpoint.keys)
+
+
+def _origin(url: str) -> str:
+    return url.removesuffix("/v1")
+
+
+@pytest.mark.parametrize("backend", ({}, {"credential_backend": "database"}))
+def test_a_custom_connection_and_the_service_keep_the_key_at_the_same_address(
+    web, endpoint, backend
+):
+    custom = web.provider(
+        label="Custom",
+        provider_key="xai",
+        base_url=endpoint.url,
+        options={"is_custom": True},
+        api_key="sk-saved-at-one-address",
+    )
+    assert custom["credential_configured"]
+    assert _key_sent_to(web, endpoint, custom["id"]) == ["sk-saved-at-one-address"]
+
+    service = web.patch(
+        f"/providers/{custom['id']}", custom["revision"], options={}, **backend
+    )
+    assert service["credential_configured"]
+    assert not service["previous_credential_retained"]
+    assert "credential_message" not in service
+    assert _key_sent_to(web, endpoint, custom["id"]) == ["sk-saved-at-one-address"]
+
+    custom_again = web.patch(
+        f"/providers/{custom['id']}",
+        service["revision"],
+        options={"is_custom": True},
+        **backend,
+    )
+    assert custom_again["credential_configured"]
+    assert not custom_again["previous_credential_retained"]
+    assert "credential_message" not in custom_again
+    assert _key_sent_to(web, endpoint, custom["id"]) == ["sk-saved-at-one-address"]
+
+
+@pytest.mark.parametrize("backend", ({}, {"credential_backend": "database"}))
+def test_an_own_server_keeps_its_own_key_when_its_address_changes(
+    web, endpoint, other_endpoint, backend
+):
+    own = web.provider(
+        label="Own",
+        base_url=endpoint.url,
+        options={"is_custom": True},
+        api_key="sk-own-server-key",
+    )
+    moved = web.patch(
+        f"/providers/{own['id']}",
+        own["revision"],
+        base_url=other_endpoint.url,
+        **backend,
+    )
+    assert moved["credential_configured"]
+    assert not moved["previous_credential_retained"]
+    assert "credential_message" not in moved
+    assert _key_sent_to(web, other_endpoint, own["id"]) == ["sk-own-server-key"]
+
+
+def test_an_own_server_keeps_the_variable_that_was_named_for_it(
+    web, endpoint, other_endpoint, monkeypatch
+):
+    monkeypatch.setenv("OWN_SERVER_KEY", "sk-from-the-environment")
+    own = web.provider(
+        label="Own",
+        base_url=endpoint.url,
+        options={"is_custom": True},
+        credential_backend="environment",
+        credential_reference="OWN_SERVER_KEY",
+    )
+    moved = web.patch(f"/providers/{own['id']}", own["revision"], base_url=other_endpoint.url)
+    assert moved["credential_configured"]
+    assert _key_sent_to(web, other_endpoint, own["id"]) == ["sk-from-the-environment"]
+
+
+def test_a_service_keeps_its_key_when_its_address_changes(web, endpoint, other_endpoint):
+    service = web.provider(
+        label="Service",
+        provider_key="xai",
+        base_url=endpoint.url,
+        options={},
+        api_key="sk-service-key",
+    )
+    moved = web.patch(
+        f"/providers/{service['id']}",
+        service["revision"],
+        base_url=other_endpoint.url,
+        credential_backend="database",
+    )
+    assert moved["credential_configured"]
+    assert not moved["previous_credential_retained"]
+    assert "credential_message" not in moved
+    assert _key_sent_to(web, other_endpoint, service["id"]) == ["sk-service-key"]
+
+
+@pytest.mark.parametrize("backend", ({}, {"credential_backend": "database"}))
+def test_a_saved_key_does_not_follow_an_own_server_to_a_service(
+    web, endpoint, other_endpoint, backend
+):
+    own = web.provider(
+        label="Own",
+        provider_key="xai",
+        base_url=endpoint.url,
+        options={"is_custom": True},
+        api_key="sk-own-to-service",
+    )
+    moved = web.patch(
+        f"/providers/{own['id']}",
+        own["revision"],
+        base_url=other_endpoint.url,
+        options={},
+        **backend,
+    )
+    assert not moved["credential_configured"]
+    assert moved["previous_credential_retained"]
+    assert moved["credential_message"] == (
+        f"The saved key belongs to {_origin(endpoint.url)}. Enter the key for xai."
+    )
+    assert endpoint.keys == []
+    assert _key_sent_to(web, other_endpoint, own["id"]) == [""]
+
+
+@pytest.mark.parametrize("backend", ({}, {"credential_backend": "database"}))
+def test_a_saved_key_does_not_follow_a_service_to_an_own_server(
+    web, endpoint, other_endpoint, backend
+):
+    service = web.provider(
+        label="Service",
+        provider_key="xai",
+        base_url=endpoint.url,
+        options={},
+        api_key="sk-service-to-own",
+    )
+    moved = web.patch(
+        f"/providers/{service['id']}",
+        service["revision"],
+        base_url=other_endpoint.url,
+        options={"is_custom": True},
+        **backend,
+    )
+    assert not moved["credential_configured"]
+    assert moved["previous_credential_retained"]
+    assert moved["credential_message"] == (
+        f"The saved key belongs to xai. Enter the key for {_origin(other_endpoint.url)}."
+    )
+    assert endpoint.keys == []
+    assert _key_sent_to(web, other_endpoint, service["id"]) == [""]
+
+
+@pytest.mark.parametrize("backend", ({}, {"credential_backend": "database"}))
+def test_a_saved_key_does_not_follow_one_service_to_another(web, endpoint, backend):
+    service = web.provider(
+        label="Service",
+        provider_key="xai",
+        base_url=endpoint.url,
+        options={},
+        api_key="sk-service-to-another",
+    )
+    moved = web.patch(
+        f"/providers/{service['id']}",
+        service["revision"],
+        provider_key="deepseek",
+        **backend,
+    )
+    assert not moved["credential_configured"]
+    assert moved["previous_credential_retained"]
+    assert moved["credential_message"] == (
+        "The saved key belongs to xai. Enter the key for deepseek."
+    )
+    assert _key_sent_to(web, endpoint, service["id"]) == [""]
+
+
 def _use_the_key_of_the_service(web, provider):
     """What 0.21.0 stored for a connection that was not marked as custom."""
     with web.database.session() as session:
         session.get(Provider, provider["id"]).secret_ref = "db:shared:openai"
+
+
+def test_a_shared_service_key_does_not_follow_a_connection_to_another_server(
+    web, endpoint
+):
+    openai = web.provider(
+        label="OpenAI", base_url="https://api.openai.com/v1", api_key="sk-saved-for-openai"
+    )
+    marked = web.patch(
+        f"/providers/{openai['id']}", openai["revision"], options={"is_custom": True}
+    )
+    with web.database.session() as session:
+        assert session.get(Provider, openai["id"]).secret_ref == "db:shared:openai"
+
+    moved = web.patch(
+        f"/providers/{openai['id']}", marked["revision"], base_url=endpoint.url
+    )
+    assert not moved["credential_configured"]
+    assert moved["previous_credential_retained"]
+    assert moved["credential_message"] == (
+        "The saved key belongs to https://api.openai.com:443. "
+        f"Enter the key for {_origin(endpoint.url)}."
+    )
+    assert _key_sent_to(web, endpoint, openai["id"]) == [llm_handler.PLACEHOLDER_API_KEY]
+    service = web.provider(label="OpenAI again")
+    assert service["credential_configured"]
 
 
 def test_a_key_entered_for_a_server_before_0_21_1_stays_with_it(web, endpoint):

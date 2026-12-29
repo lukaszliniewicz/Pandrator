@@ -18,8 +18,7 @@ from typing import Any
 
 from .. import llm_handler
 from .correction_splits import anchored_split_windows, validate_turn_merge
-from .llm_config import DubbingLLMSettings
-from .llm_config import resolve_dubbing_llm_settings as _resolve_dubbing_llm_settings
+from .llm_config import resolve_dubbing_llm_settings
 from .models import SubtitleSegment
 from .pause_policy import logical_pause_instructions, validate_logical_merge_pauses
 from .settings import normalize_correction_style
@@ -109,15 +108,6 @@ def _coerce_int(value: Any, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def resolve_dubbing_llm_settings(
-    settings: dict[str, Any],
-    *,
-    stage: str = "correction",
-) -> DubbingLLMSettings:
-    """Backward-compatible entry point for the native stage resolver."""
-    return _resolve_dubbing_llm_settings(settings, stage=stage)
 
 
 def extract_json_payload(response_text: str) -> Any:
@@ -1169,7 +1159,7 @@ def correct_srt_content(
     ) -> tuple[list[dict[str, Any]], str, float, int, list[str], dict[str, Any]]:
         nonlocal completed_subtitles
         if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("LLM correction was canceled.")
+            raise InterruptedError("LLM correction was canceled.")
         restored = _restore_correction_unit(
             block,
             completed_units,
@@ -1204,11 +1194,21 @@ def correct_srt_content(
         last_protocol_error: ValueError | None = None
         block_cost = 0.0
         block_response_count = 0
+        block_provider_response_count = 0
         block_cost_sources: list[str] = []
         block_usage: dict[str, Any] = {}
         for attempt in range(1, MAX_CORRECTION_ATTEMPTS + 1):
             if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("LLM correction was canceled.")
+                raise llm_handler.interrupted_error(
+                    llm_handler.completion_result_summary(
+                        model=resolved.model_name,
+                        cost=block_cost,
+                        response_count=block_provider_response_count,
+                        cost_sources=block_cost_sources,
+                        usage=block_usage,
+                    ),
+                    "LLM correction was canceled.",
+                )
             with progress_lock:
                 _report_progress(
                     progress_callback,
@@ -1247,13 +1247,27 @@ def correct_srt_content(
             }
             if completion_func is None:
                 completion_kwargs["cancel_event"] = cancel_event
-            result = completion(**completion_kwargs)
+            try:
+                result = completion(**completion_kwargs)
+            except (llm_handler.LLMRequestError, InterruptedError) as error:
+                llm_handler.carry_completion_usage(
+                    error,
+                    llm_handler.completion_result_summary(
+                        model=resolved.model_name,
+                        cost=block_cost,
+                        response_count=block_provider_response_count,
+                        cost_sources=block_cost_sources,
+                        usage=block_usage,
+                    ),
+                )
+                raise
             content, cost, cost_source = _coerce_completion_content_and_cost(result)
             _merge_completion_usage(block_usage, result)
             block_cost += cost
             if cost_source and cost_source not in block_cost_sources:
                 block_cost_sources.append(cost_source)
             block_response_count += 1
+            block_provider_response_count += llm_handler._result_response_count(result)
             try:
                 if not content:
                     raise ValueError("LLM correction returned an empty response.")
@@ -1405,10 +1419,16 @@ def correct_srt_content(
         try:
             for future in as_completed(futures):
                 ordered[futures[future]] = future.result()
-        except BaseException:
+        except BaseException as error:
             for future in futures:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
+            failures = (
+                future.exception() for future in futures if not future.cancelled()
+            )
+            llm_handler.merge_failed_worker_usage(
+                error, [failure for failure in failures if failure is not None]
+            )
             raise
         else:
             executor.shutdown(wait=True)
@@ -1513,31 +1533,3 @@ def correct_srt_file_with_result(
         file_result.cost,
     )
     return file_result
-
-
-def correct_srt_file(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    settings: dict[str, Any],
-    correction_instructions: str = "",
-    *,
-    completion_func: Callable[..., Any] | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    progress_callback: ProgressCallback | None = None,
-    completed_units: Mapping[str, Mapping[str, Any]] | None = None,
-    on_unit_completed: UnitCompletedCallback | None = None,
-    correction_style: str | None = None,
-) -> str:
-    """Correct an SRT file and return the corrected file path."""
-    return correct_srt_file_with_result(
-        session_dir=session_dir,
-        srt_file=srt_file,
-        settings=settings,
-        correction_instructions=correction_instructions,
-        completion_func=completion_func,
-        speaker_by_subtitle=speaker_by_subtitle,
-        progress_callback=progress_callback,
-        completed_units=completed_units,
-        on_unit_completed=on_unit_completed,
-        correction_style=correction_style,
-    ).output_path

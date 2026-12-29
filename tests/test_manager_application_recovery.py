@@ -75,7 +75,7 @@ s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(('127.0.0.1', int(sys.argv[2])))
 s.listen()
-time.sleep(60)
+time.sleep(600)
 """
 
 
@@ -187,7 +187,6 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 dependencies=dependencies,
                 startup_timeout_seconds=5,
                 shutdown_timeout_seconds=1,
-                required=True,
                 readiness=HealthProbeSpec(
                     kind="tcp",
                     host="127.0.0.1",
@@ -212,12 +211,11 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 component_id="pandrator",
                 label=service_id,
                 executable=sys.executable,
-                arguments=("-c", "import time; time.sleep(60)"),
+                arguments=("-c", "import time; time.sleep(600)"),
                 cwd=str(active),
                 dependencies=dependencies,
                 startup_timeout_seconds=3,
                 shutdown_timeout_seconds=1,
-                required=service_id != PANDRATOR_MCP_SERVICE,
             )
 
         api = spec(PANDRATOR_API_SERVICE)

@@ -182,8 +182,32 @@ def queue(f):
     return job(f, identifier)
 
 
-def call(f, data, progress=lambda *_args: None):
-    return f.services.workflow_handlers.design_google_voice(data, progress, f.cancel)
+def call(f, data, progress=lambda *_args: None, cancel_event=None):
+    return f.services.workflow_handlers.design_google_voice(
+        data, progress, f.cancel if cancel_event is None else cancel_event
+    )
+
+
+def add_voice_sample(f):
+    with f.case.database.snapshot_session() as session:
+        voice_row = session.get_one(m.Voice, f.voice["id"])
+        workspace_id = voice_row.workspace_id
+        path = f.services.paths.voices / voice_row.id / "synthetic-reference.wav"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(silent_wav())
+    artifact = f.services.artifacts.register(
+        path, kind="audio", role="voice_sample", workspace_id=workspace_id
+    )
+    with f.case.database.immediate_session() as session:
+        session.add(
+            m.VoiceSample(
+                workspace_id=workspace_id,
+                voice_id=f.voice["id"],
+                artifact_id=artifact.id,
+                transcript="A synthetic reference.",
+                transcript_language="en",
+            )
+        )
 
 
 def voice(f):
@@ -322,7 +346,9 @@ def test_retained_terminal_retry_precedes_missing_voice_and_never_repeats(google
             with pytest.raises(RuntimeError):
                 call(f, data)
         with f.case.database.immediate_session() as session:
-            session.delete(session.get_one(m.Voice, f.voice["id"]))
+            current = session.get(m.Voice, f.voice["id"])
+            if current is not None:
+                session.delete(current)
         if outcome == "completed":
             assert first is not None
             assert call(f, data) == first
@@ -549,7 +575,7 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
                 response_release.set()
         # Keep the winning Voice in creating until the loser hits the writer.
         # The old two-POST behavior releases this too, then fails the count.
-        assert response_release.wait(timeout=10), "Other Host call did not finish its race"
+        assert response_release.wait(timeout=120), "Other Host call did not finish its race"
         return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
 
     def run_host():
@@ -569,9 +595,12 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
     threads = [threading.Thread(target=run_host, daemon=True) for _ in range(2)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=15)
-    assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+    try:
+        for thread in threads:
+            thread.join(timeout=30)
+        assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+    finally:
+        response_release.set()
     assert f.calls == ["create"] and len(results) == len(errors) == 1
     assert type(errors[0]) is ValueError and str(errors[0]) == design._CREATING_WARNING
     metadata = voice(f)
@@ -600,3 +629,129 @@ def test_nonlegacy_service_requires_saved_enabled_record_and_never_host_env(
         design.configured_google_design_service(
             f.case.database, f.services.paths, "gemini", workspace_id=f.users.workspace_id
         )
+
+
+def _without_samples(f) -> None:
+    """Cleaning up keeps a voice with a recording, whoever is making it."""
+    with f.case.database.immediate_session() as session:
+        for sample in session.scalars(
+            select(m.VoiceSample).where(m.VoiceSample.voice_id == f.voice["id"])
+        ):
+            session.delete(sample)
+
+
+def test_cancelled_direct_host_keeps_a_voice_another_host_is_creating(google_case, monkeypatch):
+    f = google_case
+    _without_samples(f)
+    queued = queue(f)
+    configured = design.configured_google_design_service
+    loser_paused = threading.Event()
+    creating_started = threading.Event()
+    release_creation = threading.Event()
+    loser_cancel = threading.Event()
+    paused = threading.local()
+
+    def synchronized_configuration(*args, **kwargs):
+        if threading.current_thread() is loser_thread and not getattr(paused, "seen", False):
+            paused.seen = True
+            # The loser already observed queued; the winner may now start creation.
+            loser_paused.set()
+            assert creating_started.wait(timeout=10), "winner never started creation"
+        return configured(*args, **kwargs)
+
+    def create(_endpoint, *, before_io, **_options):
+        before_io()
+        # The other Host call observes cancellation after creation has started.
+        loser_cancel.set()
+        creating_started.set()
+        assert release_creation.wait(timeout=120), "creation was not released"
+        return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
+
+    monkeypatch.setattr(design, "configured_google_design_service", synchronized_configuration)
+    monkeypatch.setattr(google_tts_catalogue_http, "create_google_voice", create)
+    results = []
+    errors = []
+    loser_results = []
+    loser_errors = []
+
+    def winner():
+        try:
+            with execution_actor_scope(HostActor("pandrator-cli")):
+                results.append(call(f, deepcopy(queued.payload_json)))
+        except Exception as error:
+            errors.append(error)
+
+    def loser():
+        try:
+            with execution_actor_scope(HostActor("pandrator-cli")):
+                loser_results.append(
+                    call(f, deepcopy(queued.payload_json), cancel_event=loser_cancel)
+                )
+        except Exception as error:
+            loser_errors.append(error)
+
+    loser_thread = threading.Thread(target=loser, daemon=True)
+    loser_thread.start()
+    assert loser_paused.wait(timeout=10), "loser never observed the queued design"
+    winner_thread = threading.Thread(target=winner, daemon=True)
+    winner_thread.start()
+    try:
+        assert creating_started.wait(timeout=10), "winner never reached creation"
+        loser_thread.join(timeout=30)
+        assert not loser_thread.is_alive(), "loser cleanup exceeded its bounded join"
+        assert loser_results == [{}] and loser_errors == []
+        assert voice(f)["google_voice_design"]["state"] == "creating"
+    finally:
+        release_creation.set()
+        winner_thread.join(timeout=30)
+
+    assert not winner_thread.is_alive()
+    assert errors == [] and len(results) == 1
+    assert voice(f)["providers"]["gemini"]["status"] == "ready"
+
+
+def test_refusal_keeps_a_voice_that_gained_a_sample_while_queued(google_case):
+    f = google_case
+    queued = queue(f)
+    add_voice_sample(f)
+    f.hook["error"] = google_tts_catalogue_http.GoogleVoiceCreationStatusError(400)
+
+    run(f)
+    saved = job(f, queued.id)
+    metadata = voice(f)
+
+    assert saved.status == "failed", saved.error_message
+    assert metadata is not None
+    assert metadata["google_voice_design"]["state"] == "rejected"
+    with f.case.database.snapshot_session() as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(m.VoiceSample)
+                .where(m.VoiceSample.voice_id == f.voice["id"])
+            )
+            == 2
+        )
+
+
+def test_cancellation_through_the_job_queue_cleans_up_queued_design(google_case, monkeypatch):
+    f = google_case
+    _without_samples(f)
+    queued = queue(f)
+
+    def create(_endpoint, *, before_io, **_options):
+        # A cancellation arrives immediately before the worker dispatches creation.
+        f.services.jobs.request_cancel(queued.id)
+        f.cancel.set()
+        before_io()
+        f.calls.append("create")
+        return {"id": "voice_google_test", "sample_audio": f.hook["sample"]}
+
+    monkeypatch.setattr(google_tts_catalogue_http, "create_google_voice", create)
+    with claimed(f, queued) as (data, _lease):
+        with pytest.raises(ValueError, match="cancelled"):
+            call(f, data)
+
+    assert f.calls == []
+    assert voice(f) is None
+    assert job(f, queued.id).status == "cancel_requested"

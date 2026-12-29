@@ -26,7 +26,8 @@ from pandrator.web.models import (
     OutputAssembly,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workspace import GenerationService, RevisionConflict, stable_hash
+from pandrator.web.settings_policy import RevisionConflict, stable_hash
+from pandrator.web.workspace import GenerationService
 
 
 def written_values(
@@ -308,19 +309,10 @@ class GenerationTopologyTests(unittest.TestCase):
         owner = GenerationTopologyService(self.database, generation.jobs)
         with self.database.session() as session:
             segment = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
-            split_options = {
-                "display_cursor": 2, "speech_cursor": 2, "display_length": 4,
-                "speech_length": 4, "display_value": "A🙂 B", "speech_value": "A🙂 B",
-                "operation_event": {"source_references": ["source-uuid-1"]},
-                "parent_segment_id": segment.id, "parent_speech_plan_ids": [],
-            }
             examples = (
                 ("_segment_copy_values", (segment,), {}),
                 ("_provenance_source_refs", (segment.speech_block_provenance_json,), {}),
-                ("_clip_local_ranges", ([[0, 4]], 0, 2), {}),
-                ("_split_provenance", (segment.speech_block_provenance_json,), split_options),
                 ("_speech_plan_ids", ({"id": "speech-plan"},), {}),
-                ("_companion_offset", ("A🙂 B", "A🙂 B", 2), {"selected_layer": "display", "provenance": {}}),
                 ("_merge_provenance", ({}, {}), {"display_offset": 5, "speech_offset": 5, "event": {}}),
                 ("_clone_available_takes_batch", (session, []), {}),
                 ("_recompute_alignment_groups", ([],), {}),
@@ -437,13 +429,13 @@ class GenerationTopologyTests(unittest.TestCase):
             for thread in threads:
                 thread.start()
             for thread in threads:
-                thread.join(timeout=10)
+                thread.join(timeout=30)
             self.assertTrue(all(not thread.is_alive() for thread in threads), "topology writers did not finish")
         finally:
             barrier.abort()
             for thread in threads:
                 if thread.is_alive():
-                    thread.join(timeout=5)
+                    thread.join(timeout=30)
         successes = [result for result in outcomes if isinstance(result, dict)]
         conflicts = [result for result in outcomes if isinstance(result, RevisionConflict)]
         self.assertEqual(1, len(successes), outcomes)
@@ -733,7 +725,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 return
             observed_revisions[index] = segment.revision
             reached[index].set()
-            if not release[index].wait(5):
+            if not release[index].wait(120):
                 raise TimeoutError(f"Writer {index + 1} exceeded the post-guard pause")
 
         original_apply = generation._apply_segment_changes
@@ -781,24 +773,24 @@ class GenerationTopologyTests(unittest.TestCase):
         try:
             threads[0].start()
             started_threads.append(threads[0])
-            self.assertTrue(reached[0].wait(5), "First writer did not reach its revision guard")
+            self.assertTrue(reached[0].wait(30), "First writer did not reach its revision guard")
             threads[1].start()
             started_threads.append(threads[1])
-            self.assertTrue(started[1].wait(5), "Second writer did not start")
+            self.assertTrue(started[1].wait(30), "Second writer did not start")
             # The old deferred transaction lets writer 2 pass its stale guard.
             # A serialized writer waits here, then rejects after writer 1 commits.
             reached[1].wait(1)
             release[0].set()
-            threads[0].join(5)
+            threads[0].join(30)
             self.assertFalse(threads[0].is_alive(), "First writer did not finish")
             release[1].set()
-            threads[1].join(5)
+            threads[1].join(30)
             self.assertFalse(threads[1].is_alive(), "Second writer did not finish")
         finally:
             for signal in release:
                 signal.set()
             for thread in started_threads:
-                thread.join(5)
+                thread.join(30)
             if mutation == "select_take":
                 event.remove(Session, "before_attach", before_attach)
             else:

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorMessage } from '$lib/errors';
+  import { remember, remembered } from '$lib/browser-storage';
   import '../app.css';
   import { page } from '$app/state';
   import { afterNavigate, goto, onNavigate } from '$app/navigation';
@@ -9,7 +10,6 @@
     Activity,
     FileAudio,
     Boxes,
-    GraduationCap,
     Repeat2,
     ChevronLeft,
     ChevronRight,
@@ -32,6 +32,8 @@
   } from '@lucide/svelte';
   import { appState } from '$lib/app-state.svelte';
   import { clearProjectLink } from '$lib/project-link-context';
+  import ConnectionBar from '$lib/ConnectionBar.svelte';
+  import FailedActionBar from '$lib/FailedActionBar.svelte';
   import ManagerOperationBanner from '$lib/ManagerOperationBanner.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { stylesheetsSettled } from '$lib/stylesheets';
@@ -87,7 +89,6 @@
           { href: '/pronunciations', label: 'Pronunciations', icon: Languages },
           { href: '/providers', label: 'Providers & services', icon: Plug },
           { href: '/rvc', label: 'RVC conversion', icon: Repeat2 },
-          { href: '/training', label: 'XTTS training', icon: GraduationCap },
           { href: '/activity', label: 'Activity & logs', icon: Activity },
           {
             href: '/settings',
@@ -119,7 +120,7 @@
   function toggleTheme() {
     theme = theme === 'light' ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('pandrator-theme', theme);
+    remember('pandrator-theme', theme);
   }
   function sidebarFocus(node: HTMLElement, enabled: boolean) {
     let focus: ReturnType<typeof modalFocus>;
@@ -184,12 +185,10 @@
   afterNavigate(() => appState.adoptSessionWorkspace(page.params.id ?? ''));
 
   onMount(() => {
+    // Chosen in app.html, before the first paint.
     theme =
-      (localStorage.getItem('pandrator-theme') as 'light' | 'dark') ||
-      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    document.documentElement.dataset.theme = theme;
-    appState.sidebarCollapsed =
-      localStorage.getItem('pandrator-sidebar') === 'collapsed';
+      document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    appState.sidebarCollapsed = remembered('pandrator-sidebar') === 'collapsed';
     if (!page.url.pathname.startsWith('/share/')) void appState.initialize();
     const tabletQuery = matchMedia(
       '(min-width: 768px) and (max-width: 1023px)'
@@ -219,11 +218,10 @@
   });
 
   $effect(() => {
-    if (typeof localStorage !== 'undefined')
-      localStorage.setItem(
-        'pandrator-sidebar',
-        appState.sidebarCollapsed ? 'collapsed' : 'expanded'
-      );
+    remember(
+      'pandrator-sidebar',
+      appState.sidebarCollapsed ? 'collapsed' : 'expanded'
+    );
   });
 </script>
 
@@ -231,6 +229,8 @@
   ><title>Pandrator — voice, subtitle, and audiobook workspace</title
   ></svelte:head
 >
+
+<FailedActionBar />
 
 {#if page.url.pathname === '/password-reset' || page.url.pathname.startsWith('/share/')}
   {@render children()}
@@ -312,7 +312,9 @@
           class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
         /></label
       >
-      {#if loginError || appState.error}<p class="mt-3 text-sm text-red-500">
+      {#if loginError || appState.error}<p
+          class="mt-3 text-sm text-[var(--danger)]"
+        >
           {loginError || appState.error}
         </p>{/if}
       <button
@@ -490,6 +492,7 @@
               ? 'My workspace · private'
               : `${appState.activeWorkspace.name} · shared`}
           </p>{/if}
+        <ConnectionBar />
         {#if appState.securityWarning}<div
             role="alert"
             class="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"

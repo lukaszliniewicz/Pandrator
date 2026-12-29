@@ -20,6 +20,7 @@ from pandrator.logic.dubbing.audio_sync import (
     build_mix_filter_complex,
     final_limiter_filter,
 )
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 
 from .models import Artifact, new_id
@@ -85,7 +86,7 @@ def probe_soundtrack_media(
         errors="replace",
         timeout=30,
     )
-    data = json.loads(result.stdout)
+    data = read_ffprobe_json(result.stdout)
     streams = data.get("streams") or []
     # An attached cover image is a video-codec stream in ffprobe's output,
     # but it is not a playable video track: soundtrack and dub-video work

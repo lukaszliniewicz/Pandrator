@@ -170,7 +170,7 @@
       existing outputs, across all languages. Invite them to a shared workspace
       to edit or process projects together.
     </p>
-    {#if error}<p role="alert" class="mt-4 text-sm text-red-500">
+    {#if error}<p role="alert" class="mt-4 text-sm text-[var(--danger)]">
         {error}
       </p>{/if}
     {#if notice}<p role="status" class="mt-4 text-sm">{notice}</p>{/if}

@@ -309,6 +309,101 @@ def test_session_root_selects_workspace_and_rejects_workspace_mismatch(
             )
 
 
+def test_an_unreadable_connection_cannot_replace_a_working_one(provider_case):
+    case = provider_case
+    add_provider(
+        case,
+        case.workspaces["personal"],
+        label="Working",
+        models=(model("working-model", default=False),),
+        credentials={"provider-key": "synthetic-working"},
+    )
+    add_provider(
+        case,
+        case.workspaces["personal"],
+        label="Broken",
+        secret_ref="file-path:/nonexistent/pandrator-test-key",
+        models=(model("broken-model", default=False),),
+    )
+    settings, selected = build_llm_settings(
+        case.database,
+        case.paths,
+        requested_model="working-model",
+        workspace_id=case.workspaces["personal"],
+    )
+    assert selected == "openai/working-model"
+    assert [config["id"] for config in settings.provider_configs] == ["openai"]
+    assert settings.provider_configs[0]["api_key"] == "synthetic-working"
+    assert [item["id"] for item in settings.provider_configs[0]["models"]] == [
+        "working-model"
+    ]
+
+    with pytest.raises(ValueError, match="could not be read"):
+        build_llm_settings(
+            case.database,
+            case.paths,
+            requested_model="broken-model",
+            workspace_id=case.workspaces["personal"],
+        )
+
+
+def test_no_other_provider_takes_the_place_of_an_unreadable_default(provider_case):
+    """The text would go to somebody who was not chosen for it."""
+    case = provider_case
+    workspace = case.workspaces["personal"]
+    add_provider(
+        case,
+        workspace,
+        label="Broken default",
+        secret_ref="file-path:/nonexistent/pandrator-test-key",
+        models=(model("first-model", default=True),),
+    )
+    add_provider(
+        case,
+        workspace,
+        label="Working",
+        models=(model("second-model", default=False),),
+        credentials={"provider-key": "synthetic-working"},
+    )
+    with pytest.raises(ValueError, match="Broken default.*could not be read"):
+        build_llm_settings(case.database, case.paths, workspace_id=workspace)
+
+
+@pytest.mark.parametrize("broken_first", (True, False))
+def test_a_model_both_connections_offer_runs_on_the_one_that_works(
+    provider_case, broken_first
+):
+    case = provider_case
+    workspace = case.workspaces["personal"]
+    shared = model("shared-model", default=False)
+
+    def broken():
+        add_provider(
+            case,
+            workspace,
+            label="Broken",
+            secret_ref="file-path:/nonexistent/pandrator-test-key",
+            models=(shared,),
+        )
+
+    if broken_first:
+        broken()
+    add_provider(
+        case,
+        workspace,
+        label="Working",
+        models=(shared,),
+        credentials={"provider-key": "synthetic-working"},
+    )
+    if not broken_first:
+        broken()
+    settings, selected = build_llm_settings(
+        case.database, case.paths, requested_model="shared-model", workspace_id=workspace
+    )
+    assert selected == "openai/shared-model"
+    assert settings.provider_configs[0]["api_key"] == "synthetic-working"
+
+
 def test_foreign_provider_and_custom_model_selectors_fail_before_credentials(
     provider_case: ProviderCase,
 ) -> None:

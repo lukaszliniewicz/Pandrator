@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -15,6 +17,7 @@ from .components import ComponentRegistry, builtin_registry
 from .components.host import compute_choices, detect_compute
 from .computer import ComputerProbe
 from .context import ManagerContext, WorkspaceLayout
+from .control_files import atomic_write
 from .doctor import ManagerDoctor
 from .errors import ConflictError, ManagerError
 from .legacy import LegacyImporter
@@ -48,6 +51,60 @@ class _DoctorRun:
         self.done = threading.Event()
         self.report: DoctorReport | None = None
         self.error: BaseException | None = None
+
+
+_LIBRARY_CHECK_FILENAME = "library-check.json"
+
+
+def _read_last_library_check(layout: WorkspaceLayout) -> dict | None:
+    """The last complete library check, or None when absent or damaged."""
+
+    try:
+        payload = json.loads(
+            (layout.state / _LIBRARY_CHECK_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+class _LibraryCheckRun:
+    """One full SQLite library check with its progress and dated last result."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.started_at = datetime.now(timezone.utc)
+        self.finished_at: datetime | None = None
+        self.steps = 0
+        self.pages_total: int | None = None
+        self.result: dict[str, Any] | None = None
+
+    def progress(self, steps: int, pages_total: int) -> None:
+        self.steps = steps
+        self.pages_total = pages_total
+
+    def payload(self, *, running: bool) -> dict[str, Any]:
+        estimate = None
+        if self.pages_total:
+            from .doctor import _STEPS_PER_PAGE_ESTIMATE
+
+            estimate = min(
+                99.0,
+                self.steps / (self.pages_total * _STEPS_PER_PAGE_ESTIMATE) * 100,
+            )
+        if not running and self.result is not None:
+            estimate = 100.0 if self.result.get("status") == "ok" else estimate
+        return {
+            "running": running,
+            "started_at": self.started_at.isoformat(),
+            "finished_at": (
+                self.finished_at.isoformat() if self.finished_at else None
+            ),
+            "pages_total": self.pages_total,
+            "steps": self.steps,
+            "estimated_percent": estimate,
+            "result": self.result,
+        }
 
 
 class ManagerApplication:
@@ -89,6 +146,9 @@ class ManagerApplication:
         )
         self._doctor_lock = threading.Lock()
         self._doctor_run: _DoctorRun | None = None
+        self._library_check_lock = threading.Lock()
+        self._library_check_run: _LibraryCheckRun | None = None
+        self._last_library_check = _read_last_library_check(context.layout)
 
     def configure_release_trust(self, trust_root: TrustStore) -> None:
         """Inject a test/release-qualification root at the composition boundary."""
@@ -147,7 +207,6 @@ class ManagerApplication:
                 "components",
                 "planning",
                 "durable_operations",
-                "event_replay",
                 "doctor",
                 "diagnostic_bundle",
                 "legacy_import",
@@ -191,6 +250,7 @@ class ManagerApplication:
                 self.registry,
                 supervisor=supervisor,
                 stop=stop,
+                library_check=self._last_library_check,
             ).inspect()
             return run.report
         except BaseException as error:
@@ -200,6 +260,83 @@ class ManagerApplication:
             with self._doctor_lock:
                 self._doctor_run = None
             run.done.set()
+
+    def start_library_check(
+        self, *, stop: threading.Event | None = None
+    ) -> dict[str, Any]:
+        """Start one full SQLite check of the application library, or share it."""
+
+        from .doctor import _full_library_check
+
+        with self._library_check_lock:
+            run = self._library_check_run
+            if run is not None and not run.done.is_set():
+                return run.payload(running=True)
+            run = self._library_check_run = _LibraryCheckRun()
+
+        def execute() -> None:
+            try:
+                run.result = _full_library_check(
+                    self.context.layout.data / "pandrator.sqlite3",
+                    progress=run.progress,
+                    stop=stop,
+                )
+            except BaseException as error:
+                run.result = {
+                    "status": "error",
+                    "path": str(self.context.layout.data / "pandrator.sqlite3"),
+                    "error_type": type(error).__name__,
+                    "message": str(error)[:300],
+                }
+            finally:
+                run.finished_at = datetime.now(timezone.utc)
+                payload = run.payload(running=False)
+                if (run.result or {}).get("status") != "stopped":
+                    self._last_library_check = payload
+                    try:
+                        atomic_write(
+                            self.context.layout.state
+                            / _LIBRARY_CHECK_FILENAME,
+                            json.dumps(
+                                payload,
+                                ensure_ascii=False,
+                                sort_keys=True,
+                            )
+                            + "\n",
+                        )
+                    except OSError:
+                        logging.warning(
+                            "Could not save the last full library check result."
+                        )
+                run.done.set()
+
+        threading.Thread(
+            target=execute,
+            name="pandrator-manager-library-check",
+            daemon=True,
+        ).start()
+        return run.payload(running=True)
+
+    def library_check_status(self) -> dict[str, Any]:
+        """Progress of a full library check, or its last dated result."""
+
+        with self._library_check_lock:
+            run = self._library_check_run
+        if run is None:
+            return {
+                "running": False,
+                "started_at": None,
+                "finished_at": None,
+                "pages_total": None,
+                "steps": 0,
+                "estimated_percent": None,
+                "result": None,
+                "last_check": self._last_library_check,
+            }
+        return {
+            **run.payload(running=not run.done.is_set()),
+            "last_check": self._last_library_check,
+        }
 
     def legacy_report(self) -> LegacyImportReport | None:
         return LegacyImporter(
@@ -220,57 +357,66 @@ class ManagerApplication:
                 "Legacy import requires explicit confirmation.",
                 http_status=409,
             )
-        if self.store.list_operations(active_only=True, limit=1):
-            raise ConflictError(
-                "Legacy import cannot run while an operation is active."
-            )
-        importer = LegacyImporter(
-            self.context,
-            self.store,
-            self.registry,
-        )
-        report = importer.inspect()
-        if report is None:
+        if not self.lifecycle_lock.acquire(blocking=False):
             raise ManagerError(
-                "legacy_workspace_not_found",
-                "No legacy installer configuration was found.",
-                http_status=404,
+                "maintenance_in_progress",
+                "Manager maintenance is active; retry the legacy import "
+                "after it completes.",
+                {"action": "legacy-import"},
+                409,
             )
-        if report.source_digest != source_digest:
-            raise ConflictError(
-                "Legacy configuration changed after review.",
-                {
-                    "reviewed_digest": source_digest,
-                    "current_digest": report.source_digest,
-                },
+        try:
+            if self.store.list_operations(active_only=True, limit=1):
+                raise ConflictError(
+                    "Legacy import cannot run while an operation is active."
+                )
+            importer = LegacyImporter(
+                self.context,
+                self.store,
+                self.registry,
             )
-        revision, data_reconciliation = importer.apply_with_result(
-            report,
-            confirmed=True,
-        )
-        return {
-            "status": (
-                "already_imported"
-                if report.already_imported
-                else "imported"
-            ),
-            "configuration_revision": revision,
-            "data_reconciliation": data_reconciliation,
-            "restart_manager_required": bool(
-                report.positively_identified
-            ),
-            "report": report.model_dump(mode="json"),
-        }
+            report = importer.inspect()
+            if report is None:
+                raise ManagerError(
+                    "legacy_workspace_not_found",
+                    "No legacy installer configuration was found.",
+                    http_status=404,
+                )
+            if report.source_digest != source_digest:
+                raise ConflictError(
+                    "Legacy configuration changed after review.",
+                    {
+                        "reviewed_digest": source_digest,
+                        "current_digest": report.source_digest,
+                    },
+                )
+            revision, data_reconciliation = importer.apply_with_result(
+                report,
+                confirmed=True,
+            )
+            return {
+                "status": (
+                    "already_imported"
+                    if report.already_imported
+                    else "imported"
+                ),
+                "configuration_revision": revision,
+                "conflicts": list(data_reconciliation.get("conflicts") or []),
+                "data_reconciliation": data_reconciliation,
+                "restart_manager_required": bool(
+                    report.positively_identified
+                ),
+                "report": report.model_dump(mode="json"),
+            }
+        finally:
+            self.lifecycle_lock.release()
 
     def list_components(self) -> list[dict[str, Any]]:
         stored = self.store.component_records()
         detected = detect_compute(self.context)
         result: list[dict[str, Any]] = []
         for definition in self.registry.definitions():
-            desired, persisted_inspection = stored.get(
-                definition.id,
-                (None, None),
-            )
+            desired = stored.get(definition.id, (None, None))[0]
             inspection = self._inspect_stored(definition.id, desired)
             result.append(
                 {
@@ -287,11 +433,6 @@ class ManagerApplication:
                             definition,
                             detected=detected,
                         )
-                    ),
-                    "previous_inspection": (
-                        persisted_inspection.model_dump(mode="json")
-                        if persisted_inspection is not None
-                        else None
                     ),
                 }
             )
@@ -327,25 +468,6 @@ class ManagerApplication:
                 }
             )
 
-    def probe(
-        self,
-        component_ids: tuple[str, ...] | None = None,
-        *,
-        persist: bool = True,
-    ) -> dict[str, ComponentInspection]:
-        stored = self.store.component_records()
-        selected = component_ids or tuple(
-            definition.id for definition in self.registry.definitions()
-        )
-        inspections: dict[str, ComponentInspection] = {}
-        for component_id in selected:
-            desired = stored.get(component_id, (None, None))[0]
-            inspection = self._inspect_stored(component_id, desired)
-            inspections[component_id] = inspection
-            if persist:
-                self.store.save_component(inspection, desired=desired)
-        return inspections
-
     def plan(
         self,
         *,
@@ -353,6 +475,7 @@ class ManagerApplication:
         desired: dict[str, DesiredComponentState],
         expected_revision: int | None = None,
         persist: bool = True,
+        interface_language: str | None = None,
     ) -> OperationPlan:
         revision = self.store.configuration_revision()
         plan = self.planner.create_plan(
@@ -361,6 +484,7 @@ class ManagerApplication:
             expected_revision=revision if expected_revision is None else expected_revision,
             actual_revision=revision,
             persisted_desired={key: value[0] for key, value in self.store.component_records().items()},
+            interface_language=interface_language,
         )
         if persist:
             self.store.save_plan(plan)
@@ -514,6 +638,11 @@ class ManagerApplication:
         accepted_confirmations: tuple[str, ...],
         idempotency_key: str,
     ) -> tuple[OperationRecord, bool]:
+        from .tls import refresh_ca_bundle
+
+        refresh_ca_bundle(
+            self.context.layout.state, environment=self.context.environment
+        )
         plan = self.store.get_plan(plan_id)
         if plan.digest != plan_digest:
             from .errors import ConflictError
@@ -579,6 +708,7 @@ def create_application(
     if ensure_layout:
         layout.ensure_base_directories()
     store = ManagerStore(layout.database)
+    store.prune_old_records()
     context = ManagerContext(layout=layout)
     application = ManagerApplication(
         context=context,

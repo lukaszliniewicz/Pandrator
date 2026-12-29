@@ -88,8 +88,6 @@ def fake_post(monkeypatch, *, after_send=None):
         return response
 
     monkeypatch.setattr("pandrator.logic.native_speech_http.requests.post", post)
-    monkeypatch.setattr(tts_handler, "_get_litellm_speech_client",
-        lambda: pytest.fail("Scoped preview reached an opaque SDK"))
     return calls
 
 

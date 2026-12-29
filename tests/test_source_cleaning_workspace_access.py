@@ -79,6 +79,63 @@ def _fake_pipeline(monkeypatch):
     return pipeline
 
 
+def test_non_actor_failure_receipt_uses_the_payload_job_id(library, monkeypatch):
+    from pandrator.logic import source_cleaning
+    from pandrator.logic.llm_handler import ChatCompletionResult
+    from pandrator.logic.source_cleaning.agent import SourceCleaningModelError
+    from pandrator.web import provider_settings
+
+    f, u = library, library.u
+    target = _project(u.alice, u.ah, u.workspace_id)
+    source, _path = _input(f, target)
+    monkeypatch.setattr(
+        provider_settings,
+        "build_llm_settings",
+        Mock(return_value=(SimpleNamespace(), "openai/gpt-5.4-mini")),
+    )
+    spent = ChatCompletionResult(
+        model="openai/gpt-5.4-mini",
+        usage={"prompt_tokens": 7, "completion_tokens": 2},
+        cost=0.01,
+        cost_source="response_usage",
+    )
+
+    def fail(*_args, **_kwargs):
+        raise SourceCleaningModelError("The model refused the request.", result=spent)
+
+    monkeypatch.setattr(source_cleaning, "run_cleaning_pipeline", fail)
+    job_id = "non-actor-receipt-job"
+    with f.case.database.immediate_session() as unit:
+        unit.add(
+            m.Job(
+                id=job_id,
+                kind="session.clean_source",
+                status="running",
+                workspace_id=u.workspace_id,
+                project_id=target["project_id"],
+                session_id=target["id"],
+            )
+        )
+    with execution_actor_scope(None):
+        with pytest.raises(SourceCleaningModelError):
+            clean_source(
+                _context(f),
+                _payload(
+                    target,
+                    source,
+                    _job_id=job_id,
+                    settings={"agentic": True, "phase_names": ["metadata"]},
+                ),
+                Mock(),
+                threading.Event(),
+            )
+    with f.case.database.snapshot_session() as unit:
+        receipt = unit.scalar(select(m.UsageEvent).where(m.UsageEvent.job_id == job_id))
+    assert receipt is not None
+    assert receipt.input_tokens == 7
+    assert receipt.cost_usd == 0.01
+
+
 def test_trusted_none_keeps_original_callbacks_and_omits_completion_adapter(library, monkeypatch):
     from pandrator.logic import source_cleaning
     from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
@@ -364,7 +421,7 @@ def test_member_cleans_after_creator_departure_with_baseline_bytes_and_edges(lib
         unit.delete(unit.get_one(WorkspaceMembership, (u.workspace_id, u.alice_id)))
     actor = _actor(f.case, u.bob_id, workspaces=(u.workspace_id,))
     with execution_actor_scope(actor):
-        result = clean_source(_context(f), _payload(target, source), Mock(), threading.Event())
+        result = clean_source(_context(f), _payload(target, source, settings={"remove_footnotes": False}), Mock(), threading.Event())
     assert path.read_bytes() == original
     assert f.services.paths.managed_path(result["path"]).read_bytes() == original
     with f.case.database.snapshot_session() as unit:
@@ -375,6 +432,7 @@ def test_member_cleans_after_creator_departure_with_baseline_bytes_and_edges(lib
             )
         )
         assert baseline is not None and clean.role == "clean_text"
+        assert clean.metadata_json["requested_settings"] == {"remove_footnotes": False}
         assert f.services.paths.managed_path(baseline.relative_path).read_bytes() == original
         assert unit.get(m.ArtifactEdge, (source.id, baseline.id)) is not None
         assert unit.get(m.ArtifactEdge, (source.id, clean.id)) is not None

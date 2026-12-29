@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,7 +17,6 @@ from .trust import (
     ReleaseTrustNotProvisioned,
     TrustStore,
     VerifiedReleaseManifest,
-    canonical_json,
 )
 
 SUPPORTED_RELEASE_PRODUCTS = frozenset({"pandrator", "pandrator-manager"})
@@ -248,10 +246,3 @@ class ReleaseAuthority:
             exact_replay=exact_replay,
         )
 
-    @staticmethod
-    def signed_payload_digest(document: Mapping[str, Any]) -> str:
-        raw = ReleaseAuthority._json_document(document)
-        ReleaseAuthority._peek(raw)
-        return hashlib.sha256(
-            canonical_json(raw["signed"])
-        ).hexdigest()

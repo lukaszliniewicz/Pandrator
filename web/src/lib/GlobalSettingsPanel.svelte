@@ -15,7 +15,8 @@
     GLOBAL_TTS_KEYS,
     optionsFor,
     settingApplies,
-    settingLabel
+    settingLabel,
+    SINGLE_WORK_OUTPUT_KEYS
   } from './settings-fields';
 
   let {
@@ -57,15 +58,14 @@
 
   const providerSetting = (key: string) =>
     key === 'provider_configs' ||
-    key === 'use_external_server' ||
-    key === 'external_server_url' ||
     key === 'openai_audio_endpoint' ||
     key.endsWith('_base_url') ||
     key.endsWith('_api_key');
   const entries = $derived(
     Object.entries(payload?.effective ?? {})
       .filter(([key]) => {
-        if (section === 'output' && key === 'cover_artifact_id') return false;
+        if (section === 'output' && SINGLE_WORK_OUTPUT_KEYS.includes(key))
+          return false;
         if (!settingApplies(section, key, { ...payload?.effective, ...value }))
           return false;
         if (section !== 'tts') return true;
@@ -79,6 +79,12 @@
     Object.prototype.hasOwnProperty.call(value, key) ? value[key] : fallback;
   const set = (key: string, next: unknown) =>
     (value = { ...value, [key]: next });
+  const unset = (key: string) =>
+    (value = Object.fromEntries(
+      Object.entries(value).filter(([name]) => name !== key)
+    ));
+  const FORMAT_UNSET = 'M4B for audiobooks, WAV for the rest';
+  const bookFormat = (key: string) => section === 'output' && key === 'format';
 
   async function load() {
     message = '';
@@ -205,7 +211,9 @@
           <div class="min-w-0 rounded-lg border border-[var(--line)] p-3">
             <dt class="text-xs font-semibold">{settingLabel(key)}</dt>
             <dd class="muted mt-1 break-words text-sm">
-              {displayValue(key, current(key, fallback))}
+              {bookFormat(key) && !value.format
+                ? FORMAT_UNSET
+                : displayValue(key, current(key, fallback))}
             </dd>
           </div>
         {/each}
@@ -233,13 +241,18 @@
               keyName={key}
               {sttCapabilities}
               sourceLanguage={sttEffective.stt_language}
-              value={current(key, fallback)}
-              onchange={(next) => set(key, next)}
+              unsetLabel={bookFormat(key) ? FORMAT_UNSET : undefined}
+              value={current(key, bookFormat(key) ? '' : fallback)}
+              onchange={(next) =>
+                bookFormat(key) && !next ? unset(key) : set(key, next)}
               compact
             />{/if}
         {/each}
       </div>
-      {#if languageProblem}<p class="mt-3 text-sm text-red-600" role="alert">
+      {#if languageProblem}<p
+          class="mt-3 text-sm text-[var(--danger)]"
+          role="alert"
+        >
           {languageProblem}
         </p>{/if}
       <div class="mt-4 flex flex-wrap items-center gap-3">

@@ -10,8 +10,6 @@ from pandrator.web.web_research import (
     PersistentResearchCache,
     ResearchAgentConfig,
     _safe_public_url,
-    batch_research_source,
-    research_source_token_budget,
     run_web_research_agent,
 )
 from tests.web_test_support import prepare_web_test_data_root
@@ -100,6 +98,89 @@ class WebResearchTests(unittest.TestCase):
         self.assertTrue(
             any("provider retry budget" in warning for warning in result.warnings)
         )
+
+    def test_failed_completion_records_spent_usage_before_raising(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+        provider = _FakeResearchProvider()
+        partial = ChatCompletionResult(
+            model="local/test",
+            usage={
+                "prompt_tokens": 7,
+                "completion_tokens": 2,
+                "provider_response_count": 1,
+            },
+            cost=0.03,
+            cost_source="fixture",
+        )
+        checkpoints = []
+
+        def completion(**_kwargs):
+            raise LLMRequestError(
+                "The provider refused the request.",
+                status_code=401,
+                result=partial,
+            )
+
+        with self.assertRaises(LLMRequestError):
+            run_web_research_agent(
+                "Nautilus",
+                provider=provider,
+                model_name="local/test",
+                llm_settings=SimpleNamespace(),
+                config=ResearchAgentConfig(stage="correction"),
+                completion_func=completion,
+                on_checkpoint=lambda state: checkpoints.append(
+                    json.loads(json.dumps(state))
+                ),
+            )
+
+        self.assertEqual(1, len(checkpoints))
+        self.assertFalse(checkpoints[0]["completed"])
+        result = checkpoints[0]["result"]
+        self.assertEqual(1, result["response_count"])
+        self.assertAlmostEqual(0.03, result["cost"])
+        self.assertEqual(7, result["usage"]["prompt_tokens"])
+        self.assertEqual(2, result["usage"]["completion_tokens"])
+        self.assertEqual(["fixture"], list(result["cost_sources"]))
+
+    def test_cancellation_after_an_answer_records_usage_and_raises_interruption(self):
+        import threading
+
+        from pandrator.logic.llm_handler import ChatCompletionResult
+
+        provider = _FakeResearchProvider()
+        cancelled = threading.Event()
+        checkpoints = []
+
+        def completion(**_kwargs):
+            cancelled.set()
+            return ChatCompletionResult(
+                content="",
+                model="local/test",
+                usage={"prompt_tokens": 4, "provider_response_count": 1},
+                cost=0.02,
+                cost_source="fixture",
+            )
+
+        with self.assertRaises(InterruptedError):
+            run_web_research_agent(
+                "Nautilus",
+                provider=provider,
+                model_name="local/test",
+                llm_settings=SimpleNamespace(),
+                config=ResearchAgentConfig(stage="correction"),
+                cancel_event=cancelled,
+                completion_func=completion,
+                on_checkpoint=lambda state: checkpoints.append(
+                    json.loads(json.dumps(state))
+                ),
+            )
+
+        self.assertEqual(1, len(checkpoints))
+        result = checkpoints[0]["result"]
+        self.assertEqual(1, result["response_count"])
+        self.assertAlmostEqual(0.02, result["cost"])
 
     def test_native_tool_calls_preserve_assistant_state_and_use_tool_messages(self):
         provider = _FakeResearchProvider()
@@ -316,26 +397,6 @@ class WebResearchTests(unittest.TestCase):
                 http.calls[0][1]["headers"]["X-Max-Tokens"],
             )
             database.dispose()
-
-    def test_context_batches_cover_every_character_within_budget(self):
-        source = ("A paragraph with ordinary ASCII words.\n\n" * 300) + (
-            "Zażółć gęślą jaźń.\n" * 100
-        )
-        batches = batch_research_source(
-            source,
-            context_window_tokens=16_384,
-            input_fraction=0.8,
-            reserved_prompt_tokens=1_000,
-        )
-
-        self.assertEqual(source, "".join(batch.text for batch in batches))
-        self.assertEqual(list(range(len(batches))), [batch.index for batch in batches])
-        budget = research_source_token_budget(
-            16_384,
-            input_fraction=0.8,
-            reserved_prompt_tokens=1_000,
-        )
-        self.assertTrue(all(batch.estimated_tokens <= budget for batch in batches))
 
     def test_research_resumes_after_a_persisted_tool_turn(self):
         provider = _FakeResearchProvider()

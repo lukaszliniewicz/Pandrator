@@ -1,6 +1,7 @@
 import { errorMessage } from './errors';
 import { managerApi } from './admin-api';
 import { browserStorageKey, onBrowserIdentityReset } from './browser-identity';
+import { remember, remembered } from './browser-storage';
 
 export type ManagerOperation = {
   id: string;
@@ -43,6 +44,20 @@ export const MANAGER_TERMINAL_STATES = new Set([
 ]);
 
 type OperationListener = (operation: ManagerOperation | null) => void;
+
+/** At once, or when the person comes back to the page. */
+export function whenVisible(): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+    return Promise.resolve();
+  return new Promise((resolve) => {
+    const look = () => {
+      if (document.visibilityState === 'hidden') return;
+      document.removeEventListener('visibilitychange', look);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', look);
+  });
+}
 
 class ManagerOperationStore {
   status = $state<ManagerStatus | null>(null);
@@ -123,10 +138,7 @@ class ManagerOperationStore {
         return;
       }
 
-      const storedId =
-        typeof localStorage === 'undefined'
-          ? null
-          : localStorage.getItem(browserStorageKey('manager-operation'));
+      const storedId = remembered(browserStorageKey('manager-operation'));
       const operationId =
         status.status?.active_operation_id ??
         (this.operation && !MANAGER_TERMINAL_STATES.has(this.operation.state)
@@ -153,16 +165,12 @@ class ManagerOperationStore {
 
   private remember(operation: ManagerOperation | null) {
     this.operation = operation;
-    if (typeof localStorage !== 'undefined') {
-      if (operation && !MANAGER_TERMINAL_STATES.has(operation.state)) {
-        localStorage.setItem(
-          browserStorageKey('manager-operation'),
-          operation.id
-        );
-      } else {
-        localStorage.removeItem(browserStorageKey('manager-operation'));
-      }
-    }
+    remember(
+      browserStorageKey('manager-operation'),
+      operation && !MANAGER_TERMINAL_STATES.has(operation.state)
+        ? operation.id
+        : null
+    );
 
     const signature = operation
       ? `${operation.id}:${operation.state}:${operation.progress}:${operation.current_task_id ?? ''}:${operation.recovery?.detail ?? ''}:${operation.error_message ?? ''}`
@@ -176,6 +184,8 @@ class ManagerOperationStore {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    await whenVisible();
+    if (this.stopped) return;
     await this.refresh();
     if (this.stopped) return;
     const delay =

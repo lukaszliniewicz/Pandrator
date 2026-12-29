@@ -11,6 +11,19 @@
       sizes="32x32"
       href="%sveltekit.assets%/favicon-32.png"
     />
+    <script>
+      // Before the first paint: a page set to dark otherwise starts light.
+      {
+        const theme =
+          localStorage.getItem('pandrator-theme') ||
+          (matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light');
+        document.documentElement.dataset.theme = theme;
+        // The empty page, until the styles have loaded.
+        document.querySelector('meta[name="color-scheme"]').content = theme;
+      }
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Collection, Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -20,9 +18,10 @@ from .access.contracts import AccessDenied, WorkspaceNotFound
 from .access.voice_policy import require_current_voice_library_read
 from .accounts.models import Workspace
 from .frozen_scope import PLAN_FREEZES
-from .generation_voice_references import voice_reference_index
+from .generation_voice_references import voice_key, voice_reference_index
 from .models import Artifact, AudioTake, GenerationPlan, GenerationPlanRevision, GenerationSegment
 from .projects.identity import session_project
+from .settings_policy import stable_hash
 from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
@@ -49,26 +48,22 @@ _MATERIAL_PROVIDER_IDENTITY_FIELDS = frozenset({
     "speech_path",
 })
 _MATERIAL_PROVIDER_LOOKUP_FIELDS = _MATERIAL_PROVIDER_IDENTITY_FIELDS | {"default_model"}
+# Takes store a hash of these settings, so retired TTS defaults stay in the
+# material settings: the same recorded settings must keep the same hash.
+_RETIRED_TTS_DEFAULTS = {
+    "use_external_server": False,
+    "external_server_url": "",
+    "fishs2_chunk_length": 200,
+    "fishs2_latency": "balanced",
+    "fishs2_normalize": True,
+    "fishs2_prosody_volume": 0,
+    "fishs2_normalize_loudness": True,
+    "kokoro_default_voices": {"en": "af_heart"},
+}
 
 if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
     from .project_segment_speech import SegmentSpeechReferenceIndex
-
-
-def _voice_key(value: str) -> str:
-    return value.strip().casefold().removesuffix(".wav")
-
-
-def _hash(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            value,
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            default=str,
-        ).encode()
-    ).hexdigest()
 
 
 def audio_cpp_reference_identity(
@@ -80,21 +75,13 @@ def audio_cpp_reference_identity(
         "sample_id": sample_id,
         "artifact_id": artifact_id,
         "content_hash": audio_hash,
-        "transcript_hash": _hash(str(transcript or "").strip() if transcript_reviewed else ""),
+        "transcript_hash": stable_hash(str(transcript or "").strip() if transcript_reviewed else ""),
     }
 
 
 def voice_reference_hash(references: list[dict[str, Any]]) -> str:
     """Preserve the version1 sorted/deduplicated reference hash exactly."""
-    return _hash(sorted({_hash(item) for item in references}))
-
-
-def audio_cpp_source_reference_hash(
-    sample_id: str, artifact_id: str, audio_hash: str, reviewed_reference_text: str,
-) -> str:
-    return voice_reference_hash([audio_cpp_reference_identity(
-        sample_id, artifact_id, audio_hash, reviewed_reference_text, True,
-    )])
+    return stable_hash(sorted({stable_hash(item) for item in references}))
 
 
 def source_reference_identity(settings: dict[str, Any]) -> dict[str, str] | None:
@@ -153,7 +140,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
     from pandrator.logic import tts_handler
     from pandrator.logic.audio_cpp_parameters import (
         request_parameters_for_family,
-        validate_audio_cpp_model_options,
+        validate_model_options,
     )
 
     from .settings_policy import (
@@ -167,9 +154,10 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
         **adapt_runtime_settings("tts", snapshot.get("tts") or {}, _service_config_cache),
         **adapt_runtime_settings("audio", snapshot.get("audio") or {}),
     }
+    values = {**_RETIRED_TTS_DEFAULTS, **values}
     inline_reference = values.get("audio_cpp_voice_ref")
     if inline_reference is not None:
-        values["inline_voice_reference_hash"] = _hash(
+        values["inline_voice_reference_hash"] = stable_hash(
             {
                 "reference": inline_reference,
                 "transcript": values.get("audio_cpp_reference_text"),
@@ -187,6 +175,13 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
             "retry_timeout_seconds",
             "tts_batch_size",
             "tts_concurrent_requests",
+            "combined_prompt",
+            "first_prompt",
+            "second_prompt",
+            "third_prompt",
+            "mix_audio_bitrate",
+            "web_research_source_chars",
+            "boundary_correction_enabled",
             "provider_configs",
             "service_configs",
             "pricing",
@@ -257,7 +252,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
                 model_metadata if isinstance(model_metadata, dict) else {},
             )
             family = str(metadata.get("family") or "").strip()
-            normalized_options = validate_audio_cpp_model_options(
+            normalized_options = validate_model_options(
                 family,
                 raw_selected_options or {},
             )
@@ -323,9 +318,10 @@ def settings_source_material_diff(
     current_section = current_tts if isinstance(current_tts, dict) else {}
     run_material = _material_settings({"tts": run_section})
     current_material = _material_settings({"tts": current_section})
-    keys = (set(run_section) | set(current_section)) & (
-        set(run_material) | set(current_material)
-    )
+    keys = (
+        (set(run_section) | set(current_section))
+        & (set(run_material) | set(current_material))
+    ) - set(_RETIRED_TTS_DEFAULTS)
     diff: dict[str, dict[str, Any]] = {}
     for key in sorted(keys):
         run_value = run_material.get(key)
@@ -511,7 +507,7 @@ class AudioIdentityContext:
         bound: dict[str, dict[str, Any]] = {}
 
         def bind(session: Session, settings: dict[str, Any], _allow_capture: bool) -> dict[str, Any]:
-            key = _hash(settings)
+            key = stable_hash(settings)
             if key not in bound:
                 local = {"tts": settings}
                 try:
@@ -533,10 +529,10 @@ class AudioIdentityContext:
             return [{"retained_content_hash": retained.pin["content_hash"]}] if retained.pin else []
         self._ensure_voice_references()
         voice = str(settings.get("voice") or settings.get("speaker") or "")
-        references = list(self.voices.get(_voice_key(voice), []))
+        references = list(self.voices.get(voice_key(voice), []))
         managed_id = settings.get("_cast_voice_id")
         if managed_id:
-            references.extend(self.voices.get(_voice_key(managed_id), []))
+            references.extend(self.voices.get(voice_key(managed_id), []))
         return references
 
     def _live_cast_material_references(self, settings: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -581,7 +577,7 @@ class AudioIdentityContext:
     def _memoized_material_settings(
         self, settings: dict[str, Any]
     ) -> dict[str, Any]:
-        key = _hash(settings)
+        key = stable_hash(settings)
         result = self._material_settings_cache.get(key)
         if result is None:
             result = _material_settings({"tts": settings}, self._service_config_cache)
@@ -721,7 +717,7 @@ class AudioIdentityContext:
                         else:
                             live_references = live_material
                             has_live_material = has_live_material or bool(live_material)
-                    primary_items = sorted({_hash(item) for item in references})
+                    primary_items = sorted({stable_hash(item) for item in references})
                     legacy_items = primary_items
                     if retained is not None and PROJECT_SPEECH_SOURCE_KEY in part_settings:
                         legacy_source = source_cast_reference_hashes(part_settings)
@@ -734,8 +730,8 @@ class AudioIdentityContext:
                         "range": [part["start"], part["end"]],
                         "settings": self._memoized_material_settings(part_settings),
                         "references": primary_items,
-                        "source_references": sorted({_hash(item) for item in alternate_references}),
-                        "live_references": sorted({_hash(item) for item in live_references}),
+                        "source_references": sorted({stable_hash(item) for item in alternate_references}),
+                        "live_references": sorted({stable_hash(item) for item in live_references}),
                         "legacy_references": legacy_items,
                         "request": compile_performance(part["text"], part_settings, None, self._service_config_cache).fingerprint,
                     })
@@ -745,18 +741,18 @@ class AudioIdentityContext:
                 rvc_material = self.selected_rvc if self.selected_rvc.get("enabled") else {}
                 identity = {
                     "schema_version": IDENTITY_VERSION,
-                    "settings_hash": _hash({
+                    "settings_hash": stable_hash({
                         "parts": part_settings,
                         "rvc": rvc_material,
                     }),
-                    "voice_reference_hash": _hash([part["references"] for part in requests]),
-                    **({"source_voice_reference_hash": _hash([
+                    "voice_reference_hash": stable_hash([part["references"] for part in requests]),
+                    **({"source_voice_reference_hash": stable_hash([
                         part["live_references"] if complete_live_material and has_live_material
                         else part["source_references"] for part in requests
                     ])} if has_source_identity or (complete_live_material and has_live_material) else {}),
-                    **({"legacy_voice_reference_hash": _hash([part["legacy_references"] for part in requests])}
+                    **({"legacy_voice_reference_hash": stable_hash([part["legacy_references"] for part in requests])}
                        if complete_legacy_source and has_legacy_source else {}),
-                    "performance_request_hash": _hash({
+                    "performance_request_hash": stable_hash({
                         "render_silence_policy": "assembly-v1",
                         "parts": [{"range": part["range"], "request": part["request"]} for part in requests],
                     }),
@@ -764,7 +760,7 @@ class AudioIdentityContext:
                 if not any("timing_context_enabled" in part for part in part_settings):
                     # Takes stamped before the key was excluded still hash it.
                     identity["legacy_settings_hashes"] = [
-                        _hash({
+                        stable_hash({
                             "parts": [
                                 {**part, "timing_context_enabled": value}
                                 for part in part_settings
@@ -857,7 +853,7 @@ class AudioIdentityContext:
             reference_key = {"selector": saved_segment.selector_hash,
                 "binding": saved_segment.binding, "pin": saved_segment.pin}
         session_id = self._session_ids_by_revision[segment.plan_revision_id]
-        key = (session_id, language, voice, segment.voice_id or "", _hash({
+        key = (session_id, language, voice, segment.voice_id or "", stable_hash({
             "reference": reference_key, "base": (entry.get("controls") or {}).get("_base_voice_settings"),
         }))
         if key in self.cache:
@@ -948,7 +944,7 @@ class AudioIdentityContext:
         ).strip()
         from .voice_library import resolve_audio_cpp_voice_reference
 
-        settings_hash_key = _hash(settings)
+        settings_hash_key = stable_hash(settings)
         service_id = self._service_id_cache.get(settings_hash_key)
         if service_id is None:
             service_id = self._registry.service_id_for_settings(settings)
@@ -963,9 +959,9 @@ class AudioIdentityContext:
             references = [{"retained_content_hash": retained.pin["content_hash"]}] if retained.pin else []
         elif service_id != "audio_cpp":
             self._ensure_voice_references()
-            references = self.voices.get(_voice_key(selected_voice), [])
+            references = self.voices.get(voice_key(selected_voice), [])
             if segment.voice_id and not strict_single_voice:
-                references = [*references, *self.voices.get(_voice_key(segment.voice_id), [])]
+                references = [*references, *self.voices.get(voice_key(segment.voice_id), [])]
         if service_id == "audio_cpp" and root_error is None:
             if retained is None and "audio_cpp_voice_ref" not in settings and not settings.get("casting_enabled"):
                 # Request-scoped: same session/settings snapshot within one
@@ -996,13 +992,13 @@ class AudioIdentityContext:
         rvc_material = self.selected_rvc if self.selected_rvc.get("enabled") else {}
         identity = {
             "schema_version": IDENTITY_VERSION,
-            "settings_hash": _hash({"tts": material, "rvc": rvc_material}),
+            "settings_hash": stable_hash({"tts": material, "rvc": rvc_material}),
             "voice_reference_hash": voice_reference_hash(references),
         }
         if "timing_context_enabled" not in material:
             # Takes stamped before the key was excluded still hash it.
             identity["legacy_settings_hashes"] = [
-                _hash({
+                stable_hash({
                     "tts": {**material, "timing_context_enabled": value},
                     "rvc": rvc_material,
                 })

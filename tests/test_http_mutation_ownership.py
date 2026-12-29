@@ -20,6 +20,7 @@ from pandrator.web.models import (
     WorkspaceSettingHistory,
 )
 from tests import test_subtitle_passage_review as passage_review_tests
+from tests.web_test_support import save_passage_review, save_review
 
 
 @pytest.fixture
@@ -412,16 +413,12 @@ def test_direct_subtitle_service_preserves_commit_error_when_cleanup_fails(route
     body = _subtitle_body(case, canonical)
     values = body.pop("passages" if canonical else "segments")
     revision = body.pop("expected_revision")
-    command = (
-        case.services.subtitle_review.save_passage_review
-        if canonical
-        else case.services.subtitle_review.save_review
-    )
+    command = save_passage_review if canonical else save_review
     with (
         _database_failure(case.services.database, "commit", commit_failure),
         patch.object(Path, "unlink", deny_owned_unlink),
     ):
         with pytest.raises(RuntimeError, match="primary direct commit error"):
-            command(case.session.id, "correction", revision, values, **body)
+            command(case.services.subtitle_review, case.session.id, "correction", revision, values, **body)
     assert len(denied) == 1 and _is_review_publication(denied[0])
     assert _counts(case, (Artifact, DocumentRevision)) == before

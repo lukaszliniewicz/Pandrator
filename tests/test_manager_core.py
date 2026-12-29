@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -25,10 +26,12 @@ from pandrator_manager.artifacts import (
 )
 from pandrator_manager.cli import main as manager_cli_main
 from pandrator_manager.components import ComponentRegistry, builtin_registry
+from pandrator_manager.components import host as host_probe
 from pandrator_manager.components.builtin import (
     BUILTIN_COMPONENTS,
     AudioCppComponentDriver,
     MarkerComponentDriver,
+    sentence_model_cached,
 )
 from pandrator_manager.components.host import resolve_auto_compute
 from pandrator_manager.context import CancellationToken, ManagerContext, WorkspaceLayout
@@ -36,9 +39,8 @@ from pandrator_manager.environments import (
     PIXI_VERSION,
     PixiAsset,
     PixiBootstrapper,
-    PixiEnvironmentManager,
-    PixiEnvironmentSpec,
     pixi_asset_for,
+    pixi_executable,
 )
 from pandrator_manager.errors import (
     CancellationRequested,
@@ -47,6 +49,7 @@ from pandrator_manager.errors import (
     RevisionConflict,
     UnsafePathError,
 )
+from pandrator_manager.launcher_runtime import stable_launcher_path
 from pandrator_manager.legacy import LegacyImporter
 from pandrator_manager.legacy_data import (
     legacy_data_inventory,
@@ -60,19 +63,29 @@ from pandrator_manager.models import (
     ComputeVariant,
     DesiredComponentState,
     OperationKind,
+    OperationRecord,
+    OperationState,
     ResolvedComponentState,
 )
 from pandrator_manager.network import private_network_candidates
 from pandrator_manager.processes import CommandRunner, CommandSpec
 from pandrator_manager.runtime_specs import component_runtime_spec
 from pandrator_manager.state import ManagerStore
+from pandrator_manager.state import migrations as state_migrations
+
+
+def _installed_workspace(directory: str | Path) -> WorkspaceLayout:
+    layout = WorkspaceLayout.from_value(directory)
+    layout.database.parent.mkdir(parents=True, exist_ok=True)
+    layout.database.touch()
+    return layout
 
 
 class WorkspaceLayoutTests(unittest.TestCase):
     def test_xtts_builtin_is_pinned_to_lifecycle_wrapper_revision(self):
         xtts = next(item for item in BUILTIN_COMPONENTS if item.id == "xtts")
         self.assertEqual(
-            "9d9421080b7db528215d6e63867b95956d36af90",
+            "cbac060809581168dabfe99a947dc438556dc1f3",
             xtts.source_revision,
         )
 
@@ -118,7 +131,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_config_uses_the_private_application_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
+            layout = _installed_workspace(directory)
             runtime = Path(directory) / "runtime-python"
             runtime.touch()
             rendered = "[mcp_servers.pandrator]\nurl = 'http://127.0.0.1:8099/mcp'\n"
@@ -168,8 +181,8 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_paths_wraps_the_managed_target_without_target_plumbing(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
-            layout.mcp_configuration.parent.mkdir(parents=True)
+            layout = _installed_workspace(directory)
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
             layout.mcp_configuration.write_text("{}", encoding="utf-8")
             source = Path(directory) / "Downloads"
             with (
@@ -208,10 +221,199 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
             run.call_args.args[1],
         )
 
-    def test_mcp_paths_list_combines_sources_with_output_readiness(self):
+    def test_mcp_config_claude_desktop_prints_a_program_without_a_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = _installed_workspace(directory)
+            output = StringIO()
+            error = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=mock.Mock(layout=layout),
+                ),
+                redirect_stdout(output),
+                redirect_stderr(error),
+            ):
+                result = manager_cli_main(
+                    [
+                        "--workspace",
+                        directory,
+                        "mcp-config",
+                        "claude-desktop",
+                    ]
+                )
+
+        self.assertEqual(0, result, error.getvalue())
+        payload = json.loads(output.getvalue())
+        self.assertEqual(
+            {
+                "mcpServers": {
+                    "pandrator": {
+                        "command": sys.executable,
+                        "args": [
+                            "-m",
+                            "pandrator_manager",
+                            "--workspace",
+                            str(layout.workspace),
+                            "mcp-stdio",
+                        ],
+                    }
+                }
+            },
+            payload,
+        )
+        self.assertNotIn("Authorization", output.getvalue())
+        self.assertNotIn("Bearer", output.getvalue())
+
+    def test_mcp_config_claude_desktop_uses_the_packaged_stable_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = _installed_workspace(directory)
+            launcher = stable_launcher_path(layout)
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("", encoding="utf-8")
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=mock.Mock(layout=layout),
+                ),
+                mock.patch.object(sys, "frozen", True, create=True),
+                redirect_stdout(output),
+            ):
+                result = manager_cli_main(
+                    ["--workspace", directory, "mcp-config", "claude-desktop"]
+                )
+
+        self.assertEqual(0, result)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(
+            str(launcher),
+            payload["mcpServers"]["pandrator"]["command"],
+        )
+        self.assertEqual(
+            [
+                "--workspace",
+                str(layout.workspace),
+                "mcp-stdio",
+            ],
+            payload["mcpServers"]["pandrator"]["args"],
+        )
+
+    def test_mcp_config_cursor_and_vscode_request_the_http_entries(self):
+        for host in ("cursor", "vscode"):
+            with tempfile.TemporaryDirectory() as directory:
+                layout = _installed_workspace(directory)
+                rendered = '{"mcpServers": {"pandrator": {}}}\n'
+                completed = subprocess.CompletedProcess(
+                    args=(),
+                    returncode=0,
+                    stdout=rendered,
+                    stderr="",
+                )
+                output = StringIO()
+                with (
+                    mock.patch(
+                        "pandrator_manager.cli.ManagerClient.ensure_running",
+                        return_value=mock.Mock(layout=layout),
+                    ),
+                    mock.patch(
+                        "pandrator_manager.cli.subprocess.run",
+                        return_value=completed,
+                    ) as run,
+                    redirect_stdout(output),
+                ):
+                    result = manager_cli_main(
+                        [
+                            "--workspace",
+                            directory,
+                            "mcp-config",
+                            host,
+                            "--include-credential",
+                        ]
+                    )
+                self.assertEqual(0, result)
+                self.assertEqual(rendered, output.getvalue())
+                command = run.call_args.args[0]
+                self.assertIn("managed-host-config", command)
+                self.assertIn(host, command)
+                self.assertIn("--include-credential", command)
+
+    def test_mcp_stdio_without_an_install_says_so_on_stderr_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = StringIO()
+            error = StringIO()
+            with redirect_stdout(output), redirect_stderr(error):
+                result = manager_cli_main(
+                    ["--workspace", directory, "mcp-stdio"]
+                )
+            self.assertEqual(2, result)
+            self.assertEqual("", output.getvalue())
+            lines = error.getvalue().strip().splitlines()
+            self.assertEqual(1, len(lines))
+            self.assertIn("not installed or has not been started", lines[0])
+
+    @unittest.skipIf(os.name == "nt", "Windows runs the server as a child.")
+    def test_mcp_stdio_replaces_the_process_with_the_managed_server(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
-            layout.mcp_configuration.parent.mkdir(parents=True)
+            python = (
+                layout.root
+                / ".pixi"
+                / "envs"
+                / "default"
+                / "bin"
+                / "python"
+            )
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
+            layout.mcp_configuration.write_text("{}", encoding="utf-8")
+            calls = []
+
+            def fake_execve(path, argv, environment):
+                calls.append((path, argv, environment))
+                raise SystemExit(0)
+
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.os.execve",
+                    side_effect=fake_execve,
+                ),
+                mock.patch("pandrator_manager.cli.os.chdir") as chdir,
+                mock.patch(
+                    "pandrator_manager.cli.application_root",
+                    return_value=layout.root,
+                ),
+                redirect_stdout(output),
+            ):
+                with self.assertRaises(SystemExit):
+                    manager_cli_main(["--workspace", directory, "mcp-stdio"])
+
+            self.assertEqual("", output.getvalue())
+            chdir.assert_called_once_with(layout.root)
+            self.assertEqual(1, len(calls))
+            path, argv, environment = calls[0]
+            self.assertEqual(str(python), path)
+            self.assertEqual(
+                [
+                    str(python),
+                    "-m",
+                    "pandrator_mcp",
+                    "stdio",
+                    "--target",
+                    "managed-local",
+                    "--config",
+                    str(layout.mcp_configuration),
+                ],
+                argv,
+            )
+            self.assertIn("PATH", environment)
+
+    def test_mcp_paths_list_combines_sources_with_output_readiness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = _installed_workspace(directory)
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
             layout.mcp_configuration.write_text("{}", encoding="utf-8")
             output = StringIO()
             with (
@@ -301,18 +503,19 @@ class ManagerCliOpenTests(unittest.TestCase):
             }
         ]
         client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            mock.patch(
-                "pandrator_manager.cli.ManagerClient.ensure_running",
-                return_value=client,
-            ),
-            mock.patch(
-                "pandrator_manager.cli.open_desktop_url", return_value=True
-            ) as opened,
-            redirect_stdout(StringIO()),
-        ):
-            self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
+        with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=client,
+                ),
+                mock.patch(
+                    "pandrator_manager.cli.open_desktop_url", return_value=True
+                ) as opened,
+                redirect_stdout(StringIO()),
+            ):
+                self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
         return opened.call_args.args[0]
 
     def test_open_goes_to_a_slow_application(self):
@@ -323,6 +526,7 @@ class ManagerCliOpenTests(unittest.TestCase):
 class ManagerCliStoredSettingsTests(unittest.TestCase):
     def _run(self, *arguments: str) -> tuple[_FakeManagerClient, dict]:
         with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
             client = _FakeManagerClient()
             output = StringIO()
             with (
@@ -384,6 +588,7 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
             }
         )
         with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
             output = StringIO()
             with (
                 mock.patch(
@@ -475,7 +680,6 @@ class StoredSettingsInspectionTests(unittest.TestCase):
                     for problem in audio_cpp["inspection"]["problems"]
                 )
             )
-            self.assertIn("audio_cpp", application.probe(persist=False))
 
             with self.assertRaises(ValueError):
                 application.plan(
@@ -541,11 +745,167 @@ class StateStoreTests(unittest.TestCase):
             self.assertEqual(desired.compute, ComputeVariant.CPU)
             self.assertEqual(persisted.component_id, "fish_speech")
 
+    def test_start_prunes_old_answers_and_unreferenced_expired_plans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            store = application.store
+            old_plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            referenced = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            current = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            now = time.time()
+            record = OperationRecord(
+                id="kept-operation",
+                plan_id=referenced.id,
+                kind=OperationKind.INSTALL,
+                state=OperationState.FAILED,
+            )
+            with store.transaction(write=True) as connection:
+                connection.execute(
+                    "UPDATE plans SET expires_at=? WHERE plan_id IN (?, ?)",
+                    (now - 60, old_plan.id, referenced.id),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO operations(
+                        operation_id, plan_id, kind, state, record_json,
+                        created_at, updated_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        referenced.id,
+                        record.kind.value,
+                        record.state.value,
+                        record.model_dump_json(),
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                for key, created in (
+                    ("old-answer", now - 86401),
+                    ("new-answer", now - 10),
+                ):
+                    connection.execute(
+                        """
+                        INSERT INTO api_idempotency(
+                            idempotency_key, request_digest, status_code,
+                            response_json, created_at
+                        ) VALUES (?, ?, 200, ?, ?)
+                        """,
+                        (key, "digest", "{}", created),
+                    )
+
+            reopened = create_application(directory)
+            with reopened.store.transaction() as connection:
+                plans = {
+                    row["plan_id"]
+                    for row in connection.execute("SELECT plan_id FROM plans")
+                }
+                answers = {
+                    row["idempotency_key"]
+                    for row in connection.execute(
+                        "SELECT idempotency_key FROM api_idempotency"
+                    )
+                }
+            self.assertNotIn(old_plan.id, plans)
+            self.assertIn(referenced.id, plans)
+            self.assertIn(current.id, plans)
+            self.assertEqual(answers, {"new-answer"})
+
+    def test_old_stored_task_fields_keep_operations_and_plans_readable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            record = OperationRecord(
+                id="old-operation",
+                plan_id=plan.id,
+                kind=OperationKind.INSTALL,
+                state=OperationState.FAILED,
+            )
+            plan_data = plan.model_dump(mode="json")
+            for task in plan_data["tasks"]:
+                task.update(
+                    {
+                        "cancellation_boundary": False,
+                        "expected_outputs": ["old output"],
+                        "verification": {"strategy": "old"},
+                        "rollback": {"strategy": "old"},
+                    }
+                )
+            task = plan.tasks[0]
+            task_data = task.model_dump(mode="json")
+            task_data.update(
+                {
+                    "cancellation_boundary": False,
+                    "expected_outputs": ["old output"],
+                    "verification": {"strategy": "old"},
+                    "rollback": {"strategy": "old"},
+                }
+            )
+            now = time.time()
+            with application.store.transaction(write=True) as connection:
+                connection.execute(
+                    "UPDATE plans SET plan_json=? WHERE plan_id=?",
+                    (json.dumps(plan_data), plan.id),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO operations(
+                        operation_id, plan_id, kind, state, record_json,
+                        created_at, updated_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        plan.id,
+                        record.kind.value,
+                        record.state.value,
+                        record.model_dump_json(),
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO operation_tasks(
+                        operation_id, task_id, ordinal, state, task_json
+                    ) VALUES (?, ?, 0, 'pending', ?)
+                    """,
+                    (record.id, task.id, json.dumps(task_data)),
+                )
+
+            reopened = create_application(directory)
+            listed = reopened.store.list_operations()
+            self.assertEqual([record.id], [item.id for item in listed])
+            loaded = reopened.store.operation_tasks(record.id)
+            self.assertEqual(task.id, loaded[0].task.id)
+            loaded_plan = reopened.store.get_plan(plan.id)
+            self.assertEqual(task.id, loaded_plan.tasks[0].id)
+            self.assertNotIn("cancellation_boundary", loaded_plan.tasks[0].model_dump())
+
     def test_version_four_database_gains_browser_and_automation_state(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "manager.sqlite3"
             original = ManagerStore(database)
-            original.set_setting("migration-fixture", {"preserved": True})
+            with original.transaction(write=True) as connection:
+                connection.execute(
+                    "INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?)",
+                    ("migration-fixture", '{"preserved": true}', 0.0),
+                )
             with closing(sqlite3.connect(database)) as connection:
                 connection.execute("DROP TABLE browser_sessions")
                 connection.execute("DROP TABLE automation_enrollment_grants")
@@ -579,6 +939,76 @@ class StateStoreTests(unittest.TestCase):
                 migrated.setting("migration-fixture"),
             )
 
+    def test_manager_migrations_are_one_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            connection = sqlite3.connect(database, isolation_level=None)
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("BEGIN IMMEDIATE")
+                state_migrations.migrate(connection)
+                self.assertTrue(connection.in_transaction)
+            finally:
+                connection.close()
+            with closing(sqlite3.connect(database)) as reopened:
+                tables = {
+                    row[0]
+                    for row in reopened.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+            self.assertNotIn("settings", tables)
+            self.assertNotIn("schema_migrations", tables)
+
+    def test_a_migration_interrupted_after_its_first_statement_can_be_repeated(self):
+        class Killed(BaseException):
+            pass
+
+        original = state_migrations.MIGRATIONS
+
+        def interrupted(connection):
+            connection.execute(
+                """
+                CREATE TABLE automation_clients (
+                    client_id TEXT PRIMARY KEY,
+                    client_name TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    manager_instance_id TEXT NOT NULL,
+                    application_instance_id TEXT NOT NULL,
+                    canonical_application_origin TEXT NOT NULL,
+                    canonical_recovery_origin TEXT NOT NULL,
+                    scopes_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    last_used_at REAL,
+                    revoked_at REAL
+                )
+                """
+            )
+            raise Killed()
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            state_migrations.MIGRATIONS = tuple(
+                (version, interrupted if version == 6 else migration)
+                for version, migration in original
+            )
+            try:
+                with self.assertRaises(Killed):
+                    ManagerStore(database)
+            finally:
+                state_migrations.MIGRATIONS = original
+            store = ManagerStore(database)
+            self.assertEqual(store.schema_version(), 6)
+            with closing(sqlite3.connect(database)) as connection:
+                names = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+            self.assertIn("automation_clients", names)
+            self.assertIn("automation_tokens", names)
+
     def test_idempotency_rejects_reusing_a_key_for_another_request(self):
         from pandrator_manager.models import OperationRecord, OperationState
 
@@ -594,24 +1024,33 @@ class StateStoreTests(unittest.TestCase):
                 kind=OperationKind.INSTALL,
                 state=OperationState.QUEUED,
             )
-            created, is_new = application.store.create_operation(
+            created, is_new = application.store.begin_operation(
+                plan,
                 record,
                 idempotency_key="stable-key",
                 request_payload={"plan_id": plan.id},
+                now=plan.created_at,
+                actual_revision=application.store.configuration_revision(),
             )
-            repeated, repeated_is_new = application.store.create_operation(
+            repeated, repeated_is_new = application.store.begin_operation(
+                plan,
                 record,
                 idempotency_key="stable-key",
                 request_payload={"plan_id": plan.id},
+                now=plan.created_at,
+                actual_revision=application.store.configuration_revision(),
             )
             self.assertTrue(is_new)
             self.assertFalse(repeated_is_new)
             self.assertEqual(created.id, repeated.id)
             with self.assertRaisesRegex(Exception, "different request"):
-                application.store.create_operation(
+                application.store.begin_operation(
+                    plan,
                     record,
                     idempotency_key="stable-key",
                     request_payload={"plan_id": "different"},
+                    now=plan.created_at,
+                    actual_revision=application.store.configuration_revision(),
                 )
 
     def test_begin_operation_replays_idempotently_and_blocks_new_plan(self):
@@ -906,6 +1345,8 @@ class RegistryAndPlanningTests(unittest.TestCase):
         self.assertEqual("vulkan", fish.environment["FISHS2_BACKEND"])
 
     def test_rocm_requires_a_supported_gpu_agent_and_polaris_falls_back_to_cpu(self):
+        host_probe._rocm_report.cache_clear()
+        self.addCleanup(host_probe._rocm_report.cache_clear)
         definition = builtin_registry().definition("kokoro")
         context = ManagerContext(
             layout=WorkspaceLayout.from_value("fixture"),
@@ -940,6 +1381,8 @@ class RegistryAndPlanningTests(unittest.TestCase):
         self.assertEqual(ComputeVariant.CPU, resolved)
 
     def test_rocm_auto_selection_accepts_a_supported_gpu_agent(self):
+        host_probe._rocm_report.cache_clear()
+        self.addCleanup(host_probe._rocm_report.cache_clear)
         definition = builtin_registry().definition("kokoro")
         context = ManagerContext(
             layout=WorkspaceLayout.from_value("fixture"),
@@ -972,6 +1415,23 @@ class RegistryAndPlanningTests(unittest.TestCase):
             resolved = resolve_auto_compute(context, definition)
 
         self.assertEqual(ComputeVariant.ROCM, resolved)
+
+    def test_the_slow_rocm_probe_is_asked_once_unless_it_failed(self):
+        host_probe._rocm_report.cache_clear()
+        self.addCleanup(host_probe._rocm_report.cache_clear)
+        answers = [
+            subprocess.TimeoutExpired("rocminfo", 15),
+            subprocess.CompletedProcess(["rocminfo"], 0, stdout="  Name:  gfx1100\n"),
+        ]
+        with (
+            mock.patch.object(host_probe.shutil, "which", return_value="/usr/bin/rocminfo"),
+            mock.patch.object(host_probe.subprocess, "run", side_effect=answers) as run,
+        ):
+            found = [
+                host_probe._rocm_capability(system="linux", environment={})[0] for _ in range(4)
+            ]
+        self.assertEqual([False, True, True, True], found)
+        self.assertEqual(2, run.call_count)
 
     def test_builtin_registry_has_stable_components_and_unique_runtime_ownership(self):
         definitions = builtin_registry().definitions()
@@ -1139,11 +1599,18 @@ class RegistryAndPlanningTests(unittest.TestCase):
                 },
             )
 
-        start = plan.tasks[-1]
-        self.assertEqual("pandrator:start", start.id)
+        sentence_model = plan.tasks[-1]
+        self.assertEqual("pandrator:sentence-model", sentence_model.id)
+        self.assertEqual("download_sentence_model", sentence_model.kind)
+        self.assertEqual(("pandrator:start",), sentence_model.dependencies)
+        start = next(task for task in plan.tasks if task.id == "pandrator:start")
         self.assertEqual("start_application", start.kind)
         self.assertEqual(
-            {task.id for task in plan.tasks[:-1]},
+            {
+                task.id
+                for task in plan.tasks
+                if task.id not in {"pandrator:start", "pandrator:sentence-model"}
+            },
             set(start.dependencies),
         )
 
@@ -1336,11 +1803,11 @@ class RegistryAndPlanningTests(unittest.TestCase):
             self.assertEqual(port_check.status, "warning")
             listener.listen(1)
 
-    def test_probe_and_plan_core_do_not_import_qt(self):
+    def test_list_and_plan_core_do_not_import_qt(self):
         with tempfile.TemporaryDirectory() as directory:
             before = set(sys.modules)
             application = create_application(directory)
-            application.probe(persist=False)
+            application.list_components()
             application.plan(
                 kind=OperationKind.INSTALL,
                 desired={"silero": DesiredComponentState()},
@@ -1451,10 +1918,59 @@ class LegacyImporterTests(unittest.TestCase):
                 ComponentState.PRESENT,
             )
             self.assertFalse((layout.state / "legacy").exists())
-            revision = importer.apply(report, confirmed=True)
+            revision, _ = importer.apply_with_result(report, confirmed=True)
             self.assertEqual(revision, 1)
             self.assertTrue((layout.state / "legacy").is_dir())
             self.assertTrue(fish.is_dir())
+
+    def test_sentence_model_files_must_come_from_one_snapshot(self):
+        from pandrator_manager.components.builtin import SENTENCE_MODEL_FILES
+
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            context = ManagerContext(layout=layout, environment={})
+            hub = layout.cache / "huggingface" / "hub"
+            pinned = {
+                (repository, filename): revision
+                for repository, filename, revision, _size in SENTENCE_MODEL_FILES
+            }
+            folders = {}
+            for (repository, filename), revision in pinned.items():
+                folder = (
+                    hub
+                    / ("models--" + repository.replace("/", "--"))
+                    / "snapshots"
+                    / revision
+                )
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / filename).write_bytes(b"model")
+                folders[(repository, filename)] = folder
+
+            self.assertTrue(sentence_model_cached(context))
+
+            config_folder = folders[(
+                "segment-any-text/sat-12l-sm",
+                "config.json",
+            )]
+            (config_folder / "config.json").unlink()
+            unrelated = config_folder.parent / "other-revision"
+            unrelated.mkdir()
+            (unrelated / "config.json").write_bytes(b"model")
+            self.assertFalse(sentence_model_cached(context))
+
+            (config_folder / "config.json").write_bytes(b"model")
+            self.assertTrue(sentence_model_cached(context))
+
+            older = config_folder.parent / ("b" * 40)
+            older.mkdir()
+            for filename in ("model_optimized.onnx", "config.json"):
+                (older / filename).write_bytes(b"old model")
+            pinned_model = folders[(
+                "segment-any-text/sat-12l-sm",
+                "model_optimized.onnx",
+            )]
+            (pinned_model / "model_optimized.onnx").unlink()
+            self.assertTrue(sentence_model_cached(context))
 
     def test_known_legacy_data_directories_are_not_reported_as_unknown(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1622,7 +2138,7 @@ class LegacyImporterTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "changed"):
-                importer.apply(report, confirmed=True)
+                importer.apply_with_result(report, confirmed=True)
             changed_report = importer.inspect()
             assert changed_report is not None
             self.assertNotEqual(
@@ -1632,7 +2148,7 @@ class LegacyImporterTests(unittest.TestCase):
 
             current = importer.inspect()
             assert current is not None
-            importer.apply(current, confirmed=True)
+            importer.apply_with_result(current, confirmed=True)
             records = {
                 Path(record["path"]).name: record for record in store.owned_paths()
             }
@@ -1710,6 +2226,64 @@ class LegacyImporterTests(unittest.TestCase):
                 replay["data_reconciliation"],
             )
 
+    def test_legacy_import_reports_conflicts_and_refuses_a_held_lifecycle_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            layout = application.context.layout
+            (layout.root / "config.json").write_text(
+                '{"silero_support": false}',
+                encoding="utf-8",
+            )
+            legacy_database = layout.root / "pandrator.sqlite3"
+            with closing(sqlite3.connect(legacy_database)) as database:
+                database.execute("CREATE TABLE fixture(value TEXT NOT NULL)")
+                database.execute("INSERT INTO fixture VALUES ('old')")
+                database.commit()
+            (layout.root / "migration-web-v1.json").write_text(
+                '{"version":1,"status":"complete"}',
+                encoding="utf-8",
+            )
+            layout.data.mkdir(parents=True, exist_ok=True)
+            (layout.data / "pandrator.sqlite3").write_bytes(b"new database")
+            report = application.legacy_report()
+            assert report is not None
+            holding = threading.Event()
+            release = threading.Event()
+
+            # The lock is held by another thread; the import refuses at once.
+            def hold_only():
+                with application.lifecycle_lock:
+                    holding.set()
+                    release.wait(120)
+
+            holder = threading.Thread(target=hold_only)
+            holder.start()
+            self.assertTrue(holding.wait(10))
+            try:
+                with self.assertRaises(ManagerError) as raised:
+                    application.import_legacy(
+                        source_digest=report.source_digest,
+                        confirmed=True,
+                    )
+            finally:
+                release.set()
+                holder.join(30)
+            self.assertEqual(raised.exception.code, "maintenance_in_progress")
+            self.assertEqual(raised.exception.http_status, 409)
+            imported = application.import_legacy(
+                source_digest=report.source_digest,
+                confirmed=True,
+            )
+            self.assertEqual(len(imported["conflicts"]), 1)
+            self.assertEqual(
+                imported["conflicts"][0]["source"],
+                str(legacy_database),
+            )
+            self.assertIn(
+                "legacy-conflicts",
+                imported["conflicts"][0]["preserved_as"],
+            )
+
     def test_malformed_legacy_config_is_quarantined_only_after_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(directory)
@@ -1725,8 +2299,8 @@ class LegacyImporterTests(unittest.TestCase):
             self.assertFalse(report.valid)
             self.assertFalse((application.context.layout.state / "quarantine").exists())
             with self.assertRaisesRegex(ValueError, "confirmation"):
-                importer.apply(report, confirmed=False)
-            importer.apply(report, confirmed=True)
+                importer.apply_with_result(report, confirmed=False)
+            importer.apply_with_result(report, confirmed=True)
             self.assertTrue((application.context.layout.state / "quarantine").is_dir())
             self.assertEqual(source.read_text(encoding="utf-8"), "{broken")
 
@@ -1765,10 +2339,7 @@ class CoreAdapterTests(unittest.TestCase):
             self.assertEqual(started.returncode, 0, started.stderr)
             self.assertIn("started", started.stdout)
             self.assertIn("--pixi-path", spec.arguments)
-            self.assertIn(
-                str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
-                spec.arguments,
-            )
+            self.assertIn(str(pixi_executable(layout)), spec.arguments)
 
     def test_artifact_spec_and_extractor_reject_unsafe_inputs(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
@@ -1827,7 +2398,7 @@ class CoreAdapterTests(unittest.TestCase):
             session.get.assert_called_once_with(
                 "https://example.invalid/artifact.bin",
                 stream=True,
-                timeout=(30, 300),
+                timeout=(30, 30),
                 allow_redirects=False,
                 verify=str(ca_bundle.resolve()),
             )
@@ -1914,37 +2485,24 @@ class CoreAdapterTests(unittest.TestCase):
                 CommandSpec(argv=(sys.executable, "-c", "pass"))
             )
 
-    def test_pixi_manifest_is_complete_and_first_install_is_not_locked(self):
-        manifest = PixiEnvironmentManager.manifest(
-            PixiEnvironmentSpec(
-                name="example",
-                python="3.11",
-                conda_packages=("ffmpeg", "numpy=1.26.4"),
-                pypi_packages=("requests>=2.32,<3",),
-            )
-        )
-        self.assertIn('python = "3.11"', manifest)
-        self.assertIn('"numpy" = "1.26.4"', manifest)
-        self.assertIn('"requests" = "<3,>=2.32"', manifest)
-
     def test_pixi_bootstrap_selects_qualified_platform_assets(self):
         windows_asset = pixi_asset_for("Windows", "AMD64")
         linux_x64_asset = pixi_asset_for("Linux", "x86_64")
         linux_arm64_asset = pixi_asset_for("Linux", "arm64")
-        self.assertEqual(PIXI_VERSION, "0.83.0")
+        self.assertEqual(PIXI_VERSION, "0.87.0")
         self.assertEqual(
             (windows_asset.url, windows_asset.sha256, windows_asset.member),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-x86_64-pc-windows-msvc.zip",
-                "77bed9f9d2795c94f9ab5744353892eb82bd3b1eaa09ecbbe7573e22ef70a2f4",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-x86_64-pc-windows-msvc.zip",
+                "1228849939ff63824c5747942f3b18afa6d8daca3803eab22e34f7e9a0587420",
                 "pixi.exe",
             ),
         )
         self.assertEqual(
             (linux_x64_asset.url, linux_x64_asset.sha256, linux_x64_asset.member),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-x86_64-unknown-linux-musl.tar.gz",
-                "064f371e692aaa3400ac581c89da2843c91437f20c2d9155395a5d0037f33551",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-x86_64-unknown-linux-musl.tar.gz",
+                "8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7",
                 "pixi",
             ),
         )
@@ -1955,8 +2513,8 @@ class CoreAdapterTests(unittest.TestCase):
                 linux_arm64_asset.member,
             ),
             (
-                "https://github.com/prefix-dev/pixi/releases/download/v0.83.0/pixi-aarch64-unknown-linux-musl.tar.gz",
-                "d08403d8f048626ec93ba7b7c56e3b747a5f3a95c4e6e0c815ceb264f5f0b9ce",
+                "https://github.com/prefix-dev/pixi/releases/download/v0.87.0/pixi-aarch64-unknown-linux-musl.tar.gz",
+                "d30d089b12d00802d01cb5c87a5a74b2259feee045b4fef75956249910c08f34",
                 "pixi",
             ),
         )
@@ -2030,6 +2588,40 @@ class CoreAdapterTests(unittest.TestCase):
             bootstrapper.rollback(operation_staging)
             self.assertFalse(bootstrapper.target.exists())
 
+    def test_a_new_pixi_leaves_the_one_an_older_pandrator_asks_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            layout.ensure_base_directories()
+            suffix = ".exe" if os.name == "nt" else ""
+            before = layout.bin / f"pixi{suffix}"
+            current = layout.bin / f"pixi-{PIXI_VERSION}{suffix}"
+            manifests = {}
+            for name, line in {
+                "0.21.2": 'requires-pixi = "==0.83.0"',
+                "0.21.3": 'requires-pixi = ">=0.83.0"',
+                "none": "",
+                "unreadable": 'requires-pixi = "0.83.*',
+            }.items():
+                manifests[name] = Path(directory) / f"{name}.toml"
+                manifests[name].write_text(f"[workspace]\n{line}\n", encoding="utf-8")
+
+            # A Manager that was only updated: the old Pixi is all there is.
+            before.write_bytes(b"0.83.0")
+            for manifest in (None, *manifests.values()):
+                self.assertEqual(pixi_executable(layout, manifest), before)
+
+            # After the next installation both are there.
+            current.write_bytes(b"new")
+            self.assertEqual(pixi_executable(layout), current)
+            self.assertEqual(pixi_executable(layout, manifests["0.21.2"]), before)
+            for name in ("0.21.3", "none", "unreadable"):
+                self.assertEqual(pixi_executable(layout, manifests[name]), current)
+
+            # A new installation never had the old one.
+            before.unlink()
+            for manifest in (None, *manifests.values()):
+                self.assertEqual(pixi_executable(layout, manifest), current)
+
     def test_pixi_bootstrap_requires_ownership_to_replace_and_restores_previous(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
@@ -2090,6 +2682,22 @@ class CoreAdapterTests(unittest.TestCase):
             self.assertEqual(bootstrapper.target.read_bytes(), b"new-pixi")
             bootstrapper.rollback(operation_staging)
             self.assertEqual(bootstrapper.target.read_bytes(), b"old-pixi")
+
+
+class NewerManagerStateTests(unittest.TestCase):
+    def test_a_state_database_from_a_newer_manager_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            ManagerStore(database)
+            with closing(sqlite3.connect(database)) as connection:
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (999, 0.0),
+                )
+                connection.commit()
+            with self.assertRaises(RuntimeError) as raised:
+                ManagerStore(database)
+            self.assertIn("made by a newer Manager", str(raised.exception))
 
 
 if __name__ == "__main__":

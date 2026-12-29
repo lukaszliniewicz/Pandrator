@@ -14,12 +14,12 @@ from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
 from pandrator.web.accounts.auth_contracts import PrincipalKind
-from pandrator.web.accounts.commands import AccountActor, AccountCommands
+from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.api import create_app
 from pandrator.web.auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, AuthService, BootstrapTokenStore
 from pandrator.web.database import Database
 from pandrator.web.models import ApiToken, Job, utcnow
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 
 @dataclass
@@ -108,8 +108,6 @@ MUTATIONS = [
     ("POST", "/api/v1/rvc/models"),
     ("POST", "/api/v1/services/tts/xtts/models"),
     ("DELETE", "/api/v1/services/tts/xtts/models/synthetic"),
-    ("POST", "/api/v1/training"),
-    ("POST", "/api/v1/training/synthetic/retry"),
 ]
 
 

@@ -143,7 +143,7 @@ class WorkspaceCommands:
             updated_at=now,
         )
         session.add(workspace)
-        session.flush([workspace])
+        session.flush()
         session.add(
             WorkspaceMembership(
                 workspace_id=workspace.id,
@@ -389,7 +389,7 @@ class WorkspaceCommands:
             expires_at=now + timedelta(days=7),
         )
         session.add(invitation)
-        session.flush([invitation])
+        session.flush()
         updated = self._bump(session, access, now)
         self._record(
             session,

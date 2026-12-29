@@ -125,7 +125,7 @@ def _directed_segments(
         parent_artifacts = {parent.artifact_id for parent in parents.values() if parent.artifact_id}
         metadata = dict(session.execute(
             select(Artifact.id, Artifact.metadata_json).where(Artifact.id.in_(parent_artifacts))
-        ).tuples().all()) if parent_artifacts else {}
+        ).all()) if parent_artifacts else {}
         current, pending = pending, []
         for child, target in current:
             parent = parents.get(child.parent_take_id or "")
@@ -295,7 +295,6 @@ def assemble_generation_output(
         assemble_audio_plan,
         build_audio_assembly_plan,
         preferred_pcm_format,
-        resolve_assembly_backend,
     )
     from .media_process import MediaProcessCancelled, probe_audio_stream
 
@@ -665,7 +664,6 @@ def assemble_generation_output(
         requested_destination = assemblies_dir / f"assembly-{assembly_id}.{output_format}"
         staging = tempfile.TemporaryDirectory(prefix=f".assembly-{assembly_id}-", dir=assemblies_dir)
         destination = Path(staging.name) / requested_destination.name
-        backend = resolve_assembly_backend()
         fade_in_ms, fade_out_ms = _assembly_fades(audio_settings)
         sample_rate_hz, channels = preferred_pcm_format(
             loaded[0][3],
@@ -740,7 +738,6 @@ def assemble_generation_output(
                     segment_result = assemble_audio_plan(
                         segment_plan,
                         input_path,
-                        backend=backend,
                         work_dir=temporary_path,
                         cancel_event=cancel_event,
                         before_io=_prove_once,
@@ -852,7 +849,6 @@ def assemble_generation_output(
                         trim_silence=trim_silence_enabled_from_settings(audio_settings),
                         output_path=temporary_path / "aligned.wav",
                         diagnostics=alignment_diagnostics,
-                        backend=backend,
                         cancel_event=cancel_event,
                     )
                 )
@@ -898,7 +894,6 @@ def assemble_generation_output(
                 assembly_result = assemble_audio_plan(
                     output_plan,
                     destination,
-                    backend=backend,
                     work_dir=temporary_path,
                     cancel_event=cancel_event,
                     before_io=_prove_once,
@@ -969,7 +964,6 @@ def assemble_generation_output(
             assembly_result = assemble_audio_plan(
                 output_plan,
                 destination,
-                backend=backend,
                 work_dir=assemblies_dir,
                 cancel_event=cancel_event,
                 before_io=_prove_once,

@@ -9,6 +9,7 @@ from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.credentials import (
     hydrate_stt_settings,
+    secret_file_reference,
     shared_provider_credential_key,
     stt_service_credential_key,
 )
@@ -60,6 +61,12 @@ class ProviderApiTests(unittest.TestCase):
         ).get_json()
         self.assertEqual(first["default_temperature"], 0)
         self.assertFalse(second["is_active"])
+        activated = self.client.patch(
+            f"/api/v1/providers/{provider['id']}/models/{second['id']}",
+            json={"is_active": True},
+            headers={**self.headers, "If-Match": f'"{second["revision"]}"'},
+        )
+        self.assertEqual(activated.status_code, 200)
         blocked = self.client.delete(
             f"/api/v1/providers/{provider['id']}/models/{first['id']}",
             json={},
@@ -75,7 +82,9 @@ class ProviderApiTests(unittest.TestCase):
         records = self.client.get(
             f"/api/v1/providers/{provider['id']}/models"
         ).get_json()["items"]
-        self.assertEqual(records, [{**second, "is_active": True, "is_default": True}])
+        remaining = next(item for item in records if item["id"] == second["id"])
+        self.assertTrue(remaining["is_active"])
+        self.assertTrue(remaining["is_default"])
 
     def test_refresh_merges_discovery_without_overwriting_manual_model(self):
         provider = self.client.post(
@@ -437,6 +446,244 @@ class ProviderApiTests(unittest.TestCase):
             headers={**self.headers, "If-Match": '"1"'},
         )
         self.assertEqual(422, rejected_endpoint.status_code)
+
+
+    def test_duplicate_connection_and_model_names_answer_409_with_the_name(self):
+        first = self.client.post(
+            "/api/v1/providers",
+            json={"provider_key": "openai", "label": "Local"},
+            headers=self.headers,
+        )
+        self.assertEqual(first.status_code, 201, first.get_json())
+        duplicate = self.client.post(
+            "/api/v1/providers",
+            json={"provider_key": "openai", "label": "Local"},
+            headers=self.headers,
+        )
+        self.assertEqual(duplicate.status_code, 409, duplicate.get_json())
+        self.assertIn("Local", duplicate.get_json()["error"]["message"])
+
+        provider_id = first.get_json()["id"]
+        model = self.client.post(
+            f"/api/v1/providers/{provider_id}/models",
+            json={"model_id": "model-one"},
+            headers=self.headers,
+        )
+        self.assertEqual(model.status_code, 201, model.get_json())
+        duplicate_model = self.client.post(
+            f"/api/v1/providers/{provider_id}/models",
+            json={"model_id": "model-one"},
+            headers=self.headers,
+        )
+        self.assertEqual(duplicate_model.status_code, 409, duplicate_model.get_json())
+        self.assertIn("model-one", duplicate_model.get_json()["error"]["message"])
+
+        second = self.client.post(
+            "/api/v1/providers",
+            json={"provider_key": "openai", "label": "Second"},
+            headers=self.headers,
+        ).get_json()
+        renamed = self.client.patch(
+            f"/api/v1/providers/{second['id']}",
+            json={"label": "Local"},
+            headers={**self.headers, "If-Match": f'"{second["revision"]}"'},
+        )
+        self.assertEqual(renamed.status_code, 409, renamed.get_json())
+        self.assertIn("Local", renamed.get_json()["error"]["message"])
+
+        other = self.client.post(
+            f"/api/v1/providers/{provider_id}/models",
+            json={"model_id": "model-two"},
+            headers=self.headers,
+        ).get_json()
+        renamed_model = self.client.patch(
+            f"/api/v1/providers/{provider_id}/models/{other['id']}",
+            json={"model_id": "model-one"},
+            headers={**self.headers, "If-Match": f'"{other["revision"]}"'},
+        )
+        self.assertEqual(renamed_model.status_code, 409, renamed_model.get_json())
+        self.assertIn("model-one", renamed_model.get_json()["error"]["message"])
+
+    def test_last_model_and_last_provider_can_be_removed_without_replacement(self):
+        provider = self.client.post(
+            "/api/v1/providers",
+            json={"provider_key": "openai", "label": "Only"},
+            headers=self.headers,
+        ).get_json()
+        model = self.client.post(
+            f"/api/v1/providers/{provider['id']}/models",
+            json={"model_id": "only-model", "is_default": True},
+            headers=self.headers,
+        ).get_json()
+        removed_model = self.client.delete(
+            f"/api/v1/providers/{provider['id']}/models/{model['id']}",
+            json={},
+            headers=self.headers,
+        )
+        self.assertEqual(removed_model.status_code, 204, removed_model.get_json())
+        self.assertEqual(
+            self.client.get(f"/api/v1/providers/{provider['id']}/models").get_json()["items"],
+            [],
+        )
+
+        self.client.post(
+            f"/api/v1/providers/{provider['id']}/models",
+            json={"model_id": "only-model-again", "is_default": True},
+            headers=self.headers,
+        )
+        removed_provider = self.client.delete(
+            f"/api/v1/providers/{provider['id']}",
+            json={},
+            headers=self.headers,
+        )
+        self.assertEqual(removed_provider.status_code, 204, removed_provider.get_json())
+        self.assertEqual(self.client.get("/api/v1/providers").get_json()["items"], [])
+
+    def test_provider_test_uses_one_attempt_and_thirty_seconds_and_shows_reason(self):
+        provider = self.client.post(
+            "/api/v1/providers",
+            json={
+                "provider_key": "openai",
+                "label": "Tested",
+                "api_key": "sk-secret-test-key-123456",
+            },
+            headers=self.headers,
+        ).get_json()
+        self.client.post(
+            f"/api/v1/providers/{provider['id']}/models",
+            json={"model_id": "test-model", "is_default": True},
+            headers=self.headers,
+        )
+        from pandrator.logic.llm_handler import LLMRequestError
+
+        observed = {}
+
+        def refused(*, messages, model_name, llm_settings):
+            observed["timeout"] = llm_settings.request_timeout_seconds
+            observed["attempts"] = llm_settings.llm_max_attempts
+            raise LLMRequestError(
+                "AuthenticationError: Incorrect API key provided", status_code=401
+            )
+
+        with mock.patch(
+            "pandrator.logic.llm_handler.chat_completion_with_metadata",
+            side_effect=refused,
+        ):
+            response = self.client.post(
+                f"/api/v1/providers/{provider['id']}/test",
+                json={},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 422, response.get_json())
+        self.assertEqual(response.get_json()["error"]["code"], "provider_test_failed")
+        self.assertIn("Incorrect API key", response.get_json()["error"]["message"])
+        self.assertEqual(observed, {"timeout": 30, "attempts": 1})
+
+    def test_provider_test_returns_the_redacted_provider_reason(self):
+        api_key = "sk-secret-test-key-123456"
+        provider = self.client.post(
+            "/api/v1/providers",
+            json={
+                "provider_key": "openai",
+                "label": "Redacted reason",
+                "api_key": api_key,
+            },
+            headers=self.headers,
+        ).get_json()
+        self.client.post(
+            f"/api/v1/providers/{provider['id']}/models",
+            json={"model_id": "test-model", "is_default": True},
+            headers=self.headers,
+        )
+
+        class Refused(RuntimeError):
+            status_code = 401
+
+        def completion(**_kwargs):
+            raise Refused(f"Incorrect API key provided: {api_key}")
+
+        with mock.patch(
+            "pandrator.logic.llm_handler._get_litellm_clients",
+            return_value=(completion, None),
+        ):
+            response = self.client.post(
+                f"/api/v1/providers/{provider['id']}/test",
+                json={},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 422, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["error"]["code"], "provider_test_failed")
+        message = payload["error"]["message"]
+        self.assertIn("Incorrect API key provided", message)
+        self.assertIn("[REDACTED]", message)
+        self.assertNotIn(api_key, message)
+
+    def test_provider_test_and_refresh_name_a_broken_key_file(self):
+        good = self.client.post(
+            "/api/v1/providers",
+            json={
+                "provider_key": "openai",
+                "label": "Good",
+                "api_key": "sk-good-secret-key-123456",
+                "options": {"is_custom": True},
+            },
+            headers=self.headers,
+        ).get_json()
+        self.client.post(
+            f"/api/v1/providers/{good['id']}/models",
+            json={"model_id": "good-model", "is_default": True},
+            headers=self.headers,
+        )
+        missing = secret_file_reference(
+            f"{self.temporary.name}/missing-provider-key.secret"
+        )
+        broken = self.client.post(
+            "/api/v1/providers",
+            json={
+                "provider_key": "openai",
+                "label": "Broken",
+                "secret_ref": missing,
+                "options": {"is_custom": True},
+            },
+            headers=self.headers,
+        ).get_json()
+        self.client.post(
+            f"/api/v1/providers/{broken['id']}/models",
+            json={"model_id": "broken-model", "is_active": True},
+            headers=self.headers,
+        )
+        extension = self.app.extensions["pandrator"]
+        settings, selected = build_llm_settings(
+            extension["database"], extension["paths"]
+        )
+        self.assertEqual(f"custom:{good['id']}/good-model", selected)
+        configs = {item["id"]: item for item in settings.provider_configs}
+        self.assertEqual(str(configs[good["id"]]["api_key"]), "sk-good-secret-key-123456")
+        self.assertNotIn(broken["id"], configs)
+        with self.assertRaisesRegex(ValueError, "Broken"):
+            build_llm_settings(
+                extension["database"],
+                extension["paths"],
+                requested_model=f"custom:{broken['id']}/broken-model",
+            )
+        test = self.client.post(
+            f"/api/v1/providers/{broken['id']}/test",
+            json={"model_id": "broken-model"},
+            headers=self.headers,
+        )
+        self.assertEqual(test.status_code, 422, test.get_json())
+        self.assertEqual(test.get_json()["error"]["code"], "credential_unavailable")
+        self.assertIn("Broken", test.get_json()["error"]["message"])
+        refresh = self.client.post(
+            f"/api/v1/providers/{broken['id']}/models/refresh",
+            json={},
+            headers=self.headers,
+        )
+        self.assertEqual(refresh.status_code, 422, refresh.get_json())
+        self.assertEqual(refresh.get_json()["error"]["code"], "credential_unavailable")
+        self.assertIn("Broken", refresh.get_json()["error"]["message"])
+
 
 
 if __name__ == "__main__":

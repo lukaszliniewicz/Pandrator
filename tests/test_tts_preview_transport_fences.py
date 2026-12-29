@@ -35,7 +35,6 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
     monkeypatch.setattr(requests.sessions.Session, "request", forbidden)
-    monkeypatch.setattr(tts_handler, "_get_litellm_speech_client", forbidden)
     monkeypatch.setattr("google.auth.default", forbidden)
     monkeypatch.setattr("google.auth.transport.requests.Request", forbidden)
     with model_acquisition_scope(None):
@@ -344,7 +343,7 @@ def test_vertex_explicit_refresh_and_auth_request_then_speech_are_guarded(
     assert events.count("refresh") == int(allowed >= 1)
 
 
-@pytest.mark.parametrize("method", ["ready", "recovery", "capabilities", "connection", "models", "voices"])
+@pytest.mark.parametrize("method", ["ready", "recovery", "capabilities", "voices"])
 def test_qwen_get_fallback_cannot_swallow_proof_loss(
     monkeypatch: pytest.MonkeyPatch, method: str,
 ) -> None:
@@ -360,8 +359,6 @@ def test_qwen_get_fallback_cannot_swallow_proof_loss(
         "ready": lambda: tts_handler._kobold_qwen_is_ready("https://synthetic.invalid", api_key="namespace"),
         "recovery": lambda: tts_handler._wait_for_kobold_qwen_recovery("https://synthetic.invalid", api_key="namespace", timeout_seconds=1),
         "capabilities": lambda: tts_handler.get_kobold_qwen_batch_capabilities("https://synthetic.invalid", api_key="namespace"),
-        "connection": lambda: tts_handler.check_kobold_qwen_connection("https://synthetic.invalid"),
-        "models": lambda: tts_handler.get_kobold_qwen_models("https://synthetic.invalid"),
         "voices": lambda: tts_handler.get_kobold_qwen_voice_catalog("https://synthetic.invalid", api_key="namespace"),
     }
     with pytest.raises(TtsIoDenied), tts_io_scope(proof_after(1, events)):
@@ -429,7 +426,7 @@ def test_websocket_transport_error_remains_sanitized(monkeypatch: pytest.MonkeyP
     def connect(*_a: Any, **_kw: Any) -> Any:
         raise RuntimeError("synthetic secret namespace and text")
     monkeypatch.setattr("websockets.sync.client.connect", connect)
-    with tts_io_scope(lambda: None), pytest.raises(ValueError) as caught:
+    with tts_io_scope(lambda: None), pytest.raises(RuntimeError) as caught:
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
             base_url="https://synthetic.invalid", api_key="namespace", model_id=ELEVENLABS_V4_TURBO_MODEL,
             voice_id="voice", text="Hello.", output_format="mp3_44100_128",

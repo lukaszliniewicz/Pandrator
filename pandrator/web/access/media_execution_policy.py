@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, NamedTuple, NoReturn, TypeGuard
 
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -21,7 +21,7 @@ from ..accounts.job_authorization import require_execution_actor_in_session
 from ..job_execution import current_job_lease
 from ..job_inputs import artifact_job_ownership
 from ..model_base import utcnow
-from ..models import Artifact, Job, WorkflowRun
+from ..models import Artifact, Job
 from .artifact_visibility import artifact_roots_clause, resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction
 
@@ -121,6 +121,8 @@ def _active_legacy_job(
     session: Session,
     lease: object,
     payload: Mapping[str, Any],
+    *,
+    allow_cancel_requested: bool = False,
 ) -> _JobHeader:
     job_id, owner_id, generation = _lease_values(lease)
     if not _identifier(payload.get("_job_id")) or payload["_job_id"] != job_id:
@@ -128,7 +130,9 @@ def _active_legacy_job(
     header = _read_job_header(session, job_id)
     if (
         header is None
-        or header.status != "running"
+        or header.status not in (
+            {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
+        )
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation
@@ -151,17 +155,6 @@ def _header_source_clause(header: _JobHeader) -> ColumnElement[bool]:
     ]
     if header.session_id is not None:
         clauses.append(Artifact.session_id == header.session_id)
-    if header.workflow_run_id is not None:
-        if header.session_id is None:
-            _deny()
-        clauses.append(
-            exists(
-                select(WorkflowRun.id).where(
-                    WorkflowRun.id == header.workflow_run_id,
-                    WorkflowRun.session_id == header.session_id,
-                )
-            )
-        )
     return and_(*clauses)
 
 

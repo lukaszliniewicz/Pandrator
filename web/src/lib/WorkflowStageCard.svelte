@@ -38,10 +38,11 @@
     runLabel = '',
     historyLoading = false,
     runDisabled = false,
+    starting = false,
     outputsOnly = false,
     onpreviewversion,
     inputControls,
-    languageVersions,
+    extra,
     onsettings,
     ontoggle,
     onrun,
@@ -62,10 +63,13 @@
     runLabel?: string;
     historyLoading?: boolean;
     runDisabled?: boolean;
+    /** Its start is being checked and sent. */
+    starting?: boolean;
     outputsOnly?: boolean;
     onpreviewversion?: (artifact: StageArtifact) => void;
     inputControls?: Snippet;
-    languageVersions?: Snippet;
+    /** Under the description, in both modes. */
+    extra?: Snippet;
     onsettings: () => void;
     ontoggle: (enabled: boolean) => void;
     onrun: () => void;
@@ -188,9 +192,7 @@
       ),
       retryCount: Math.max(
         0,
-        metadataNumber(metadata, 'isolated_retry_count', 'retry_count') ||
-          metadataNumber(metadata, 'cluster_retries') +
-            metadataNumber(metadata, 'individual_retries')
+        metadataNumber(metadata, 'isolated_retry_count', 'retry_count')
       ),
       outsideMediaCount: Math.max(
         0,
@@ -313,12 +315,14 @@
           type="button"
           class="btn btn-primary btn-sm"
           disabled={runDisabled || stage.status === 'unavailable'}
+          aria-busy={starting}
           onclick={stage.status === 'failed' &&
           stage.agent_run_id &&
           stage.resumable
             ? onresume
             : onrun}
         >
+          {#if starting}<LoaderCircle size={14} class="animate-spin" />{/if}
           {stage.status === 'failed'
             ? stage.resumable
               ? 'Resume'
@@ -340,7 +344,7 @@
       </div>{/if}
     <RunMetrics {stage} />
     {#if stage.status === 'failed' && stage.detail}<p
-        class="mt-3 text-sm text-red-500"
+        class="mt-3 text-sm text-[var(--danger)]"
         role="alert"
       >
         {stage.detail}
@@ -351,7 +355,7 @@
     {:else if stage.status === 'unavailable'}<p class="muted mt-2 text-xs">
         {stage.explanation}
       </p>{/if}
-    {#if languageVersions}{@render languageVersions()}{/if}
+    {#if extra}{@render extra()}{/if}
   </article>
 {:else}
   <article
@@ -393,7 +397,7 @@
             {stage.explanation}
           </p>
 
-          {#if languageVersions}{@render languageVersions()}{/if}
+          {#if extra}{@render extra()}{/if}
 
           {#if collapsibleNow}
             <div
@@ -564,7 +568,7 @@
             {/if}
 
             {#if stage.detail && stage.status === 'failed'}
-              <p class="mt-2 text-xs text-red-500">{stage.detail}</p>
+              <p class="mt-2 text-xs text-[var(--danger)]">{stage.detail}</p>
             {/if}
 
             {#if elapsedSeconds != null || stage.usage || (costAware && stage.run_metrics)}
@@ -670,7 +674,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
@@ -681,9 +685,13 @@
                   ? onresume
                   : onrun}
                 disabled={runDisabled || stage.status === 'unavailable'}
+                aria-busy={starting}
                 class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
               >
-                <Play size={16} />
+                {#if starting}<LoaderCircle
+                    size={16}
+                    class="animate-spin"
+                  />{:else}<Play size={16} />{/if}
                 {stage.status === 'failed' &&
                 stage.agent_run_id &&
                 stage.resumable
@@ -714,7 +722,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
@@ -725,9 +733,13 @@
                   ? onresume
                   : onrun}
                 disabled={runDisabled || stage.status === 'unavailable'}
+                aria-busy={starting}
                 class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
               >
-                <Play size={16} />
+                {#if starting}<LoaderCircle
+                    size={16}
+                    class="animate-spin"
+                  />{:else}<Play size={16} />{/if}
                 {stage.key === 'export'
                   ? 'Export now'
                   : stage.status === 'failed' &&

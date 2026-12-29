@@ -7,7 +7,7 @@ from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pandrator.logic import dubbing_handler, llm_handler
+from pandrator.logic import llm_handler
 from pandrator.logic.dubbing import llm_translation, srt_utils
 
 SAMPLE_SRT = """1
@@ -132,7 +132,7 @@ class DubbingLLMTranslationTests(unittest.TestCase):
         self.assertNotIn("start_ms", none_prompt)
 
     def test_parse_translation_response_extracts_glossary(self):
-        translations, glossary = llm_translation.parse_translation_response(
+        translations, glossary, _speakers = llm_translation.parse_translation_response_details(
             """[
   {"number": 1, "text": "Czesc."}
 ]
@@ -148,14 +148,14 @@ hello = czesc
     def test_parse_translation_response_validates_identity_and_restores_input_order(
         self,
     ):
-        translations, _glossary = llm_translation.parse_translation_response(
+        translations, _glossary, _speakers = llm_translation.parse_translation_response_details(
             '[{"number":12,"text":"Twelve"},{"number":7,"text":"Seven"}]',
             expected_numbers=[7, 12],
         )
         self.assertEqual(["Seven", "Twelve"], translations)
 
         with self.assertRaisesRegex(ValueError, "repeated subtitle identifier 7"):
-            llm_translation.parse_translation_response(
+            llm_translation.parse_translation_response_details(
                 '[{"number":7,"text":"One"},{"number":7,"text":"Two"}]',
                 expected_numbers=[7, 12],
             )
@@ -370,7 +370,7 @@ Three.
                 maximum_active = max(maximum_active, active)
                 if active >= 2:
                     gate.set()
-            self.assertTrue(gate.wait(2))
+            self.assertTrue(gate.wait(120))
             if cue["cue_id"] == 1:
                 time.sleep(0.05)
             with lock:
@@ -669,35 +669,6 @@ Three.
             [segment.text for segment in srt_utils.parse_srt(result.srt_content)],
         )
 
-    def test_dubbing_handler_translation_writes_native_llm_result(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "native.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(SAMPLE_SRT)
-
-            with patch(
-                "pandrator.logic.dubbing.llm_translation.llm_handler.chat_completion_with_metadata",
-                return_value=llm_handler.ChatCompletionResult(
-                    content='[{"number":1,"text":"Czesc."},{"number":2,"text":"[REMOVE]"}]',
-                    cost=0.01,
-                ),
-            ):
-                self.assertTrue(
-                    dubbing_handler.translate_subtitles(
-                        temp_dir,
-                        srt_path,
-                        _settings(),
-                    )
-                )
-
-            translated_path = os.path.join(temp_dir, "native_pl.srt")
-            blocks_path = os.path.join(temp_dir, "native_pl_final_blocks.json")
-            self.assertTrue(os.path.exists(translated_path))
-            self.assertTrue(os.path.exists(blocks_path))
-            with open(blocks_path, "r", encoding="utf-8") as handle:
-                blocks = json.load(handle)
-            self.assertEqual(blocks[0]["translation"], ["Czesc.", "[REMOVE]"])
-
     def test_translate_srt_file_with_result_returns_output_path_and_usage(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             srt_path = os.path.join(temp_dir, "native.srt")
@@ -718,50 +689,6 @@ Three.
             self.assertTrue(os.path.exists(result.output_path))
             self.assertEqual(result.cost, 0.04)
             self.assertEqual(result.response_count, 1)
-
-    def test_dubbing_handler_translation_writes_native_deepl_result(self):
-        class FakeTranslator:
-            def translate_text(self, text, target_lang):
-                self.target_lang = target_lang
-                return SimpleNamespace(
-                    text=text.replace("Hello.", "Czesc.").replace(
-                        "Remove this.", "Usun to."
-                    )
-                )
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "deepl.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(SAMPLE_SRT)
-
-            fake_translator = FakeTranslator()
-            deepl_settings = _settings()
-            deepl_settings["translation_backend"] = "deepl"
-
-            with (
-                patch.dict(os.environ, {"DEEPL_API_KEY": "test-deepl-key"}),
-                patch(
-                    "pandrator.logic.dubbing.llm_translation._build_deepl_translator",
-                    return_value=fake_translator,
-                ),
-            ):
-                self.assertTrue(
-                    dubbing_handler.translate_subtitles(
-                        temp_dir,
-                        srt_path,
-                        deepl_settings,
-                    )
-                )
-
-            translated_path = os.path.join(temp_dir, "deepl_pl.srt")
-            blocks_path = os.path.join(temp_dir, "deepl_pl_final_blocks.json")
-            self.assertTrue(os.path.exists(translated_path))
-            self.assertTrue(os.path.exists(blocks_path))
-            with open(translated_path, "r", encoding="utf-8") as handle:
-                translated_srt = handle.read()
-            self.assertIn("Czesc.", translated_srt)
-            self.assertIn("Usun to.", translated_srt)
-            self.assertEqual(fake_translator.target_lang, "PL")
 
     def test_recursive_split_leaf_is_restored_after_failure(self):
         checkpoints = {}

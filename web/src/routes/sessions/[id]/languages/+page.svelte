@@ -19,10 +19,8 @@
   import { projectHref } from '$lib/project-library';
   import LanguagePicker from '$lib/LanguagePicker.svelte';
   import ProjectOperationPanel from '$lib/ProjectOperationPanel.svelte';
-  import {
-    translationBranchStatus,
-    translationLanguageName as languageName
-  } from '$lib/translation-project-display';
+  import { languageLabel as languageName } from '$lib/language-registry';
+  import { translationBranchStatus } from '$lib/translation-project-display';
 
   const context = useSessionContext();
   const sessionId = $derived(String(page.params.id));
@@ -363,7 +361,7 @@
       ]);
       if (
         !busy &&
-        batch.session_ids.some((id) => related.has(id)) &&
+        (batch.everything || batch.session_ids.some((id) => related.has(id))) &&
         batch.resources.some((resource) =>
           ['sessions', 'workflow', 'jobs', 'output'].includes(resource)
         )
@@ -394,7 +392,7 @@
   </div>
   {#if error}<p
       role="alert"
-      class="rounded-xl bg-red-500/10 p-4 text-sm text-red-500"
+      class="rounded-xl bg-red-500/10 p-4 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}
@@ -525,7 +523,7 @@
             </div>
           {/if}
           {#if branch.target_language_matches_settings === false}<p
-              class="mt-2 text-sm text-red-500"
+              class="mt-2 text-sm text-[var(--danger)]"
               role="alert"
             >
               Translation settings use {languageName(
@@ -541,11 +539,11 @@
                   {#if item.state.coverage_unverified}<p class="muted mt-1">
                       Language coverage unverified
                     </p>{/if}{#each item.state.reasons ?? [] as reason}<p
-                      class="mt-1 break-words text-red-500"
+                      class="mt-1 break-words text-[var(--danger)]"
                     >
                       {reason}
                     </p>{/each}{#if item.state.failure?.message}<p
-                      class="mt-1 break-words text-red-500"
+                      class="mt-1 break-words text-[var(--danger)]"
                     >
                       {item.state.failure.message}
                     </p>{/if}{#if item.state.active_job_id && item.state.progress_detail}<p

@@ -16,7 +16,7 @@ from pandrator.logic.model_acquisition import (
 def transport(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, dict]:
     payload = {"model": "xtts_v2", "input": "Synthetic speech", "voice": "default"}
     monkeypatch.setattr(tts_handler, "_build_xtts_openai_payload", lambda *_: payload)
-    monkeypatch.setattr(tts_handler, "_openai_auth_headers", lambda: {"X-Test": "synthetic"})
+    monkeypatch.setattr(tts_handler, "_openai_auth_headers", lambda *_: {"X-Test": "synthetic"})
     monkeypatch.setattr(
         tts_handler,
         "_openai_audio_speech_urls",

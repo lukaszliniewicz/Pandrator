@@ -62,6 +62,7 @@ from .settings_policy import (
     clamp_mix_levels,
     normalize_stt_engine_aliases,
     normalize_subtitle_limit_override,
+    output_builtin_defaults,
     split_legacy_stt_settings,
     stable_hash,
     validate_audio_pause_settings,
@@ -73,6 +74,8 @@ from .settings_policy import (
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
     without_chapter_pause_marker,
+    without_empty_format,
+    without_single_work_details,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .source_resolution import classify_source, resolve_media_source
@@ -715,8 +718,9 @@ class WorkspaceSettingsService:
             "applicable_groups": applicable_groups,
         }
 
+    @classmethod
     def _hidden_layers_in_session(
-        self,
+        cls,
         session: Session,
         section: str,
         workspace_id: str,
@@ -831,18 +835,19 @@ class WorkspaceSettingsService:
         with self.database.snapshot_session() as session:
             return self.get_in_session(session, session_id, section)
 
+    @classmethod
     def get_in_session(
-        self,
+        cls,
         session: Session,
         session_id: str,
         section: str,
     ) -> dict[str, Any]:
         """Return the complete settings representation from one transaction."""
 
-        section = self._validate_section(section)
+        section = cls._validate_section(section)
         require_current_session_access(session, session_id)
         actual_workspace_id = _session_workspace_id(session, session_id)
-        return self._get_in_workspace(
+        return cls._get_in_workspace(
             session,
             session_id,
             section,
@@ -850,8 +855,9 @@ class WorkspaceSettingsService:
             _service_config_cache={},
         )
 
+    @classmethod
     def _prepare_read_context(
-        self,
+        cls,
         session: Session,
         session_id: str,
         workspace_id: str,
@@ -861,7 +867,7 @@ class WorkspaceSettingsService:
         # The public resolve API accepts case/whitespace variants, while the
         # stored keys always use canonical section names. Normalize only the
         # bulk-read keys; preserve caller-facing response keys in resolve().
-        canonical_sections = [self._validate_section(section) for section in sections]
+        canonical_sections = [cls._validate_section(section) for section in sections]
         keys = {f"defaults.{section}" for section in canonical_sections}
         override_sections = set(canonical_sections)
         if "subtitles" in override_sections:
@@ -905,8 +911,9 @@ class WorkspaceSettingsService:
             outcome_value=outcome_value,
         )
 
+    @classmethod
     def _get_in_workspace(
-        self,
+        cls,
         session: Session,
         session_id: str,
         section: str,
@@ -916,7 +923,7 @@ class WorkspaceSettingsService:
         _service_config_cache: dict | None = None,
     ) -> dict[str, Any]:
         """Resolve one section inside an already validated workspace."""
-        section = self._validate_section(section)
+        section = cls._validate_section(section)
         if _read_context is not None and (
             _read_context.session_id != session_id
             or _read_context.workspace_id != workspace_id
@@ -933,7 +940,7 @@ class WorkspaceSettingsService:
             raise KeyError(session_id)
         read_context = _read_context
         if section == "subtitles" and read_context is None:
-            read_context = self._prepare_read_context(
+            read_context = cls._prepare_read_context(
                 session, session_id, workspace_id, ["subtitles"]
             )
         if read_context is None:
@@ -959,8 +966,11 @@ class WorkspaceSettingsService:
             global_value = without_chapter_pause_marker(global_value)
             override_value = without_chapter_pause_marker(override_value)
         elif section == "output":
-            global_value = clamp_mix_levels(global_value)
-            override_value = clamp_mix_levels(override_value or {})
+            builtin = output_builtin_defaults(session_record.workflow_kind)
+            global_value = without_empty_format(
+                without_single_work_details(clamp_mix_levels(global_value))
+            )
+            override_value = without_empty_format(clamp_mix_levels(override_value or {}))
         elif section == "subtitles":
             if read_context is None:
                 raise AssertionError("Subtitle read context was not prepared.")
@@ -1039,7 +1049,7 @@ class WorkspaceSettingsService:
         elif section == "tts" and speech_language:
             session_context = {"language": speech_language}
         elif section == "output":
-            output_context = self._output_context(session, session_record)
+            output_context = cls._output_context(session, session_record)
             # A subtitle workspace should produce a portable subtitle file
             # without requiring users to opt out of application-wide media
             # defaults. Session overrides still win when deliberately set.
@@ -1157,7 +1167,7 @@ class WorkspaceSettingsService:
             "revision": override.revision if override else 0,
             "global_revision": global_record.revision if global_record else 0,
         }
-        service_layer, provider_layer, selected_service = self._hidden_layers_in_session(
+        service_layer, provider_layer, selected_service = cls._hidden_layers_in_session(
             session,
             section,
             workspace_id,
@@ -1179,7 +1189,7 @@ class WorkspaceSettingsService:
             for key, field in settings_provenance(result, list(effective)).items()
         }
         if section == "tts":
-            result["tts_route"] = self._tts_route(
+            result["tts_route"] = cls._tts_route(
                 global_value=global_value,
                 service_layer=service_layer,
                 provider_layer=provider_layer,
@@ -1198,7 +1208,7 @@ class WorkspaceSettingsService:
             # Translation settings may change the requested language without
             # renaming the session or its project branch. Preview the language
             # the translation workflow will actually use.
-            translation = self._get_in_workspace(
+            translation = cls._get_in_workspace(
                 session,
                 session_id,
                 "translation",
@@ -1550,7 +1560,6 @@ class WorkspaceSettingsService:
                         "mix_ducking",
                         "mix_attack_ms",
                         "mix_release_ms",
-                        "mix_audio_bitrate",
                     ):
                         value.pop(key, None)
         record = session.get(

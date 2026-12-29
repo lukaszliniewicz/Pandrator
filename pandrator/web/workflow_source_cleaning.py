@@ -13,6 +13,7 @@ from .access.contracts import AccessDenied
 from .access.session_policy import SessionNotFound
 from .access.source_preparation_policy import require_source_cleaning_access
 from .accounts.execution_actor import current_execution_actor
+from .credentials import redact_inline_secrets
 from .job_execution import current_job_lease
 from .models import AgentRun, AgentStep, Artifact, UsageEvent, new_id, utcnow
 from .usage_identity import bind_usage_ownership
@@ -125,6 +126,56 @@ def _why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
         f"Pandrator found no text in {filename}, and text recognition (OCR) found none on its "
         "pages either. Choose another file."
     )
+
+
+def _record_spent_cleaning_usage(
+    context: SourceWorkflowContext,
+    *,
+    session_id: str,
+    job_id: str | None,
+    model_name: str,
+    result: Any | None,
+) -> None:
+    """Store usage already spent when a non-callback cleaning run fails."""
+    if result is None:
+        return
+    raw_usage = getattr(result, "usage", None)
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
+    detail = (
+        usage.get("prompt_tokens_details")
+        or usage.get("input_tokens_details")
+        or usage.get("token_details")
+        or {}
+    )
+    detail = detail if isinstance(detail, dict) else {}
+    model = str(getattr(result, "model", "") or model_name)
+    provider_key = model.split("/", 1)[0] if "/" in model else model
+    raw_cost = getattr(result, "cost", None)
+    cost_source = ",".join(
+        dict.fromkeys(
+            source
+            for source in str(getattr(result, "cost_source", "") or "").split(",")
+            if source
+        )
+    )
+    with context.database.immediate_session() as session:
+        event = UsageEvent(
+            session_id=session_id,
+            job_id=job_id,
+            stage="source_cleaning",
+            provider_key=provider_key,
+            model_id=model,
+            input_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
+            cached_input_tokens=int(
+                usage.get("cached_prompt_tokens") or detail.get("cached_tokens") or 0
+            ),
+            output_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
+            cost_usd=float(raw_cost) if raw_cost is not None else None,
+            cost_source=cost_source or None,
+            raw_usage_json=usage,
+        )
+        bind_usage_ownership(session, event)
+        session.add(event)
 
 
 def clean_source(
@@ -371,25 +422,65 @@ def clean_source(
                 cancel_event=cancel_event,
             )
         prove()
-        pipeline = source_cleaning.run_cleaning_pipeline(
-            document,
-            llm_settings=llm_settings,
-            config=source_cleaning.SourceCleaningPipelineConfig(
-                model_name=model_name,
-                remove_footnotes=bool(settings.get("remove_footnotes", False)),
-                filter_citations=bool(settings.get("filter_citations", True)),
-                total_max_iterations=total_iterations,
-                phase_max_iterations=phase_iterations
-                if isinstance(phase_iterations, dict)
-                else None,
-                phase_names=requested_phase_names,
-                baseline_operations=deterministic_operations,
-            ),
-            progress_callback=phase_progress,
-            stop_event=stop_event,
-            **completion_kwargs,
-        )
+        try:
+            pipeline = source_cleaning.run_cleaning_pipeline(
+                document,
+                llm_settings=llm_settings,
+                config=source_cleaning.SourceCleaningPipelineConfig(
+                    model_name=model_name,
+                    remove_footnotes=bool(settings.get("remove_footnotes", False)),
+                    total_max_iterations=total_iterations,
+                    phase_max_iterations=phase_iterations
+                    if isinstance(phase_iterations, dict)
+                    else None,
+                    phase_names=requested_phase_names,
+                    baseline_operations=deterministic_operations,
+                ),
+                progress_callback=phase_progress,
+                stop_event=stop_event,
+                **completion_kwargs,
+            )
+        except Exception as error:
+            from pandrator.logic.llm_handler import LLMRequestError
+            from pandrator.logic.source_cleaning.agent import SourceCleaningModelError
+
+            if not present_actor and isinstance(
+                error, (SourceCleaningModelError, LLMRequestError, InterruptedError)
+            ):
+                _record_spent_cleaning_usage(
+                    context,
+                    session_id=session_id,
+                    job_id=str(payload.get("_job_id") or "") or None,
+                    model_name=model_name,
+                    result=getattr(error, "result", None),
+                )
+            raise
         prove()
+        if not present_actor:
+            usage = pipeline.llm_usage
+            models = list(usage.get("models") or [])
+            details_raw = usage.get("token_details")
+            details = details_raw if isinstance(details_raw, dict) else {}
+            with context.database.immediate_session() as session:
+                event = UsageEvent(
+                    session_id=session_id,
+                    job_id=str(payload.get("_job_id") or "") or None,
+                    stage="source_cleaning",
+                    provider_key=(
+                        models[0].split("/", 1)[0] if models else model_name.split("/", 1)[0]
+                    ),
+                    model_id=(models[0] if models else model_name),
+                    input_tokens=int(usage.get("prompt_tokens") or 0),
+                    cached_input_tokens=int(details.get("cached_tokens") or 0),
+                    output_tokens=int(usage.get("completion_tokens") or 0),
+                    cost_usd=float(usage["cost_usd"])
+                    if usage.get("cost_usd") is not None
+                    else None,
+                    cost_source=",".join(usage.get("cost_sources") or []) or None,
+                    raw_usage_json=usage,
+                )
+                bind_usage_ownership(session, event)
+                session.add(event)
         if cancel_event.is_set():
             return {}
         progress(0.9, "Source-cleaning analysis complete")
@@ -423,31 +514,6 @@ def clean_source(
             cleaning_result,
             str(audit_dir),
         )
-        if not present_actor:
-            usage = pipeline.llm_usage
-            models = list(usage.get("models") or [])
-            details_raw = usage.get("token_details")
-            details = details_raw if isinstance(details_raw, dict) else {}
-            with context.database.immediate_session() as session:
-                event = UsageEvent(
-                    session_id=session_id,
-                    job_id=str(payload.get("_job_id") or "") or None,
-                    stage="source_cleaning",
-                    provider_key=(
-                        models[0].split("/", 1)[0] if models else model_name.split("/", 1)[0]
-                    ),
-                    model_id=(models[0] if models else model_name),
-                    input_tokens=int(usage.get("prompt_tokens") or 0),
-                    cached_input_tokens=int(details.get("cached_tokens") or 0),
-                    output_tokens=int(usage.get("completion_tokens") or 0),
-                    cost_usd=float(usage["cost_usd"])
-                    if usage.get("cost_usd") is not None
-                    else None,
-                    cost_source=",".join(usage.get("cost_sources") or []) or None,
-                    raw_usage_json=usage,
-                )
-                bind_usage_ownership(session, event)
-                session.add(event)
         extraction = "agentic"
     if not cleaned_text.strip():
         raise ValueError(_why_empty(source_path.name, baseline_text, pdf_document))
@@ -498,7 +564,11 @@ def clean_source(
             session_id=session_id,
             parent_ids=[source_id, baseline_artifact.id],
             settings=settings,
-            metadata={"extraction": extraction, "report": report},
+            metadata={
+                "extraction": extraction,
+                "report": report,
+                "requested_settings": redact_inline_secrets(settings),
+            },
             _prepared=clean_prepared,
         )
         artifact_id, artifact_path = artifact.id, artifact.relative_path

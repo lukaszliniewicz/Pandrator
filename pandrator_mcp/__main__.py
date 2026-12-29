@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
 import sys
 import uuid
 from pathlib import Path
@@ -26,7 +28,12 @@ from .enrollment import (
     registry_for_store,
 )
 from .errors import PandratorMcpError
-from .host_config import render_host_config, render_http_host_config
+from .host_config import (
+    HOST_IDS,
+    HTTP_HOST_IDS,
+    render_host_config,
+    render_http_host_config,
+)
 from .http import MCP_HTTP_HOST, MCP_HTTP_PATH, MCP_HTTP_PORT, read_bearer_token, run_http_server
 from .network_policy import TargetMode
 from .server import build_server
@@ -39,6 +46,7 @@ from .targets import (
     TargetProfile,
     TargetRegistry,
     TargetStore,
+    merge_identity_pin,
 )
 
 _MODE_ALIASES = {
@@ -91,20 +99,38 @@ def _credential_reference(
     )
 
 
-def _profile_from_args(args: argparse.Namespace) -> TargetProfile:
+def _profile_from_args(
+    args: argparse.Namespace,
+    *,
+    previous: TargetProfile | None = None,
+) -> TargetProfile:
     mode = _MODE_ALIASES[args.mode]
-    application_client_id = (
-        str(args.client_id or uuid.uuid4()) if mode != TargetMode.LOCAL_MANAGED else None
-    )
-    manager_client_id = (
-        str(args.recovery_client_id or application_client_id or uuid.uuid4())
-        if args.recovery_origin
+    if mode == TargetMode.LOCAL_MANAGED:
+        application_client_id = None
+    elif args.client_id:
+        application_client_id = str(args.client_id)
+    elif previous is not None and previous.automation_client_id:
+        application_client_id = previous.automation_client_id
+    else:
+        application_client_id = str(uuid.uuid4())
+    if args.recovery_origin:
+        if args.recovery_client_id:
+            manager_client_id = str(args.recovery_client_id)
+        elif previous is not None and previous.manager_automation_client_id:
+            manager_client_id = previous.manager_automation_client_id
+        else:
+            manager_client_id = application_client_id or str(uuid.uuid4())
+    else:
+        manager_client_id = None
+    workspace = (
+        str(args.workspace.expanduser().resolve(strict=False))
+        if args.workspace
         else None
     )
     return TargetProfile(
         name=args.name,
         mode=mode,
-        workspace=str(args.workspace) if args.workspace else None,
+        workspace=workspace,
         application_origin=args.origin,
         manager_recovery_origin=args.recovery_origin,
         allowed_private_cidrs=tuple(args.allowed_cidr or ()),
@@ -126,6 +152,12 @@ def _profile_from_args(args: argparse.Namespace) -> TargetProfile:
             args.recovery_credential_backend,
             args.recovery_credential_reference,
             audience="manager_recovery",
+        ),
+        local_source_roots=(
+            previous.local_source_roots if previous is not None else ()
+        ),
+        local_output_root=(
+            previous.local_output_root if previous is not None else None
         ),
     )
 
@@ -193,25 +225,42 @@ def _delete_local_enrollment(
     name: str,
     *,
     audience: Literal["application", "manager_recovery"],
-) -> tuple[TargetProfile, bool]:
+) -> tuple[TargetProfile, bool, str | None]:
     profile = _target_profile(store, name)
     if audience == "application":
         reference = profile.application_credential
     else:
         reference = profile.manager_recovery_credential
     if reference is None:
-        return profile, False
-    CredentialResolver().delete(
-        reference,
-        audience=audience,
-    )
+        return profile, False, None
+    retained_environment_variable: str | None = None
+    if reference.backend == "environment":
+        retained_environment_variable = reference.reference
+    else:
+        CredentialResolver().delete(
+            reference,
+            audience=audience,
+        )
     return (
         store.clear_enrollment(
             name,
             audience=audience,
         ),
         True,
+        retained_environment_variable,
     )
+
+
+def _shell_argument(value: object) -> str:
+    """Quote a value the way the person's own command line reads it."""
+    if os.name == "nt":
+        text = str(value)
+        if "$" in text or "`" in text:
+            # PowerShell, the usual shell, would read these as its own.
+            return "'" + text.replace("'", "''") + "'"
+        # In both shells of Windows; a path cannot contain this quotation mark.
+        return f'"{text}"'
+    return shlex.quote(str(value))
 
 
 def _print_json(value: object, *, stream=None) -> None:
@@ -485,12 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     host_config.add_argument(
         "host",
-        choices=(
-            "codex",
-            "claude-code",
-            "opencode",
-            "antigravity",
-        ),
+        choices=HOST_IDS,
     )
     host_config.add_argument("--target", required=True)
     host_config.add_argument(
@@ -513,12 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     managed_host_config.add_argument(
         "host",
-        choices=(
-            "codex",
-            "claude-code",
-            "opencode",
-            "antigravity",
-        ),
+        choices=HTTP_HOST_IDS,
     )
     managed_host_config.add_argument("--workspace", type=Path, required=True)
     managed_host_config.add_argument(
@@ -555,24 +594,26 @@ def _pin_target(args: argparse.Namespace) -> dict[str, object]:
         local_discovery=discover_local_application,
     )
     profile = registry.get(args.name)
-    existing = profile.expected_identity
-    if existing.application_instance_id and not args.replace_identity:
-        raise ValueError(
-            "This target already has an identity pin; use "
-            "--replace-identity only after verifying the instance change."
-        )
     application = ApplicationClient(
         registry.bind(args.name),
         CredentialResolver(),
         local_bootstrap=bootstrap_local_application,
     )
-    identity = application.identity(validate_expected=not args.replace_identity)
-    expectation = TargetIdentityExpectation(
+    try:
+        identity = application.identity(validate_expected=False)
+    finally:
+        application.session.close()
+    observed = TargetIdentityExpectation(
         application_instance_id=str(identity["instance_id"]),
         canonical_application_origin=str(identity["canonical_origin"]),
         manager_instance_id=(
             str(identity["manager_instance_id"]) if identity.get("manager_instance_id") else None
         ),
+    )
+    expectation = merge_identity_pin(
+        profile.expected_identity,
+        observed,
+        replace=bool(args.replace_identity),
     )
     updated = store.update_identity(args.name, expectation)
     return {
@@ -665,7 +706,39 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "target":
             store = TargetStore(args.config)
             if args.target_command == "add":
-                profile = _profile_from_args(args)
+                existing = next(
+                    (
+                        item
+                        for item in store.load()
+                        if item.name == args.name
+                    ),
+                    None,
+                )
+                if args.replace and existing is not None:
+                    logout_commands: list[str] = []
+                    logout = "pandrator-mcp target "
+                    if args.config != default_configuration_path():
+                        logout += f"--config {_shell_argument(args.config)} "
+                    logout += f"logout {args.name} "
+                    if existing.application_credential is not None:
+                        logout_commands.append(
+                            f"{logout}--yes"
+                        )
+                    if existing.manager_recovery_credential is not None:
+                        logout_commands.append(
+                            f"{logout}--manager-recovery --yes"
+                        )
+                    if logout_commands:
+                        raise ValueError(
+                            "This target still holds a saved credential reference. "
+                            "Run "
+                            + " and ".join(logout_commands)
+                            + " first, then replace the target."
+                        )
+                profile = _profile_from_args(
+                    args,
+                    previous=existing if args.replace else None,
+                )
                 store.put(profile, replace=args.replace)
                 _print_json(
                     {
@@ -789,20 +862,24 @@ def main(argv: list[str] | None = None) -> int:
                         "deliberately. Neither option revokes remote clients."
                     )
                 deleted_audiences: list[str] = []
+                retained_variables: list[str] = []
                 if args.delete_local_credentials:
                     for audience in configured_audiences:
-                        _updated, deleted = _delete_local_enrollment(
+                        _updated, deleted, retained = _delete_local_enrollment(
                             store,
                             args.name,
                             audience=audience,
                         )
-                        if deleted:
+                        if deleted and retained is None:
                             deleted_audiences.append(audience)
+                        if retained is not None:
+                            retained_variables.append(retained)
                 removed = store.remove(args.name)
                 _print_json(
                     {
                         "removed": removed.name,
                         "local_credentials_deleted": (deleted_audiences),
+                        "environment_variables_retained": retained_variables,
                         "local_credentials_preserved": bool(
                             configured_audiences and args.keep_local_credentials
                         ),
@@ -818,7 +895,7 @@ def main(argv: list[str] | None = None) -> int:
                     "manager_recovery" if args.manager_recovery else "application"
                 )
                 before = _target_profile(store, args.name)
-                _updated, deleted = _delete_local_enrollment(
+                _updated, cleared, retained = _delete_local_enrollment(
                     store,
                     args.name,
                     audience=audience,
@@ -826,16 +903,22 @@ def main(argv: list[str] | None = None) -> int:
                 guidance = [
                     item for item in _revocation_guidance(before) if item["audience"] == audience
                 ]
-                _print_json(
-                    {
-                        "target": args.name,
-                        "audience": audience,
-                        "local_credential_deleted": deleted,
-                        "profile_enrollment_cleared": deleted,
-                        "remote_client_revoked": False,
-                        "remote_revocation": guidance,
-                    }
-                )
+                payload: dict[str, object] = {
+                    "target": args.name,
+                    "audience": audience,
+                    "local_credential_deleted": bool(cleared and retained is None),
+                    "profile_enrollment_cleared": cleared,
+                    "environment_variable_retained": retained,
+                    "remote_client_revoked": False,
+                    "remote_revocation": guidance,
+                }
+                if retained is not None:
+                    payload["message"] = (
+                        "The credential reference was forgotten. "
+                        f"The environment variable {retained} remains and still "
+                        "holds the secret."
+                    )
+                _print_json(payload)
                 return 0
             if args.target_command == "test":
                 report = diagnose_target(
@@ -884,6 +967,10 @@ def main(argv: list[str] | None = None) -> int:
                         credential_reference=(args.credential_reference),
                     )
                 _print_json(summary.as_dict())
+                print(
+                    "After a login, restart the MCP server so it uses the new credential.",
+                    file=sys.stderr,
+                )
                 return 0
             if args.target_command == "configure-recovery":
                 updated = store.configure_manager_recovery(
@@ -903,8 +990,21 @@ def main(argv: list[str] | None = None) -> int:
             if args.target_command == "pin":
                 _print_json(_pin_target(args))
                 return 0
-    except (PandratorMcpError, ValidationError, ValueError) as error:
-        code = error.code if isinstance(error, PandratorMcpError) else "validation_error"
+    except (
+        PandratorMcpError,
+        ValidationError,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ) as error:
+        if isinstance(error, PandratorMcpError):
+            code = error.code
+        elif isinstance(error, OSError):
+            code = "os_error"
+        elif isinstance(error, RuntimeError):
+            code = "runtime_error"
+        else:
+            code = "validation_error"
         _print_json(
             {
                 "error": {

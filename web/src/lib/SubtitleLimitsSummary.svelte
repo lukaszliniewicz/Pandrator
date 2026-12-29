@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SubtitleLanguageProfile } from './api-models';
-  import { translationLanguageName } from './translation-project-display';
+  import { languageLabel } from './language-registry';
 
   let {
     automatic,
@@ -33,7 +33,7 @@
           {track === 'target' ? 'Translation' : 'Source'} ·
           {['', 'auto', 'und', 'unknown'].includes(profile.language)
             ? 'Language not yet detected'
-            : translationLanguageName(profile.language)}:
+            : languageLabel(profile.language)}:
           {profile.limits.max_chars_per_line.effective} units per line,
           {lines}
           {lines === 1 ? 'line' : 'lines'} maximum,

@@ -470,9 +470,6 @@ def render_video_export(
         tail_extension_ms = prepared.tail_extension_ms
         tail_extension_method = prepared.tail_extension_method
 
-        def _finalize_track_scratch(track_name: str) -> Path:
-            return scratch_dir / f".{record.storage_key}-{track_name}-final-{new_id()}.srt"
-
         user_video_transcode = bool(settings.get("video_transcode")) or (
             subtitle_mode == "burned" and bool(selected_subtitles)
         )
@@ -560,7 +557,7 @@ def render_video_export(
             _subtitle_record, subtitle_path = context._resolve_input(
                 item.id
             )
-            scratch = _finalize_track_scratch(track_name)
+            scratch = scratch_dir / f".{record.storage_key}-{track_name}-final-{new_id()}.srt"
             check_output_io(context)
             clamp_report: dict[str, int] = {}
             finalize_srt_file(

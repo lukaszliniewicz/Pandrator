@@ -32,6 +32,7 @@ from . import models as m
 from . import performance_entries, plan_blocks
 from .frozen_scope import frozen_block_scope
 from .generation_controls import get_generation_controls
+from .generation_performance_snapshot import frozen_semantic_contexts, segment_performance_settings
 from .generation_rendering import is_strict_single_voice
 from .performance_plans import (
     _assert_same_revision,
@@ -41,13 +42,12 @@ from .performance_plans import (
 from .performance_validity import REVIEW, REVIEW_MESSAGE, segment_entry
 from .settings_policy import RevisionConflict, adapt_runtime_settings
 from .speech_annotation_records import record_annotation, record_markup
-from .speech_plan_context import context_sizes, signature_matches
-from .speech_plan_workspace import (
-    frozen_semantic_contexts,
+from .speech_plan_context import (
+    context_sizes,
     plan_signature,
-    segment_performance_settings,
     semantic_context_units,
     semantic_context_window,
+    signature_matches,
 )
 
 

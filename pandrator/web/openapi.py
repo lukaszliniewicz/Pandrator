@@ -32,6 +32,7 @@ from .quick_transcription_schemas import (
     TranscriptionSnapshot,
     TranscriptionWait,
 )
+from .readiness_schemas import READINESS_SCHEMAS, extend_readiness_paths
 from .repair_batch_openapi import repair_batch_paths
 from .repair_batch_schemas import RepairBatchUndoRequest
 from .schemas import SCHEMA_MODELS
@@ -77,6 +78,7 @@ def build_openapi_document() -> dict:
         "GoogleVoiceDesignCreate": GoogleVoiceDesignCreate,
         **AUDIOBOOK_SCHEMAS,
         **VOICE_SETUP_SCHEMAS,
+        **READINESS_SCHEMAS,
         **SPEECH_SELECTION_SCHEMAS,
         **SOUND_SCHEMAS,
         **VOICE_CATALOG_SCHEMAS,
@@ -1968,38 +1970,6 @@ def build_openapi_document() -> dict:
                     "responses": {"202": {"description": "Queued"}},
                 }
             },
-            "/api/v1/training": {
-                "get": {
-                    "operationId": "listTrainingRuns",
-                    "responses": {"200": {"description": "Training runs"}},
-                },
-                "post": {
-                    "operationId": "createTrainingRun",
-                    "requestBody": {
-                        "required": True,
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TrainingCreateRequest"
-                                }
-                            }
-                        },
-                    },
-                    "responses": {"202": {"description": "Queued"}},
-                },
-            },
-            "/api/v1/training/{trainingId}/cancel": {
-                "post": {
-                    "operationId": "cancelTrainingRun",
-                    "responses": {"202": {"description": "Cancellation requested"}},
-                }
-            },
-            "/api/v1/training/{trainingId}/retry": {
-                "post": {
-                    "operationId": "retryTrainingRun",
-                    "responses": {"202": {"description": "Retry queued"}},
-                }
-            },
             "/api/v1/jobs/{jobId}": {
                 "get": {
                     "operationId": "getJob",
@@ -2723,9 +2693,6 @@ def build_openapi_document() -> dict:
                     },
                 }
             },
-            "/api/v1/parity": {
-                "get": operation("getParityRegistry", "Qt-to-web parity registry")
-            },
             "/api/v1/defaults/{section}": {
                 "get": operation(
                     "getGlobalDefaults", "Built-in and configured global defaults"
@@ -3156,6 +3123,54 @@ def build_openapi_document() -> dict:
                     "TtsEndpointDiscoveryRequest",
                 )
             },
+            "/api/v1/services/tts/discover/sample": {
+                "post": {
+                    "operationId": "ttsServiceDiscoverSample",
+                    "description": (
+                        "Speak a trial sentence through a discovered custom speech service "
+                        "without saving it."
+                    ),
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TtsDiscoverSampleRequest"
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "Speech sample audio",
+                            "content": {
+                                media_type: {
+                                    "schema": {"type": "string", "format": "binary"}
+                                }
+                                for media_type in (
+                                    "audio/wav",
+                                    "audio/mpeg",
+                                    "audio/ogg",
+                                    "audio/flac",
+                                )
+                            },
+                        },
+                        "403": {
+                            "description": (
+                                "Current Administrator, workspace authority and all "
+                                "scopes required"
+                            )
+                        },
+                        "422": {"description": "Invalid sample request"},
+                        "502": {
+                            "description": (
+                                "speech_sample_failed: the service refused the sample "
+                                "or returned no audio"
+                            )
+                        },
+                    },
+                }
+            },
             "/api/v1/services/tts/{serviceId}/preview": {
                 "post": operation(
                     "previewTtsVoice",
@@ -3177,24 +3192,8 @@ def build_openapi_document() -> dict:
                     "getManagerDoctorReport", "Non-mutating host diagnostics"
                 )
             },
-            "/api/v1/manager/legacy": {
-                "get": operation(
-                    "getManagerLegacyImportReport",
-                    "Read-only legacy workspace inspection",
-                )
-            },
-            "/api/v1/manager/legacy/import": {
-                "post": operation(
-                    "importManagerLegacyWorkspace",
-                    "Import the exact reviewed legacy workspace",
-                    "ManagerLegacyImportRequest",
-                )
-            },
             "/api/v1/manager/services": {
                 "get": operation("listManagerServices", "Manager service inventory")
-            },
-            "/api/v1/manager/computer": {
-                "get": operation("getManagerComputer", "What this computer has")
             },
             "/api/v1/manager/updates": {
                 "get": operation("getManagerUpdates", "Whether something newer is available")
@@ -3210,14 +3209,6 @@ def build_openapi_document() -> dict:
                     "createManagerReleasePlan",
                     "Immutable signed product release plan",
                     "ManagerReleasePlanRequest",
-                    "201",
-                )
-            },
-            "/api/v1/manager/uninstall/plans": {
-                "post": operation(
-                    "createManagerUninstallPlan",
-                    "Immutable whole-product uninstall plan",
-                    "ManagerUninstallPlanRequest",
                     "201",
                 )
             },
@@ -3523,9 +3514,6 @@ def build_openapi_document() -> dict:
                     "listSessionDocuments", "Document and subtitle revisions"
                 )
             },
-            "/api/v1/document-revisions/{revisionId}/words": {
-                "get": operation("listTimedWords", "Immutable timed words")
-            },
             "/api/v1/artifacts/{artifactId}/waveform": {
                 "get": artifact_preview_operation("getArtifactWaveform", prepare=False, waveform=True),
                 "post": artifact_preview_operation("prepareArtifactWaveform", prepare=True, waveform=True),
@@ -3600,9 +3588,6 @@ def build_openapi_document() -> dict:
             },
             "/api/v1/generation-segments/{segmentId}/takes/{takeId}/select": {
                 "post": operation("selectGenerationTake", "Active audio take selected")
-            },
-            "/api/v1/sessions/{sessionId}/generation-runs/latest": {
-                "get": operation("getLatestGenerationRun", "Latest generation run")
             },
             "/api/v1/sessions/{sessionId}/generation/summary": {
                 "get": {
@@ -4187,7 +4172,6 @@ def build_openapi_document() -> dict:
         ("/api/v1/manager/components", "get", "manager.read"),
         ("/api/v1/manager/doctor", "get", "manager.read"),
         ("/api/v1/manager/services", "get", "manager.read"),
-        ("/api/v1/manager/computer", "get", "manager.read"),
         ("/api/v1/manager/updates", "get", "manager.read"),
         ("/api/v1/manager/releases", "get", "manager.read"),
         ("/api/v1/manager/plans", "post", "manager.read"),
@@ -4425,7 +4409,6 @@ def build_openapi_document() -> dict:
     )
     # Subtitle-first media and immutable speech-plan review operations.
     extra_operations = [
-        ("/api/v1/sessions/{sessionId}/sources/subtitle-status", "get", "subtitleSourceStatus", None, "200"),
         ("/api/v1/sessions/{sessionId}/sources/adopt-subtitles", "post", "adoptSubtitleSource", "SourceAttachRequest", "201"),
         ("/api/v1/sessions/{sessionId}/sources/align-subtitles", "post", "alignSubtitleSource", "SubtitleAlignRequest", "202"),
         ("/api/v1/sessions/{sessionId}/generation-plan/revisions", "get", "listSpeechPlanRevisions", None, "200"),
@@ -4585,10 +4568,6 @@ def build_openapi_document() -> dict:
         ("/api/v1/rvc/models", "post"): ("app.read", "app.write"),
         ("/api/v1/services/tts/xtts/models", "post"): ("app.write",),
         ("/api/v1/services/tts/xtts/models/{modelId}", "delete"): ("app.write",),
-        ("/api/v1/training", "get"): ("app.read",),
-        ("/api/v1/training", "post"): ("app.read", "app.run"),
-        ("/api/v1/training/{trainingId}/retry", "post"): ("app.read", "app.run"),
-        ("/api/v1/training/{trainingId}/cancel", "post"): ("app.read", "app.cancel"),
     }
     for path, path_item in paths.items():
         for method, definition in path_item.items():
@@ -4618,8 +4597,7 @@ def build_openapi_document() -> dict:
             )
 
     for path in (
-        "/api/v1/rvc/models", "/api/v1/rvc/convert", "/api/v1/training",
-        "/api/v1/training/{trainingId}/retry", "/api/v1/training/{trainingId}/cancel",
+        "/api/v1/rvc/models", "/api/v1/rvc/convert",
     ):
         for method, definition in paths[path].items():
             if method in {"get", "post"}:
@@ -4634,6 +4612,7 @@ def build_openapi_document() -> dict:
         ]
 
     extend_speech_catalogue_paths(paths)
+    extend_readiness_paths(paths)
 
     # Every templated route must expose its parameters to generated clients.
     # Most operations use the same UUID-like string identifiers, while chunk

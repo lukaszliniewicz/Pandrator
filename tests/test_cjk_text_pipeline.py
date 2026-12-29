@@ -18,7 +18,7 @@ from pandrator.logic.dubbing.speech_blocks import (
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
-    compose_transcript_segments,
+    compose_transcript_segments_with_ownership,
     finalize_srt_content,
     wrap_subtitle_text,
 )
@@ -181,7 +181,7 @@ def test_asr_japanese_tokens_are_not_space_separated():
              for index, text in enumerate(["今日", "は", "日本語", "です", "。"])]
     payload = {"language": "ja", "segments": [{"start": 0, "end": 1.5, "text": "今日は日本語です。", "words": words}]}
     with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
-        cues = compose_transcript_segments(payload, {"target_language": "en", "subtitle_language_defaults": True})
+        cues = compose_transcript_segments_with_ownership(payload, {"target_language": "en", "subtitle_language_defaults": True}).segments
     assert "".join(clean_text(cue.text) for cue in cues) == "今日は日本語です。"
 
 
@@ -312,22 +312,9 @@ def test_speech_planning_handles_native_script_and_combining_marks():
     assert "Traditional" in speech_pronunciation_guidance("zh-Hant")
 
 
-def test_legacy_prompt_migration_preserves_user_written_prompt():
-    from pandrator.web.tts_optimization import (
-        DEFAULT_PROMPT,
-        _clean_response,
-        prompt_sequence,
-    )
-    custom = "Apply my reviewed glossary only."
-    assert prompt_sequence({"combined_prompt": custom}) == [custom]
-    assert prompt_sequence({}) == [DEFAULT_PROMPT]
-    assert "own declared language" in DEFAULT_PROMPT
-    assert _clean_response("日本語の\n字幕です。") == "日本語の字幕です。"
-
-
 @pytest.mark.parametrize("runtime", [False, True])
 def test_explicit_run_limits_override_inherited_automatic_profiles(runtime):
-    from pandrator.web.workspace import normalize_subtitle_limit_override
+    from pandrator.web.settings_policy import normalize_subtitle_limit_override
     prefix = "subtitle_" if runtime else ""
     flag = prefix + "language_defaults"
     values = {prefix + "max_cps": 4}

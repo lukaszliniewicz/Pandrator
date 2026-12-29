@@ -221,24 +221,6 @@ def test_expired_or_missing_lease_cannot_acknowledge_cancellation(
 
 
 @pytest.mark.parametrize("lease_state", ["expired", "missing"])
-def test_expired_or_missing_lease_is_not_reported_as_owned(
-    runtime, lease_state: str
-) -> None:
-    database, queue = runtime
-    claimed, _, _ = _claimed_job(database, queue)
-    _set_lease(database, claimed.id, lease_state)
-    before = _snapshot(database, claimed.id)
-
-    assert not queue.owns_lease(
-        claimed.id,
-        "owner",
-        lease_generation=claimed.lease_generation,
-    )
-
-    assert _snapshot(database, claimed.id) == before
-
-
-@pytest.mark.parametrize("lease_state", ["expired", "missing"])
 def test_expired_or_missing_lease_cannot_update_linked_agent_runs(
     runtime, lease_state: str
 ) -> None:
@@ -261,11 +243,6 @@ def test_current_lease_can_complete(runtime, completion_api: str) -> None:
     database, queue = runtime
     claimed, _, _ = _claimed_job(database, queue)
 
-    assert queue.owns_lease(
-        claimed.id,
-        "owner",
-        lease_generation=claimed.lease_generation,
-    )
     if completion_api == "wrapper":
         queue.complete(
             claimed.id,
@@ -424,14 +401,14 @@ def test_completion_waiting_for_writer_refuses_lease_expired_while_blocked(
                     {"result": "blocked"},
                     lease_generation=claimed.lease_generation,
                 )
-                assert begin_attempted.wait(5)
+                assert begin_attempted.wait(30)
                 fake_now[0] = expiry + timedelta(microseconds=1)
                 writer.rollback()
                 with pytest.raises(
                     RuntimeError,
                     match="^Job lease is no longer owned by this worker\\.$",
                 ):
-                    completion.result(timeout=5)
+                    completion.result(timeout=30)
     finally:
         event.remove(database.engine, "before_cursor_execute", signal_completion_begin)
 

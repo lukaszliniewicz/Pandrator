@@ -26,8 +26,9 @@ from pandrator.web.models import (
     OutcomePlan,
     generation_run_takes_table,
 )
-from pandrator.web.speech_plan_workspace import plan_signature
-from pandrator.web.workspace import GenerationService, RevisionConflict, stable_hash
+from pandrator.web.settings_policy import RevisionConflict, stable_hash
+from pandrator.web.speech_plan_context import plan_signature
+from pandrator.web.workspace import GenerationService
 
 
 class GenerationPlanReviewTests(unittest.TestCase):
@@ -424,7 +425,7 @@ class GenerationPlanReviewTests(unittest.TestCase):
             listed = list(session.execute(
                 select(generation_run_takes_table.c.block_id, generation_run_takes_table.c.take_id)
                 .where(generation_run_takes_table.c.run_id == run.id)
-            ).tuples())
+            ))
             self.assertEqual([(self.segment_ids[-1], self.take_id)], listed)
             # Nothing was copied, and the kept take is still the block's own.
             self.assertEqual([], list(session.scalars(

@@ -46,7 +46,7 @@ class LlmHandlerTests(unittest.TestCase):
             ):
                 with ThreadPoolExecutor(max_workers=12) as executor:
                     first = executor.submit(llm_handler._get_litellm_clients)
-                    self.assertTrue(import_started.wait(timeout=1))
+                    self.assertTrue(import_started.wait(timeout=30))
                     remaining = [
                         executor.submit(llm_handler._get_litellm_clients)
                         for _index in range(11)
@@ -217,12 +217,13 @@ class LlmHandlerTests(unittest.TestCase):
         with patch("pandrator.logic.llm_handler._get_litellm_clients", return_value=(completion, None)), patch(
             "pandrator.logic.llm_handler.wait_for_retry"
         ) as wait:
-            result = llm_handler.chat_completion_with_metadata(
-                messages=[{"role": "user", "content": "do not retry"}],
-                model_name="openai/gpt-5.4-mini",
-            )
+            with self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid key") as raised:
+                llm_handler.chat_completion_with_metadata(
+                    messages=[{"role": "user", "content": "do not retry"}],
+                    model_name="openai/gpt-5.4-mini",
+                )
 
-        self.assertEqual("", result.content)
+        self.assertEqual(401, raised.exception.status_code)
         self.assertEqual(1, completion.call_count)
         wait.assert_not_called()
 
@@ -230,11 +231,6 @@ class LlmHandlerTests(unittest.TestCase):
         migrated = llm_handler.normalize_model_records(["manual-model"], "openai")
         self.assertEqual(migrated, [llm_handler.default_model_record("manual-model")])
         migrated[0]["default_temperature"] = 0.25
-        merged = llm_handler._merge_model_records(
-            migrated, ["discovered-model"], "openai"
-        )
-        self.assertEqual([record["id"] for record in merged], ["manual-model", "discovered-model"])
-        self.assertEqual(merged[0]["default_temperature"], 0.25)
 
     def test_chat_completion_with_metadata_strips_output_limit_options(self):
         captured_payload = {}
@@ -295,33 +291,11 @@ class LlmHandlerTests(unittest.TestCase):
         self.assertEqual(result.content, "Corrected text")
         self.assertEqual(captured_payload["temperature"], 0.1)
         self.assertEqual(captured_payload["timeout"], 30)
+        self.assertEqual(captured_payload["max_retries"], 0)
         self.assertEqual(captured_payload["reasoning_effort"], "medium")
         self.assertEqual(captured_payload["organization"], "pandrator-test")
         for key in ("MAX-TOKENS", "max_completion_tokens", "MaxOutputTokens"):
             self.assertNotIn(key, captured_payload)
-
-    def test_legacy_provider_options_strip_output_limit_aliases(self):
-        settings = {
-            "custom_openai_endpoints_json": json.dumps(
-                [
-                    {
-                        "name": "legacy",
-                        "base_url": "http://127.0.0.1:8000/v1",
-                        "default_model": "demo",
-                        "request_options": {
-                            "max_tokens": 100,
-                            "MAX_COMPLETION-TOKENS": 200,
-                            "normal_option": "preserved",
-                        },
-                    }
-                ]
-            )
-        }
-
-        provider = next(
-            item for item in llm_handler.get_provider_configs(settings) if item["id"] == "legacy"
-        )
-        self.assertEqual({"normal_option": "preserved"}, provider["request_options"])
 
     def test_completion_boundary_strips_aliases_from_resolved_overrides(self):
         captured_payload = {}
@@ -578,54 +552,6 @@ class LlmHandlerTests(unittest.TestCase):
 
         self.assertEqual(captured_payload["api_key"], "explicit-openai-key")
 
-    def test_validate_model_credentials_requires_builtin_provider_key(self):
-        with patch.dict(os.environ, {}, clear=True):
-            status = llm_handler.validate_model_credentials(
-                "claude-sonnet-4-6",
-                {"provider_configs": llm_handler.get_provider_configs(None)},
-            )
-
-        self.assertFalse(status.ok)
-        self.assertTrue(status.needs_api_key)
-        self.assertEqual(status.api_key_env, "ANTHROPIC_API_KEY")
-        self.assertIn("Anthropic requires an API key", status.message)
-
-    def test_validate_model_credentials_accepts_builtin_env_key(self):
-        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "anthropic-key"}, clear=True):
-            status = llm_handler.validate_model_credentials(
-                "claude-sonnet-4-6",
-                {"provider_configs": llm_handler.get_provider_configs(None)},
-            )
-
-        self.assertTrue(status.ok)
-        self.assertTrue(status.needs_api_key)
-        self.assertEqual(status.provider, "anthropic")
-
-    def test_validate_model_credentials_allows_keyless_custom_openai_endpoint(self):
-        provider_configs = llm_handler.get_provider_configs(None)
-        provider_configs.append(
-            {
-                "id": "local-openai",
-                "name": "Local OpenAI",
-                "provider": "openai",
-                "api_base": "http://127.0.0.1:8000/v1",
-                "api_key": "",
-                "api_key_env": "",
-                "is_custom": True,
-                "models": ["local-model"],
-            }
-        )
-
-        with patch.dict(os.environ, {}, clear=True):
-            status = llm_handler.validate_model_credentials(
-                "custom:local-openai/local-model",
-                {"provider_configs": provider_configs},
-            )
-
-        self.assertTrue(status.ok)
-        self.assertFalse(status.needs_api_key)
-        self.assertEqual(status.provider_id, "local-openai")
-
     def test_vertex_credentials_are_forwarded_as_vertex_json_not_api_key(self):
         credentials = '{"type":"service_account","project_id":"fixture"}'
         provider = {
@@ -648,25 +574,6 @@ class LlmHandlerTests(unittest.TestCase):
         )
         self.assertEqual(credentials, details["request_overrides"]["vertex_credentials"])
         self.assertNotIn("api_key", details["request_overrides"])
-        self.assertTrue(
-            llm_handler.validate_model_credentials(
-                "custom:vertex/gemini-2.5-flash",
-                {"provider_configs": [provider]},
-            ).ok
-        )
-
-    def test_validate_model_credentials_requires_openrouter_env_for_prefixed_model(self):
-        with patch.dict(os.environ, {}, clear=True):
-            status = llm_handler.validate_model_credentials(
-                "openrouter/deepseek/deepseek-r1",
-                {"provider_configs": llm_handler.get_provider_configs(None)},
-            )
-
-        self.assertFalse(status.ok)
-        self.assertTrue(status.needs_api_key)
-        self.assertEqual(status.provider, "openrouter")
-        self.assertEqual(status.api_key_env, "OPENROUTER_API_KEY")
-
 
 class ProviderRequestAddressTests(unittest.TestCase):
     """The address each request reaches, captured at the HTTP layer after LiteLLM builds it."""
@@ -695,11 +602,14 @@ class ProviderRequestAddressTests(unittest.TestCase):
             )
 
         with patch.object(httpx.Client, "send", send):
-            llm_handler.chat_completion_with_metadata(
-                messages=[{"role": "user", "content": "Hello"}],
-                model_name=model_name,
-                llm_settings={"provider_configs": provider_configs},
-            )
+            try:
+                llm_handler.chat_completion_with_metadata(
+                    messages=[{"role": "user", "content": "Hello"}],
+                    model_name=model_name,
+                    llm_settings={"provider_configs": provider_configs},
+                )
+            except llm_handler.LLMRequestError:
+                pass
         return seen
 
     def test_only_the_path_of_an_anthropic_address_loses_its_version(self):

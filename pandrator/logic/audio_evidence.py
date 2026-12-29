@@ -25,24 +25,6 @@ class AudioEvidenceResult:
     completion: llm_handler.ChatCompletionResult
     transport_metadata: dict[str, str]
 
-    @property
-    def result(self) -> llm_handler.ChatCompletionResult:
-        """Compatibility-friendly alias for the underlying completion result."""
-
-        return self.completion
-
-    @property
-    def metadata(self) -> dict[str, str]:
-        """Compatibility-friendly alias for non-secret transport metadata."""
-
-        return self.transport_metadata
-
-    @property
-    def audio_consumption(self) -> AudioConsumption:
-        """Return the provider-reported audio token accounting state."""
-
-        return cast(AudioConsumption, self.transport_metadata["audio_consumption"])
-
 
 def _audio_format(audio_path: Path) -> str:
     suffix = audio_path.suffix.casefold()
@@ -174,8 +156,21 @@ def transcribe_audio_evidence(
     if retry_callback is not None:
         completion_kwargs["retry_callback"] = retry_callback
     completion = llm_handler.chat_completion_with_metadata(**completion_kwargs)
-    transcript = _normalize_transcript(completion.content)
-    consumption = _audio_consumption(completion.usage)
+    try:
+        transcript = _normalize_transcript(completion.content)
+        consumption = _audio_consumption(completion.usage)
+    except Exception as error:
+        partial = llm_handler.completion_result_summary(
+            model=completion.model,
+            cost=float(completion.cost or 0.0),
+            response_count=int(
+                (completion.usage or {}).get("provider_response_count") or 1
+            ),
+            cost_sources=(completion.cost_source,),
+            usage=completion.usage,
+        )
+        llm_handler.carry_completion_usage(error, partial)
+        raise
     transport_metadata = {
         "input_contract": "openai_chat_completions.input_audio",
         "provider_wire_mapping": _provider_wire_mapping(provider_key, is_custom),

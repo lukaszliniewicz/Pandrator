@@ -49,7 +49,7 @@ from pandrator.web.models import (
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.sessions import SessionService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import append_job_log, latest_event_id, prepare_web_test_data_root
 
 
 class DataPathsTests(unittest.TestCase):
@@ -68,21 +68,6 @@ class DataPathsTests(unittest.TestCase):
 
             with self.assertRaises(PathBoundaryError):
                 paths.managed_path("../escape.txt")
-
-    def test_external_paths_require_an_allowlisted_root(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            tempfile.TemporaryDirectory() as other,
-        ):
-            source = Path(directory) / "source.txt"
-            source.write_text("hello", encoding="utf-8")
-            paths = DataPaths.from_value(other).ensure()
-            self.assertEqual(
-                paths.allowed_external_path(source, [directory]), source.resolve()
-            )
-            with self.assertRaises(PathBoundaryError):
-                paths.allowed_external_path(source, [other])
-
 
 class SchemaUpgradeTests(unittest.TestCase):
     def test_legacy_api_tokens_gain_compatible_admin_scopes(self):
@@ -1074,7 +1059,7 @@ class DurableJobTests(unittest.TestCase):
         self.assertEqual(completed.status, "succeeded")
         self.assertEqual(completed.result_json["echo"], "ready")
         self.assertEqual(
-            [event.event_type for event in self.queue.events_after()],
+            [event.event_type for event in self.queue.events_for(job.id)],
             ["job.queued", "job.started", "job.succeeded"],
         )
 
@@ -1291,15 +1276,21 @@ class DurableJobTests(unittest.TestCase):
         )
 
     def test_worker_fails_a_queued_legacy_generation_kind_without_a_handler(self):
-        job = self.queue.enqueue(
-            "dubbing.generate_audio",
-            {"session_id": "legacy-session"},
-        )
-        Worker(self.queue, "worker-one", {"noop": noop_handler}).run_once()
+        for kind, payload in (
+            ("dubbing.generate_audio", {"session_id": "legacy-session"}),
+            ("artifact.hash", {"artifact_id": "legacy-artifact"}),
+        ):
+            with self.subTest(kind=kind):
+                job = self.queue.enqueue(kind, payload)
+                Worker(self.queue, "worker-one", {"noop": noop_handler}).run_once()
 
-        failed = self.queue.get(job.id)
-        self.assertEqual("failed", failed.status)
-        self.assertEqual("unknown_job_kind", failed.error_code)
+                failed = self.queue.get(job.id)
+                self.assertEqual("failed", failed.status)
+                self.assertEqual("unknown_job_kind", failed.error_code)
+                self.assertEqual(
+                    f"No handler is registered for '{kind}'.",
+                    failed.error_message,
+                )
 
     def test_generation_progress_invalidates_incremental_audio_takes(self):
         session_record = self.sessions.create("Incremental generation")
@@ -1398,7 +1389,7 @@ class WebApiTests(unittest.TestCase):
             snapshot_response = self.client.get("/api/v1/events/snapshot")
         self.assertEqual(200, snapshot_response.status_code)
         snapshot = snapshot_response.get_json()
-        self.assertEqual(queue.event_bounds()["latest"], snapshot["cursor"])
+        self.assertEqual(latest_event_id(self.app.extensions["pandrator"]["database"]), snapshot["cursor"])
         self.assertIn("sessions", snapshot)
         self.assertIn("jobs", snapshot)
         self.assertIn("capabilities", snapshot)
@@ -1486,11 +1477,19 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("event: stream.reset", first_chunk)
         self.assertIn('"reason": "cursor_expired"', first_chunk)
 
+    def test_event_stream_that_has_had_its_time_asks_to_come_back_at_once(self):
+        self.authenticate()
+        with mock.patch("pandrator.web.api_routes.time") as clock:
+            clock.monotonic.side_effect = [0.0, 1.0, 26.0]
+            response = self.client.get("/api/v1/events", buffered=False)
+            chunks = [chunk.decode() for chunk in response.response]
+        self.assertEqual([": heartbeat\n\n", "retry: 500\n\n"], chunks)
+
     def test_event_stream_prefers_last_event_id_on_reconnect(self):
         self.authenticate()
         queue = self.app.extensions["pandrator"]["jobs"]
         queue.enqueue("first")
-        latest = queue.event_bounds()["latest"]
+        latest = latest_event_id(self.app.extensions["pandrator"]["database"])
 
         response = self.client.get(
             "/api/v1/events?after=0",
@@ -1507,8 +1506,8 @@ class WebApiTests(unittest.TestCase):
         self.authenticate()
         queue = self.app.extensions["pandrator"]["jobs"]
         job = queue.enqueue("first")
-        queued_cursor = queue.event_bounds()["latest"]
-        queue.log(job.id, "INFO", "private worker detail")
+        queued_cursor = latest_event_id(self.app.extensions["pandrator"]["database"])
+        append_job_log(queue, job.id, "private worker detail")
 
         response = self.client.get(
             f"/api/v1/events?after={queued_cursor}",
@@ -1832,10 +1831,7 @@ class WebApiTests(unittest.TestCase):
         logo = self.client.get("/pandrator-logo.webp")
         self.assertEqual(logo.status_code, 200)
         self.assertEqual(logo.content_type, "image/webp")
-        legacy_logo = self.client.get("/pandrator-logo.png")
-        self.assertLess(len(logo.data), len(legacy_logo.data))
         logo.close()
-        legacy_logo.close()
 
         favicon = self.client.get("/favicon-32.png")
         self.assertEqual(favicon.status_code, 200)

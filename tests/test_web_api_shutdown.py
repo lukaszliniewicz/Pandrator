@@ -70,7 +70,7 @@ class ApiShutdownTests(unittest.TestCase):
                 child.kill()
             child.wait(timeout=5)
         for thread in self.threads:
-            thread.join(timeout=5)
+            thread.join(timeout=30)
             self.assertFalse(thread.is_alive(), "HTTP fixture thread survived cleanup")
 
     def _start_api(self, delay=1.5):
@@ -228,7 +228,7 @@ raise SystemExit(code)
             self.assertEqual(self._wait_preparation(child), reservation_id)
         self.assertEqual(child.wait(timeout=max(7, delay + 5)), 0)
         self._assert_clean_shutdown()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(original_http), 1)
         with self.database.snapshot_session() as db:

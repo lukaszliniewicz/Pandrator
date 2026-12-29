@@ -20,13 +20,6 @@ from pandrator.logic.tts_retry import (
     DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
 )
 
-from .tts_optimization import (
-    DEFAULT_FIRST_PROMPT,
-    DEFAULT_PROMPT,
-    DEFAULT_SECOND_PROMPT,
-    DEFAULT_THIRD_PROMPT,
-)
-
 SETTING_SECTIONS = (
     "text",
     "stt",
@@ -43,7 +36,6 @@ SETTING_SECTIONS = (
 
 BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
     "text": {
-        "enable_sentence_splitting": True,
         "max_sentence_length": 200,
         "audiobook_chunking": "model",
         "audiobook_sentence_packing": "auto",
@@ -52,7 +44,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "enable_sentence_appending": True,
         "remove_diacritics": False,
         "remove_quotation_marks": False,
-        "disable_paragraph_detection": False,
         "remove_footnotes": False,
         "filter_citations": True,
         "enable_nemo_normalization": True,
@@ -60,7 +51,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "llm_tts_optimization": False,
         "llm_tts_document_optimization": False,
         "apply_reviewed_pronunciations": True,
-        "llm_processing_enabled": False,
         "llm_tts_batch_size": 3,
         "llm_tts_document_batch_size": 8,
         "tts_optimization_model": "",
@@ -70,11 +60,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "llm_tts_annotation_only": False,
         "speech_plan_min_retention": 0.9,
         "speech_plan_save_proposals": True,
-        "llm_multi_stage": False,
-        "combined_prompt": DEFAULT_PROMPT,
-        "first_prompt": DEFAULT_FIRST_PROMPT,
-        "second_prompt": DEFAULT_SECOND_PROMPT,
-        "third_prompt": DEFAULT_THIRD_PROMPT,
     },
     "stt": {
         "stt_engine": "auto",
@@ -131,7 +116,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "hard_gap_ms": 1500,
         "sentence_boundary_threshold": 0.25,
         "clamp_overlaps": False,
-        "boundary_correction_enabled": False,
     },
     "source_passages": dict(_SOURCE_PASSAGE_DEFAULTS),
     "correction": {
@@ -161,7 +145,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "web_research_blocked_domains": "",
         "web_research_max_iterations": 8,
         "web_research_timeout_seconds": 90,
-        "web_research_source_chars": 14000,
         "web_research_result_chars": 10000,
     },
     "translation": {
@@ -196,13 +179,10 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "web_research_blocked_domains": "",
         "web_research_max_iterations": 8,
         "web_research_timeout_seconds": 90,
-        "web_research_source_chars": 14000,
         "web_research_result_chars": 10000,
     },
     "tts": {
         "service": DEFAULT_TTS_SERVICE_ID,
-        "use_external_server": False,
-        "external_server_url": "",
         "model": "",
         "language": "en",
         "voice": "",
@@ -255,12 +235,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "fishs2_min_tokens_before_end": None,
         "fishs2_n_threads": None,
         "fishs2_verbose": None,
-        "fishs2_chunk_length": 200,
-        "fishs2_latency": "balanced",
-        "fishs2_normalize": True,
-        "fishs2_prosody_volume": 0,
-        "fishs2_normalize_loudness": True,
-        "kokoro_default_voices": {"en": "af_heart"},
         "silero_stress_mode": "auto",
         "silero_sample_rate": 48000,
         "voxtral_max_frames": 1024,
@@ -381,7 +355,6 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "mix_ducking": "strong",
         "mix_attack_ms": 25,
         "mix_release_ms": 350,
-        "mix_audio_bitrate": "192k",
         "title": "",
         "artist": "",
         "album": "",
@@ -920,6 +893,40 @@ MIX_LEVEL_RANGES: dict[str, tuple[float, float]] = {
     "mix_attack_ms": (1, 2000),
     "mix_release_ms": (10, 5000),
 }
+
+
+# What names one book. As a default it would name every later one.
+SINGLE_WORK_OUTPUT_KEYS = ("title", "album", "cover_artifact_id")
+
+
+def output_builtin_defaults(workflow_kind: str | None) -> dict[str, Any]:
+    """An audiobook is made with chapters unless a format has been chosen."""
+
+    if workflow_kind == "audiobook":
+        return {**BUILTIN_DEFAULTS["output"], "format": "m4b"}
+    return BUILTIN_DEFAULTS["output"]
+
+
+def without_empty_format(value: dict[str, Any]) -> dict[str, Any]:
+    """An empty format is no choice: the one of the kind of project holds."""
+    if "format" in value and not value["format"]:
+        return {key: item for key, item in value.items() if key != "format"}
+    return value
+
+
+def without_single_work_details(value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: item for key, item in value.items() if key not in SINGLE_WORK_OUTPUT_KEYS
+    }
+
+
+def validate_output_defaults(value: dict[str, Any]) -> None:
+    named = [key for key in SINGLE_WORK_OUTPUT_KEYS if value.get(key)]
+    if named:
+        raise ValueError(
+            "The title, album and cover belong to one project and cannot be defaults. "
+            "Set them in the project's output settings."
+        )
 
 
 def clamp_mix_levels(value: dict[str, Any]) -> dict[str, Any]:

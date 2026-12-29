@@ -18,6 +18,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from pandrator.runtime import DataPaths
 
@@ -123,7 +124,7 @@ def probe_video(path: Path, cancel_event: threading.Event | None = None) -> Vide
              *LOCAL_MEDIA_INPUT_OPTIONS, str(path)],
             capture_stdout=True, cancel_event=cancel_event, timeout_seconds=PROBE_TIMEOUT_SECONDS,
         )
-        payload = json.loads(result.stdout)
+        payload = read_ffprobe_json(result.stdout)
         streams = payload.get("streams", [])
         video = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
         audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), None)
@@ -216,9 +217,6 @@ class VideoPreviewService:
         return {"status": "ready", "artifact_id": preview.id,
                 "content_url": f"/api/v1/artifacts/{preview.id}/content", "mime_type": "video/mp4"}
 
-    def request(self, artifact_id: str) -> tuple[dict[str, Any], int]:
-        """Trusted local service entry point; HTTP uses request_for_actor."""
-        return self._request(artifact_id, prepare=True)
 
     def request_for_actor(
         self, artifact_id: str, access: AccessContext, *, prepare: bool = False,

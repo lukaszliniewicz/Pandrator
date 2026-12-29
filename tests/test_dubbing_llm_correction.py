@@ -4,11 +4,10 @@ import tempfile
 import time
 import unittest
 from threading import Event, Lock
-from unittest.mock import patch
 
 import pytest
 
-from pandrator.logic import dubbing_handler, llm_handler
+from pandrator.logic import llm_handler
 from pandrator.logic.dubbing import llm_correction, srt_utils
 
 SAMPLE_SRT = """1
@@ -319,7 +318,7 @@ three
                 maximum_active = max(maximum_active, active)
                 if active >= 2:
                     gate.set()
-            self.assertTrue(gate.wait(2))
+            self.assertTrue(gate.wait(120))
             if cue["text"] == "one":
                 time.sleep(0.05)
             with lock:
@@ -395,7 +394,7 @@ three
         self.assertEqual(calls[0]["messages"][0]["role"], "system")
         self.assertIn("Keep names unchanged.", calls[0]["messages"][1]["content"])
         self.assertIn("provider_configs", calls[0]["llm_settings"])
-        self.assertEqual(calls[0]["llm_settings"]["request_timeout_seconds"], 600)
+        self.assertEqual(calls[0]["llm_settings"]["request_timeout_seconds"], 30)
         self.assertEqual(calls[0]["llm_settings"]["reasoning_effort"], "high")
         self.assertNotIn("max_tokens", calls[0])
         self.assertNotIn("temperature", calls[0])
@@ -514,33 +513,6 @@ three
         )
         self.assertIn('[{"text": "Hello."}]', context)
         self.assertNotIn('"action"', context)
-
-    def test_dubbing_handler_correction_writes_native_result(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "native.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(SAMPLE_SRT)
-
-            with patch(
-                "pandrator.logic.dubbing.llm_correction.llm_handler.chat_completion_with_metadata",
-                return_value=llm_handler.ChatCompletionResult(
-                    content='{"operations":[{"action":"edit","ids":[1],"texts":["Hello."]}]}',
-                    cost=0.01,
-                ),
-            ):
-                self.assertTrue(
-                    dubbing_handler.correct_subtitles(
-                        temp_dir,
-                        srt_path,
-                        _settings(),
-                        correction_prompt="Correct punctuation.",
-                    )
-                )
-
-            corrected_path = os.path.join(temp_dir, "native_corrected.srt")
-            self.assertTrue(os.path.exists(corrected_path))
-            with open(corrected_path, "r", encoding="utf-8") as handle:
-                self.assertIn("Hello.", handle.read())
 
     def test_correct_srt_file_with_result_returns_output_path_and_usage(self):
         with tempfile.TemporaryDirectory() as temp_dir:

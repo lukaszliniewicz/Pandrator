@@ -1,11 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-
-const managerStatic = resolve(
-  process.cwd(),
-  '..',
-  'pandrator_manager/recovery_ui/static'
-);
+import { managerStatic } from './helpers/manager-page';
 
 async function fixture(page: Page) {
   const errors: string[] = [];
@@ -13,9 +9,9 @@ async function fixture(page: Page) {
   for (const [suffix, contentType] of [
     ['', 'text/html'],
     ['/styles.css', 'text/css'],
-    ['/app.js', 'text/javascript'],
-    ['/model-groups.js', 'text/javascript'],
-    ['/models.js', 'text/javascript']
+    ...readdirSync(managerStatic)
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => [`/${name}`, 'text/javascript'])
   ]) {
     await page.route(`**/recovery${suffix}`, (route) =>
       route.fulfill({

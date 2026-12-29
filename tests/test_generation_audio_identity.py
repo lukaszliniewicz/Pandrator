@@ -53,6 +53,136 @@ VERTEX_MODEL = "gemini-2.5-flash-preview-tts"
 # compiles at the freeze, and refused only when the block itself is compiled.
 OVERLONG_TEXT = " ".join(["word"] * 3000)
 
+# Default TTS and audio settings from the 0.22 base tree (joined-0.22),
+# including the retired TTS defaults that take hashes still cover.
+_OLD_TTS_DEFAULTS = {'casting_enabled': False,
+ 'chatterbox_cfg_weight': 0.5,
+ 'chatterbox_exaggeration': 0.5,
+ 'chatterbox_min_p': 0.05,
+ 'chatterbox_norm_loudness': True,
+ 'chatterbox_repetition_penalty': 1.2,
+ 'chatterbox_temperature': 0.8,
+ 'chatterbox_top_k': 1000,
+ 'chatterbox_top_p': 0.95,
+ 'do_sample': True,
+ 'elevenlabs_voice_settings': {},
+ 'enable_text_splitting': True,
+ 'external_server_url': '',
+ 'fishs2_chunk_length': 200,
+ 'fishs2_latency': 'balanced',
+ 'fishs2_max_new_tokens': None,
+ 'fishs2_min_tokens_before_end': None,
+ 'fishs2_n_threads': None,
+ 'fishs2_normalize': True,
+ 'fishs2_normalize_loudness': True,
+ 'fishs2_prosody_volume': 0,
+ 'fishs2_temperature': 0.7,
+ 'fishs2_top_k': None,
+ 'fishs2_top_p': 0.7,
+ 'fishs2_verbose': None,
+ 'generation_prompt': '',
+ 'gpt_cond_chunk_len': 4,
+ 'gpt_cond_len': 12,
+ 'kokoro_default_voices': {'en': 'af_heart'},
+ 'language': 'en',
+ 'length_penalty': 1.0,
+ 'max_attempts': 10,
+ 'max_ref_len': 12,
+ 'model': '',
+ 'num_beams': 1,
+ 'openai_audio_endpoint': '',
+ 'openai_audio_instructions': '',
+ 'overlap_wav_len': 1024,
+ 'performance_allow_vocalizations': False,
+ 'performance_context_after': 1,
+ 'performance_context_before': 2,
+ 'performance_context_max_chars': 4000,
+ 'performance_enabled': False,
+ 'repetition_penalty': 5.0,
+ 'retry_timeout_seconds': 900,
+ 'service': 'audio_cpp',
+ 'silero_sample_rate': 48000,
+ 'silero_stress_mode': 'auto',
+ 'sound_norm_refs': False,
+ 'speech_analysis_preferences': {},
+ 'speech_block_continuation_threshold_ms': 3000,
+ 'speech_block_early_repair_enabled': False,
+ 'speech_block_early_repair_min_advance_ms': 1000,
+ 'speech_block_early_repair_min_child_span_ms': 1000,
+ 'speech_block_early_repair_min_shortfall_ms': 1000,
+ 'speech_block_early_repair_min_shortfall_percent': 20,
+ 'speech_block_generation_mode': 'passage',
+ 'speech_block_max_chars': 220,
+ 'speech_block_max_internal_gap_ms': 4000,
+ 'speech_block_merge_threshold': 1500,
+ 'speech_block_min_chars': 10,
+ 'speech_block_regroup_enabled': False,
+ 'speech_block_regroup_max_boundary_shift_ms': 500,
+ 'speech_block_regroup_max_gap_ms': 300,
+ 'speech_block_regroup_max_mismatch_ms': 500,
+ 'speech_block_regroup_max_mismatch_percent': 15,
+ 'speech_block_regroup_max_passages': 3,
+ 'speed': 1.0,
+ 'stream_chunk_size': 100,
+ 'temperature': 0.75,
+ 'top_k': 50,
+ 'top_p': 0.85,
+ 'tts_batch_size': 10,
+ 'tts_concurrent_requests': 1,
+ 'tts_context_mode': 'off',
+ 'use_external_server': False,
+ 'voice': '',
+ 'voice_mode_version': 0,
+ 'voxcpm_cfg_value': 1.5,
+ 'voxcpm_denoise': False,
+ 'voxcpm_inference_timesteps': 15,
+ 'voxcpm_max_len': 4096,
+ 'voxcpm_min_len': 2,
+ 'voxcpm_normalize': False,
+ 'voxcpm_retry_badcase': True,
+ 'voxcpm_retry_badcase_max_times': 3,
+ 'voxcpm_retry_badcase_ratio_threshold': 6.0,
+ 'voxtral_chunk': False,
+ 'voxtral_chunk_silence_ms': 0,
+ 'voxtral_euler_steps': 8,
+ 'voxtral_level_audio': False,
+ 'voxtral_max_chunk_chars': 500,
+ 'voxtral_max_frames': 1024,
+ 'voxtral_strip_diacritics': False,
+ 'voxtral_strip_quotes': False,
+ 'xtts_send_do_sample': False,
+ 'xtts_send_enable_text_splitting': False,
+ 'xtts_send_gpt_cond_chunk_len': False,
+ 'xtts_send_gpt_cond_len': False,
+ 'xtts_send_length_penalty': False,
+ 'xtts_send_max_ref_len': False,
+ 'xtts_send_num_beams': False,
+ 'xtts_send_overlap_wav_len': False,
+ 'xtts_send_repetition_penalty': False,
+ 'xtts_send_sound_norm_refs': False,
+ 'xtts_send_stream_chunk_size': False,
+ 'xtts_send_temperature': False,
+ 'xtts_send_top_k': False,
+ 'xtts_send_top_p': False}
+_OLD_AUDIO_DEFAULTS = {'audio_verification_mode': 'off',
+ 'chapter_silence_ms': 3000,
+ 'chapter_title_silence_ms': 1750,
+ 'clause_silence_ms': 83,
+ 'fade_enabled': False,
+ 'fade_in_ms': 0,
+ 'fade_out_ms': 0,
+ 'in_segment_voice_change_silence_ms': 100,
+ 'paragraph_silence_ms': 700,
+ 'sentence_silence_ms': 250,
+ 'synchronization_delay_ms': 800,
+ 'synchronization_min_block_gap_ms': 100,
+ 'synchronization_sentence_gap_ms': 100,
+ 'synchronization_slowdown_enabled': True,
+ 'synchronization_speed': 1.15,
+ 'synchronization_trim_silence': True,
+ 'trailing_breath_removal_enabled': False,
+ 'voice_change_silence_ms': 0}
+
 
 class GenerationAudioIdentityTests(unittest.TestCase):
     def test_retry_policy_changes_preserve_audio_compatibility(self):
@@ -66,8 +196,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(original, changed)
 
     def test_cast_pause_changes_preserve_raw_identity_and_new_policy_marker(self):
-        from pandrator.web.generation_audio_identity import _hash, _material_settings
+        from pandrator.web.generation_audio_identity import _material_settings
         from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.settings_policy import stable_hash as _hash
 
         session_id, _, segment_ids = self._create_case([{"text": "First quiet line."}])
         with self.database.session() as session:
@@ -307,7 +438,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                         generation_run_takes_table.c.take_id,
                     ).where(generation_run_takes_table.c.run_id == run_id)
                 )
-                .tuples()
+                
                 .all()
             )
 
@@ -727,6 +858,460 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.generation.prepare_start(session_id, run_override=self._override(), stale_only=True)
         changed = self.generation.prepare_start(session_id, run_override=self._override(voice="voice-b"), stale_only=True)
         self.assertCountEqual(segment_ids, changed["requested_segment_ids"])
+
+    def test_retired_defaults_keep_take_settings_hashes(self):
+        from pandrator.web.generation_audio_identity import (
+            _material_settings,
+            settings_source_material_diff,
+        )
+        from pandrator.web.settings_policy import stable_hash
+
+        retired = {
+            "use_external_server": True,
+            "external_server_url": "http://127.0.0.1:9/v1",
+            "fishs2_chunk_length": 240,
+            "fishs2_latency": "normal",
+            "fishs2_normalize": False,
+            "fishs2_prosody_volume": 4.5,
+            "fishs2_normalize_loudness": False,
+            "kokoro_default_voices": {"en": "bf_alice"},
+        }
+        retired_keys = set(retired)
+
+        def identity_hash(snapshot):
+            material = _material_settings(snapshot)
+            return stable_hash(
+                {"tts": material, "rvc": snapshot.get("rvc") or {}}
+            )
+
+        old_default = {
+            "tts": {
+                **_OLD_TTS_DEFAULTS,
+                "service": "kokoro",
+                "voice": "af_heart",
+            },
+            "audio": dict(_OLD_AUDIO_DEFAULTS),
+            "rvc": {},
+        }
+        new_default = {
+            **old_default,
+            "tts": {
+                key: value
+                for key, value in old_default["tts"].items()
+                if key not in retired_keys
+            },
+        }
+        # Literal hashes computed with the 0.22 base tree (joined-0.22)
+        # before the retired TTS defaults were removed.
+        default_hash = "424d8962c5106929411492b53c40c9d2b15723c1d53b340166fc53341eedd186"
+        changed_hash = "85375a77d888de1bce5fdf87108b3f52a45f581e1f88733efb575c10b7f6c665"
+        audio_cpp_hash = "ce1c9acd4e6a28cd590edf857f08d814e737e341bbb9695fe1cf6ca885af276a"
+        self.assertEqual(default_hash, identity_hash(old_default))
+        self.assertEqual(default_hash, identity_hash(new_default))
+
+        changed = {
+            **old_default,
+            "tts": {**old_default["tts"], **retired},
+        }
+        self.assertEqual(changed_hash, identity_hash(changed))
+
+        model = "qwen3_tts_1_7b_base_q8_0"
+        audio_cpp = {
+            "tts": {
+                **_OLD_TTS_DEFAULTS,
+                "service": "audio_cpp",
+                "model": model,
+                "voice": "af_heart",
+                "audio_cpp_model_settings": {
+                    model: {"temperature": 0.8},
+                    "voxcpm2_q8_0": {"temperature": 0.1},
+                },
+                "audio_cpp_temperature": 0.2,
+                "audio_cpp_options": {"top_p": 0.1},
+                "speed": 1.4,
+            },
+            "audio": dict(_OLD_AUDIO_DEFAULTS),
+            "rvc": {},
+        }
+        self.assertEqual(audio_cpp_hash, identity_hash(audio_cpp))
+
+        flat = {
+            **new_default,
+            "tts": {
+                **new_default["tts"],
+                "llm_processing_enabled": True,
+                "llm_multi_stage": True,
+                "combined_prompt": "An old prompt.",
+                "first_prompt": "An old first prompt.",
+                "second_prompt": "An old second prompt.",
+                "third_prompt": "An old third prompt.",
+                "mix_audio_bitrate": "320k",
+                "web_research_source_chars": 4321,
+                "boundary_correction_enabled": True,
+            },
+        }
+        self.assertEqual(default_hash, identity_hash(flat))
+
+        diff = settings_source_material_diff(
+            {
+                **new_default["tts"],
+                **retired,
+                "generation_prompt": "Different delivery.",
+            },
+            new_default["tts"],
+        )
+        self.assertEqual(
+            {
+                "generation_prompt": {
+                    "run": "Different delivery.",
+                    "current": "",
+                }
+            },
+            diff,
+        )
+
+    def test_resolved_stored_retired_tts_values_reach_material_settings(self):
+        from pandrator.web.generation_audio_identity import _material_settings
+
+        session_id, _revision_id, _segment_ids = self._create_case(
+            name="Retired TTS values"
+        )
+        retired = {
+            "use_external_server": True,
+            "external_server_url": "http://127.0.0.1:9/v1",
+            "fishs2_chunk_length": 240,
+            "fishs2_latency": "normal",
+            "fishs2_normalize": False,
+            "fishs2_prosody_volume": 4.5,
+            "fishs2_normalize_loudness": False,
+            "kokoro_default_voices": {"en": "bf_alice"},
+        }
+        self._persist_tts(
+            session_id,
+            {"service": "kokoro", "voice": "af_heart", **retired},
+        )
+        snapshot = self._resolved(session_id, None)
+        material = _material_settings(snapshot)
+        for key, value in retired.items():
+            self.assertEqual(value, snapshot["tts"][key])
+            self.assertEqual(value, material[key])
+
+    def test_take_with_the_literal_old_audio_identity_is_reusable(self):
+        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+
+        session_id, _revision_id, segment_ids = self._create_case(
+            [{"text": "One"}, {"text": "Two"}],
+            name="Old audio identity",
+        )
+        model = "qwen3_tts_1_7b_base_q8_0"
+        override = {
+            "tts": {
+                "service": "audio_cpp",
+                "model": model,
+                "voice": "af_heart",
+                "audio_cpp_model_settings": {model: {"temperature": 0.8}},
+                "audio_cpp_temperature": 0.2,
+                "audio_cpp_options": {"top_p": 0.1},
+                "speed": 1.4,
+            }
+        }
+        old_hash = "ce1c9acd4e6a28cd590edf857f08d814e737e341bbb9695fe1cf6ca885af276a"
+        snapshot = self._resolved(session_id, override)
+        with self.database.session() as session:
+            context = AudioIdentityContext(session, snapshot)
+            expected = context.for_segment(
+                plan_blocks.block_by_id(session, segment_ids[0])
+            )
+            self.assertEqual(old_hash, expected["settings_hash"])
+        seeded = self._seed_takes(session_id, segment_ids[:1], override)
+        with self.database.session() as session:
+            take = session.get(AudioTake, seeded[segment_ids[0]])
+            artifact = session.get(Artifact, take.artifact_id)
+            metadata = dict(artifact.metadata_json or {})
+            identity = dict(metadata[IDENTITY_KEY])
+            identity["settings_hash"] = old_hash
+            metadata[IDENTITY_KEY] = identity
+            artifact.metadata_json = metadata
+
+        result = self._start_stale(session_id, override)
+        self.assertEqual([segment_ids[1]], self._job_segment_ids(result["job_id"]))
+        self.assertEqual(
+            {segment_ids[0]}, set(self._listed_takes(result["id"]))
+        )
+
+    def test_removed_settings_stored_by_older_version_leave_plan_and_run_current(self):
+        import io
+        import re
+
+        from pandrator.web.global_settings import GlobalSettingsService
+        from pandrator.web.models import GenerationPlan, OutcomePlan, SessionRecord
+
+        removed = {
+            "text": {
+                "enable_nemo_normalization": False,
+                "llm_processing_enabled": True,
+                "llm_multi_stage": True,
+                "combined_prompt": "Older combined prompt.",
+                "first_prompt": "Older first prompt.",
+                "second_prompt": "Older second prompt.",
+                "third_prompt": "Older third prompt.",
+            },
+            "subtitles": {"boundary_correction_enabled": True},
+            "correction": {"web_research_source_chars": 4321},
+            "translation": {"web_research_source_chars": 4322},
+            "tts": {
+                "service": "openai",
+                "model": "model-a",
+                "voice": "voice-a",
+                "language": "en",
+                "tts_batch_size": 1,
+                "use_external_server": True,
+                "external_server_url": "http://127.0.0.1:9/v1",
+                "fishs2_chunk_length": 240,
+                "fishs2_latency": "normal",
+                "fishs2_normalize": False,
+                "fishs2_prosody_volume": 4.5,
+                "fishs2_normalize_loudness": False,
+                "kokoro_default_voices": {"en": "bf_alice"},
+            },
+            "output": {"mix_audio_bitrate": "320k"},
+        }
+        workspace_service = self.services["workspace_settings"]
+        defaults_service = GlobalSettingsService(self.database, self.services["paths"])
+        srt = "1\n00:00:01,000 --> 00:00:03,000\nFirst cue.\n\n2\n00:00:04,000 --> 00:00:06,000\nSecond cue.\n"
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def new_session(kind):
+            created = self.client.post(
+                "/api/v1/sessions",
+                json={
+                    "name": f"Removed settings {kind} {uuid.uuid4().hex[:8]}",
+                    "workflow_kind": kind,
+                    "source_language": "en",
+                },
+                headers=self.headers,
+            )
+            self.assertEqual(201, created.status_code, created.get_json())
+            return created.get_json()["id"]
+
+        def store_removed_keys(session_id):
+            for section, values in removed.items():
+                current_defaults = defaults_service.defaults(section)
+                defaults_service.replace(
+                    f"defaults.{section}", values, str(current_defaults["revision"])
+                )
+                current = workspace_service.get(session_id, section)
+                workspace_service.update(
+                    session_id, section, current["revision"], values
+                )
+            with self.database.session() as session:
+                stored = session.get(SessionRecord, session_id)
+                self.assertIsNotNone(stored)
+
+        def run_generation(session_id, source_artifact_id, revision_id):
+            resolved, _hash = workspace_service.resolve(session_id)
+
+            def synthesize(_text, _settings, **_kwargs):
+                return AudioSegment.silent(duration=20)
+
+            with patch.object(
+                self.handlers.tts_providers, "synthesize", side_effect=synthesize
+            ), patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ):
+                return self.handlers._run_reviewable_generation(
+                    {
+                        "session_id": session_id,
+                        "source_artifact_id": source_artifact_id,
+                        "settings": dict(resolved["tts"]),
+                        "speech_plan_revision_id": revision_id,
+                    },
+                    lambda *_: None,
+                    threading.Event(),
+                    resolved_snapshot=resolved,
+                )
+
+        def active_state(session_id):
+            with self.database.session() as session:
+                plan = session.scalar(
+                    select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+                )
+                blocks = list(
+                    session.scalars(
+                        select(GenerationSegment)
+                        .where(GenerationSegment.plan_revision_id == plan.active_revision_id)
+                        .order_by(GenerationSegment.ordinal)
+                    )
+                )
+                block_ids = [block.id for block in blocks]
+                takes = {
+                    segment_id: sorted(
+                        session.scalars(
+                            select(AudioTake.id).where(
+                                AudioTake.generation_segment_id == segment_id,
+                                AudioTake.is_active.is_(True),
+                            )
+                        )
+                    )
+                    for segment_id in block_ids
+                }
+            return plan.active_revision_id, block_ids, takes
+
+        for kind in ("audiobook", "voiceover"):
+            with self.subTest(workflow_kind=kind):
+                session_id = new_session(kind)
+                store_removed_keys(session_id)
+
+                if kind == "audiobook":
+                    with self.database.session() as session:
+                        record = session.get(SessionRecord, session_id)
+                        directory = self.services["paths"].sessions / record.storage_key
+                    directory.mkdir(parents=True, exist_ok=True)
+
+                    def add_clean_text(name, directory=directory, session_id=session_id):
+                        path = directory / name
+                        path.write_text(
+                            "The river runs quietly past the old mill. The bell rings at noon.",
+                            encoding="utf-8",
+                        )
+                        return self.services["artifacts"].register(
+                            path,
+                            kind="text",
+                            role="clean_text",
+                            session_id=session_id,
+                        )
+
+                    def prepare(session_id=session_id):
+                        clean = add_clean_text(f"source-{uuid.uuid4().hex}.txt")
+                        payload = dict(
+                            self.services["workflows"]
+                            .resolve_stage(session_id, "prepare_text")
+                            .payload
+                        )
+                        payload["source_artifact_id"] = clean.id
+                        with patch(
+                            "pandrator.logic.sentence_segmenter.split_text",
+                            side_effect=lambda text: re.split(
+                                r"(?<=[.!?])\s+", text
+                            ),
+                        ):
+                            result = self.handlers.prepare_text(
+                                payload, lambda *_: None, threading.Event()
+                            )
+                        artifact, _path = self.services["artifacts"].resolve(
+                            result["artifact_id"]
+                        )
+                        return result["generation_plan_revision_id"], artifact.id
+
+                    revision_id, source_artifact_id = prepare()
+                else:
+                    with self.database.immediate_session() as session:
+                        outcome = session.get(OutcomePlan, session_id)
+                        if outcome is None:
+                            outcome = OutcomePlan(session_id=session_id, value_json={})
+                            session.add(outcome)
+                        outcome.value_json = {
+                            **dict(outcome.value_json or {}),
+                            "inputs": {"generation": "source"},
+                        }
+                    upload = self.client.post(
+                        "/api/v1/uploads",
+                        data={
+                            "file": (io.BytesIO(srt.encode()), "source.srt"),
+                            "session_id": session_id,
+                        },
+                        headers=self.headers,
+                    )
+                    self.assertEqual(201, upload.status_code, upload.get_json())
+
+                    def prepare(session_id=session_id):
+                        state = self.client.get(
+                            f"/api/v1/sessions/{session_id}/generation-plan/status",
+                            headers=self.headers,
+                        ).get_json()
+                        response = self.client.post(
+                            f"/api/v1/sessions/{session_id}/generation-plan/prepare",
+                            json={
+                                "expected_revision": state["session_revision"],
+                                "expected_plan_revision_id": state["selected_revision_id"],
+                                "source_artifact_id": state["current_input"]["artifact_id"],
+                            },
+                            headers={
+                                **self.headers,
+                                "Idempotency-Key": uuid.uuid4().hex,
+                            },
+                        )
+                        self.assertEqual(200, response.status_code, response.get_json())
+                        return (
+                            response.get_json()["selected_revision_id"],
+                            state["current_input"]["artifact_id"],
+                        )
+
+                    revision_id, source_artifact_id = prepare()
+
+                if kind == "voiceover":
+                    generated = run_generation(
+                        session_id, source_artifact_id, revision_id
+                    )
+                else:
+                    generated = run_generation(
+                        session_id, source_artifact_id, revision_id
+                    )
+                self.assertEqual("completed", generated["status"])
+                if kind == "audiobook":
+                    freshness = {
+                        entry["stage"]: entry
+                        for entry in self.handlers.prerequisite_freshness(
+                            session_id, "generate_audio"
+                        )
+                    }
+                    prepared_entry = freshness["prepare_text"]
+                    self.assertTrue(prepared_entry["settings_match"])
+                    self.assertTrue(prepared_entry["source_match"])
+                    self.assertEqual([], prepared_entry["changed_fields"])
+                else:
+                    self.assertEqual(
+                        [],
+                        self.handlers.settings_mismatches(
+                            session_id, "generate_audio"
+                        ),
+                    )
+                revision_history = self.client.get(
+                    f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+                    headers=self.headers,
+                ).get_json()
+                active = next(
+                    item for item in revision_history["items"] if item["is_active"]
+                )
+                self.assertEqual(0, active["stale_segment_count"])
+                self.assertEqual(
+                    active["active_segment_count"], active["reusable_segment_count"]
+                )
+                run_history = self.client.get(
+                    f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+                    query_string={"generation_run_id": generated["generation_run_id"]},
+                    headers=self.headers,
+                ).get_json()
+                run_active = next(
+                    item for item in run_history["items"] if item["is_active"]
+                )
+                self.assertEqual(0, run_active["stale_segment_count"])
+                self.assertEqual(
+                    run_active["active_segment_count"],
+                    run_active["reusable_segment_count"],
+                )
+                with self.assertRaisesRegex(ValueError, "no missing or stale"):
+                    self.generation.prepare_start(session_id, stale_only=True)
+
+                _revision_id, block_ids, takes = active_state(session_id)
+                self.assertTrue(block_ids)
+                self.assertTrue(any(takes.values()))
+                prepare()
+                _new_revision, new_block_ids, new_takes = active_state(session_id)
+                self.assertEqual(block_ids, new_block_ids)
+                self.assertEqual(takes, new_takes)
 
     def test_worker_persists_identity_and_resume_regenerates_unknown_take(self):
         session_id, _revision_id, segment_ids = self._create_case()
@@ -1817,7 +2402,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             get_generation_controls,
             save_generation_controls,
         )
-        from pandrator.web.speech_plan_workspace import performance_runtime_settings
+        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -1952,7 +2537,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             resolve_binding,
         )
         from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.speech_plan_workspace import performance_runtime_settings
+        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -2013,8 +2598,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
         from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
         from pandrator.web.generation_review import revision_history
-        from pandrator.web.speech_plan_workspace import performance_runtime_settings
         from tests.web_test_support import narrow_stored_run
 
         session_id, revision_id, segment_ids = self._create_case(

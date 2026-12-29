@@ -15,7 +15,7 @@ from google.auth.compute_engine import _metadata
 from google.auth.exceptions import DefaultCredentialsError
 
 from pandrator.logic import google_tts_catalogue_http, tts_handler
-from pandrator.web import tts_catalogue_service, tts_providers
+from pandrator.web import tts_providers
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.database import Database
 from pandrator.web.models import WorkspaceSetting
@@ -474,14 +474,6 @@ def test_vertex_adc_credentials_are_decorated_without_refreshing(
             raise DefaultCredentialsError("fixture-adc-secret")
         return CredentialsWithoutRefresh(), detected_project
 
-    monkeypatch.setattr(
-        tts_catalogue_service,
-        "provider_credential_status",
-        lambda *_args, **_kwargs: {
-            "credential_configured": False,
-            "credential_source": "none",
-        },
-    )
     monkeypatch.setattr(google.auth, "default", default_credentials)
     service = {
         "id": "vertex_ai",
@@ -489,7 +481,11 @@ def test_vertex_adc_credentials_are_decorated_without_refreshing(
         "vertex_project": configured_project,
     }
 
-    catalogue._decorate_credentials(service)
+    from pandrator.web.credentials import ResolvedCredential
+
+    catalogue._decorate_credentials(
+        service, resolved_credential=ResolvedCredential(value="", source="none")
+    )
 
     assert service["credential_configured"] is expected
     assert service["credential_source"] == (

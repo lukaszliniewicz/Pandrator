@@ -1,23 +1,26 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
-    Activity,
     AudioLines,
     BookOpenText,
     Captions,
     ChevronRight,
     CirclePlus,
-    FolderClock,
-    Scissors,
-    ServerCog
+    Scissors
   } from '@lucide/svelte';
+  import { remember, remembered } from '$lib/browser-storage';
   import { appState } from '$lib/app-state.svelte';
   import { settingApi } from '$lib/admin-api';
-  import { detectedSpeechComponentCount } from '$lib/speech-readiness';
+  import { WORKFLOW_LABELS } from '$lib/library-display';
+  import { projectActivity } from '$lib/project-library';
+  import { managerOperationStore } from '$lib/manager-operation-store.svelte';
+  import { readiness } from '$lib/readiness.svelte';
   import NewSessionWizard from '$lib/NewSessionWizard.svelte';
   import SetupChecklist from '$lib/SetupChecklist.svelte';
+  import SetupWays from '$lib/SetupWays.svelte';
   import BackgroundWorkStatus from '$lib/BackgroundWorkStatus.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   let wizard = $state(false);
   let initialKind = $state<
     'audiobook' | 'subtitles' | 'voiceover' | 'media_edit'
@@ -33,17 +36,33 @@
     wizard = true;
   }
   const setupOpen = $derived(page.url.searchParams.get('setup') === '1');
-  const speechComponents = $derived(
-    detectedSpeechComponentCount(appState.capabilities)
+  const speechMissing = $derived(readiness.value?.speech.state === 'missing');
+  const transcriptionMissing = $derived(
+    readiness.value?.transcription.state === 'missing' &&
+      appState.sessions.some((item) => item.workflow_kind !== 'audiobook')
   );
+  // Nothing has been loaded, and nothing is being loaded either.
+  const projectsFailed = $derived(
+    !appState.snapshotLoading &&
+      ['idle', 'failed'].includes(appState.sessionsState)
+  );
+  onMount(() => readiness.watch());
+  const installed = $derived(
+    managerOperationStore.operation?.state === 'succeeded'
+      ? managerOperationStore.operation.id
+      : ''
+  );
+  $effect(() => {
+    if (installed) untrack(() => void readiness.refresh());
+  });
   onMount(async () => {
     if (!appState.isAdministrator) return;
-    if (sessionStorage.getItem('pandrator-guided-creation-shown')) return;
+    if (remembered('pandrator-guided-creation-shown', 'sessionStorage')) return;
     try {
       const setting = await settingApi.get<WebPreferences>('web.preferences');
       if (setting.value?.show_startup_wizard) {
         wizard = true;
-        sessionStorage.setItem('pandrator-guided-creation-shown', '1');
+        remember('pandrator-guided-creation-shown', '1', 'sessionStorage');
       }
     } catch {
       /* Startup guidance is optional when preferences are unavailable. */
@@ -58,8 +77,7 @@
         Create a project
       </h1>
       <p class="muted mt-3 max-w-2xl">
-        Start with a clear outcome or return to a project. Advanced controls
-        remain close, without crowding the first decision.
+        Choose what you want to make, or go on with one of your projects below.
       </p>
     </div>
     <button
@@ -72,6 +90,32 @@
       ><CirclePlus size={18} /> New project</button
     >
   </header>
+  {#if speechMissing}<section
+      class="surface mt-8 rounded-2xl p-6"
+      aria-labelledby="who-reads"
+    >
+      <h2 id="who-reads" class="text-xl font-semibold">Choose who will read</h2>
+      {#if readiness.value?.can_manage}
+        <p class="muted mt-1 mb-4 max-w-2xl text-sm">
+          Pandrator has no voice yet. One of these is enough, and you can add
+          others later.
+        </p>
+        <SetupWays kind="speech" />
+      {:else}
+        <p class="muted mt-1 max-w-2xl text-sm">
+          Pandrator has no voice yet. A Manager of this workspace or an
+          Administrator can add one under Providers &amp; services.
+        </p>
+      {/if}
+    </section>{:else if transcriptionMissing}<p
+      class="surface mt-8 rounded-2xl p-5 text-sm"
+    >
+      Nothing here can transcribe yet, which projects from a recording or a
+      video need.
+      <a class="font-semibold text-[var(--accent)]" href="/?setup=1"
+        >Choose who transcribes</a
+      >
+    </p>{/if}
   <section class="mt-9 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
     <button onclick={() => start('audiobook')} class="task"
       ><BookOpenText size={26} />
@@ -110,10 +154,11 @@
     >
     <ChevronRight size={18} class="ml-auto shrink-0" />
   </a>
-  <div class="mt-10 grid grid-cols-1 gap-7 xl:grid-cols-[1.4fr_.8fr]">
-    <section class="min-w-0">
+  <div class="mt-10">
+    <BackgroundWorkStatus jobs={appState.jobs} brief />
+    <section>
       <div class="mb-3 flex items-center justify-between">
-        <div class="section-label">Recent projects</div>
+        <h2 class="section-label">Recent projects</h2>
         <a
           href="/sessions"
           class="muted flex items-center gap-1 text-xs font-semibold"
@@ -126,6 +171,15 @@
           >
             <span class="section-label animate-pulse"
               >Loading recent projects…</span
+            >
+          </div>{:else if projectsFailed}<div class="p-9 text-center text-sm">
+            <p role="alert">
+              Your projects could not be loaded. {appState.error}
+            </p>
+            <button
+              class="btn btn-secondary mt-4"
+              onclick={() => void appState.retryWorkspaceLoad()}
+              >Try again</button
             >
           </div>{:else}{#each appState.sessions.slice(0, 6) as session}<a
               href={`/sessions/${session.id}`}
@@ -143,55 +197,19 @@
               </div>
               <div class="min-w-0 flex-1">
                 <div class="truncate font-semibold">{session.name}</div>
-                <div class="muted mt-1 text-xs capitalize">
-                  {session.workflow_kind} · {session.status}
+                <div class="muted mt-1 text-xs">
+                  {WORKFLOW_LABELS[session.workflow_kind]} · {projectActivity(
+                    session,
+                    appState.jobs
+                  )}
                 </div>
               </div>
               <ChevronRight size={17} /></a
             >{:else}<div class="muted p-9 text-center text-sm">
-              No projects yet. Start with one of the outcome tiles above.
+              No projects yet. Choose above what you want to make.
             </div>{/each}{/if}
       </div>
     </section>
-    <aside class="min-w-0">
-      <div class="section-label mb-3">Readiness</div>
-      <div class="surface rounded-2xl p-5">
-        <div class="space-y-4">
-          <div class="readiness">
-            <ServerCog size={18} />
-            <div>
-              <strong>Speech services</strong><span
-                >{speechComponents} local components detected</span
-              >
-            </div>
-          </div>
-          <div class="readiness">
-            <Activity size={18} />
-            <div>
-              <strong>Background work</strong>
-              <BackgroundWorkStatus jobs={appState.jobs} />
-            </div>
-          </div>
-          <div class="readiness">
-            <FolderClock size={18} />
-            <div>
-              <strong>Projects</strong><span
-                >{appState.sessions.length} available projects</span
-              >
-            </div>
-          </div>
-        </div>
-        <a
-          href="/providers"
-          onclick={() =>
-            appState.showSetupReturn(
-              'Configure providers and services, then return to finish setup.'
-            )}
-          class="mt-5 block rounded-xl border border-[var(--line)] px-4 py-2.5 text-center text-sm font-semibold"
-          >Review setup</a
-        >
-      </div>
-    </aside>
   </div>
 </div>
 {#if wizard}<NewSessionWizard
@@ -199,11 +217,13 @@
     startAtSource={skipKindStep}
     onclose={() => (wizard = false)}
   />{/if}
-{#if setupOpen}<SetupChecklist onclose={() => (location.href = '/')} />{/if}
+{#if setupOpen}<SetupChecklist onclose={() => void goto('/')} />{/if}
 
 <style>
   .task {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     min-height: 12rem;
     border: 1px solid var(--line);
     border-radius: 1.5rem;
@@ -229,26 +249,5 @@
   .task:hover {
     border-color: var(--accent);
     transform: translateY(-2px);
-  }
-  .readiness {
-    display: flex;
-    gap: 0.8rem;
-    align-items: flex-start;
-  }
-  .readiness :global(svg) {
-    color: var(--accent);
-    flex: none;
-  }
-  .readiness strong,
-  .readiness span {
-    display: block;
-  }
-  .readiness strong {
-    font-size: 0.85rem;
-  }
-  .readiness span {
-    margin-top: 0.15rem;
-    color: var(--muted);
-    font-size: 0.72rem;
   }
 </style>

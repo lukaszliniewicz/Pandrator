@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -34,6 +35,7 @@ from pandrator.logic.dubbing.stt_provider_profiles import (
     list_stt_provider_profiles,
 )
 from pandrator.logic.llm_handler import refused_request_options
+from pandrator.logic.tts_service_catalogue import strip_stored_tts_service_fields
 from pandrator.runtime import DataPaths
 
 from .accounts.models import User, Workspace
@@ -104,6 +106,18 @@ _ENVIRONMENT_VARIABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TEXT_SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret)"
     r"(\s*[:=]\s*)([^\s,;]+)"
+)
+_REDACTION_PLACEHOLDER_VALUES = frozenset(
+    {"sk-placeholder", "lm-studio", "ollama", "none", "test"}
+)
+_REDACTION_MIN_WORD_LENGTH = 4
+_REDACTION_MIN_SUBSTRING_LENGTH = 8
+_KEY_TOKEN_PATTERNS = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{16,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bxai-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{16,}\b"),
 )
 _SCOPED_REDACTION_VALUES: ContextVar[tuple[str, ...]] = ContextVar(
     "pandrator_scoped_redaction_values", default=()
@@ -1133,17 +1147,6 @@ def _project_database_credentials(
     )
 
 
-def _load_database_credentials(
-    database: Database,
-    keys: set[str],
-    *,
-    workspace_id: str | None = None,
-) -> ScopedCredentialValues:
-    with database.session() as session:
-        namespace = credential_namespace(session, workspace_id)
-        return _project_database_credentials(session, keys, namespace)
-
-
 def resolve_provider_credentials(
     database: Database,
     paths: DataPaths,
@@ -1215,7 +1218,14 @@ def provider_credential_status(
 
 
 def is_sensitive_field(key: object) -> bool:
-    normalized = re.sub(r"[-\s]+", "_", str(key or "").strip().lower())
+    return _is_sensitive_name(str(key or ""))
+
+
+@lru_cache(maxsize=4096)
+def _is_sensitive_name(name: str) -> bool:
+    # The speech catalogue alone asks for the same few hundred names some
+    # hundred thousand times when a page opens.
+    normalized = re.sub(r"[-\s]+", "_", name.strip().lower())
     return (
         bool(_SENSITIVE_FIELD.search(normalized))
         or normalized.endswith(("_token", "_private_key", "_secret_key"))
@@ -1259,6 +1269,8 @@ def redact_inline_secrets(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [redact_inline_secrets(item) for item in value]
+    if value is None or isinstance(value, (str, int, float)):
+        return value
     return copy.deepcopy(value)
 
 
@@ -1391,6 +1403,7 @@ def _prepare_tts_settings_for_storage(
         ).strip()
         if not service_id:
             raise ValueError("Every TTS provider configuration requires an ID.")
+        strip_stored_tts_service_fields(record)
         normalized_id = service_id.lower().replace("-", "_")
         current_ids.add(normalized_id)
         previous_record = previous_records.get(normalized_id, {})
@@ -2162,19 +2175,57 @@ def _secret_references(value: Any) -> set[str]:
     return references
 
 
+def _is_redaction_placeholder(secret_value: str) -> bool:
+    return secret_value.strip().casefold() in _REDACTION_PLACEHOLDER_VALUES
+
+
+def _redacts_inside_text(secret_value: str) -> bool:
+    return (
+        len(secret_value) >= _REDACTION_MIN_SUBSTRING_LENGTH
+        and not _is_redaction_placeholder(secret_value)
+    )
+
+
+def _redacts_as_whole_word(secret_value: str) -> bool:
+    return (
+        _REDACTION_MIN_WORD_LENGTH
+        <= len(secret_value)
+        < _REDACTION_MIN_SUBSTRING_LENGTH
+        and not _is_redaction_placeholder(secret_value)
+    )
+
+
 def redact_secret_text(
     value: object, secret_values: list[str] | tuple[str, ...] = ()
 ) -> str:
     """Remove known values and common inline assignments from diagnostic text."""
 
     text = str(value or "")
-    for secret_value in sorted(
-        {str(item) for item in secret_values if len(str(item)) >= 4},
-        key=len,
-        reverse=True,
-    ):
-        text = text.replace(secret_value, "[REDACTED]")
-    text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", "Bearer [REDACTED]", text)
+    secrets = {str(item) for item in secret_values if item}
+    stripped = text.strip()
+    if stripped and stripped in secrets and not _is_redaction_placeholder(stripped):
+        return "[REDACTED]"
+    for secret_value in sorted(secrets, key=len, reverse=True):
+        if _redacts_inside_text(secret_value):
+            text = text.replace(secret_value, "[REDACTED]")
+        elif _redacts_as_whole_word(secret_value):
+            # Underscores separate words here, so embedded short keys are redacted.
+            text = re.sub(
+                rf"(?<![^\W_]){re.escape(secret_value)}(?![^\W_])",
+                "[REDACTED]",
+                text,
+            )
+    text = re.sub(
+        r"(?i)\b(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})",
+        lambda match: (
+            match.group(0)
+            if match.group(2).strip().casefold() in _REDACTION_PLACEHOLDER_VALUES
+            else f"{match.group(1)}[REDACTED]"
+        ),
+        text,
+    )
+    for pattern in _KEY_TOKEN_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
     text = _TEXT_SECRET_ASSIGNMENT.sub(r"\1\2[REDACTED]", text)
     return text
 
@@ -2265,7 +2316,7 @@ class SecretRedactor:
 
     @staticmethod
     def _ordered(values: Iterable[str]) -> tuple[str, ...]:
-        return tuple(sorted({item for item in values if len(item) >= 4}, key=len, reverse=True))
+        return tuple(sorted({item for item in values if item}, key=len, reverse=True))
 
     def values(self) -> tuple[str, ...]:
         now = time.monotonic()
@@ -2292,9 +2343,7 @@ class SecretRedactor:
     def scoped_values(self, values: Iterable[str]) -> Iterator[None]:
         current_values = _SCOPED_REDACTION_VALUES.get()
         added_values = tuple(
-            value
-            for value in values
-            if isinstance(value, str) and value and len(value) >= 4
+            value for value in values if isinstance(value, str) and value
         )
         token = _SCOPED_REDACTION_VALUES.set((*current_values, *added_values))
         try:

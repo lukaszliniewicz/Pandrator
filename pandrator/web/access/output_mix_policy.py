@@ -65,7 +65,6 @@ def require_output_mix_access(
             )
         except PermissionError:
             raise AccessDenied() from None
-        return None
     if type(actor) not in (UserActor, HostActor):
         raise AccessDenied()
     if not session_id:

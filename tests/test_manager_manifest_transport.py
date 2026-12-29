@@ -196,7 +196,7 @@ def https_manifest_server(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive()
 
 

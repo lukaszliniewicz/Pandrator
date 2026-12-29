@@ -47,27 +47,82 @@ def normalize_endpoint_base_url(raw_url: str) -> str:
     return normalized.rstrip("/")
 
 
-def _url_for_path(base_url: str, path: str) -> str:
-    normalized_path = f"/{str(path or '').lstrip('/')}"
+AMBIGUOUS_SPEECH_PATHS = ("/tts",)
+_COMMON_DISCOVERY_PATHS = tuple(
+    sorted(
+        set(COMMON_SPEECH_PATHS + COMMON_MODEL_PATHS + COMMON_VOICE_PATHS),
+        key=len,
+        reverse=True,
+    )
+)
+
+
+def _origin_url(base_url: str) -> str:
     parsed = urlparse(base_url)
-    origin = urlunparse(parsed._replace(path="", params="", query="", fragment="")).rstrip("/")
-    return urljoin(f"{origin}/", normalized_path.lstrip("/"))
+    return urlunparse(
+        parsed._replace(path="", params="", query="", fragment="")
+    ).rstrip("/")
+
+
+def _prefixed_path(prefix_path: str, path: str) -> str:
+    normalized = f"/{str(path or '').lstrip('/')}"
+    stripped_prefix = str(prefix_path or "").strip("/")
+    if not stripped_prefix:
+        return normalized
+    normalized_prefix = f"/{stripped_prefix}"
+    if normalized == normalized_prefix or normalized.startswith(f"{normalized_prefix}/"):
+        return normalized
+    return f"{normalized_prefix}{normalized}"
+
+
+def _url_for_path(base_url: str, path: str) -> str:
+    parsed = urlparse(base_url)
+    prefix = parsed.path.rstrip("/")
+    origin = _origin_url(base_url)
+    return urljoin(f"{origin}/", _prefixed_path(prefix, path).lstrip("/"))
+
+
+def _base_path_url(base_url: str, *, strip_common_path: bool = True) -> str:
+    parsed = urlparse(base_url)
+    path = parsed.path.rstrip("/")
+    if strip_common_path:
+        lowered = path.lower()
+        for suffix in _COMMON_DISCOVERY_PATHS:
+            if lowered.endswith(suffix.lower()):
+                path = path[: len(path) - len(suffix)]
+                break
+    if path.lower().endswith("/v1"):
+        path = path[:-3]
+    return urlunparse(parsed._replace(path=path, params="", query="", fragment="")).rstrip("/")
+
+
+def _path_lies_under_prefix(path: str, prefix_path: str) -> bool:
+    normalized = f"/{str(path or '').lstrip('/')}"
+    stripped_prefix = str(prefix_path or "").strip("/")
+    if not stripped_prefix:
+        return True
+    return normalized.startswith(f"/{stripped_prefix}/")
+
+
+def _result_found_under_prefix(result: dict[str, Any], prefix_path: str) -> bool:
+    if not result.get("success"):
+        return False
+    if not prefix_path:
+        return True
+    return any(
+        _path_lies_under_prefix(str(result.get(key) or ""), prefix_path)
+        for key in ("speech_path", "models_path", "voices_path")
+        if result.get(key)
+    )
 
 
 def _openapi_candidate_urls(base_url: str) -> list[str]:
-    parsed = urlparse(base_url)
-    parent_path = parsed.path.rstrip("/")
-    if parent_path.lower().endswith("/v1"):
-        parent_path = parent_path[:-3]
-    parent = urlunparse(parsed._replace(path=parent_path or "", params="", query="", fragment="")).rstrip("/")
-
-    candidates = [
-        _url_for_path(base_url, "/openapi.json"),
-        _url_for_path(base_url, "/v1/openapi.json"),
-    ]
-    if parent and parent != base_url:
-        candidates.append(_url_for_path(parent, "/openapi.json"))
-    return _dedupe(candidates)
+    return _dedupe(
+        [
+            _url_for_path(base_url, "/openapi.json"),
+            _url_for_path(base_url, "/v1/openapi.json"),
+        ]
+    )
 
 
 def _dedupe(values: list[str]) -> list[str]:
@@ -400,29 +455,47 @@ def _confidence(score: int) -> str:
     return "low"
 
 
-def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
-    normalized_base_url = normalize_endpoint_base_url(base_url)
-    if not normalized_base_url:
-        return {
-            "success": False,
-            "confidence": "none",
-            "message": "API base URL is required.",
-            "evidence": [],
-            "warnings": [],
-        }
-
-    evidence: list[str] = []
-    warnings: list[str] = []
+def _discover_tts_endpoint_once(
+    normalized_base_url: str,
+    base_url: str,
+    prefix_path: str,
+    api_key: str,
+    evidence: list[str],
+    warnings: list[str],
+) -> dict[str, Any]:
+    request_statuses: list[int] = []
     openapi: dict[str, Any] | None = None
     openapi_url = ""
-    for candidate_url in _openapi_candidate_urls(normalized_base_url):
+    openapi_candidates = [
+        (url, False) for url in _openapi_candidate_urls(base_url)
+    ]
+    if prefix_path:
+        origin_candidate = _url_for_path(_origin_url(base_url), "/openapi.json")
+        if all(url != origin_candidate for url, _ in openapi_candidates):
+            openapi_candidates.append((origin_candidate, True))
+    for candidate_url, from_origin in openapi_candidates:
         result = _safe_get(candidate_url, api_key)
+        request_statuses.append(int(result.get("status") or 0))
         if result.get("status") == 200 and isinstance(result.get("payload"), dict):
             payload = result["payload"]
-            if isinstance(payload.get("paths"), dict):
+            paths = payload.get("paths")
+            if isinstance(paths, dict):
+                if from_origin:
+                    filtered = {
+                        str(path): path_item
+                        for path, path_item in paths.items()
+                        if _path_lies_under_prefix(str(path), prefix_path)
+                    }
+                    if not filtered:
+                        continue
+                    payload = {**payload, "paths": filtered}
                 openapi = payload
                 openapi_url = candidate_url
                 evidence.append(f"OpenAPI schema found at {candidate_url}.")
+                if from_origin:
+                    evidence.append(
+                        f"Only OpenAPI paths under {prefix_path} were used."
+                    )
                 break
 
     analysis = _analyze_openapi(openapi) if openapi else None
@@ -438,10 +511,13 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
         all_probe_paths.extend(COMMON_SPEECH_PATHS)
 
     probe_urls = [
-        _url_for_path(normalized_base_url, path)
+        _url_for_path(base_url, path)
         for path in _dedupe(all_probe_paths)
     ]
     probe_results = _probe_urls(probe_urls, api_key)
+    request_statuses.extend(
+        int(result.get("status") or 0) for result in probe_results.values()
+    )
 
     models: list[str] = list(analysis.get("models", [])) if analysis else []
     voices: list[str] = list(analysis.get("voices", [])) if analysis else []
@@ -449,7 +525,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
     voices_path = str(analysis.get("voices_path") or "") if analysis else ""
 
     for path in _dedupe(list(COMMON_MODEL_PATHS) + ([models_path] if models_path else [])):
-        result = probe_results.get(_url_for_path(normalized_base_url, path), {})
+        result = probe_results.get(_url_for_path(base_url, path), {})
         discovered = _extract_catalog(result.get("payload"), "models")
         if discovered:
             models = _dedupe(models + discovered)
@@ -458,7 +534,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
             break
 
     for path in _dedupe(list(COMMON_VOICE_PATHS) + ([voices_path] if voices_path else [])):
-        result = probe_results.get(_url_for_path(normalized_base_url, path), {})
+        result = probe_results.get(_url_for_path(base_url, path), {})
         discovered = _extract_catalog(result.get("payload"), "voices")
         if discovered:
             voices = _dedupe(voices + discovered)
@@ -487,11 +563,12 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
         request_defaults: dict[str, Any] = {}
         score = 0
         for path in COMMON_SPEECH_PATHS:
-            result = probe_results.get(_url_for_path(normalized_base_url, path), {})
+            result = probe_results.get(_url_for_path(base_url, path), {})
             status = int(result.get("status") or 0)
             content_type = str(result.get("content_type") or "")
-            route_evidence = status in {400, 405, 415, 422} or (
-                status == 200 and ("json" in content_type or "audio" in content_type)
+            route_evidence = (
+                status in {400, 405, 415, 422}
+                or (status == 200 and ("json" in content_type or "audio" in content_type))
             )
             if not route_evidence:
                 continue
@@ -512,14 +589,52 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
                 )
             break
 
+    route_assumed = False
+    if not speech_path and (models or voices):
+        speech_path = "/v1/audio/speech"
+        adapter = OPENAI_ADAPTER
+        request_fields = {
+            "text": "input",
+            "model": "model",
+            "voice": "voice",
+            "speed": "speed",
+            "format": "response_format",
+        }
+        request_defaults = {}
+        route_assumed = True
+        evidence.append(
+            f"Speech route {_prefixed_path(prefix_path, speech_path)} is assumed, not found."
+        )
+
     if not speech_path:
+        if not any(status != 0 for status in request_statuses):
+            message = (
+                f"Nothing answered at {normalized_base_url}. Check that the server is running "
+                "and the address is right."
+            )
+        elif any(
+            int(result.get("status") or 0) in {401, 403}
+            for result in probe_results.values()
+        ):
+            message = "The server refused the request. It needs a key, or the key is wrong."
+        else:
+            message = "Could not identify a supported speech-generation route."
         return {
             "success": False,
             "confidence": "none",
+            "route_assumed": False,
             "api_base": normalized_base_url,
-            "message": "Could not identify a supported speech-generation route.",
+            "message": message,
             "evidence": evidence,
             "warnings": warnings,
+            "error": {
+                "code": "speech_service_not_found",
+                "message": message,
+                "details": {
+                    "evidence": evidence,
+                    "warnings": warnings,
+                },
+            },
         }
 
     if models:
@@ -529,17 +644,19 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
     if openapi_url:
         score += 10
 
+    confidence = "low" if route_assumed else _confidence(score)
     provider = "gemini" if "generativelanguage.googleapis.com" in normalized_base_url.lower() else "openai"
     result = {
         "success": True,
-        "confidence": _confidence(score),
+        "confidence": confidence,
+        "route_assumed": route_assumed,
         "api_base": normalized_base_url,
         "name": _suggested_name(normalized_base_url, openapi, adapter),
         "provider": provider,
         "adapter": adapter,
-        "speech_path": speech_path,
-        "models_path": models_path,
-        "voices_path": voices_path,
+        "speech_path": _prefixed_path(prefix_path, speech_path),
+        "models_path": _prefixed_path(prefix_path, models_path) if models_path else "",
+        "voices_path": _prefixed_path(prefix_path, voices_path) if voices_path else "",
         "request_fields": request_fields,
         "request_defaults": request_defaults,
         "models": models,
@@ -548,8 +665,110 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
         "evidence": evidence,
         "warnings": warnings,
     }
-    result["message"] = (
-        f"Detected {adapter.replace('_', ' ')} adapter with {_confidence(score)} confidence: "
-        f"POST {speech_path}."
-    )
+    if route_assumed:
+        found = "Models" if models else "Voices"
+        result["message"] = (
+            f"{found} were found, but the server does not say how it is asked for speech. "
+            "It may be an OpenAI-compatible service: try it with a short sentence before you add it."
+        )
+    else:
+        result["message"] = (
+            f"Detected {adapter.replace('_', ' ')} adapter with {confidence} confidence: "
+            f"POST {speech_path}."
+        )
     return result
+
+
+def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
+    normalized_base_url = normalize_endpoint_base_url(base_url)
+    if not normalized_base_url:
+        message = "API base URL is required."
+        return {
+            "success": False,
+            "confidence": "none",
+            "route_assumed": False,
+            "api_base": "",
+            "message": message,
+            "evidence": [],
+            "warnings": [],
+            "error": {
+                "code": "speech_service_not_found",
+                "message": message,
+                "details": {"evidence": [], "warnings": []},
+            },
+        }
+
+    initial_path = urlparse(normalized_base_url).path.rstrip("/")
+    ambiguous_path = next(
+        (
+            candidate
+            for candidate in AMBIGUOUS_SPEECH_PATHS
+            if initial_path.lower() == candidate.lower()
+        ),
+        "",
+    )
+    if ambiguous_path:
+        prefix_base = _base_path_url(normalized_base_url, strip_common_path=False)
+        prefix_path = urlparse(prefix_base).path.rstrip("/")
+        prefix_evidence: list[str] = []
+        prefix_warnings: list[str] = []
+        prefix_result = _discover_tts_endpoint_once(
+            normalized_base_url,
+            prefix_base,
+            prefix_path,
+            api_key,
+            prefix_evidence,
+            prefix_warnings,
+        )
+
+        def try_route() -> dict[str, Any]:
+            route_base = _base_path_url(normalized_base_url)
+            route_prefix = urlparse(route_base).path.rstrip("/")
+            route_evidence: list[str] = []
+            route_warnings: list[str] = []
+            found = _discover_tts_endpoint_once(
+                normalized_base_url,
+                route_base,
+                route_prefix,
+                api_key,
+                route_evidence,
+                route_warnings,
+            )
+            found["evidence"].append(
+                f"Path {ambiguous_path} was taken as the speech route."
+            )
+            return found
+
+        if _result_found_under_prefix(prefix_result, prefix_path):
+            if not prefix_result.get("route_assumed"):
+                prefix_result["evidence"].append(
+                    f"Path {ambiguous_path} was taken as a path prefix."
+                )
+                return prefix_result
+            # A documented route wins over an assumed prefix speech path.
+            route_result = try_route()
+            # Another speech route of the same server is not the one entered.
+            if (
+                route_result.get("success")
+                and not route_result.get("route_assumed")
+                and str(route_result.get("speech_path") or "").rstrip("/") == ambiguous_path
+            ):
+                return route_result
+            prefix_result["evidence"].append(
+                f"Path {ambiguous_path} was taken as a path prefix."
+            )
+            return prefix_result
+        return try_route()
+
+    base_path_url = _base_path_url(normalized_base_url)
+    prefix_path = urlparse(base_path_url).path.rstrip("/")
+    evidence: list[str] = []
+    warnings: list[str] = []
+    return _discover_tts_endpoint_once(
+        normalized_base_url,
+        base_path_url,
+        prefix_path,
+        api_key,
+        evidence,
+        warnings,
+    )

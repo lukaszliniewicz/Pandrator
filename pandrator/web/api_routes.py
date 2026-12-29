@@ -118,13 +118,13 @@ from .models import (
 )
 from .openapi import build_openapi_document
 from .parameter_definitions import describe_parameters
-from .parity_registry import build_registry
 from .pronunciation_identity import (
     PronunciationScopeInvalid,
     require_pronunciation_workspace,
 )
 from .provider_routes import register_provider_routes
 from .quick_transcription_routes import register_quick_transcription_routes
+from .readiness_routes import register_readiness_routes
 from .rerun_audio_impact import stage_audio_impact
 from .route_context import RouteContext
 from .schemas import (
@@ -170,10 +170,10 @@ from .speech_optimization_dispatch_routes import (
     register_speech_optimization_dispatch_routes,
 )
 from .subtitle_sources import SubtitleValidationError
-from .training_routes import register_training_routes
 from .transcription_readiness_routes import register_transcription_readiness_routes
 from .upload_publication import publish_multipart_upload
 from .uploads import (
+    DEFAULT_MAX_UPLOAD_SIZE,
     cleanup_initialized_directories,
     safe_upload_filename,
     upload_display_name,
@@ -407,6 +407,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_google_voice_design_routes(app, context)
     register_quick_transcription_routes(app, context)
     register_transcription_readiness_routes(app, context)
+    register_readiness_routes(app, context)
 
     @app.get("/api/v1/health")
     def health():
@@ -798,11 +799,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload["application"] = {"version": PANDRATOR_VERSION}
         return jsonify(payload)
 
-    @app.get("/pandrator-logo.png")
-    def pandrator_logo_png():
-        """Retain the legacy application-mark URL for older cached shells."""
-        return send_from_directory(static_dir, "pandrator-logo.png")
-
     @app.get("/pandrator-logo.webp")
     def pandrator_logo_webp():
         """Serve the web-sized application mark used by the SPA shell."""
@@ -816,11 +812,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def pandrator_favicon():
         """Serve the browser icon without requiring authentication."""
         return send_from_directory(static_dir, "favicon-32.png")
-
-    @app.get("/api/v1/parity")
-    @require_auth
-    def parity_registry():
-        return jsonify(build_registry())
 
     register_service_routes(app, context, idempotency=idempotency)
 
@@ -1844,6 +1835,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 else:
                     yield ": heartbeat\n\n"
                 time.sleep(1)
+            # This stream has had its time: come back at once. A browser waits 3 to
+            # 5 seconds by itself, and progress stood still for as long.
+            yield "retry: 500\n\n"
 
         return Response(
             stream(),
@@ -2003,12 +1997,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         workspace_id=payload.workspace_id,
                         expected_hash=payload.sha256,
                         chunk_size=payload.chunk_size,
-                        max_size=int(
-                            app.config.get(
-                                "MAX_UPLOAD_SIZE",
-                                100 * 1024 * 1024 * 1024,
-                            )
-                        ),
+                        max_size=DEFAULT_MAX_UPLOAD_SIZE,
                         upload_id=upload_id,
                         created_directories=created_directories,
                     )
@@ -2045,9 +2034,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 workspace_id=payload.workspace_id,
                 expected_hash=payload.sha256,
                 chunk_size=payload.chunk_size,
-                max_size=int(
-                    app.config.get("MAX_UPLOAD_SIZE", 100 * 1024 * 1024 * 1024)
-                ),
+                max_size=DEFAULT_MAX_UPLOAD_SIZE,
             )
         except KeyError:
             return error_response("not_found", "Session not found.", 404)
@@ -2348,7 +2335,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(
             {
                 "available": available,
-                "items": rvc_handler.get_rvc_models(str(paths.models / "rvc"))
+                "items": rvc_handler.get_rvc_models()
                 if available
                 else [],
             }
@@ -2444,8 +2431,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 resource_keys=["service:rvc", "gpu:default"],
             )
         return jsonify(_job_payload(job)), 202
-
-    register_training_routes(app, context)
 
     @app.get("/_app/<path:asset_path>")
     def frontend_asset(asset_path: str):

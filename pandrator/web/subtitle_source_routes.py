@@ -9,18 +9,10 @@ from .subtitle_sources import (
     adopt_subtitle_source_in_session,
     subtitle_source_status_in_session,
 )
+from .workflow_stages import resource_keys
 
 
 def register_subtitle_source_routes(app, services, require_auth, require_scope, error_response):
-    @app.get("/api/v1/sessions/<session_id>/sources/subtitle-status")
-    @require_auth
-    def session_subtitle_source_status(session_id: str):
-        try:
-            with services.database.session() as session:
-                return jsonify(subtitle_source_status_in_session(session, session_id))
-        except KeyError:
-            return error_response("not_found", "Session not found.", 404)
-
     @app.post("/api/v1/sessions/<session_id>/sources/align-subtitles")
     @require_scope("app.read", "app.write", "app.run")
     def session_align_subtitle_source(session_id: str):
@@ -55,7 +47,7 @@ def register_subtitle_source_routes(app, services, require_auth, require_scope, 
                     "source_content_hash": media.content_hash,
                     "caption_content_hash": caption.content_hash,
                     "settings": settings,
-                }, session_id=session_id, resource_keys=services.workflows._resource_keys(session_id, "transcribe", settings))
+                }, session_id=session_id, resource_keys=resource_keys(session_id, "transcribe", settings))
                 # A retry with the old revision must not enqueue a duplicate job.
                 record.revision += 1
                 session.flush()

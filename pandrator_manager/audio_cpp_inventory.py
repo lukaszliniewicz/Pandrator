@@ -661,17 +661,6 @@ def inventory() -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
-def curation() -> dict[str, Any]:
-    """Return the packaged reviewed metadata without importing the app."""
-
-    selected = Path(__file__).with_name("audio_cpp_curation.json")
-    try:
-        payload = json.loads(selected.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise InventoryError(f"Could not read audio.cpp curation {selected}.") from error
-    if not isinstance(payload, dict):
-        raise InventoryError("The audio.cpp curation root must be an object.")
-    return payload
 
 
 def validated_inventory_packages(path: str | Path | None = None) -> tuple[InventoryPackage, ...]:
@@ -741,9 +730,3 @@ def load_audio_cpp_packages(path: str | Path | None = None) -> tuple[Any, ...]:
             )
         )
     return tuple(packages)
-
-
-# Concise aliases for callers/tests that want the raw or validated view.
-load_inventory = load_audio_cpp_inventory
-inventory_packages = validated_inventory_packages
-eligible_packages = validated_inventory_packages

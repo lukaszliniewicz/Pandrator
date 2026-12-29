@@ -399,27 +399,15 @@ def test_actual_client_rejects_malformed_or_empty_approved_scope_lists(
     assert store.resolve(issued.raw_token) is None
 
 
-def test_revoke_copy_and_user_revoke_rollback_are_transactional(
+def test_a_revoked_session_is_gone_for_every_copy_of_its_token(
     browser_session_case: BrowserSessionCase,
 ) -> None:
     case = browser_session_case
     store = BrowserSessionStore(case.database)
-    issued = issue_session(case)
-    copied_token = str(issued.raw_token)
-    with pytest.raises(RuntimeError, match="force rollback"):
-        with case.database.session() as session:
-            store.revoke_user_in_session(session, case.user_id)
-            raise RuntimeError("force rollback")
-    assert store.resolve(copied_token) is not None
-
+    copied_token = str(issue_session(case).raw_token)
     store.revoke(copied_token)
     store.revoke(copied_token)
     assert store.resolve(copied_token) is None
-
-    user_session = issue_session(case, subject="second-session")
-    store.revoke_user(case.user_id)
-    assert store.resolve(user_session.raw_token) is None
-    store.revoke_user(case.user_id)
 
 
 def test_concurrent_revoke_and_resolve_cannot_resurrect_session(

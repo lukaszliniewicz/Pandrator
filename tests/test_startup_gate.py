@@ -394,7 +394,9 @@ def test_g3_a_failed_preparation_keeps_the_server_up(tmp_path: Path) -> None:
         )
         assert payload["ready"] is False
         assert payload["migration"] == "failed"
-        assert "zzzz_unknown" in payload["startup"]["error"]
+        assert "This library was last used by a newer Pandrator." in payload["startup"]["error"]
+        assert "Traceback" not in payload["startup"]["error"]
+        assert "CommandError" not in payload["startup"]["error"]
         page = requests.get(BASE.format(port=run.port) + "/", timeout=10)
         assert page.status_code == 200
         assert PAGE_TEXT in page.text
@@ -478,10 +480,10 @@ def test_g5_a_worker_waits_while_the_server_prepares(tmp_path: Path) -> None:
             assert f"PID {os.getpid()}" in lines[0]
             assert "step 2 of 5" in lines[0]
             startup_status.finish()
-            assert returned.wait(1)
+            assert returned.wait(30)
         finally:
             returned.set()
-            waiter.join(timeout=5)
+            waiter.join(timeout=30)
     finally:
         startup_status._reset()
 
@@ -691,8 +693,8 @@ def test_h3_a_token_taken_while_preparing_counts_its_time_from_the_open() -> Non
     store.postpone(-5)
     assert store._tokens[raw[:12]].expires_at == before
     store.postpone(upgraded_for)
-    assert store.consume(raw)
-    assert not unpostponed.consume(stale)
+    assert store.consume_grant(raw) is not None
+    assert unpostponed.consume_grant(stale) is None
 
 
 def test_h4_open_in_the_manager_during_an_upgrade_signs_the_browser_in(

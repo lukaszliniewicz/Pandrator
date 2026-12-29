@@ -1,6 +1,5 @@
 import io
 import json
-import os
 import sys
 import tempfile
 import threading
@@ -14,7 +13,6 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from pandrator.logic import dubbing_handler
 from pandrator.logic.dubbing import crispasr, srt_utils, stt_backends, transcription
 
 SAMPLE_SRT = """1
@@ -1500,47 +1498,6 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                 run_func=fake_run,
             )
 
-    def test_dubbing_handler_transcription_remains_independent_from_correction(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            transcribed_path = os.path.join(temp_dir, "clip.srt")
-            Path(transcribed_path).write_text(SAMPLE_SRT, encoding="utf-8")
-            with (
-                patch(
-                    "pandrator.logic.dubbing_handler.transcribe_video_file",
-                    return_value=transcribed_path,
-                ),
-                patch(
-                    "pandrator.logic.dubbing.llm_correction.correct_srt_file_with_result",
-                ) as native_correction,
-            ):
-                result = dubbing_handler.transcribe_video_with_metadata(
-                    temp_dir,
-                    os.path.join(temp_dir, "clip.mp4"),
-                    {"stt_engine": "whisper", "correction_enabled": True},
-                )
-
-            self.assertEqual(result.output_path, transcribed_path)
-            native_correction.assert_not_called()
-
-
-@pytest.mark.parametrize("in_configured_cache", [True, False])
-def test_a_missing_home_folder_does_not_stop_the_cache_lookup(
-    tmp_path, monkeypatch, in_configured_cache
-):
-    artifact = crispasr.CrispASRArtifact("model.bin", "https://example.invalid/model.bin")
-    if in_configured_cache:
-        (tmp_path / artifact.filename).write_bytes(b"model")
-    monkeypatch.setattr(Path, "home", Mock(side_effect=RuntimeError("no home folder")))
-
-    found = crispasr._cached_artifact_path({"crispasr_cache_dir": str(tmp_path)}, artifact)
-
-    assert found == (tmp_path / artifact.filename if in_configured_cache else None)
-
-
-def test_a_home_folder_that_may_not_be_read_holds_no_models(tmp_path, monkeypatch):
-    monkeypatch.setattr(Path, "is_file", Mock(side_effect=PermissionError("not yours")))
-    artifact = crispasr.CrispASRArtifact("model.bin", "https://example.invalid/model.bin")
-    assert crispasr._cached_artifact_path({}, artifact) is None
 
 
 if __name__ == "__main__":

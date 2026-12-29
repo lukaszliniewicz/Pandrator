@@ -1,8 +1,11 @@
 import { isJobStatus } from './job-status';
 import { errorMessage } from './errors';
+import { remember, remembered } from './browser-storage';
 import {
   ApiError,
+  askServer,
   exchangeBootstrapToken,
+  keepPageWhileStarting,
   renewCsrfTokenWith,
   setCsrfToken
 } from './api';
@@ -23,6 +26,7 @@ import {
   type PandratorServerEvent
 } from './invalidation';
 import { ResourceState } from './resource-state.svelte';
+import { ConnectionWatch } from './connection-watch';
 import { browserStorageKey, setBrowserIdentity } from './browser-identity';
 import type { WorkspaceRecord } from './workspace-api';
 import {
@@ -51,7 +55,6 @@ class AppState {
   authenticated = $state(false);
   instanceId = $state('');
   collaborationEnabled = $state(false);
-  collaborationAvailable = $state(false);
   installationRevision = $state(0);
   publicLinksEnabled = $state(false);
   publicLinksConfigured = $state(false);
@@ -73,7 +76,6 @@ class AppState {
   readonly jobsResource = new ResourceState<JobRecord[]>([]);
   readonly capabilitiesResource = new ResourceState<RuntimeCapabilities>({});
   eventsHealthy = $state(false);
-  remoteAccess = $state(false);
   securityWarning = $state('');
   sidebarCollapsed = $state(false);
   mobileSessionNavigation = $state<{
@@ -86,7 +88,20 @@ class AppState {
   private events?: EventSource;
   private eventCursor = 0;
   private unhealthyTimer?: number;
-  private fallbackTimer?: number;
+  /** Where the open page stands with the server, for the bar at its top. */
+  connection = $state<'open' | 'away' | 'starting' | 'updated'>('open');
+  private loadedVersion = '';
+  private updated = false;
+  /** Files of this page are gone from the server: only loading it again helps. */
+  private outdated = false;
+  private catchUp = false;
+  private readonly watch = new ConnectionWatch({
+    ask: () => this.lookAtServer(),
+    report: (state) => {
+      this.connection = state !== 'ready' ? state : this.openState();
+    },
+    recover: () => this.reopenEvents()
+  });
   private resyncing = false;
   private authenticationRevision = 0;
   private invalidations = new InvalidationCoordinator((batch) =>
@@ -109,16 +124,8 @@ class AppState {
     return this.jobsResource.value;
   }
 
-  get jobsState(): LoadState {
-    return this.jobsResource.status;
-  }
-
   get capabilities() {
     return this.capabilitiesResource.value;
-  }
-
-  get capabilitiesState(): LoadState {
-    return this.capabilitiesResource.status;
   }
 
   get isAdministrator() {
@@ -174,20 +181,14 @@ class AppState {
       if (revision !== this.authenticationRevision || !this.authenticated)
         return;
       this.workspaces = result.items;
-      const remembered = (() => {
-        try {
-          return (
-            localStorage.getItem(browserStorageKey('active-workspace')) ?? ''
-          );
-        } catch {
-          return '';
-        }
-      })();
       const requested =
         location.pathname === '/sessions'
           ? new URLSearchParams(location.search).get('workspace')
           : null;
-      const selected = requested || this.activeWorkspaceId || remembered;
+      const selected =
+        requested ||
+        this.activeWorkspaceId ||
+        remembered(browserStorageKey('active-workspace'));
       this.activeWorkspaceId =
         result.items.find((item) => item.id === selected)?.id ??
         result.items.find((item) => item.kind === 'personal')?.id ??
@@ -207,11 +208,7 @@ class AppState {
     )
       return;
     this.activeWorkspaceId = id;
-    try {
-      localStorage.setItem(browserStorageKey('active-workspace'), id);
-    } catch {
-      /* Optional preference. */
-    }
+    remember(browserStorageKey('active-workspace'), id);
     this.mobileSessionNavigation = null;
   }
 
@@ -251,9 +248,6 @@ class AppState {
     this.collaborationEnabled = Boolean(
       status.installation?.collaboration_enabled
     );
-    this.collaborationAvailable = Boolean(
-      status.installation?.collaboration_available
-    );
     this.installationRevision = status.installation?.revision ?? 0;
     this.publicLinksEnabled = Boolean(status.public_links?.enabled);
     this.publicLinksConfigured = Boolean(status.public_links?.configured);
@@ -264,8 +258,10 @@ class AppState {
       next?.auth_revision ?? 0
     );
     this.authenticated = status.authenticated;
-    this.principal = status.authenticated ? (status.principal ?? null) : null;
-    this.remoteAccess = Boolean(status.remote_access);
+    // The same person keeps the same object. A new one would wake everything
+    // that asks who is signed in, each time the window is looked at again.
+    if (JSON.stringify(this.principal) !== JSON.stringify(next))
+      this.principal = next;
     this.securityWarning = String(status.security_warning ?? '');
     setCsrfToken(status.csrf_token);
   }
@@ -459,6 +455,11 @@ class AppState {
     );
     this.capabilitiesResource.replace(snapshot.capabilities);
     this.eventCursor = Number(snapshot.cursor || 0);
+    const { version = '' } = (snapshot.capabilities.application ?? {}) as {
+      version?: string;
+    };
+    this.loadedVersion ||= version;
+    this.updated = Boolean(version) && version !== this.loadedVersion;
     return true;
   }
 
@@ -486,7 +487,7 @@ class AppState {
       this.error = errorMessage(caught);
       if (this.collaborationEnabled) this.workspaceError = this.error;
       this.eventsHealthy = false;
-      this.scheduleFallbackRefresh();
+      this.watch.start();
     } finally {
       if (authenticationRevision === this.authenticationRevision)
         this.snapshotLoading = false;
@@ -542,12 +543,37 @@ class AppState {
     invalidationBus.publish(batch);
   }
 
+  /** Asks whether Pandrator answers, and notices when it is another version. */
+  private async lookAtServer() {
+    const { state, version } = await askServer();
+    if (version && this.loadedVersion && version !== this.loadedVersion)
+      this.pageIsOutdated();
+    return state;
+  }
+
+  private openState() {
+    return this.updated || this.outdated ? 'updated' : 'open';
+  }
+
   private markEventsHealthy() {
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
     this.unhealthyTimer = undefined;
-    if (this.fallbackTimer) window.clearTimeout(this.fallbackTimer);
-    this.fallbackTimer = undefined;
+    // The browser opened the stream again by itself: an update may lie between.
+    if (this.watch.watching && !this.catchUp) void this.lookAtServer();
+    this.watch.stop();
+    this.connection = this.openState();
     this.eventsHealthy = true;
+    if (this.catchUp) {
+      // Views that wait for events were told nothing during the gap.
+      this.catchUp = false;
+      invalidationBus.publish({
+        events: [{ type: 'session.flow.changed' }],
+        resources: [...INVALIDATION_RESOURCES],
+        session_ids: [],
+        job_ids: [],
+        everything: true
+      });
+    }
   }
 
   private deferEventsUnhealthy(source: EventSource) {
@@ -555,27 +581,41 @@ class AppState {
     this.unhealthyTimer = window.setTimeout(() => {
       if (this.events !== source) return;
       this.eventsHealthy = false;
-      this.scheduleFallbackRefresh();
+      this.watch.start();
     }, 3000);
   }
 
-  private scheduleFallbackRefresh() {
-    if (this.fallbackTimer || !this.authenticated || this.eventsHealthy) return;
-    this.fallbackTimer = window.setTimeout(async () => {
-      this.fallbackTimer = undefined;
-      if (!this.authenticated || this.eventsHealthy) return;
-      try {
-        await this.refreshIdentity();
-        if (this.authenticated)
-          await Promise.all([
-            this.refreshSessions().catch(() => undefined),
-            this.refreshJobs().catch(() => undefined)
-          ]);
-      } catch {
-        /* Resume when authentication can be checked again. */
-      }
-      this.scheduleFallbackRefresh();
-    }, 15000);
+  /** The server has newer files than the ones this page was opened with. */
+  pageIsOutdated() {
+    this.outdated = true;
+    if (this.connection === 'open') this.connection = 'updated';
+  }
+
+  /** An open page waits for a server that is starting; true when it does. */
+  waitForServer(): boolean {
+    if (!this.initialized || !this.authenticated) return false;
+    this.eventsHealthy = false;
+    this.connection = 'starting';
+    this.watch.start();
+    return true;
+  }
+
+  /** After a gap: ask who is signed in, read what changed, open the stream. */
+  private async reopenEvents() {
+    const before = this.events;
+    await this.refreshIdentity();
+    if (!this.authenticated || this.eventsHealthy || this.events !== before)
+      return;
+    const revision = this.authenticationRevision;
+    if (this.collaborationEnabled && !this.workspacesReady) {
+      await this.synchronizeAuthenticatedState(revision);
+      return;
+    }
+    before?.close();
+    if (!(await this.loadEventSnapshot(revision))) return;
+    this.error = '';
+    this.catchUp = true;
+    this.connectEvents(this.eventCursor);
   }
 
   private async resynchronizeEvents(source: EventSource) {
@@ -587,7 +627,7 @@ class AppState {
         this.connectEvents(this.eventCursor);
     } catch {
       this.eventsHealthy = false;
-      this.scheduleFallbackRefresh();
+      this.watch.start();
     } finally {
       this.resyncing = false;
     }
@@ -597,9 +637,8 @@ class AppState {
     this.events?.close();
     this.events = undefined;
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
-    if (this.fallbackTimer) window.clearTimeout(this.fallbackTimer);
+    this.watch.stop();
     this.unhealthyTimer = undefined;
-    this.fallbackTimer = undefined;
     this.eventsHealthy = false;
     this.invalidations.dispose();
   }
@@ -649,6 +688,7 @@ class AppState {
 }
 
 export const appState = new AppState();
+keepPageWhileStarting(() => appState.waitForServer());
 renewCsrfTokenWith({
   account: () => (appState.authenticated ? appState.identityKey : ''),
   renew: () => appState.refreshIdentity()

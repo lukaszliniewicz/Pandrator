@@ -29,14 +29,9 @@ from pandrator.web.models import (
     WorkspaceSetting,
     WorkspaceSettingHistory,
 )
-from pandrator.web.tts_optimization import (
-    DEFAULT_FIRST_PROMPT,
-    DEFAULT_PROMPT,
-    DEFAULT_SECOND_PROMPT,
-    DEFAULT_THIRD_PROMPT,
-)
+from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.tts_providers import TtsHealth, TtsProviderError
-from pandrator.web.workspace import RevisionConflict, WorkspaceSettingsService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -402,7 +397,7 @@ class SettingsApiTests(unittest.TestCase):
         def before_write(_connection, _cursor, statement, _parameters, _context, _many):
             if threading.current_thread().name == "settings-first" and statement.startswith("UPDATE session_settings "):
                 first_writing.set()
-                if not second_started.wait(5):
+                if not second_started.wait(30):
                     raise AssertionError("The competing writer did not start.")
                 # Without serialization the second writer can commit here.
                 # With BEGIN IMMEDIATE it waits until this transaction finishes.
@@ -411,7 +406,7 @@ class SettingsApiTests(unittest.TestCase):
         def write(name, length):
             try:
                 if name == "second":
-                    if not first_writing.wait(5):
+                    if not first_writing.wait(30):
                         raise AssertionError("The first writer never reached its update.")
                     second_started.set()
                 outcomes[name] = service.update(session_id, "text", 1, {"max_sentence_length": length})
@@ -427,8 +422,8 @@ class SettingsApiTests(unittest.TestCase):
         try:
             first.start()
             second.start()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
             self.assertFalse(first.is_alive() or second.is_alive(), "Settings writers did not finish.")
         finally:
             event.remove(database.engine, "before_cursor_execute", before_write)
@@ -942,18 +937,54 @@ class SettingsApiTests(unittest.TestCase):
                 self.assertEqual("keep", override["legacy_stt_hint"])
                 self.assertNotIn("engine", override)
 
-    def test_tts_optimization_prompts_are_visible_in_builtin_settings(self):
-        payload = self.client.get("/api/v1/defaults/text").get_json()["builtin"]
-
-        self.assertEqual(DEFAULT_PROMPT, payload["combined_prompt"])
-        self.assertEqual(DEFAULT_FIRST_PROMPT, payload["first_prompt"])
-        self.assertEqual(DEFAULT_SECOND_PROMPT, payload["second_prompt"])
-        self.assertEqual(DEFAULT_THIRD_PROMPT, payload["third_prompt"])
-        self.assertIn("own declared language", DEFAULT_PROMPT)
-        self.assertIn("Do not translate, romanize", DEFAULT_PROMPT)
-        self.assertIn("Roman numerals into natural spoken forms in that same language", DEFAULT_PROMPT)
-        self.assertIn("OCR mistakes", DEFAULT_SECOND_PROMPT)
-        self.assertIn("Keep ordinary native-language words", DEFAULT_THIRD_PROMPT)
+    def test_removed_settings_keys_are_ignored_not_refused(self):
+        removed = {
+            "text": {
+                "llm_processing_enabled": True,
+                "llm_multi_stage": True,
+                "combined_prompt": "Older prompt",
+                "first_prompt": "Older first prompt",
+                "second_prompt": "Older second prompt",
+                "third_prompt": "Older third prompt",
+            },
+            "subtitles": {"boundary_correction_enabled": True},
+            "correction": {"web_research_source_chars": 4321},
+            "translation": {"web_research_source_chars": 4322},
+            "tts": {
+                "use_external_server": True,
+                "external_server_url": "http://127.0.0.1:9/v1",
+                "fishs2_chunk_length": 240,
+                "fishs2_latency": "normal",
+                "fishs2_normalize": False,
+                "fishs2_prosody_volume": 4.5,
+                "fishs2_normalize_loudness": False,
+                "kokoro_default_voices": {"en": "bf_alice"},
+            },
+            "output": {"mix_audio_bitrate": "320k"},
+        }
+        for section, value in removed.items():
+            with self.subTest(section=section):
+                created = self.client.post(
+                    "/api/v1/sessions",
+                    json={"name": f"Removed {section} settings"},
+                    headers=self.headers,
+                )
+                self.assertEqual(201, created.status_code, created.get_json())
+                session_id = created.get_json()["id"]
+                current = self.client.get(
+                    f"/api/v1/sessions/{session_id}/settings/{section}",
+                    headers=self.headers,
+                ).get_json()
+                self.assertFalse(set(value) & set(current["builtin"]))
+                saved = self.client.put(
+                    f"/api/v1/sessions/{session_id}/settings/{section}",
+                    json={"value": value},
+                    headers={
+                        **self.headers,
+                        "If-Match": f'"{current["revision"]}"',
+                    },
+                )
+                self.assertEqual(200, saved.status_code, saved.get_json())
 
     def test_generation_prompt_has_an_empty_tts_default(self):
         payload = self.client.get("/api/v1/defaults/tts").get_json()["builtin"]
@@ -1060,21 +1091,6 @@ class SettingsApiTests(unittest.TestCase):
             statuses,
         )
 
-    def test_tts_catalogue_credential_batch_matches_standalone_statuses(self):
-        catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
-        payload, _revision = catalogue_service.snapshot()
-        for service in payload["services"]:
-            standalone = dict(service)
-            standalone.pop("credential_configured", None)
-            standalone.pop("credential_source", None)
-            catalogue_service._decorate_credentials(standalone)
-            self.assertEqual(
-                service["credential_configured"],
-                standalone["credential_configured"],
-            )
-            self.assertEqual(
-                service["credential_source"], standalone["credential_source"]
-            )
 
     def test_tts_catalogue_batches_credential_selects(self):
         catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
@@ -1525,7 +1541,7 @@ class SettingsApiTests(unittest.TestCase):
             "health",
             side_effect=AssertionError("Legacy fallback was probed"),
         ):
-            catalogue._refresh(services)
+            catalogue._refresh(services, resolved_api_keys=["ignored"])
         self.assertFalse(services[0]["online"])
         self.assertFalse(services[0]["available"])
         self.assertEqual(

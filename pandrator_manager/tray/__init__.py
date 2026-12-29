@@ -21,13 +21,15 @@ import requests
 from ..client import ManagerClient, ManagerUnavailable
 from ..context import WorkspaceLayout
 from ..desktop import host_process_environment, notify_desktop, open_desktop_url
+from ..environments.temporary import (
+    claim_process_temporary,
+    discard_process_temporary,
+    packaged_process_environment,
+)
 from ..tray_autostart import _tray_command as _tray_command
 from ..tray_autostart import configure_tray_autostart as configure_tray_autostart
 from ..tray_lifecycle import (
     _claim_tray_instance as _claim_tray_instance,
-)
-from ..tray_lifecycle import (
-    _tray_instance_path as _tray_instance_path,
 )
 from ..tray_lifecycle import (
     stop_tray_background as stop_tray_background,
@@ -127,6 +129,7 @@ def tray_available() -> tuple[bool, str]:
 
 class _TrayProcessOptions(TypedDict):
     env: dict[str, str]
+    cwd: NotRequired[str]
     stdin: int
     stdout: int
     stderr: int
@@ -135,14 +138,28 @@ class _TrayProcessOptions(TypedDict):
     start_new_session: NotRequired[bool]
 
 
-def _tray_process_options() -> _TrayProcessOptions:
+def _tray_process_options(
+    layout: WorkspaceLayout | None = None,
+) -> tuple[_TrayProcessOptions, Path | None]:
+    environment = host_process_environment()
+    temporary_folder: Path | None = None
+    if layout is not None:
+        environment, temporary_folder = packaged_process_environment(
+            layout,
+            environment,
+        )
+        cwd = str(layout.root)
+    else:
+        cwd = None
     kwargs: _TrayProcessOptions = {
-        "env": host_process_environment(),
+        "env": environment,
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
     }
+    if cwd is not None and layout is not None and layout.root.is_dir():
+        kwargs["cwd"] = cwd
     if sys.platform.startswith("win"):
         kwargs["creationflags"] = (
             subprocess.CREATE_NEW_PROCESS_GROUP
@@ -151,18 +168,20 @@ def _tray_process_options() -> _TrayProcessOptions:
         )
     else:
         kwargs["start_new_session"] = True
-    return kwargs
+    return kwargs, temporary_folder
 
 
 def launch_tray_background(layout: WorkspaceLayout) -> tuple[bool, str]:
     available, reason = tray_available()
     if not available:
         return False, reason
-    kwargs = _tray_process_options()
+    kwargs, temporary_folder = _tray_process_options(layout)
     try:
         process = subprocess.Popen(_tray_command(layout), **kwargs)
     except OSError as error:
+        discard_process_temporary(temporary_folder)
         return False, str(error)
+    claim_process_temporary(temporary_folder, process)
     threading.Thread(
         target=process.wait,
         name=f"pandrator-tray-reaper-{process.pid}",

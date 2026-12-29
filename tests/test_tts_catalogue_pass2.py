@@ -434,50 +434,7 @@ class TtsCataloguePass2Tests(unittest.TestCase):
                 row.value_json = value
         return services["tts_catalogue"]
 
-    def test_missing_native_selected_model_refreshes_once_and_retains_discovery(self):
-        catalogue = self._configure_old_native_inventory()
-        breeze = "breeze_tts_2_q8_0"
-        with (
-            mock.patch.object(catalogue.manager_bridge, "inventory", return_value={}),
-            mock.patch.object(catalogue.providers, "health", return_value=TtsHealth(True, True)),
-            mock.patch(
-                "pandrator.logic.tts_handler.get_audio_cpp_model_catalog",
-                return_value=[{"id": breeze, "task": "tts", "loaded": True}],
-            ) as discover,
-            mock.patch(
-                "pandrator.logic.tts_handler.get_audio_cpp_voice_catalog", return_value=[]
-            ),
-            mock.patch.object(catalogue, "_build_services", wraps=catalogue._build_services) as build,
-        ):
-            detail, revision = catalogue.service_detail("AUDIO_CPP", models=[breeze])
-            self.assertEqual([False, True], [call.kwargs["refresh"] for call in build.call_args_list])
-            self.assertEqual(breeze, detail["service"]["model_catalog"][0]["id"])
-            self.assertTrue(detail["service"]["model_catalog"][0]["loaded"])
-            self.assertEqual(revision, detail["revision"])
-            cached, _ = catalogue.service_detail("audio_cpp", models=[breeze])
-            self.assertEqual([breeze], cached["selected_models"])
-            discover.assert_called_once()
-            self.assertFalse(build.call_args_list[-1].kwargs["refresh"])
-            capabilities = self._payload(self.client.get(
-                f"/api/v1/voice-catalog/capabilities?service_id=audio_cpp&model={breeze}"
-            ))
-            self.assertEqual([breeze], [item["model"] for item in capabilities["models"]])
-            discover.assert_called_once()
 
-    def test_missing_native_selected_model_stays_strict_after_one_retry(self):
-        catalogue = self._configure_old_native_inventory()
-        with (
-            mock.patch.object(catalogue.manager_bridge, "inventory", return_value={}),
-            mock.patch.object(catalogue.providers, "health", return_value=TtsHealth(True, True)),
-            mock.patch.object(catalogue.providers, "enrich_catalog", return_value={
-                "models": ["other_model"], "model_catalog": [{"id": "other_model"}],
-            }) as discover,
-            mock.patch.object(catalogue, "_build_services", wraps=catalogue._build_services) as build,
-        ):
-            with self.assertRaises(TtsCatalogueModelNotFoundError):
-                catalogue.service_detail("audio_cpp", models=["missing_model"])
-            self.assertEqual([False, True], [call.kwargs["refresh"] for call in build.call_args_list])
-            discover.assert_called_once()
 
     def test_native_detail_retry_exclusions_and_offline_failure(self):
         catalogue = self._configure_old_native_inventory()
@@ -507,7 +464,10 @@ class TtsCataloguePass2Tests(unittest.TestCase):
             build.reset_mock()
             with self.assertRaises(TtsCatalogueModelNotFoundError):
                 catalogue.service_detail("audio_cpp", models=["missing_model"])
-            self.assertEqual([False, True], [call.kwargs["refresh"] for call in build.call_args_list])
+            build.assert_called_once_with(
+                refresh=False, selected=["audio_cpp"], compact=False, workspace_id=None,
+                settings_snapshot=None, approved_only=False, allow_host_adc=True, before_io=None
+            )
             discover.assert_not_called()
 
     def test_catalogue_requires_auth(self):

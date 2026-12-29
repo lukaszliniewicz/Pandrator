@@ -36,9 +36,51 @@ from pandrator.logic.espeak_english import prepare_english_for_espeak
         ("He needed IV fluids in Chapter IV.", "He needed I V fluids in Chapter 4."),
         ("We turned onto Baker St. He followed.", "We turned onto Baker Street. He followed."),
         ("St. Louis and St. John", "Saint Louis and Saint John"),
+        # Regnal numerals stay ordinals; Malcolm X is a name, not a ruler.
+        ("Malcolm X spoke and Malcolm X’s book sold.", "Malcolm X spoke and Malcolm X’s book sold."),
+        ("Malcolm III of Scotland and Malcolm I of England",
+         "Malcolm the third of Scotland and Malcolm the first of England"),
     ],
 )
 def test_what_espeak_misreads_becomes_words(written, spoken):
+    assert prepare_english_for_espeak(written) == spoken
+
+
+@pytest.mark.parametrize(
+    ("written", "spoken"),
+    [
+        # Number references: a stop, comma, bracket, closing quote or capital follows.
+        ("My room is no. 5.", "My room is number 5."),
+        ("He lived at “no. 5 Baker Street”.", "He lived at “number 5 Baker Street”."),
+        ("Turn to no. 5.", "Turn to number 5."),
+        ("See no. 6 and no. 7.", "See number 6 and number 7."),
+        ("Paragraph no. 9 says so.", "Paragraph number 9 says so."),
+        ("On no. 2 of the list.", "On number 2 of the list."),
+        ("No. 5 and No. 6 are ready.", "number 5 and number 6 are ready."),
+        ("Read No. 10 first.", "Read number 10 first."),
+        ("The notice said “no. 5” in red.", "The notice said “number 5” in red."),
+        ("He said no. 5.", "He said number 5."),
+        ("It was no. 8 (the third row).", "It was number 8 (the third row)."),
+        ("It was no. 8 in the table.", "It was number 8 in the table."),
+        ("It was no. 1 in 2019 and later.", "It was number 1 in twenty nineteen and later."),
+        # Refusals: a lowercase word follows the number, continuing a sentence.
+        ("The answer is no. 5 people came.", "The answer is no. 5 people came."),
+        ("The answer is no. 5 men stayed.", "The answer is no. 5 men stayed."),
+        ("He said no. 3.5 seconds later he left.", "He said no. 3.5 seconds later he left."),
+        ("The answer was no. 1,000 people left.", "The answer was no. 1,000 people left."),
+        ("The answer was no. 5 men stayed.", "The answer was no. 5 men stayed."),
+        ("She said no. 1 in 5 people agreed.", "She said no. 1 in 5 people agreed."),
+        ("He said no. 3 times.", "He said no. 3 times."),
+        ("She says no. 12 of them agreed.", "She says no. 12 of them agreed."),
+        ("He answered no. 4 letters arrived.", "He answered no. 4 letters arrived."),
+        ("They replied no. 2 would come.", "They replied no. 2 would come."),
+        ("“no. 5 men stayed,” he wrote.", "“no. 5 men stayed,” he wrote."),
+        ('"no. 5 men stayed," she said.', '"no. 5 men stayed," she said.'),
+        ("‘no. 5 men stayed,’ they wrote.", "‘no. 5 men stayed,’ they wrote."),
+        ("The answer is ‘no. 6 is better’.", "The answer is ‘no. 6 is better’."),
+    ],
+)
+def test_no_before_a_number(written, spoken):
     assert prepare_english_for_espeak(written) == spoken
 
 

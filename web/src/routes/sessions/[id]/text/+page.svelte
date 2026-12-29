@@ -110,7 +110,7 @@
 <div class="space-y-5">
   {#if error}<p
       role="alert"
-      class="rounded-xl bg-red-500/10 p-4 text-sm text-red-500"
+      class="rounded-xl bg-red-500/10 p-4 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}

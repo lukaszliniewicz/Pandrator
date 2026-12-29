@@ -124,10 +124,7 @@ class OperationKind(StrEnum):
 
 class OperationState(StrEnum):
     QUEUED = "queued"
-    PLANNING = "planning"
-    AWAITING_CONFIRMATION = "awaiting_confirmation"
     RUNNING = "running"
-    CANCELLING = "cancelling"
     ROLLING_BACK = "rolling_back"
     HANDOFF_PENDING = "handoff_pending"
     SUCCEEDED = "succeeded"
@@ -197,7 +194,6 @@ class ComponentDefinition(StrictModel):
     supported_architectures: tuple[str, ...] = ("AMD64", "x86_64", "arm64", "aarch64")
     compute_variants: tuple[ComputeVariant, ...] = (ComputeVariant.CPU,)
     dependencies: tuple[str, ...] = ()
-    conflicts: tuple[str, ...] = ()
     resource_locks: tuple[str, ...] = ()
     owned_paths: tuple[str, ...] = ()
     markers: tuple[str, ...] = ()
@@ -216,8 +212,6 @@ class ComponentDefinition(StrictModel):
     default_port: int | None = Field(default=None, ge=1, le=65535)
     repo_url: str | None = None
     source_revision: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{7,64}$")
-    license_name: str | None = None
-    license_url: str | None = None
     estimated_download_bytes: int | None = Field(default=None, ge=0)
     estimated_installed_bytes: int | None = Field(default=None, ge=0)
     size_provenance: SizeProvenance = SizeProvenance.UNKNOWN
@@ -315,11 +309,24 @@ class TaskSpec(StrictModel):
     resource_locks: tuple[str, ...] = ()
     estimated_download_bytes: int = Field(default=0, ge=0)
     estimated_disk_bytes: int = Field(default=0, ge=0)
-    cancellation_boundary: bool = True
     inputs: dict[str, Any] = Field(default_factory=dict)
-    expected_outputs: tuple[str, ...] = ()
-    verification: dict[str, Any] = Field(default_factory=dict)
-    rollback: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_saved_tasks(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: item
+                for key, item in value.items()
+                if key
+                not in {
+                    "cancellation_boundary",
+                    "expected_outputs",
+                    "verification",
+                    "rollback",
+                }
+            }
+        return value
 
 
 class OperationPlan(StrictModel):
@@ -341,6 +348,16 @@ class OperationPlan(StrictModel):
     created_at: datetime = Field(default_factory=utc_now)
     expires_at: datetime
     digest: str
+
+    @property
+    def additional_downloads(self) -> list[dict[str, Any]]:
+        """What is downloaded besides the components.
+
+        It travels in ``impacts``: clients up to 0.9.41 refuse a plan that has
+        a field of its own for it.
+        """
+
+        return list(self.impacts.get("downloads") or [])
 
     @model_validator(mode="after")
     def validate_task_graph(self) -> "OperationPlan":
@@ -456,6 +473,10 @@ class ManagedService(StrictModel):
     health: HealthResult | None = None
     process: ProcessIdentity | None = None
     restart_count: int = Field(default=0, ge=0)
+    # How it ended, when a process did, and why it failed, in words for a person.
+    exit_code: int | None = None
+    exit_signal: str | None = None
+    failure: str | None = None
 
 
 class HealthProbeSpec(StrictModel):
@@ -505,7 +526,17 @@ class ManagedProcessSpec(StrictModel):
     shutdown_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
     startup_timeout_seconds: float = Field(default=60.0, gt=0, le=3600)
     restart: RestartPolicy = Field(default_factory=RestartPolicy)
-    required: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_saved_specs(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "required" in value:
+            return {
+                key: item
+                for key, item in value.items()
+                if key != "required"
+            }
+        return value
 
     @field_validator("ports")
     @classmethod

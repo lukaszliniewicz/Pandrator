@@ -112,12 +112,17 @@ test('a match in a long pasted text is shown where it is', async ({
   await expect(field).toHaveCSS('background-image', /gradient/);
   await page.screenshot({ path: info.outputPath('pasted.png') });
   // The marked line is inside the part of the field that is scrolled to.
-  const place = await field.evaluate((node: HTMLTextAreaElement) => {
-    const top = parseFloat(node.style.backgroundPosition.split(' ')[1]);
-    return (top - node.scrollTop) / node.clientHeight;
-  });
-  expect(place).toBeGreaterThan(0);
-  expect(place).toBeLessThan(1);
+  // On a slow computer Firefox scrolls a field that was just filled to its end
+  // only after the first keys, so the search is asked again.
+  await expect(async () => {
+    await page.keyboard.press('Enter');
+    const place = await field.evaluate((node: HTMLTextAreaElement) => {
+      const top = parseFloat(node.style.backgroundPosition.split(' ')[1]);
+      return (top - node.scrollTop) / node.clientHeight;
+    });
+    expect(place).toBeGreaterThan(0);
+    expect(place).toBeLessThan(1);
+  }).toPass({ timeout: 10_000 });
 
   // After a replacement the next match is on show, and Enter goes past it.
   await find.fill('Line 39');

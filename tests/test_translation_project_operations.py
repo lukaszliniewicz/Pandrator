@@ -39,12 +39,9 @@ from pandrator.web.project_operations import (
 from pandrator.web.project_readiness import enrich_project_payload
 from pandrator.web.route_context import RouteContext
 from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.speech_plan_context import plan_signature
 from pandrator.web.speech_plan_source import TIMING_ONLY_WARNING, source_signatures
-from pandrator.web.speech_plan_workspace import (
-    plan_signature,
-    review_speech_plan,
-    speech_plan_status,
-)
+from pandrator.web.speech_plan_workspace import review_speech_plan, speech_plan_status
 from pandrator.web.translation_projects import (
     create_branches_in_session,
     create_project_in_session,

@@ -18,7 +18,6 @@ from pandrator.web.projects.copy_connections import (
 )
 from pandrator.web.projects.copy_contracts import (
     COPY_STATE_VERSION,
-    SUPPORTED_COPY_STATE_VERSIONS,
     ProjectCopyError,
     ProjectCopySnapshot,
 )
@@ -238,23 +237,17 @@ def test_frozen_targets_and_exact_saved_selectors_are_validated(mutate):
         validate_connection_state(state(data, bindings), data)
 
 
-@pytest.mark.parametrize("version", sorted(SUPPORTED_COPY_STATE_VERSIONS))
-def test_frozen_versions_retain_exact_binding_key_set(version):
+def test_current_version_requires_the_exact_binding_key_set():
     data = rows()
-    value = state(data, [], version)
+    value = state(data, [], COPY_STATE_VERSION)
     assert validate_connection_state(value, data) == []
     changed = deepcopy(value)
-    if version >= 6:
-        changed.pop("destination_connections")
-    else:
-        changed["destination_connections"] = []
+    changed.pop("destination_connections")
     with pytest.raises(ProjectCopyError):
         validate_connection_state(changed, data)
     data["session_settings"][0]["value_json"]["model_name"] = "custom:private/model"
     with pytest.raises(ProjectCopyError):
         validate_connection_state(value, data)
-    # Adding a schema version must review the frozen binding-key contract here.
-    assert COPY_STATE_VERSION == max(SUPPORTED_COPY_STATE_VERSIONS) == 16
 
 
 def test_ready_state_cannot_drop_active_requirement_or_binding():

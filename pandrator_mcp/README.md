@@ -323,8 +323,10 @@ python -m pip install -e "./pandrator_mcp[credential-stores,manager]"
 
 The `credential-stores` extra is required for `target login`, which saves tokens
 in Windows Credential Manager, macOS Keychain, or Linux Secret Service. The
-keychain must be available and unlocked for your user. `--headless` changes the
-browser approval flow; it does not remove this storage requirement.
+keychain must be available and unlocked for your user. `--headless` uses the
+copy/paste approval flow and never opens a browser; it does not remove this
+storage requirement. Every login prints the authorization address to standard
+error at once.
 
 The `manager` extra supports local Manager discovery. You can omit it for a
 sidecar that connects only to external targets.
@@ -346,14 +348,22 @@ non-secret target file at
 `managed-local`.
 
 Generate a host fragment only in a private local terminal. The acknowledgement
-flag is required because the fragment contains the HTTP bearer:
+flag is required for an entry that contains the HTTP bearer:
 
 ```console
 pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
 pandrator-manager --workspace /path/to/parent mcp-config claude-code --include-credential
 pandrator-manager --workspace /path/to/parent mcp-config opencode --include-credential
 pandrator-manager --workspace /path/to/parent mcp-config antigravity --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config cursor --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config vscode --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
 ```
+
+`claude-desktop` needs no acknowledgement flag: it prints a key-free entry that
+starts the Manager's `mcp-stdio` bridge for the managed target. The bridge
+finds the installed Pandrator when it runs, so no version folder or Python path
+is written into the file.
 
 Merge it into the host's private user configuration. Do not commit it or paste
 it into a prompt. In a development or custom installation without the Manager
@@ -541,7 +551,8 @@ Use `pandrator_get_target_status` to inspect granted and missing requested scope
 it currently does not display the account's name/instance role. Check that in
 the enrollment browser. An enrolled application credential lasts 30 days by
 default; `target login NAME --expires-in-days N` selects 1 to 90 days. After it
-expires, run `target login NAME` again to replace it.
+expires, run `target login NAME` again to replace it. Restart the MCP server or
+its host after a login so it uses the new credential.
 
 Use `pandrator_list_workspaces` and explicitly supply `workspace_id` on creation
 tools that advertise it. There is no persistent MCP workspace selection,
@@ -602,14 +613,18 @@ pandrator-mcp doctor --target production
 
 Use `\` instead of `^` for POSIX shell line continuation. `target login`
 opens an out-of-band account-consent page, uses S256 PKCE, and writes the issued
-token directly to the OS credential store. `--headless` provides the
-copy/paste TTY flow, while `--no-open-browser` prints the authorization URL.
-Tokens are never accepted on the command line.
+token directly to the OS credential store. The authorization address is always
+printed to standard error at once. `--headless` provides the copy/paste TTY
+flow and never opens a browser; `--no-open-browser` keeps the browser callback
+flow and only prints the address instead of opening a browser. Tokens are never
+accepted on the command line. Restart the MCP server or its host after a login
+so it uses the new credential.
 
-An identity pin captures the stable application instance ID and canonical
-origin. A changed identity fails closed. Only use
-`target pin --replace-identity` after independently verifying an intentional
-rebuild.
+An identity pin captures the stable application instance ID, canonical origin,
+and linked Manager instance ID. `target login` and `target pin` both check it:
+an equal identity succeeds and fills in a missing Manager instance ID, while a
+difference fails closed. Only use `target pin --replace-identity` after
+independently verifying an intentional rebuild.
 
 ### Home, LAN, or VPN
 
@@ -765,6 +780,9 @@ pandrator-mcp host-config codex --target production
 pandrator-mcp host-config claude-code --target production
 pandrator-mcp host-config opencode --target production
 pandrator-mcp host-config antigravity --target production
+pandrator-mcp host-config claude-desktop --target production
+pandrator-mcp host-config cursor --target production
+pandrator-mcp host-config vscode --target production
 ```
 
 The generated command is always:
@@ -782,6 +800,9 @@ Use `--executable ABSOLUTE_PATH` if the host does not inherit the shell's
 | Claude Code | stdio `mcpServers` JSON | `.mcp.json` |
 | OpenCode | `mcp` local-command JSON | `opencode.json` |
 | Antigravity | stdio `mcpServers` JSON | `.agents/mcp_config.json` |
+| Claude Desktop | stdio `mcpServers` JSON without `type` | `claude_desktop_config.json` |
+| Cursor | stdio `mcpServers` JSON with `type` | `.cursor/mcp.json` |
+| VS Code | stdio `servers` JSON with `type` | `.vscode/mcp.json` |
 
 Merge the fragment into an existing host file rather than overwriting
 unrelated servers. Give each Pandrator target a separate entry. Never add an
@@ -847,6 +868,14 @@ references credentials, removal refuses to guess: choose
 options still leave server-side revocation to the owner commands above.
 Changing a credential-store reference during re-login is also refused until
 logout, preventing an old native secret from becoming an invisible orphan.
+When the credential comes from an environment variable, `target logout` forgets
+the reference and reports which variable remains; it cannot remove a variable
+set by its owner.
+
+`target add NAME ... --replace` refuses while the old profile holds a credential
+reference and names the `target logout` command to run first. Once the
+reference is gone, replacement carries the profile's local source roots, output
+folder, and automation client IDs over from the old profile.
 
 ## Security boundaries
 

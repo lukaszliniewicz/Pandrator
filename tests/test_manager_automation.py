@@ -7,11 +7,12 @@ import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from pandrator_manager.api import create_api
-from pandrator_manager.api.app import RECOVERY_COOKIE
+from pandrator_manager.api.app import _scoped_recovery_cookie_name
 from pandrator_manager.application import create_application
 from pandrator_manager.auth import (
     ManagerAutomationRateLimiter,
     RecoverySessionManager,
+    derive_browser_session_keys,
 )
 from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.supervisor import ProcessSupervisor
@@ -59,8 +60,12 @@ class ManagerAutomationApiTests(unittest.TestCase):
         )
         self.assertIsNotNone(launched)
         self.browser_session = launched
+        security_context, _csrf_secret = derive_browser_session_keys(
+            self.permanent_secret,
+            self.exposure.model_dump(mode="json"),
+        )
         self.client.set_cookie(
-            RECOVERY_COOKIE,
+            _scoped_recovery_cookie_name(security_context),
             launched.session_id,
             domain="setup.example",
             secure=True,

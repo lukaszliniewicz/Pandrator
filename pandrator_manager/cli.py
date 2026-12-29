@@ -26,15 +26,21 @@ from .client import (
     ManagerClient,
     ManagerUnavailable,
     ProductUninstalled,
+    read_answer,
 )
 from .components import builtin_registry
 from .components.audiocpp import MODEL_PACKAGES, SUPPORTED_MODEL_IDS
 from .components.builtin import AudioCppComponentDriver
 from .components.slots import active_component_path
-from .context import WorkspaceLayout
+from .context import (
+    WorkspaceLayout,
+    folder_holds_installation,
+    workspace_for_folder_choice,
+)
 from .daemon import run_daemon
-from .desktop import open_desktop_url
+from .desktop import host_process_environment, open_desktop_url
 from .errors import ManagerError
+from .launcher_runtime import stable_launcher_path
 from .models import (
     TERMINAL_OPERATION_STATES,
     ComputeVariant,
@@ -51,6 +57,24 @@ from .uninstall import (
     read_uninstall_status,
 )
 from .workspace_selection import default_workspace
+
+# Kept equal to pandrator_mcp.host_config.HOST_PROGRAMS; the Manager does not
+# import pandrator_mcp.
+MCP_CONFIG_HOSTS = (
+    "codex",
+    "claude-code",
+    "opencode",
+    "antigravity",
+    "claude-desktop",
+    "cursor",
+    "vscode",
+)
+
+# Only these commands may create an installation in an empty folder.  All
+# others stop and say that nothing is installed there.
+_INSTALLATION_CREATING_COMMANDS = frozenset(
+    {"setup", "daemon", "start-manager", "install"}
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -96,8 +120,6 @@ def _parser() -> argparse.ArgumentParser:
         help="Show accepted application and manager release slots.",
     )
     subparsers.add_parser("list", help="List component definitions and state.")
-    probe = subparsers.add_parser("probe", help="Inspect component state.")
-    probe.add_argument("components", nargs="*")
 
     models = subparsers.add_parser(
         "models", help="List the speech models that can be installed."
@@ -116,11 +138,11 @@ def _parser() -> argparse.ArgumentParser:
 
     mcp_config = subparsers.add_parser(
         "mcp-config",
-        help="Print a local HTTP MCP configuration for an agent host.",
+        help="Print a local MCP configuration for an agent host.",
     )
     mcp_config.add_argument(
         "host",
-        choices=("codex", "claude-code", "opencode", "antigravity"),
+        choices=MCP_CONFIG_HOSTS,
     )
     mcp_config.add_argument(
         "--server-name",
@@ -134,6 +156,11 @@ def _parser() -> argparse.ArgumentParser:
             "Acknowledge that the generated fragment contains a secret and "
             "must be stored in a private user configuration."
         ),
+    )
+
+    subparsers.add_parser(
+        "mcp-stdio",
+        help="Run the managed MCP server on standard input and output.",
     )
 
     mcp_paths = subparsers.add_parser(
@@ -502,6 +529,38 @@ def _list_models(args: argparse.Namespace) -> int:
     return 0
 
 
+_READ_ONLY_COMMANDS = frozenset(
+    {
+        "status",
+        "doctor",
+        "list",
+        "legacy",
+        "releases",
+        "operations",
+        "operation",
+        "mcp-config",
+    }
+)
+
+
+def _command_changes_something(args: argparse.Namespace) -> bool:
+    """Whether a command was asked to change something, not only to report."""
+
+    if args.command in _READ_ONLY_COMMANDS:
+        return False
+    if args.command == "mcp-paths":
+        return getattr(args, "mcp_path_command", "") != "list"
+    if args.command == "automation-client":
+        return getattr(args, "automation_client_command", "") != "list"
+    if args.command == "autostart":
+        return args.action != "status"
+    if args.command == "legacy-import":
+        return bool(args.yes)
+    if args.command in {"uninstall", "release-update", "plan", "release-plan"}:
+        return bool(args.yes)
+    return True
+
+
 def _unconfirmed_change(args: argparse.Namespace) -> bool:
     """A command that would change something, run without ``--yes``."""
 
@@ -568,11 +627,12 @@ def _wait_for_operation(
                     continue
         time.sleep(0.5)
         try:
-            operation = OperationRecord.model_validate(
+            operation = read_answer(
+                OperationRecord,
                 client.request(
                     "GET",
                     f"/v1/operations/{operation.id}",
-                ).json()
+                ).json(),
             )
         except (ManagerApiError, ManagerUnavailable, requests.RequestException):
             if operation.kind == OperationKind.UNINSTALL:
@@ -648,6 +708,215 @@ def _run_application_mcp(
             + (f" The last message was: {lines[-1][:300]}" if lines else "")
         )
     return completed.stdout
+
+
+def _mcp_stdio_entry(layout: WorkspaceLayout) -> tuple[str, list[str]]:
+    """The durable command that starts the managed MCP server over stdio."""
+
+    launcher = stable_launcher_path(layout)
+    if bool(getattr(sys, "frozen", False)) and launcher.is_file():
+        return (
+            str(launcher),
+            ["--workspace", str(layout.workspace), "mcp-stdio"],
+        )
+    return (
+        sys.executable,
+        [
+            "-m",
+            "pandrator_manager",
+            "--workspace",
+            str(layout.workspace),
+            "mcp-stdio",
+        ],
+    )
+
+
+def _print_claude_desktop_config(
+    args: argparse.Namespace,
+    layout: WorkspaceLayout,
+) -> int:
+    command, arguments = _mcp_stdio_entry(layout)
+    payload = {
+        "mcpServers": {
+            args.server_name: {
+                "command": command,
+                "args": arguments,
+            }
+        }
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", end="")
+    return 0
+
+
+def _write_mcp_stderr(message: str) -> None:
+    if sys.stderr is not None:
+        print(message, file=sys.stderr, flush=True)
+        return
+    try:
+        os.write(2, (message + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
+def _mcp_stdio_unavailable(layout: WorkspaceLayout, python: Path) -> str | None:
+    if not python.is_file():
+        return (
+            "Pandrator is not installed or has not been started yet; install it "
+            "and start it once, then try again."
+        )
+    problem = _environment_problem(layout)
+    if problem is not None:
+        if problem == "Start Pandrator once, then run this again.":
+            return "Start Pandrator once, then try again."
+        return (
+            "Pandrator is not installed or has not been started yet; install it "
+            "and start it once, then try again."
+        )
+    if not layout.mcp_configuration.is_file():
+        return "Start Pandrator once, then try again."
+    return None
+
+
+class _WindowsKillOnCloseJob:
+    __slots__ = ("_kernel32", "_handle")
+
+    def __init__(self, kernel32: Any, handle: Any) -> None:
+        self._kernel32 = kernel32
+        self._handle = handle
+
+    def close(self) -> None:
+        try:
+            self._kernel32.CloseHandle(self._handle)
+        except (AttributeError, OSError):
+            pass
+
+
+def _windows_job_for_child(
+    process: subprocess.Popen,
+) -> _WindowsKillOnCloseJob | None:
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _IoCounters(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_ulonglong),
+            ("WriteOperationCount", ctypes.c_ulonglong),
+            ("OtherOperationCount", ctypes.c_ulonglong),
+            ("ReadTransferCount", ctypes.c_ulonglong),
+            ("WriteTransferCount", ctypes.c_ulonglong),
+            ("OtherTransferCount", ctypes.c_ulonglong),
+        ]
+
+    class _BasicLimitInformation(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_longlong),
+            ("PerJobUserTimeLimit", ctypes.c_longlong),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _ExtendedLimitInformation(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _BasicLimitInformation),
+            ("IoInfo", _IoCounters),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    try:
+        kernel32 = getattr(ctypes, "WinDLL")(  # noqa: B009
+            "kernel32", use_last_error=True
+        )
+    except (AttributeError, OSError):
+        return None
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    information = _ExtendedLimitInformation()
+    information.BasicLimitInformation.LimitFlags = 0x2000
+    configured = kernel32.SetInformationJobObject(
+        job,
+        9,
+        ctypes.byref(information),
+        ctypes.sizeof(information),
+    )
+    process_handle = wintypes.HANDLE(int(process._handle))  # type: ignore[attr-defined]
+    if not configured or not kernel32.AssignProcessToJobObject(job, process_handle):
+        kernel32.CloseHandle(job)
+        return None
+    return _WindowsKillOnCloseJob(kernel32, job)
+
+
+def _run_mcp_stdio(layout: WorkspaceLayout) -> int:
+    """Run pandrator_mcp stdio for managed-local without writing to stdout."""
+
+    python = runtime_python(layout)
+    root = application_root(layout)
+    unavailable = _mcp_stdio_unavailable(layout, python)
+    if unavailable is not None:
+        _write_mcp_stderr(unavailable)
+        return 2
+    command = [
+        str(python),
+        "-m",
+        "pandrator_mcp",
+        "stdio",
+        "--target",
+        "managed-local",
+        "--config",
+        str(layout.mcp_configuration),
+    ]
+    environment = host_process_environment()
+    if os.name != "nt":
+        try:
+            os.chdir(root)
+            os.execve(str(python), command, environment)
+        except OSError as error:
+            _write_mcp_stderr(f"The Pandrator MCP server could not start: {error}")
+        return 2
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=str(root),
+            env=environment,
+            # The packaged Manager has no console. Windows passes the streams on
+            # from such a program only when they are named; otherwise the server
+            # never hears the assistant, which waits for it for ever.
+            stdin=0,
+            stdout=1,
+            stderr=2,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError as error:
+        _write_mcp_stderr(f"The Pandrator MCP server could not start: {error}")
+        return 2
+    job = _windows_job_for_child(process)
+    try:
+        return int(process.wait())
+    finally:
+        if job is not None:
+            job.close()
 
 
 def _print_mcp_host_config(
@@ -806,14 +1075,40 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "models":
             return _list_models(args)
 
-        if args.command == "mcp-config" and not args.include_credential:
+        if (
+            args.command == "mcp-config"
+            and args.host != "claude-desktop"
+            and not args.include_credential
+        ):
             raise ValueError(
                 "Refusing to print a bearer credential without "
                 "--include-credential."
             )
+        if args.command == "mcp-stdio":
+            return _run_mcp_stdio(
+                WorkspaceLayout.from_value(args.workspace)
+            )
+        if args.command in _INSTALLATION_CREATING_COMMANDS:
+            args.workspace = str(workspace_for_folder_choice(args.workspace))
+        else:
+            selected_layout = WorkspaceLayout.from_value(args.workspace)
+            if not selected_layout.database.is_file():
+                message = (
+                    "There is no Pandrator installation in "
+                    f"{selected_layout.root}."
+                )
+                if folder_holds_installation(selected_layout.workspace):
+                    message += (
+                        " This folder is itself a Pandrator installation; use "
+                        f"its parent folder {selected_layout.workspace.parent} "
+                        "with --workspace."
+                    )
+                raise ValueError(message)
 
         client = ManagerClient.ensure_running(args.workspace)
         if args.command == "mcp-config":
+            if args.host == "claude-desktop":
+                return _print_claude_desktop_config(args, client.layout)
             return _print_mcp_host_config(args, client)
         if args.command == "mcp-paths":
             return _configure_mcp_paths(args, client)
@@ -985,16 +1280,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             opened = open_desktop_url(url)
             payload = {"url": url, "browser_opened": bool(opened)}
-        elif args.command in {"list", "probe"}:
-            items = client.components()
-            if args.command == "probe" and args.components:
-                selected = set(args.components)
-                items = [
-                    item
-                    for item in items
-                    if item["definition"]["id"] in selected
-                ]
-            payload = items
+        elif args.command == "list":
+            payload = client.components()
         elif args.command in {"plan", "install", "update", "repair", "remove"}:
             kind = args.operation_kind or OperationKind(args.kind)
             stored: dict[str, Mapping[str, Any]] | None = None
@@ -1125,6 +1412,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except ProductUninstalled as error:
         _render(error.status, as_json=args.json)
+        if _command_changes_something(args):
+            if not args.json:
+                print(
+                    "Pandrator has been uninstalled from this workspace.",
+                    file=sys.stderr,
+                )
+            return 2
         return 0
     except (
         ManagerError,

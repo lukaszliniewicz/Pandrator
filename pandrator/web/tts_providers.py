@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import socket
 from collections.abc import Callable, Iterator
-from collections.abc import Mapping as Mapping
-from collections.abc import Sequence as Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import copy_context
@@ -17,119 +15,23 @@ from urllib.parse import quote, urlparse
 
 import requests
 from pydub import AudioSegment
-from sqlalchemy import select as select
 
 from pandrator.logic import tts_handler
 from pandrator.logic.google_tts_audio import is_structured_tts_model
 from pandrator.logic.google_tts_catalogue_http import get_google_voice_catalog
 from pandrator.logic.tts_endpoint_transport import EndpointSessionPool
-from pandrator.logic.tts_language_support import tts_language_support as tts_language_support
-from pandrator.logic.tts_provider_policy import (
-    DEFAULT_TTS_SERVICE_ID as DEFAULT_TTS_SERVICE_ID,
-)
-from pandrator.logic.tts_provider_policy import (
-    provider_policy as provider_policy,
-)
-from pandrator.logic.tts_provider_profiles import (
-    AUDIO_CPP_MODEL_CATALOG as AUDIO_CPP_MODEL_CATALOG,
-)
-from pandrator.logic.tts_provider_profiles import (
-    AUDIO_CPP_VOICE_DESIGN_MODELS as AUDIO_CPP_VOICE_DESIGN_MODELS,
-)
-from pandrator.logic.tts_provider_profiles import (
-    list_tts_provider_profiles as list_tts_provider_profiles,
-)
 from pandrator.logic.tts_service_identity import (
     service_display_name as _service_display_name,
 )
-from pandrator.runtime import DataPaths as DataPaths
 
 from .access.contracts import AccessDenied
 from .accounts.actor_authorization import ActorAuthorizationDenied
-from .credentials import (
-    TTS_SERVICE_ENVS as TTS_SERVICE_ENVS,
-)
-from .credentials import (
-    ProviderCredentialInput as ProviderCredentialInput,
-)
-from .credentials import (
-    ResolvedCredential as ResolvedCredential,
-)
-from .credentials import (
-    credential_backend as credential_backend,
-)
-from .credentials import (
-    credential_reference_input as credential_reference_input,
-)
-from .credentials import (
-    database_reference as database_reference,
-)
-from .credentials import (
-    provider_credential_status as provider_credential_status,
-)
-from .credentials import (
-    redact_inline_secrets as redact_inline_secrets,
-)
-from .credentials import (
-    resolve_provider_credential as resolve_provider_credential,
-)
-from .credentials import (
-    resolve_provider_credentials as resolve_provider_credentials,
-)
-from .credentials import (
-    resolve_secret_reference as resolve_secret_reference,
-)
-from .credentials import (
-    tts_credential_key as tts_credential_key,
-)
-from .credentials import (
-    tts_service_credential_key as tts_service_credential_key,
-)
-from .database import Database as Database
-from .managed_services import (
-    binding_for_provider as binding_for_provider,
-)
-from .managed_services import (
-    configured_tts_provider_ids as configured_tts_provider_ids,
-)
-from .managed_services import (
-    effective_tts_connection_mode as effective_tts_connection_mode,
-)
-from .manager_proxy import LocalManagerProxy as LocalManagerProxy
-from .manager_proxy import ManagerProxyError as ManagerProxyError
-from .models import AppSetting as AppSetting
-from .models import Artifact as Artifact
-from .settings_policy import BUILTIN_DEFAULTS as BUILTIN_DEFAULTS
 from .speech_catalogue_access import CatalogueChanged
-from .tts_catalogue_projection import (
-    _LIVE_LANGUAGE_NATIVE_ROUTES as _LIVE_LANGUAGE_NATIVE_ROUTES,
-)
-from .tts_catalogue_projection import (
-    _NATIVE_LANGUAGE_PROVIDER_BY_ADAPTER as _NATIVE_LANGUAGE_PROVIDER_BY_ADAPTER,
-)
-from .tts_catalogue_projection import (
-    _SENSITIVE_SUPPORT_TEXT_MARKERS as _SENSITIVE_SUPPORT_TEXT_MARKERS,
-)
-from .tts_catalogue_projection import (
-    _VERIFIED_LIVE_LANGUAGE_ROW as _VERIFIED_LIVE_LANGUAGE_ROW,
-)
-from .tts_catalogue_projection import (
-    COMPACT_TTS_SERVICE_FIELDS as COMPACT_TTS_SERVICE_FIELDS,
-)
 from .tts_catalogue_projection import (
     MAX_TTS_DETAIL_MODEL_IDS as MAX_TTS_DETAIL_MODEL_IDS,
 )
 from .tts_catalogue_projection import (
     MAX_TTS_SERVICE_FILTER_IDS as MAX_TTS_SERVICE_FILTER_IDS,
-)
-from .tts_catalogue_projection import (
-    SLIM_LANGUAGE_SUPPORT_FIELDS as SLIM_LANGUAGE_SUPPORT_FIELDS,
-)
-from .tts_catalogue_projection import (
-    SLIM_MODEL_CATALOG_FIELDS as SLIM_MODEL_CATALOG_FIELDS,
-)
-from .tts_catalogue_projection import (
-    TTS_CATALOGUE_VIEWS as TTS_CATALOGUE_VIEWS,
 )
 from .tts_catalogue_projection import (
     TtsCatalogueModelNotFoundError as TtsCatalogueModelNotFoundError,
@@ -138,43 +40,11 @@ from .tts_catalogue_projection import (
     TtsCatalogueServiceNotFoundError as TtsCatalogueServiceNotFoundError,
 )
 from .tts_catalogue_projection import (
-    _audio_cpp_static_model_catalog as _audio_cpp_static_model_catalog,
-)
-from .tts_catalogue_projection import (
-    _decorate_model_language_support as _decorate_model_language_support,
-)
-from .tts_catalogue_projection import (
-    _dedupe_catalogue_values as _dedupe_catalogue_values,
-)
-from .tts_catalogue_projection import (
-    _filter_service_models as _filter_service_models,
-)
-from .tts_catalogue_projection import (
-    _language_provider_id as _language_provider_id,
-)
-from .tts_catalogue_projection import (
-    _mark_live_language_catalog as _mark_live_language_catalog,
-)
-from .tts_catalogue_projection import (
-    _model_language_metadata as _model_language_metadata,
-)
-from .tts_catalogue_projection import (
-    _project_compact_service as _project_compact_service,
-)
-from .tts_catalogue_projection import (
-    _safe_support_text as _safe_support_text,
-)
-from .tts_catalogue_projection import (
-    _slim_model_catalog as _slim_model_catalog,
-)
-from .tts_catalogue_projection import (
-    _slim_model_fields as _slim_model_fields,
-)
-from .tts_catalogue_projection import (
-    _supports_parallel_cloud_synthesis as _supports_parallel_cloud_synthesis,
-)
-from .tts_catalogue_projection import (
-    normalize_service_id as normalize_service_id,
+    _audio_cpp_static_model_catalog,
+    _dedupe_catalogue_values,
+    _mark_live_language_catalog,
+    _supports_parallel_cloud_synthesis,
+    normalize_service_id,
 )
 from .tts_catalogue_service import TtsCatalogueService as TtsCatalogueService
 from .tts_provider_contracts import (
@@ -201,8 +71,12 @@ from .tts_provider_contracts import (
 from .tts_provider_contracts import (
     TtsRetryPolicy as TtsRetryPolicy,
 )
-from .tts_provider_contracts import TtsSynthesisResult as TtsSynthesisResult
-from .tts_provider_contracts import _is_tts_batch_synthesizer
+from .tts_provider_contracts import (
+    TtsSynthesisResult as TtsSynthesisResult,
+)
+from .tts_provider_contracts import (
+    _is_tts_batch_synthesizer,
+)
 
 
 def _item_options(
@@ -230,46 +104,10 @@ def _item_options(
     return {**options, "retry_callback": report}
 
 
-def _synthesize_serial_batch(
-    adapter: TtsProviderAdapter,
-    items: list[TtsBatchItem],
-    *,
-    retry_tracker: Any = None,
-    service_name: str | None = None,
-    **options: Any,
-) -> Iterator[TtsBatchResult]:
-    for item in items:
-        try:
-            yield TtsBatchResult(
-                id=item.id,
-                audio=adapter.synthesize(
-                    item.text,
-                    item.settings,
-                    **_item_options(item, options, retry_tracker, service_name),
-                ),
-            )
-        except Exception as error:  # noqa: BLE001 - stable result boundary
-            if isinstance(error, TtsProviderError):
-                projected = error
-            else:
-                projected = TtsProviderError(
-                    adapter.service_id,
-                    "synthesize",
-                    str(error),
-                    retryable=bool(getattr(error, "retryable", True)),
-                )
-                # Keep the chain so the failure reason survives the boundary.
-                projected.__cause__ = error
-            yield TtsBatchResult(id=item.id, error=projected)
 
 
 class LegacyTtsAdapter:
     """Adapter for the stable function-based provider implementation."""
-
-    # An adapter-level batch normally owns its own ordering and retries. An
-    # adapter whose batch still reports each item's retry sets this so the
-    # registry can pass the tracker down to it.
-    batch_reports_item_retries: bool = False
 
     def __init__(self, service_id: str):
         self.service_id = normalize_service_id(service_id)
@@ -280,8 +118,6 @@ class LegacyTtsAdapter:
     ) -> TtsCapabilities:
         return TtsCapabilities(
             dynamic_catalog=self.service_id in {"kobold_qwen", "silero"},
-            voice_upload=bool(service.get("supports_voice_cloning")),
-            voice_delete=bool(service.get("supports_voice_deletion")),
             parallel_synthesis=self.service_id
             in {
                 "openai",
@@ -293,6 +129,13 @@ class LegacyTtsAdapter:
         )
 
     def health(self, service: dict[str, Any]) -> TtsHealth:
+        if service.get("kind") == "commercial":
+            available = bool(service.get("credential_configured"))
+            return TtsHealth(
+                online=None,
+                available=available,
+                reason="" if available else "API key not configured",
+            )
         parsed = urlparse(str(service.get("api_base") or ""))
         online = False
         if parsed.hostname:
@@ -305,14 +148,6 @@ class LegacyTtsAdapter:
                     online = True
             except OSError:
                 pass
-
-        if service.get("kind") == "commercial":
-            available = bool(service.get("credential_configured"))
-            return TtsHealth(
-                online=online,
-                available=available,
-                reason="" if available else "API key not configured",
-            )
         return TtsHealth(
             online=online,
             available=online,
@@ -343,16 +178,6 @@ class LegacyTtsAdapter:
                 str(error),
                 retryable=error.retryable,
             ) from error
-
-    def synthesize_batch(
-        self,
-        items: list[TtsBatchItem],
-        *,
-        batch_size: int,
-        **options: Any,
-    ) -> Iterator[TtsBatchResult]:
-        del batch_size
-        yield from _synthesize_serial_batch(self, items, **options)
 
     def upload_voice(
         self,
@@ -503,8 +328,6 @@ class XttsAdapter(LegacyTtsAdapter):
         return TtsCapabilities(
             dynamic_catalog=True,
             model_upload=True,
-            voice_upload=bool(service.get("supports_voice_cloning")),
-            voice_delete=bool(service.get("supports_voice_deletion")),
         )
 
     def enrich_catalog(
@@ -570,10 +393,6 @@ class XttsAdapter(LegacyTtsAdapter):
 class AudioCppAdapter(LegacyTtsAdapter):
     """Adapter for a resident, externally managed audio.cpp server."""
 
-    # The batch is serial by definition and each item synthesises through the
-    # ordinary path, so its retry waits are reported per item.
-    batch_reports_item_retries = True
-
     def __init__(self, service_id: str):
         super().__init__(service_id)
         self._session_pool = EndpointSessionPool()
@@ -623,13 +442,7 @@ class AudioCppAdapter(LegacyTtsAdapter):
         service: dict[str, Any],
     ) -> TtsCapabilities:
         del service
-        return TtsCapabilities(
-            dynamic_catalog=True,
-            batch_synthesis=False,
-            streaming_batch=False,
-            default_batch_size=1,
-            max_batch_size=1,
-        )
+        return TtsCapabilities(dynamic_catalog=True)
 
     def health(self, service: dict[str, Any]) -> TtsHealth:
         base_url = str(service.get("api_base") or "").strip().rstrip("/")
@@ -796,102 +609,6 @@ class AudioCppAdapter(LegacyTtsAdapter):
             result["default_voice"] = selected_default_voice
         return result
 
-    @staticmethod
-    def _batch_key(settings: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
-        endpoint, error = tts_handler.resolve_openai_audio_endpoint(settings)
-        if endpoint is None:
-            raise ValueError(error)
-        if (
-            tts_handler._normalize_custom_adapter(endpoint.get("adapter"))
-            != "audio_cpp"
-        ):
-            raise ValueError("The selected endpoint is not an audio.cpp service.")
-        return (
-            tts_handler._audio_cpp_endpoint_key(str(endpoint.get("base_url") or "")),
-            tuple(
-                tts_handler._audio_cpp_endpoint_lock_key(url)
-                for url in tts_handler._audio_cpp_endpoint_lock_urls(endpoint)
-            ),
-        )
-
-    def synthesize_batch(
-        self,
-        items: list[TtsBatchItem],
-        *,
-        batch_size: int,
-        retry_tracker: Any = None,
-        service_name: str | None = None,
-        **options: Any,
-    ) -> Iterator[TtsBatchResult]:
-        if not items:
-            return
-        with (
-            nullcontext() if "request_session" in options else self._session_pool.operation()
-        ):
-            yield from self._synthesize_batch(
-                items,
-                batch_size=batch_size,
-                retry_tracker=retry_tracker,
-                service_name=service_name,
-                **options,
-            )
-
-    def _synthesize_batch(
-        self,
-        items: list[TtsBatchItem],
-        *,
-        batch_size: int,
-        retry_tracker: Any = None,
-        service_name: str | None = None,
-        **options: Any,
-    ) -> Iterator[TtsBatchResult]:
-        batch_settings = self._endpoint_settings(items[0].settings, options)
-        batch_key = self._batch_key(batch_settings)
-        if any(
-            self._batch_key(self._endpoint_settings(item.settings, options)) != batch_key
-            for item in items[1:]
-        ):
-            raise ValueError("Every audio.cpp batch item must use the same endpoint.")
-
-        size = max(1, min(32, int(batch_size or 1)))
-        batch_options = dict(options)
-        if "request_session" not in batch_options:
-            batch_options["request_session"] = self._session_for(batch_settings)
-        with tts_handler.audio_cpp_endpoint_lock(batch_settings, options.get("cancel_event")):
-            for start in range(0, len(items), size):
-                for item in items[start : start + size]:
-                    try:
-                        audio = self.synthesize(
-                            item.text,
-                            item.settings,
-                            **_item_options(
-                                item, batch_options, retry_tracker, service_name
-                            ),
-                        )
-                        if audio is None:
-                            raise TtsProviderError(
-                                self.service_id,
-                                "synthesize_batch",
-                                "audio.cpp synthesis ended without returning audio.",
-                                retryable=True,
-                            )
-                        yield TtsBatchResult(
-                            id=item.id,
-                            audio=audio,
-                        )
-                    except Exception as error:  # noqa: BLE001 - result boundary
-                        projected = (
-                            error
-                            if isinstance(error, TtsProviderError)
-                            else TtsProviderError(
-                                self.service_id,
-                                "synthesize_batch",
-                                str(error),
-                                retryable=not isinstance(error, ValueError),
-                            )
-                        )
-                        yield TtsBatchResult(id=item.id, error=projected)
-
 
 class KoboldQwenAdapter(LegacyTtsAdapter):
     def capabilities(
@@ -908,11 +625,8 @@ class KoboldQwenAdapter(LegacyTtsAdapter):
         )
         return TtsCapabilities(
             dynamic_catalog=True,
-            voice_upload=bool(service.get("supports_voice_cloning")),
-            voice_delete=bool(service.get("supports_voice_deletion")),
             batch_synthesis=supported,
             streaming_batch=(supported and bool(advertised.get("streaming"))),
-            default_batch_size=int(advertised.get("default_batch_size") or 1),
             max_batch_size=int(advertised.get("max_batch_size") or 1),
         )
 
@@ -1462,35 +1176,16 @@ class TtsProviderRegistry:
                 **options,
             )
         batch_method = getattr(adapter, "synthesize_batch", None)
-        inherited_legacy_batch = (
-            getattr(type(adapter), "synthesize_batch", None)
-            is LegacyTtsAdapter.synthesize_batch
-        )
-        if _is_tts_batch_synthesizer(batch_method) and not (
-            retry_tracker is not None and inherited_legacy_batch
-        ):
-            # An adapter-level batch owns its own ordering and retries, so it
-            # has no per-item attempt to report upwards; audio.cpp is the
-            # exception and declares that it forwards them.
-            if getattr(adapter, "batch_reports_item_retries", False):
-                return batch_method(
-                    items,
-                    batch_size=batch_size,
-                    retry_tracker=retry_tracker,
-                    service_name=service_name,
-                    **options,
-                )
+        if _is_tts_batch_synthesizer(batch_method):
             return batch_method(
                 items,
                 batch_size=batch_size,
                 **options,
             )
-        return _synthesize_serial_batch(
-            adapter,
-            items,
-            retry_tracker=retry_tracker,
-            service_name=service_name,
-            **options,
+        raise TtsProviderConfigurationError(
+            service_id,
+            "synthesize_batch",
+            "The selected speech service does not support batch synthesis.",
         )
 
     def _synthesize_parallel_batch(

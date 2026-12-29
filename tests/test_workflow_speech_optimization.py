@@ -1,5 +1,6 @@
 """Regression witnesses for durable speech optimization workflow state."""
 
+import hashlib
 import inspect
 import json
 import tempfile
@@ -11,6 +12,7 @@ from unittest import mock
 
 from sqlalchemy import event, insert, select
 
+from pandrator.logic import llm_handler
 from pandrator.logic.llm_handler import ChatCompletionResult
 from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
@@ -22,7 +24,9 @@ from pandrator.web.models import (
     UsageEvent,
     generation_revision_blocks_table,
 )
+from pandrator.web.pronunciations import PronunciationLibrary
 from pandrator.web.sessions import SessionService
+from pandrator.web.speech_planning import detect_candidates
 from pandrator.web.tts_optimization import OptimizationUsage
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
@@ -85,7 +89,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             "llm_concurrent_calls": 1,
             "llm_tts_batch_size": 1,
             "apply_reviewed_pronunciations": False,
-            "combined_prompt": "Speak: ",
         }
 
     @staticmethod
@@ -101,10 +104,10 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             cost_source="fixture",
         )
 
-    def _segments(self, count=1):
+    def _segments(self, count=1, text="Dr. Jones"):
         _revision, ids = self.handlers._store_generation_plan(
             self.session.id,
-            [{"text": "Dr. Jones", "language": "en"} for _ in range(count)],
+            [{"text": text, "language": "en"} for _ in range(count)],
             settings={},
         )
         return ids
@@ -224,7 +227,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         event = threading.Event()
         event.set()
         with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
             side_effect=AssertionError("Canceled optimization must not call a provider"),
         ) as provider:
             self._inline(ids, self._settings(speech_optimization_mode="legacy"), event)
@@ -333,29 +336,118 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(["Dr. Jones"], output)
         self.assertEqual(previous, self._state(ids[0]))
 
-    def test_missing_mode_uses_legacy_engine_and_reuses_result(self):
+    def _assert_guarded_plan_reused(self, extra):
+        from types import SimpleNamespace
+
+        from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
+
         ids = self._segments()
+        planned = SimpleNamespace(
+            text="Doctor Jones",
+            plan={
+                "prompt_revision": SPEECH_PROMPT_REVISION,
+                "source_hash": self.handlers._optimization_text_hash("Dr. Jones"),
+                "mode_requested": "guarded",
+                "model": "fixture/model",
+            },
+            responses=[],
+        )
         with (
             mock.patch(
-                "pandrator.web.tts_optimization.chat_completion_with_metadata",
-                return_value=self._response(),
-            ) as provider,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text_batch") as batch,
+                "pandrator.web.speech_planning.plan_speech_text",
+                return_value=planned,
+            ) as plan,
+            mock.patch.object(
+                self.handlers, "_save_speech_plan_proposals", return_value=[]
+            ),
         ):
-            first, _model = self._inline(ids, self._settings())
-            second, _model = self._inline(ids, self._settings())
+            first, _model = self._inline(ids, self._settings(**extra))
+            second, _model = self._inline(ids, self._settings(**extra))
         self.assertEqual(["Doctor Jones"], first)
         self.assertEqual(["Doctor Jones"], second)
-        self.assertEqual(1, provider.call_count)
-        single.assert_not_called()
-        batch.assert_not_called()
-        # The plain pass writes no plan of its own, and the block keeps the pause kind its
-        # preparation gave it.
-        self.assertEqual({"pause_kind": "sentence"}, self._state(ids[0])["plan"])
-        usage = self._usage()
-        self.assertEqual(1, len(usage))
-        self._assert_usage(usage[0])
+        self.assertEqual(1, plan.call_count)
+        self.assertEqual("guarded", self._state(ids[0])["plan"]["mode_requested"])
+
+    def test_missing_mode_uses_guarded_plan_and_reuses_result(self):
+        self._assert_guarded_plan_reused({})
+
+    def test_legacy_mode_uses_guarded_plan_and_reuses_result(self):
+        self._assert_guarded_plan_reused({"speech_optimization_mode": "legacy"})
+
+    def _reused_with_pronunciations(self, text, entries):
+        """Optimise a text twice in the stored "legacy" mode; the second pass must not ask."""
+        library = PronunciationLibrary(self.database)
+        for source_form, phonetic in entries:
+            library.create(
+                {
+                    "source_form": source_form,
+                    "phonetic": phonetic,
+                    "language": "en",
+                    "status": "reviewed",
+                    "scope": "session",
+                    "session_id": self.session.id,
+                }
+            )
+        settings = {
+            "apply_reviewed_pronunciations": True,
+            "speech_optimization_mode": "legacy",
+        }
+        known = [{"source_form": form, "phonetic": spoken} for form, spoken in entries]
+        candidates, _known = detect_candidates(text, language="en", known_pronunciations=known)
+        answer = ChatCompletionResult(
+            content=json.dumps(
+                {
+                    "case_id": hashlib.sha256(f"en\0en\0{text}".encode()).hexdigest()[:16],
+                    "decisions": [
+                        {"span_id": item["id"], "action": "keep", "spoken": None, "confidence": "high"}
+                        for item in candidates
+                    ],
+                    "discoveries": [],
+                    "prosody": [],
+                }
+            ),
+            usage={}, cost=0.0, cost_source="fixture",
+        )
+        ids = self._segments(text=text)
+        with (
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings",
+                side_effect=lambda values, stage, *, session_id=None: {
+                    **self._hydrate(values, stage), **settings,
+                },
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata", return_value=answer
+            ) as completion,
+        ):
+            first, _model = self._inline_texts(ids, text, settings)
+            calls = completion.call_count
+            second, _model = self._inline_texts(ids, text, settings)
+        self.assertEqual(calls, completion.call_count)
+        self.assertEqual(first, second)
+        return first[0]
+
+    def _inline_texts(self, ids, text, settings):
+        return self.handlers._optimize_generation_texts(
+            self.session.id, ids, [text] * len(ids), self._settings(**settings),
+            threading.Event(), lambda *_: None,
+        )
+
+    def test_a_name_said_twice_is_reused_with_its_pronunciation(self):
+        spoken = self._reused_with_pronunciations(
+            "New York and New York City.", [("New York", "noo-york"), ("New York City", "noo-york sit-ee")]
+        )
+        self.assertNotIn("New York", spoken)
+
+    def test_a_no_break_space_in_a_name_does_not_hide_its_pronunciation(self):
+        spoken = self._reused_with_pronunciations("We saw New\u00a0York.", [("New York", "noo-york")])
+        self.assertNotIn("New", spoken)
+
+    def test_a_reused_wording_does_not_get_its_pronunciations_twice(self):
+        spoken = self._reused_with_pronunciations(
+            "We read about a reed.", [("read", "reed"), ("reed", "rid")]
+        )
+        self.assertEqual("We reed about a rid.", spoken)
 
     def test_inline_optimization_keeps_pause_settings_on_success(self):
         for mode in ("legacy", "guarded"):
@@ -441,14 +533,20 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                         "cost_sources": ["fixture"],
                     },
                 )
-            callbacks["on_batch"]([(0, "Doctor Jones")])
+            callbacks["on_plan_batch"]([(0, "Doctor Jones", {"version": 1})])
             raise RuntimeError("second batch failed")
 
         with (
             mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fail_second),
             self.assertRaisesRegex(RuntimeError, "second batch failed"),
         ):
-            self._inline(ids, self._settings(speech_optimization_mode="legacy"))
+            self._inline(
+                ids,
+                self._settings(
+                    speech_optimization_mode="guarded",
+                    speech_plan_save_proposals=False,
+                ),
+            )
         self.assertEqual("optimized", self._state(ids[0])["status"])
         self.assertEqual("Doctor Jones", self._state(ids[0])["text"])
         self.assertEqual("failed", self._state(ids[1])["status"])
@@ -461,7 +559,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         previous = self._state(ids[0])
 
         def plain_then_plan(texts, *_args, **callbacks):
-            callbacks["on_batch"]([(0, "Doctor Jones")])
             callbacks["on_plan_batch"]([(0, "Doctor Jones", {})])
             return list(texts), OptimizationUsage()
 
@@ -557,25 +654,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             block = plan_blocks.block_by_id(session, segment_id)
             block.speech_plan_json = {**(block.speech_plan_json or {}), **keys}
 
-    def test_a_re_optimized_block_keeps_its_pauses_in_plain_mode(self):
-        ids = self._segments()
-        self._set_plan(ids[0], self.BLOCK_END)
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            return_value=self._response(),
-        ) as provider:
-            first, _model = self._inline(ids, self._settings(speech_optimization_mode="legacy"))
-            kept = self._state(ids[0])
-            # A plan that holds only those keys is no optimization plan: the second pass
-            # reuses the optimized block instead of asking the model again.
-            second, _model = self._inline(ids, self._settings(speech_optimization_mode="legacy"))
-        self.assertEqual(["Doctor Jones"], first)
-        self.assertEqual(["Doctor Jones"], second)
-        self.assertEqual(1, provider.call_count)
-        self.assertEqual("optimized", kept["status"])
-        self.assertEqual(self.BLOCK_END, kept["plan"])
-        self.assertEqual(self.BLOCK_END, self._state(ids[0])["plan"])
-
     def test_a_re_optimized_block_keeps_its_pauses_in_structured_mode(self):
         ids = self._segments()
         previous = {**self.BLOCK_END, "pause_kind": "sentence", "source_hash": "old", "model": "x"}
@@ -657,6 +735,147 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(
             {"prior": "retained", "pause_kind": "sentence", "silence_override_ms": 1200},
             self._state(ids[0])["plan"],
+        )
+
+
+
+    def test_inline_refusal_stops_the_job_with_the_provider_message(self):
+        ids = self._segments(5)
+        calls = []
+
+        def refused(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError(
+                "AuthenticationError: invalid API key", status_code=401
+            )
+
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=refused,
+        ), self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid API key"):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        self.assertEqual(1, len(calls))
+
+    def test_inline_rate_limit_is_named_without_a_safe_fallback(self):
+        ids = self._segments(2)
+        calls = []
+
+        def limited(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError("insufficient quota", status_code=429)
+
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=limited,
+        ), self.assertRaisesRegex(llm_handler.LLMRequestError, "insufficient quota"):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        self.assertEqual(1, len(calls))
+
+    def test_inline_submits_only_as_many_batches_as_workers_on_failure(self):
+        ids = self._segments(10)
+        calls = []
+
+        def refused(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError("AuthenticationError: bad key")
+
+        hydrated = {
+            **self._hydrate({}, "tts_optimization"),
+            "speech_optimization_mode": "guarded",
+            "llm_concurrent_calls": 3,
+            "llm_tts_batch_size": 1,
+        }
+        with (
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", return_value=hydrated
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=refused,
+            ),
+            self.assertRaises(llm_handler.LLMRequestError),
+        ):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        # A quick refusal stops a batch that has not begun yet.
+        self.assertIn(len(calls), (1, 2, 3))
+
+    def test_safe_fallback_expected_is_counted_before_and_at_the_end_of_the_job(self):
+        _revision, ids = self.handlers._store_generation_plan(
+            self.session.id,
+            [{"text": "Hello there.", "language": "en"}],
+            settings={},
+        )
+        settings = self._settings(
+            speech_optimization_mode="guarded",
+            speech_plan_structured_max_attempts=1,
+        )
+
+        def invalid(**_kwargs):
+            return ChatCompletionResult(content="not a plan")
+
+        progress_messages: list[str] = []
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=invalid,
+        ):
+            self.handlers._optimize_generation_texts(
+                self.session.id,
+                ids,
+                ["Hello there."],
+                settings,
+                threading.Event(),
+                lambda _value, detail=None: progress_messages.append(str(detail)),
+            )
+        state = self._state(ids[0])
+        self.assertEqual("safe_fallback", state["plan"]["status"])
+        self.assertEqual("optimized", state["status"])
+        self.assertIn(
+            "1 passage keeps its own words: the model's answer for it could not be used",
+            progress_messages[-1],
+        )
+
+        calls = []
+
+        def valid(*, messages, **_kwargs):
+            calls.append(1)
+            payload = json.loads(
+                messages[-1]["content"].split(
+                    "Plan this single speech sentence:\n", 1
+                )[1]
+            )
+            return ChatCompletionResult(
+                content=json.dumps(
+                    {
+                        "case_id": payload["case_id"],
+                        "decisions": [],
+                        "discoveries": [],
+                        "prosody": [],
+                    }
+                )
+            )
+
+        progress_messages.clear()
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=valid,
+        ):
+            output, _model = self.handlers._optimize_generation_texts(
+                self.session.id,
+                ids,
+                ["Hello there."],
+                settings,
+                threading.Event(),
+                lambda _value, detail=None: progress_messages.append(str(detail)),
+            )
+        self.assertEqual(["Hello there."], output)
+        self.assertEqual(1, len(calls))
+        state = self._state(ids[0])
+        self.assertEqual("valid", state["plan"]["status"])
+        self.assertTrue(
+            any(
+                "Planning 1 passage again that the model could not plan before" in item
+                for item in progress_messages
+            )
         )
 
 

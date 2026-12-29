@@ -27,25 +27,16 @@ class LocalToolOperation(str, Enum):
     RVC_READ = "rvc_read"
     RVC_CONVERT = "rvc_convert"
     RVC_MODEL_WRITE = "rvc_model_write"
-    TRAINING_READ = "training_read"
-    TRAINING_RUN = "training_run"
-    TRAINING_CANCEL = "training_cancel"
 
 
 _SCOPES = {
     LocalToolOperation.RVC_READ: ("app.read",),
     LocalToolOperation.RVC_CONVERT: ("app.read", "app.run"),
     LocalToolOperation.RVC_MODEL_WRITE: ("app.admin", "app.read", "app.write"),
-    LocalToolOperation.TRAINING_READ: ("app.admin", "app.read"),
-    LocalToolOperation.TRAINING_RUN: ("app.admin", "app.read", "app.run"),
-    LocalToolOperation.TRAINING_CANCEL: ("app.admin", "app.read", "app.cancel"),
 }
 _ADMIN = frozenset(
     {
         LocalToolOperation.RVC_MODEL_WRITE,
-        LocalToolOperation.TRAINING_READ,
-        LocalToolOperation.TRAINING_RUN,
-        LocalToolOperation.TRAINING_CANCEL,
     }
 )
 

@@ -13,20 +13,18 @@ import argparse
 import contextlib
 import errno
 import hashlib
-import hmac
 import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal
 
 import psutil
 from pydantic import Field
@@ -34,6 +32,25 @@ from pydantic import Field
 from .auth import protect_path
 from .autostart import autostart_adapter
 from .context import WorkspaceLayout
+from .control_files import (
+    OPERATION_ID_PATTERN,
+    atomic_write,
+    detached_process_options,
+    is_link_or_junction,
+    move_path,
+    remove_tree,
+    require_regular_file,
+    restart_previous_manager,
+    safe_control_directory,
+    verify_authentication,
+    write_authenticated_json,
+    write_secret,
+)
+from .control_files import (
+    atomic_json as _atomic_json,
+)
+from .desktop import host_process_environment
+from .desktop_entry import remove_desktop_entry
 from .errors import ManagerError
 from .failures import explain_uninstall
 from .file_lock import FileLock, is_locked
@@ -52,25 +69,19 @@ from .models import (
     StrictModel,
     TaskState,
 )
+from .processes.assistants import stop_assistant_connections
 from .processes.identity import (
     IdentityInspectionFailed,
     IdentityMismatch,
     validate_identity,
 )
-from .releases.slots import _atomic_json
-from .releases.trust import canonical_json
 from .state import ManagerStore
 from .tray_autostart import configure_tray_autostart
 
-_CONTROL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+_CONTROL_ID = re.compile(OPERATION_ID_PATTERN)
 
 
 _LOCK_SECONDS = 2.0
-
-
-class _DetachedProcessOptions(TypedDict, total=False):
-    creationflags: int
-    start_new_session: bool
 
 
 # The record is read by the Manager that is being replaced, which refuses
@@ -129,13 +140,6 @@ def _validated_operation_id(operation_id: str) -> str:
     return selected
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or bool(
-        junction is not None and junction()
-    )
-
-
 def _safe_control_root(
     layout: WorkspaceLayout,
     *,
@@ -151,43 +155,20 @@ def _safe_control_root(
             {"path": str(root)},
             500,
         )
-    lexists = os.path.lexists(root)
-    if lexists:
-        if _is_link_or_junction(root) or not root.is_dir():
-            raise ManagerError(
-                "unsafe_uninstall_control",
-                "The uninstall control path is not a real directory.",
-                {"path": str(root)},
-                409,
-            )
-        if root.resolve(strict=True) != root:
-            raise ManagerError(
-                "unsafe_uninstall_control",
-                "The uninstall control directory resolves unexpectedly.",
-                {"path": str(root)},
-                409,
-            )
-    elif create:
-        try:
-            root.mkdir(mode=0o700)
-        except FileExistsError:
-            # Close the create/check race by validating the winner.
-            root = _safe_control_root(layout, create=False)
-    if create:
-        protect_path(root, directory=True)
-    return root
+    return safe_control_directory(
+        root,
+        create=create,
+        error_code="unsafe_uninstall_control",
+        label="uninstall control",
+    )
 
 
 def _require_regular_file(path: Path, *, description: str) -> None:
-    if os.path.lexists(path) and (
-        _is_link_or_junction(path) or not path.is_file()
-    ):
-        raise ManagerError(
-            "unsafe_uninstall_control",
-            f"The {description} is not a regular file.",
-            {"path": str(path)},
-            409,
-        )
+    require_regular_file(
+        path,
+        description=description,
+        error_code="unsafe_uninstall_control",
+    )
 
 
 def uninstall_status_path(
@@ -217,31 +198,6 @@ def _state_descriptor_path(
 def _secret_path(layout: WorkspaceLayout, operation_id: str) -> Path:
     selected = _validated_operation_id(operation_id)
     return uninstall_control_root(layout) / f"{selected}.secret"
-
-
-def _write_secret(path: Path, secret: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    protect_path(path.parent, directory=True)
-    descriptor, name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-        text=True,
-    )
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(secret)
-            handle.flush()
-            os.fsync(handle.fileno())
-        protect_path(temporary)
-        os.replace(temporary, path)
-        protect_path(path)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def _commit_path(layout: WorkspaceLayout, operation_id: str) -> Path:
@@ -287,28 +243,12 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _authentication(payload: Mapping[str, Any], secret: str) -> str:
-    return hmac.new(
-        secret.encode("utf-8"),
-        canonical_json(payload),
-        hashlib.sha256,
-    ).hexdigest()
-
-
 def _write_authenticated(
     path: Path,
     payload: Mapping[str, Any],
     secret: str,
 ) -> None:
-    _atomic_json(
-        path,
-        {
-            "payload": dict(payload),
-            "authentication": _authentication(payload, secret),
-        },
-    )
-    protect_path(path.parent, directory=True)
-    protect_path(path)
+    write_authenticated_json(path, payload, secret)
 
 
 def _read_authenticated(
@@ -324,9 +264,10 @@ def _read_authenticated(
         raise RuntimeError(
             f"Authenticated control record is invalid: {path}"
         ) from error
-    if not isinstance(payload, dict) or not hmac.compare_digest(
-        _authentication(payload, secret),
+    if not isinstance(payload, dict) or not verify_authentication(
+        payload,
         authentication,
+        secret,
     ):
         raise RuntimeError(
             f"Authenticated control record failed verification: {path}"
@@ -395,8 +336,11 @@ def read_uninstall_handoff(
             500,
         )
     secret = _read_secret(layout, operation_id)
-    expected = _authentication(payload.model_dump(mode="json"), secret)
-    if not hmac.compare_digest(expected, envelope.authentication):
+    if not verify_authentication(
+        payload.model_dump(mode="json"),
+        envelope.authentication,
+        secret,
+    ):
         raise ManagerError(
             "invalid_uninstall_handoff",
             "The pending uninstall descriptor failed authentication.",
@@ -529,7 +473,7 @@ def _safe_targets(
             continue
         candidates.append(owned_path)
     for candidate in candidates:
-        if os.path.lexists(candidate) and _is_link_or_junction(candidate):
+        if os.path.lexists(candidate) and is_link_or_junction(candidate):
             raise ManagerError(
                 "unsafe_uninstall_target",
                 "Uninstall refuses a top-level symbolic link or junction.",
@@ -633,7 +577,7 @@ def prepare_uninstall_handoff(
                 _cleanup_launcher_path(layout, operation_id),
             )
         secret = secrets.token_urlsafe(48)
-        _write_secret(secret_path, secret)
+        write_secret(secret_path, secret)
         current = psutil.Process()
         autostart = autostart_adapter(layout).status()
         serialized_services = {
@@ -676,6 +620,7 @@ def prepare_uninstall_handoff(
         "handoff_descriptor": str(external),
         "status_path": str(status),
         "purge_data": purge_data,
+        "data_path": str(layout.data),
         "preserved_data": None if purge_data else str(layout.data),
     }
 
@@ -725,16 +670,6 @@ class UninstallHandoffCoordinator:
         log_path = control / "uninstall.log"
         protect_path(control, directory=True)
         log = log_path.open("ab", buffering=0)
-        options = (
-            _DetachedProcessOptions(
-                creationflags=(
-                    subprocess.CREATE_NEW_PROCESS_GROUP
-                    | subprocess.CREATE_NO_WINDOW
-                )
-            )
-            if os.name == "nt"
-            else _DetachedProcessOptions(start_new_session=True)
-        )
         try:
             process = subprocess.Popen(
                 _uninstall_command(payload),
@@ -743,7 +678,10 @@ class UninstallHandoffCoordinator:
                 stderr=subprocess.STDOUT,
                 shell=False,
                 cwd=str(control),
-                **options,
+                # Not the Manager's own temporary folder: that one lies in the
+                # installation, which cannot be moved away from under a helper.
+                env=host_process_environment(),
+                **detached_process_options(),
             )
         finally:
             log.close()
@@ -847,28 +785,8 @@ def _relative_target(layout: WorkspaceLayout, target: Path) -> Path:
         raise RuntimeError(f"Unsafe uninstall target: {target}") from error
 
 
-def _held_by_another_program(error: OSError) -> bool:
-    return os.name == "nt" and (
-        error.errno in {errno.EACCES, errno.EPERM}
-        or getattr(error, "winerror", None) in {5, 32, 145}
-    )
-
-
 def _move(source: Path, destination: Path, *, attempts: int = 40) -> None:
-    """Move a folder, waiting up to twenty seconds for a program that reads in it.
-
-    Windows refuses the move while a virus scanner or an Explorer window has
-    anything in the folder open.
-    """
-
-    for attempt in range(1, attempts + 1):
-        try:
-            os.replace(source, destination)
-            return
-        except OSError as error:
-            if attempt == attempts or not _held_by_another_program(error):
-                raise
-            time.sleep(0.5)
+    move_path(source, destination, attempts=attempts)
 
 
 def _move_to_quarantine(
@@ -918,41 +836,7 @@ def _restore_quarantine(moved: list[tuple[Path, Path]]) -> None:
 
 
 def _remove_quarantine(path: Path, *, attempts: int = 30) -> None:
-    """Remove a committed tree while tolerating concurrent child disappearance."""
-
-    deletion_path = path
-    if os.name == "nt":
-        # Quarantining a normally valid installation path adds enough prefix
-        # that descendants can cross legacy MAX_PATH even when long-path
-        # policy is disabled.  Win32's extended-length syntax makes recursive
-        # deletion independent of that machine-wide policy.
-        absolute = str(path.resolve(strict=False))
-        if not absolute.startswith("\\\\?\\"):
-            absolute = (
-                "\\\\?\\UNC\\" + absolute[2:]
-                if absolute.startswith("\\\\")
-                else "\\\\?\\" + absolute
-            )
-        deletion_path = Path(absolute)
-    for attempt in range(max(1, attempts)):
-        if not os.path.lexists(deletion_path):
-            return
-        try:
-            shutil.rmtree(deletion_path)
-            return
-        except FileNotFoundError:
-            if attempt + 1 >= attempts:
-                raise
-            time.sleep(min(0.5, 0.05 * (attempt + 1)))
-            continue
-        except OSError as error:
-            retryable = bool(
-                error.errno == errno.ENOTEMPTY
-                or _held_by_another_program(error)
-            )
-            if not retryable or attempt + 1 >= attempts:
-                raise
-            time.sleep(min(0.5, 0.05 * (attempt + 1)))
+    remove_tree(path, attempts=attempts)
 
 
 def _restore_service_desires(
@@ -1032,44 +916,12 @@ def _mark_failed(
 
 
 def _restart_previous_manager(payload: UninstallHandoffPayload) -> None:
-    options = (
-        _DetachedProcessOptions(
-            creationflags=(
-                subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW
-            )
-        )
-        if os.name == "nt"
-        else _DetachedProcessOptions(start_new_session=True)
-    )
-    command = (
-        [
-            payload.old_python,
-            "daemon",
-            "--workspace",
-            payload.workspace,
-            "--handoff-child",
-            payload.operation_id,
-        ]
-        if payload.old_runtime_mode == "native_launcher"
-        else [
-            payload.old_python,
-            "-m",
-            "pandrator_manager.daemon",
-            "--workspace",
-            payload.workspace,
-            "--handoff-child",
-            payload.operation_id,
-        ]
-    )
-    subprocess.Popen(
-        command,
+    restart_previous_manager(
+        python=payload.old_python,
+        runtime_mode=payload.old_runtime_mode,
+        workspace=payload.workspace,
+        operation_id=payload.operation_id,
         cwd=payload.old_cwd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        shell=False,
-        **options,
     )
 
 
@@ -1146,31 +998,7 @@ def _retire_cleanup_runtime(
                 "",
             )
         )
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{script.name}.",
-            suffix=".tmp",
-            dir=script.parent,
-            text=True,
-        )
-        temporary = Path(temporary_name)
-        try:
-            with os.fdopen(
-                descriptor,
-                "w",
-                encoding="utf-8",
-                newline="",
-            ) as handle:
-                handle.write(script_payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            protect_path(temporary)
-            os.replace(temporary, script)
-            protect_path(script)
-        finally:
-            try:
-                temporary.unlink()
-            except FileNotFoundError:
-                pass
+        atomic_write(script, script_payload, protect=True)
         environment = dict(os.environ)
         environment["PANDRATOR_CLEANUP_EXECUTABLE"] = str(executable)
         environment["PANDRATOR_CLEANUP_DIRECTORY"] = str(script.parent)
@@ -1229,6 +1057,68 @@ def run_uninstall_handoff(
             uninstall_control_root(layout).rmdir()
 
 
+
+def _remove_integrations(layout: WorkspaceLayout) -> str | None:
+    """Take Pandrator out of the login and the menus; why not, if it failed."""
+
+    problems = []
+    for remove in (
+        partial(configure_tray_autostart, layout, enabled=False),
+        partial(remove_desktop_entry, layout),
+    ):
+        try:
+            remove()
+        except Exception as error:
+            problems.append(str(error) or type(error).__name__)
+    return "; ".join(problems) or None
+
+
+def _finish_uninstall(
+    layout: WorkspaceLayout,
+    payload: UninstallHandoffPayload,
+    operation_id: str,
+    quarantine: Path,
+) -> dict[str, Any]:
+    """Clear what is left after the commit, and describe what could not be cleared."""
+
+    integrations_error = _remove_integrations(layout)
+    quarantine_error = None
+    try:
+        if quarantine.exists():
+            _remove_quarantine(quarantine)
+    except Exception as error:
+        quarantine_error = str(error) or type(error).__name__
+    helper_error = _retire_cleanup_runtime(layout, payload)
+    residue = (
+        str(quarantine)
+        if quarantine.exists()
+        else payload.cleanup_executable
+        if helper_error
+        else None
+    )
+    problems = [
+        value
+        for value in (
+            integrations_error,
+            quarantine_error,
+            f"cleanup launcher: {helper_error}" if helper_error else None,
+        )
+        if value
+    ]
+    return {
+        "status": "succeeded_with_cleanup_residue" if problems else "succeeded",
+        "operation_id": operation_id,
+        "purged_data": payload.purge_data,
+        "data_path": str(layout.data),
+        "preserved_data": None if payload.purge_data else str(layout.data),
+        "export_data": payload.export_data,
+        "cleanup_residue": residue if problems else None,
+        "integrations_left": bool(integrations_error),
+        "message": "; ".join(problems) or None,
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def _run_uninstall_handoff(
     layout: WorkspaceLayout,
     operation_id: str,
@@ -1254,49 +1144,9 @@ def _run_uninstall_handoff(
                 raise RuntimeError(
                     "The uninstall commit marker does not match the handoff."
                 )
-            configure_tray_autostart(layout, enabled=False)
-            cleanup_error = None
-            try:
-                if quarantine.exists():
-                    _remove_quarantine(quarantine)
-            except Exception as error:
-                cleanup_error = str(error)
-            helper_error = _retire_cleanup_runtime(layout, payload)
-            if helper_error:
-                cleanup_error = "; ".join(
-                    value
-                    for value in (
-                        cleanup_error,
-                        f"cleanup launcher: {helper_error}",
-                    )
-                    if value
-                )
             _write_status(
                 status_path,
-                {
-                    "status": (
-                        "succeeded_with_cleanup_residue"
-                        if cleanup_error
-                        else "succeeded"
-                    ),
-                    "operation_id": operation_id,
-                    "purged_data": payload.purge_data,
-                    "preserved_data": (
-                        None if payload.purge_data else str(layout.data)
-                    ),
-                    "export_data": payload.export_data,
-                    "cleanup_residue": (
-                        (
-                            str(quarantine)
-                            if quarantine.exists()
-                            else payload.cleanup_executable
-                        )
-                        if cleanup_error
-                        else None
-                    ),
-                    "message": cleanup_error,
-                    "finished_at": datetime.now(timezone.utc).isoformat(),
-                },
+                _finish_uninstall(layout, payload, operation_id, quarantine),
             )
             _cleanup_control(layout, operation_id)
             return 0
@@ -1321,6 +1171,7 @@ def _run_uninstall_handoff(
         _tray_stopped, tray_error = stop_tray_background(layout)
         if tray_error:
             raise RuntimeError(tray_error)
+        stop_assistant_connections(layout.root)
         _move_to_quarantine(layout, payload, moved)
         secret = _read_secret(layout, operation_id)
         _write_authenticated(
@@ -1332,54 +1183,12 @@ def _run_uninstall_handoff(
             },
             secret,
         )
-        configure_tray_autostart(layout, enabled=False)
-        cleanup_error = None
-        try:
-            if quarantine.exists():
-                _remove_quarantine(quarantine)
-        except Exception as error:
-            cleanup_error = str(error)
-        helper_error = _retire_cleanup_runtime(layout, payload)
-        if helper_error:
-            cleanup_error = "; ".join(
-                value
-                for value in (
-                    cleanup_error,
-                    f"cleanup launcher: {helper_error}",
-                )
-                if value
-            )
+        finished = _finish_uninstall(layout, payload, operation_id, quarantine)
         try:
             layout.root.rmdir()
         except OSError:
             pass
-        _write_status(
-            status_path,
-            {
-                "status": (
-                    "succeeded_with_cleanup_residue"
-                    if cleanup_error
-                    else "succeeded"
-                ),
-                "operation_id": operation_id,
-                "purged_data": payload.purge_data,
-                "preserved_data": (
-                    None if payload.purge_data else str(layout.data)
-                ),
-                "export_data": payload.export_data,
-                "cleanup_residue": (
-                    (
-                        str(quarantine)
-                        if quarantine.exists()
-                        else payload.cleanup_executable
-                    )
-                    if cleanup_error
-                    else None
-                ),
-                "message": cleanup_error,
-                "finished_at": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        _write_status(status_path, finished)
         _cleanup_control(layout, operation_id)
         return 0
     except Exception as error:
@@ -1455,7 +1264,7 @@ def pending_uninstalls(layout: WorkspaceLayout) -> tuple[str, ...]:
         return ()
     pending: list[str] = []
     for path in root.glob("*.pending.json"):
-        if _is_link_or_junction(path) or not path.is_file():
+        if is_link_or_junction(path) or not path.is_file():
             raise ManagerError(
                 "unsafe_uninstall_control",
                 "A pending uninstall record is not a regular file.",
@@ -1528,9 +1337,20 @@ def recover_uninstall_cleanup(
     if status.get("status") != "succeeded_with_cleanup_residue":
         return status
 
+    integrations_left = bool(status.get("integrations_left"))
+    if integrations_left:
+        # The entries of a newer installation in the same place are its own.
+        if (
+            not layout.database.is_file()
+            and _remove_integrations(layout) is not None
+        ):
+            return status
+        status = {**status, "integrations_left": False}
     raw_residue = status.get("cleanup_residue")
     if not isinstance(raw_residue, str) or not raw_residue:
-        return status
+        if not integrations_left:
+            return status
+        return _record_recovered(layout, operation_id, status)
     residue = Path(raw_residue).resolve(strict=False)
     control = _safe_control_root(layout).resolve(strict=False)
     quarantine = (control / f"{operation_id}.quarantine").resolve(
@@ -1567,19 +1387,22 @@ def recover_uninstall_cleanup(
     if os.path.lexists(residue):
         return status
 
-    recovered = dict(status)
-    recovered.update(
-        {
-            "status": "succeeded",
-            "cleanup_residue": None,
-            "message": None,
-            "cleanup_recovered_at": datetime.now(timezone.utc).isoformat(),
-        }
-    )
-    _write_status(
-        uninstall_status_path(layout, operation_id),
-        recovered,
-    )
+    return _record_recovered(layout, operation_id, status)
+
+
+def _record_recovered(
+    layout: WorkspaceLayout,
+    operation_id: str,
+    status: dict[str, Any],
+) -> dict[str, Any]:
+    recovered = {
+        **status,
+        "status": "succeeded",
+        "cleanup_residue": None,
+        "message": None,
+        "cleanup_recovered_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write_status(uninstall_status_path(layout, operation_id), recovered)
     return recovered
 
 

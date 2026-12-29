@@ -10,7 +10,6 @@ from pandrator.web import voice_routes
 from pandrator.web.access.contracts import ProjectAction
 from pandrator.web.access.workspace_policy import WorkspaceAction
 from pandrator.web.accounts.auth_models import UserCredential
-from pandrator.web.accounts.commands import AccountCommands
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.models import Workspace
 from tests.test_account_authentication_integration import AuthCase
@@ -19,6 +18,7 @@ from tests.test_collaboration_authentication import PASSWORD, enable, new_accoun
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_project_sharing_routes import login
 from tests.test_provider_workspace_access import promote, scoped_token
+from tests.web_test_support import AccountCommands
 
 
 @pytest.fixture(autouse=True)

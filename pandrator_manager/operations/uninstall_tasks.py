@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..context import WorkspaceLayout
+from ..control_files import is_link_or_junction
 from ..errors import ManagerError
 from ..models import TaskSpec
 from ..releases.slots import _atomic_json
@@ -115,12 +116,11 @@ class UninstallTasks:
                 None,
             )
             if current is None or current.process is None:
-                supervisor.start(service_id)
+                supervisor.start(service_id, stoppable=False)
 
     @staticmethod
     def _link_like(path: Path) -> bool:
-        junction = getattr(path, "is_junction", None)
-        return path.is_symlink() or bool(junction is not None and junction())
+        return is_link_or_junction(path)
 
     @staticmethod
     def _export_journal(execution: OperationTaskContext) -> Path:
@@ -233,7 +233,9 @@ class UninstallTasks:
                             if self._link_like(selected):
                                 raise ManagerError(
                                     "unsafe_data_export",
-                                    "Data export refuses symbolic links and junctions.",
+                                    f"Pandrator cannot export a link: {selected}. "
+                                    "Remove the link yourself; what it leads to "
+                                    "is left alone.",
                                     {"path": str(selected)},
                                     409,
                                 )

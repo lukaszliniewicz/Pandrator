@@ -263,10 +263,7 @@
       >
         {message}
       </p>{/if}
-    {#if loadError}<p
-        class="mb-4 text-sm text-red-700 dark:text-red-300"
-        role="alert"
-      >
+    {#if loadError}<p class="mb-4 text-sm text-[var(--danger)]" role="alert">
         {loadError}
       </p>{/if}
     {#if !namedUserAccess && accounts.length > 1}
@@ -348,7 +345,7 @@
             : 'Recover workspace management'}
       </button>
       {#if recoveryError}<p
-          class="mt-3 text-sm text-red-700 dark:text-red-300"
+          class="mt-3 text-sm text-[var(--danger)]"
           role="alert"
         >
           {recoveryError}
@@ -456,10 +453,7 @@
             The initial Administrator's access is protected while single-user
             mode is active.
           </p>{/if}
-        {#if formError}<p
-            class="text-sm text-red-700 dark:text-red-300"
-            role="alert"
-          >
+        {#if formError}<p class="text-sm text-[var(--danger)]" role="alert">
             {formError}
           </p>{/if}
         <div class="flex flex-wrap justify-end gap-3 pt-1">

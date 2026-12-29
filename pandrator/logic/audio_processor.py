@@ -1,6 +1,5 @@
 import base64
 import io
-import json
 import logging
 import os
 import subprocess
@@ -13,127 +12,13 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 from PIL import Image
-from pydub import AudioSegment
 
-from .local_audio_decode import load_local_audio_segment
+from .job_failures import without_ffmpeg_banner
 from .media_input_policy import (
-    CONCAT_MEMBER_OPTIONS,
-    GENERATED_CONCAT_INPUT_OPTIONS,
     LOCAL_MEDIA_INPUT_OPTIONS,
     media_work_timeout_seconds,
 )
 
-
-def apply_fade(audio_data: AudioSegment, fade_in: int, fade_out: int) -> AudioSegment:
-    """Applies fade in and fade out to an AudioSegment."""
-    return audio_data.fade_in(fade_in).fade_out(fade_out)
-
-def save_output(
-    session_name: str,
-    output_path: str,
-    output_format: str,
-    bitrate: str,
-    metadata: dict,
-    cover_image_path: str | None,
-    sentence_wavs_dir: str | None = None,
-    sentence_numbers: list[str] | None = None,
-) -> bool:
-    """
-    Concatenates sentence WAVs, saves to the specified format,
-    and applies metadata and cover art.
-    """
-    session_dir = os.path.join("Outputs", session_name)
-    if sentence_wavs_dir is None:
-        sentence_wavs_dir = os.path.join(session_dir, "Sentence_wavs")
-
-    sentence_number_filter = None
-    if sentence_numbers is not None:
-        sentence_number_filter = {
-            str(sentence_number)
-            for sentence_number in sentence_numbers
-            if str(sentence_number or "").strip()
-        }
-    
-    json_path = os.path.join(session_dir, f"{session_name}_sentences.json")
-    if not os.path.exists(json_path):
-        logging.error(f"Sentences JSON file not found at {json_path}")
-        return False
-        
-    with open(json_path, "r", encoding="utf-8") as f:
-        processed_sentences = json.load(f)
-
-    wav_files = []
-    chapters = []
-    current_time_ms = 0
-
-    for sentence_dict in processed_sentences:
-        sentence_number = sentence_dict.get("sentence_number")
-        if sentence_number_filter is not None and str(sentence_number) not in sentence_number_filter:
-            continue
-
-        wav_filename = os.path.join(sentence_wavs_dir, f"{session_name}_sentence_{sentence_number}.wav")
-        if os.path.exists(wav_filename):
-            wav_files.append(wav_filename)
-            audio = load_local_audio_segment(wav_filename)
-            
-            if sentence_dict.get("chapter") == "yes":
-                chapters.append((current_time_ms / 1000, sentence_dict.get("original_sentence", "")))
-            
-            current_time_ms += len(audio)
-
-    if not wav_files:
-        logging.warning("No WAV files found to concatenate.")
-        return False
-
-    with tempfile.NamedTemporaryFile(mode="w", delete=False, encoding='utf-8', suffix=".txt") as temp_file:
-        for wav_file in wav_files:
-            temp_file.write(f"file '{os.path.abspath(wav_file)}'\n{CONCAT_MEMBER_OPTIONS}")
-        input_list_path = temp_file.name
-
-    ffmpeg_command = ["ffmpeg", "-f", "concat", "-safe", "0", *GENERATED_CONCAT_INPUT_OPTIONS, "-i", input_list_path, "-y"]
-
-    if output_format == "wav":
-        ffmpeg_command += ["-c:a", "pcm_s16le"]
-    elif output_format == "mp3":
-        ffmpeg_command += ["-c:a", "libmp3lame", "-b:a", bitrate]
-    elif output_format == "m4b":
-        ffmpeg_command += ["-c:a", "aac", "-b:a", bitrate]
-    elif output_format == "opus":
-        ffmpeg_command += ["-c:a", "libopus", "-b:a", bitrate]
-
-    ffmpeg_command.append(output_path)
-
-    try:
-        subprocess.run(
-            ffmpeg_command,
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=media_work_timeout_seconds(current_time_ms / 1000),
-        )
-        
-        # Apply metadata and cover art
-        _save_metadata_and_cover(output_path, output_format, metadata, cover_image_path)
-        
-        # Add chapters for M4B format
-        if output_format == "m4b" and chapters:
-            _add_chapters_to_m4b(output_path, chapters, total_duration_sec=current_time_ms / 1000)
-            # Re-apply metadata after chapter modification
-            _save_metadata_and_cover(output_path, output_format, metadata, cover_image_path)
-        
-        logging.info(f"Output file saved successfully to {output_path}")
-        return True
-    except subprocess.CalledProcessError as e:
-        logging.error(f"FFmpeg error during output save: {e.stderr}")
-        return False
-    except Exception as e:
-        logging.error(f"An unexpected error occurred during output save: {e}")
-        return False
-    finally:
-        if 'input_list_path' in locals() and os.path.exists(input_list_path):
-            os.remove(input_list_path)
 
 def _optimize_image(image_path: str, target_format: str = 'JPEG', max_size: tuple = (500, 500)) -> bytes:
     """Optimizes an image for embedding."""
@@ -307,7 +192,9 @@ def _add_chapters_to_m4b(
     except subprocess.CalledProcessError as e:
         logging.error(f"FFmpeg error adding chapters: {e.stderr}")
         if raise_on_error:
-            raise RuntimeError(f"Failed to add M4B chapters: {e.stderr}") from e
+            raise RuntimeError(
+                f"Failed to add M4B chapters: {without_ffmpeg_banner(str(e.stderr or ''))}"
+            ) from e
     except Exception as e:
         logging.error(f"Error adding chapters to M4B: {e}")
         if raise_on_error:

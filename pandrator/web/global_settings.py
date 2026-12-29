@@ -25,6 +25,7 @@ from .credentials import (
 )
 from .database import Database
 from .host_field_trust import host_workspace_trusted
+from .maintenance import check_preferences
 from .models import (
     AppSetting,
     AppSettingHistory,
@@ -46,10 +47,12 @@ from .settings_policy import (
     validate_audio_pause_settings,
     validate_dialogue_flow_setting,
     validate_mix_levels,
+    validate_output_defaults,
     validate_stt_replacement,
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
     without_chapter_pause_marker,
+    without_single_work_details,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .workspace_settings import migrate_legacy_subtitle_settings
@@ -107,7 +110,7 @@ class GlobalSettingsService:
             if section == "stt":
                 value, _ = split_legacy_stt_settings(value, reject_conflicts=False)
             elif section == "output":
-                value = clamp_mix_levels(value)
+                value = without_single_work_details(clamp_mix_levels(value))
             elif section == "subtitles":
                 legacy = workspace_setting_in_workspace(
                     session, actual_workspace_id, "defaults.stt"
@@ -154,8 +157,13 @@ class GlobalSettingsService:
                 record = workspace_setting_in_workspace(session, actual_workspace_id, setting_key)
             if record is None:
                 raise KeyError(setting_key)
+            payload = self._payload(record)
+            if setting_key == "defaults.output" and isinstance(payload["value"], dict):
+                # Saved before these were refused as defaults: whoever sends back
+                # what was read must not be refused for them.
+                payload["value"] = without_single_work_details(payload["value"])
             return {
-                **self._payload(record),
+                **payload,
                 **(authority.metadata() if authority is not None else {}),
             }
 
@@ -185,6 +193,8 @@ class GlobalSettingsService:
         """Preserve create tokens and optimistic replacement under the writer."""
         if not setting_key or len(setting_key) > 120:
             raise ValueError("Invalid setting key.")
+        if setting_key == "web.preferences":
+            check_preferences(value)
         with self.database.immediate_session() as session:
             authority = (
                 require_settings_access(
@@ -289,6 +299,8 @@ class GlobalSettingsService:
                 if not isinstance(prepared_value, dict):
                     raise ValueError("The output defaults must be an object.")
                 validate_mix_levels(prepared_value)
+                validate_output_defaults(prepared_value)
+                prepared_value = without_single_work_details(prepared_value)
             if setting_key == "defaults.source_cleaning":
                 validate_source_narration_settings(prepared_value)
             if setting_key == "defaults.text":

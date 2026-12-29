@@ -18,12 +18,13 @@ import os
 import platform
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .auth import protect_path
+from . import control_files
+from .context import workspace_for_folder_choice
+from .control_files import is_link_or_junction
 from .desktop import host_process_environment
 
 SETTINGS_SCHEMA_VERSION = 1
@@ -31,6 +32,16 @@ SETTINGS_DIRECTORY = "pandrator"
 SETTINGS_FILENAME = "manager-launcher.json"
 LEGACY_SETTINGS_FILENAME = "installer.json"
 MAXIMUM_SETTINGS_BYTES = 64 * 1024
+
+LINUX_FOLDER_TITLE = (
+    "Choose the parent folder for Pandrator. "
+    "A Pandrator folder is created inside; about 4 to 5 GB of free space is needed."
+)
+WINDOWS_FOLDER_PROMPT = (
+    "Choose the parent folder for Pandrator. "
+    "A Pandrator folder will be created inside it. "
+    "About 4 to 5 GB of free space is needed."
+)
 
 
 class WorkspaceSelectionUnavailable(RuntimeError):
@@ -153,8 +164,7 @@ def load_remembered_workspace(
 
 
 def _redirected_directory(path: Path) -> bool:
-    junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or bool(junction is not None and junction())
+    return is_link_or_junction(path)
 
 
 def remember_workspace(
@@ -180,38 +190,21 @@ def remember_workspace(
         raise RuntimeError(
             f"Manager launcher settings directory is redirected: {directory}"
         )
-    protect_path(directory, directory=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.",
-        suffix=".tmp",
-        dir=directory,
-        text=True,
+    control_files.atomic_write(
+        destination,
+        json.dumps(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "workspace": str(selected),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        protect=True,
     )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(
-                {
-                    "schema_version": SETTINGS_SCHEMA_VERSION,
-                    "workspace": str(selected),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                },
-                handle,
-                ensure_ascii=False,
-                sort_keys=True,
-                indent=2,
-            )
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        protect_path(temporary)
-        os.replace(temporary, destination)
-        protect_path(destination)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
     return destination
 
 
@@ -310,10 +303,7 @@ def _select_windows_directory(initial: Path) -> Path | None:
         None,
         None,
         ctypes.cast(display_name, wintypes.LPWSTR),
-        (
-            "Choose the parent folder for Pandrator. "
-            "A Pandrator folder will be created inside it."
-        ),
+        WINDOWS_FOLDER_PROMPT,
         bif_returnonlyfsdirs | bif_newdialogstyle | bif_editbox,
         initialized,
         0,
@@ -342,7 +332,7 @@ def _desktop_command(
     *,
     system: str,
 ) -> list[str] | None:
-    title = "Choose where Pandrator should be installed"
+    title = LINUX_FOLDER_TITLE
     if system == "linux":
         if executable := shutil.which("zenity"):
             initial_value = f"{initial}{os.sep}"
@@ -378,8 +368,9 @@ def _desktop_command(
             "-e",
             (
                 'POSIX path of (choose folder with prompt "Choose the parent '
-                'folder for Pandrator" default location POSIX file '
-                f'"{escaped}")'
+                'folder for Pandrator. A Pandrator folder is created inside; '
+                'about 4 to 5 GB of free space is needed." default location '
+                f'POSIX file "{escaped}")'
             ),
         ]
     return None
@@ -445,13 +436,15 @@ def select_workspace_directory(
     selected_system = normalized_system(system)
     selected_initial = _existing_initial_directory(Path(initial))
     if selected_system == "windows":
-        return _select_windows_directory(selected_initial)
-    if selected_system in {"linux", "macos"}:
-        return _select_command_directory(
+        selected = _select_windows_directory(selected_initial)
+    elif selected_system in {"linux", "macos"}:
+        selected = _select_command_directory(
             selected_initial,
             system=selected_system,
             environ=os.environ if environ is None else environ,
         )
-    raise WorkspaceSelectionUnavailable(
-        f"Workspace selection is unavailable on {selected_system or 'this platform'}."
-    )
+    else:
+        raise WorkspaceSelectionUnavailable(
+            f"Workspace selection is unavailable on {selected_system or 'this platform'}."
+        )
+    return workspace_for_folder_choice(selected) if selected is not None else None

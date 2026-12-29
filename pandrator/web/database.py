@@ -22,6 +22,7 @@ from typing import TypeVar
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from alembic.util.exc import CommandError
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
@@ -507,7 +508,7 @@ def create_database_engine(
     # Write timing: these two listeners see the statements, _TimedConnection
     # sees the end of the transaction.
     @event.listens_for(engine, "before_cursor_execute")
-    def _open_write_measurement(conn, cursor, statement, parameters, context, executemany):
+    def _open_write_measurement(_conn, cursor, statement, parameters, context, executemany):
         connection = getattr(cursor, "connection", None)
         if not isinstance(connection, _TimedConnection):
             return
@@ -526,7 +527,7 @@ def create_database_engine(
         measurement.statements += 1
 
     @event.listens_for(engine, "after_cursor_execute")
-    def _measure_lock_wait(conn, cursor, statement, parameters, context, executemany):
+    def _measure_lock_wait(_conn, cursor, statement, parameters, context, executemany):
         connection = getattr(cursor, "connection", None)
         if not isinstance(connection, _TimedConnection):
             return
@@ -732,6 +733,19 @@ class Database:
                 delay = random.uniform(0.0, min(0.025 * 2**attempt, 0.2, remaining))
                 time.sleep(delay)
         raise AssertionError("SQLite retry loop exhausted without a result.")
+
+
+def revision_known(revision: str) -> bool:
+    """Whether this release's migration tree knows a stored revision."""
+
+    config = Config()
+    migrations = Path(__file__).with_name("migrations")
+    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
+    try:
+        found = ScriptDirectory.from_config(config).get_revisions(revision)
+    except CommandError:
+        return False
+    return any(item.revision == revision for item in found)
 
 
 def upgrade_database(path: Path) -> None:

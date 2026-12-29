@@ -84,7 +84,7 @@
       >
     </div>
   </header>
-  {#if error}<p class="text-sm text-red-700" role="alert">
+  {#if error}<p class="text-sm text-[var(--danger)]" role="alert">
       {error}
       <button
         class="btn btn-secondary"
@@ -108,7 +108,6 @@
       </p>{/if}
     {#key context.session.id}
       <PerformancePanel
-        workspace
         initialOpen
         sessionId={context.session.id}
         revisionId={plan.selected_revision_id}

@@ -25,7 +25,11 @@ from pandrator.logic.dubbing.text_units import (
 )
 from pandrator.logic.llm_handler import (
     ChatCompletionResult,
+    LLMRequestError,
+    carry_completion_usage,
     chat_completion_with_metadata,
+    interrupted_error,
+    sum_completion_results,
 )
 
 from .pronunciations import render_respelling, validate_respelling
@@ -251,7 +255,10 @@ def _comparison_key(value: object) -> str:
 
 
 def _bounded_pattern(value: str) -> unicode_regex.Pattern:
-    return unicode_regex.compile(pronunciation_pattern(value), flags=unicode_regex.IGNORECASE)
+    # As the pronunciation library matches: any space stands for a space.
+    return unicode_regex.compile(
+        pronunciation_pattern(value, flexible_whitespace=True), flags=unicode_regex.IGNORECASE
+    )
 
 
 def tokenize(text: str) -> list[dict[str, Any]]:
@@ -330,12 +337,10 @@ def _overlaps(left: dict[str, Any], right: dict[str, Any]) -> bool:
     )
 
 
-def detect_candidates(
-    text: str,
-    *,
-    language: str,
-    known_pronunciations: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def reviewed_spans(
+    text: str, known_pronunciations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Where the reviewed pronunciations stand in a text, the longer form first."""
     known_spans: list[dict[str, Any]] = []
     for entry in sorted(
         known_pronunciations,
@@ -358,7 +363,16 @@ def detect_candidates(
             }
             if not any(_overlaps(span, existing) for existing in known_spans):
                 known_spans.append(span)
+    return known_spans
 
+
+def detect_candidates(
+    text: str,
+    *,
+    language: str,
+    known_pronunciations: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    known_spans = reviewed_spans(text, known_pronunciations)
     detected: list[dict[str, Any]] = []
 
     def add(
@@ -962,7 +976,7 @@ def plan_speech_text_batch(
         ],
     }
     if cancel_event is not None and cancel_event.is_set():
-        raise RuntimeError("Speech planning was canceled.")
+        raise InterruptedError("Speech planning was canceled.")
     completion = completion_func or chat_completion_with_metadata
     kwargs = {
         "messages": [
@@ -979,6 +993,11 @@ def plan_speech_text_batch(
     if completion_func is None:
         kwargs["cancel_event"] = cancel_event
     response = completion(**kwargs)
+    if cancel_event is not None and cancel_event.is_set():
+        raise interrupted_error(
+            sum_completion_results([response], model=model_name),
+            "Speech planning was canceled.",
+        )
     raw = response if isinstance(response, str) else getattr(response, "content", "")
     parsed, _parse_note = _extract_json(raw)
     raw_items = parsed.get("items") if isinstance(parsed, dict) else None
@@ -999,44 +1018,51 @@ def plan_speech_text_batch(
 
     responses = [] if isinstance(response, str) else [response]
     results: list[SpeechPlanResult] = []
-    for item in prepared:
-        returned_plan = returned.get(item["batch_item_id"])
-        validated: SpeechPlanResult | None = None
-        if returned_plan is not None:
-            validated = plan_speech_text(
-                item["text"],
-                language=item["language"],
-                voice_language=item["voice_language"],
-                mode=requested_mode,
-                model_name=model_name,
-                llm_settings=llm_settings,
-                known_pronunciations=item["known_pronunciations"],
-                cancel_event=cancel_event,
-                min_retention=min_retention,
-                max_attempts_per_mode=1,
-                completion_func=lambda returned_plan=returned_plan, **_kwargs: (
-                    json.dumps(returned_plan, ensure_ascii=False)
-                ),
-            )
-            if validated.plan.get("status") != "valid":
-                validated = None
-        if validated is None:
-            validated = plan_speech_text(
-                item["text"],
-                language=item["language"],
-                voice_language=item["voice_language"],
-                mode=requested_mode,
-                model_name=model_name,
-                llm_settings=llm_settings,
-                known_pronunciations=item["known_pronunciations"],
-                cancel_event=cancel_event,
-                min_retention=min_retention,
-                max_attempts_per_mode=max_attempts_per_mode,
-                completion_func=completion_func,
-            )
-            responses.extend(validated.responses)
-            validated.responses = []
-        results.append(validated)
+    try:
+        for item in prepared:
+            returned_plan = returned.get(item["batch_item_id"])
+            validated: SpeechPlanResult | None = None
+            if returned_plan is not None:
+                validated = plan_speech_text(
+                    item["text"],
+                    language=item["language"],
+                    voice_language=item["voice_language"],
+                    mode=requested_mode,
+                    model_name=model_name,
+                    llm_settings=llm_settings,
+                    known_pronunciations=item["known_pronunciations"],
+                    cancel_event=cancel_event,
+                    min_retention=min_retention,
+                    max_attempts_per_mode=1,
+                    completion_func=lambda returned_plan=returned_plan, **_kwargs: (
+                        json.dumps(returned_plan, ensure_ascii=False)
+                    ),
+                )
+                if validated.plan.get("status") != "valid":
+                    validated = None
+            if validated is None:
+                validated = plan_speech_text(
+                    item["text"],
+                    language=item["language"],
+                    voice_language=item["voice_language"],
+                    mode=requested_mode,
+                    model_name=model_name,
+                    llm_settings=llm_settings,
+                    known_pronunciations=item["known_pronunciations"],
+                    cancel_event=cancel_event,
+                    min_retention=min_retention,
+                    max_attempts_per_mode=max_attempts_per_mode,
+                    completion_func=completion_func,
+                )
+                responses.extend(validated.responses)
+                validated.responses = []
+            results.append(validated)
+    except (LLMRequestError, InterruptedError) as error:
+        carry_completion_usage(
+            error,
+            sum_completion_results(responses, model=model_name),
+        )
+        raise
     return SpeechPlanBatchResult(results=results, responses=responses)
 
 
@@ -1099,7 +1125,10 @@ def plan_speech_text(
         previous_validation: dict[str, Any] | None = None
         for _protocol_attempt in range(1, attempts_per_mode + 1):
             if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Speech planning was canceled.")
+                raise interrupted_error(
+                    sum_completion_results(responses, model=model_name),
+                    "Speech planning was canceled.",
+                )
             system_prompt = (
                 FLEXIBLE_SYSTEM_PROMPT
                 if attempted_mode == "flexible"
@@ -1142,7 +1171,24 @@ def plan_speech_text(
             }
             if completion_func is None:
                 kwargs["cancel_event"] = cancel_event
-            response = completion(**kwargs)
+            try:
+                response = completion(**kwargs)
+            except (LLMRequestError, InterruptedError) as error:
+                carry_completion_usage(
+                    error,
+                    sum_completion_results(responses, model=model_name),
+                )
+                raise
+            if cancel_event is not None and cancel_event.is_set():
+                raise interrupted_error(
+                    sum_completion_results(
+                        [*responses, *(
+                            [] if isinstance(response, str) else [response]
+                        )],
+                        model=model_name,
+                    ),
+                    "Speech planning was canceled.",
+                )
             if isinstance(response, str):
                 raw = response
                 normalized_response = None

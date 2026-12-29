@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .context import ManagerContext, WorkspaceLayout
+from .context import ManagerContext
+from .control_files import is_link_or_junction
 from .errors import ManagerError, RevisionConflict
 from .launcher_runtime import external_cleanup_runtime
 from .legacy_data import legacy_data_inventory
@@ -27,19 +28,6 @@ from .models import (
 
 # Longest the size of the user data is counted for a plan that deletes it.
 _COUNT_SECONDS = 3.0
-
-
-def external_cleanup_runtime_available(
-    context_or_layout: ManagerContext | WorkspaceLayout,
-) -> bool:
-    """A Python runtime or staged native launcher must survive root removal."""
-
-    layout = (
-        context_or_layout.layout
-        if isinstance(context_or_layout, ManagerContext)
-        else context_or_layout
-    )
-    return external_cleanup_runtime(layout) is not None
 
 
 def resolve_export_destination(
@@ -105,8 +93,18 @@ def _project_count(database: Path) -> int | None:
         return None
 
 
-def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, bool]:
-    """Bytes and files below ``root``; True when ``seconds`` ran out first."""
+def _tree_size(
+    root: Path,
+    *,
+    seconds: float | None = None,
+    refuse_links: bool = False,
+    purpose: str = "export",
+) -> tuple[int, int, bool]:
+    """Bytes and files below ``root``; True when ``seconds`` ran out first.
+
+    A link counts as one small entry unless the tree is being exported or
+    deleted; in that case the link is refused by path so its target stays safe.
+    """
 
     deadline = None if seconds is None else time.monotonic() + seconds
 
@@ -117,28 +115,48 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
     files = 0
     if not root.is_dir():
         return 0, 0, False
+
+    def link_entry(selected: Path) -> None:
+        nonlocal total, files
+        if refuse_links:
+            raise ManagerError(
+                "unsafe_data_export"
+                if purpose == "export"
+                else "unsafe_data_deletion",
+                f"Pandrator cannot {purpose} a folder that contains a link: "
+                f"{selected}. Remove the link yourself; what it leads to "
+                "is left alone.",
+                {"path": str(selected)},
+                409,
+            )
+        try:
+            total += selected.lstat().st_size
+        except OSError:
+            pass
+        files += 1
+
     for directory, names, filenames in os.walk(root, followlinks=False):
         current = Path(directory)
         if late():
             return total, files, True
-        for name in (*names, *filenames):
+        kept: list[str] = []
+        for name in names:
             if late():
                 return total, files, True
             selected = current / name
-            junction = getattr(selected, "is_junction", None)
-            if selected.is_symlink() or bool(
-                junction is not None and junction()
-            ):
-                raise ManagerError(
-                    "unsafe_data_export",
-                    "Data export refuses symbolic links.",
-                    {"path": str(selected)},
-                    409,
-                )
+            if is_link_or_junction(selected):
+                link_entry(selected)
+                continue
+            # Windows walks into junctions even with followlinks=False.
+            kept.append(name)
+        names[:] = kept
         for name in filenames:
             if late():
                 return total, files, True
             selected = current / name
+            if is_link_or_junction(selected):
+                link_entry(selected)
+                continue
             try:
                 total += selected.stat().st_size
             except OSError as error:
@@ -196,6 +214,8 @@ class LifecyclePlanner:
         data_bytes, data_files, cut_short = _tree_size(
             self.context.layout.data,
             seconds=_COUNT_SECONDS if purge_data and destination is None else None,
+            refuse_links=bool(purge_data or destination is not None),
+            purpose="export" if destination is not None else "delete",
         )
         legacy_inventory = legacy_data_inventory(self.context.layout)
         reconcile_legacy = bool(
@@ -265,7 +285,6 @@ class LifecyclePlanner:
             kind="stop_all_services",
             label="Stop all positively owned managed services",
             resource_locks=("service:all", "lifecycle:uninstall"),
-            rollback={"strategy": "restore_prior_desired_services"},
         )
         tasks: list[TaskSpec] = [stop]
         previous = stop.id
@@ -281,16 +300,6 @@ class LifecyclePlanner:
                 ),
                 estimated_disk_bytes=legacy_inventory.size_bytes,
                 inputs={"inventory": legacy_inventory.as_dict()},
-                expected_outputs=(
-                    "known legacy data copied without overwrites",
-                ),
-                verification={
-                    "strategy": "atomic_copy_and_digest_or_sqlite_backup",
-                    "sources_retained_until_uninstall_commit": True,
-                },
-                rollback={
-                    "strategy": "remove_only_operation_created_copies",
-                },
             )
             tasks.append(reconcile)
             previous = reconcile.id
@@ -313,27 +322,6 @@ class LifecyclePlanner:
                     "destination": str(destination),
                     "source": str(self.context.layout.data),
                 },
-                expected_outputs=("atomic ZIP data export",),
-                verification={
-                    "strategy": "zip_crc_and_member_containment",
-                    "source_bytes": (
-                        data_bytes
-                        + (
-                            legacy_inventory.size_bytes
-                            if reconcile_legacy
-                            else 0
-                        )
-                    ),
-                    "source_files": (
-                        data_files
-                        + (
-                            legacy_inventory.file_count
-                            if reconcile_legacy
-                            else 0
-                        )
-                    ),
-                },
-                rollback={"strategy": "remove_operation_created_export"},
             )
             tasks.append(export)
             previous = export.id
@@ -349,10 +337,6 @@ class LifecyclePlanner:
                     str(destination) if destination is not None else None
                 ),
             },
-            expected_outputs=("authenticated pending uninstall handoff",),
-            verification={"strategy": "external_runtime_and_hmac_descriptor"},
-            rollback={"strategy": "remove_pending_uninstall_descriptor"},
-            cancellation_boundary=False,
         )
         tasks.append(handoff)
         confirmations = [
@@ -384,6 +368,7 @@ class LifecyclePlanner:
         plan_id = str(uuid.uuid4())
         impacts: dict[str, dict[str, Any]] = {
             "uninstall": {
+                "data_path": str(self.context.layout.data),
                 "purge_data": bool(purge_data),
                 "preserve_data": not purge_data,
                 "export_data": (

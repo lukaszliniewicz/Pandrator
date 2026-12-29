@@ -8,9 +8,10 @@ from unittest import mock
 
 from sqlalchemy import inspect, select
 
+from pandrator.logic import llm_handler
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.srt_utils import parse_srt
-from pandrator.logic.llm_handler import ChatCompletionResult
+from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
 from pandrator.web.artifact_selection import selected_artifacts
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
@@ -29,13 +30,9 @@ from pandrator.web.models import (
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
-from pandrator.web.tts_optimization import (
-    optimization_unit_key,
-    optimize_texts,
-    prompt_sequence,
-)
+from pandrator.web.tts_optimization import optimization_unit_key, optimize_texts
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import kept_speech_plan, prepare_web_test_data_root
 
 
 class TtsOptimizationUnitTests(unittest.TestCase):
@@ -126,232 +123,6 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         self.assertEqual(1, usage.response_count)
         self.assertAlmostEqual(0.03, usage.cost)
 
-    def test_prompt_sequence_uses_explicit_multi_stage_prompts(self):
-        self.assertEqual(
-            ["First:", "Second:"],
-            prompt_sequence(
-                {
-                    "llm_multi_stage": True,
-                    "first_prompt": "First: ",
-                    "second_prompt": "Second: ",
-                }
-            ),
-        )
-
-    def test_optimization_preserves_order_and_aggregates_usage(self):
-        calls = []
-
-        def complete(*, messages, **_kwargs):
-            source = messages[-1]["content"]
-            calls.append(source)
-            input_payload = json.loads(source.split("Input JSON:\n", 1)[1])
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {
-                        "items": [
-                            {"index": item["index"], "text": f"{item['text']} spoken"}
-                            for item in input_payload["items"]
-                        ]
-                    }
-                ),
-                usage={"prompt_tokens": 3, "completion_tokens": 2},
-                cost=0.01,
-                cost_source="provider",
-            )
-
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            side_effect=complete,
-        ):
-            output, usage = optimize_texts(
-                ["one", "two"],
-                {"combined_prompt": "Optimize: ", "llm_concurrent_calls": 2},
-                SimpleNamespace(),
-                "provider/model",
-                threading.Event(),
-                lambda *_args: None,
-            )
-        self.assertEqual(["one spoken", "two spoken"], output)
-        self.assertEqual(1, len(calls))
-        self.assertEqual(1, usage.response_count)
-        self.assertAlmostEqual(0.01, usage.cost)
-        self.assertEqual(3, usage.usage["prompt_tokens"])
-
-    def test_json_batching_preserves_indexes_and_publishes_completed_batches(self):
-        calls = []
-        published = []
-
-        def complete(*, messages, **_kwargs):
-            request_payload = json.loads(
-                messages[-1]["content"].split("Input JSON:\n", 1)[1]
-            )
-            calls.append(request_payload)
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {
-                        "items": [
-                            {"index": item["index"], "text": item["text"].upper()}
-                            for item in request_payload["items"]
-                        ]
-                    }
-                ),
-                usage={},
-            )
-
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            side_effect=complete,
-        ):
-            output, _usage = optimize_texts(
-                ["one", "two", "three", "four", "five"],
-                {"llm_tts_batch_size": 2, "llm_concurrent_calls": 2},
-                SimpleNamespace(),
-                "provider/model",
-                threading.Event(),
-                lambda *_args: None,
-                on_batch=lambda items: published.append(items),
-            )
-        self.assertEqual(["ONE", "TWO", "THREE", "FOUR", "FIVE"], output)
-        self.assertEqual(3, len(calls))
-        self.assertEqual(
-            {0, 1, 2, 3, 4}, {index for batch in published for index, _text in batch}
-        )
-
-    def test_multi_stage_optimization_reports_each_planned_request(self):
-        updates = []
-
-        def complete(*, messages, **_kwargs):
-            request_payload = json.loads(
-                messages[-1]["content"].split("Input JSON:\n", 1)[1]
-            )
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {
-                        "items": [
-                            {"index": item["index"], "text": item["text"].upper()}
-                            for item in request_payload["items"]
-                        ]
-                    }
-                ),
-                usage={},
-            )
-
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            side_effect=complete,
-        ):
-            output, _usage = optimize_texts(
-                ["one", "two", "three", "four"],
-                {
-                    "llm_multi_stage": True,
-                    "first_prompt": "First pass",
-                    "second_prompt": "Second pass",
-                    "llm_tts_batch_size": 2,
-                    "llm_concurrent_calls": 2,
-                },
-                SimpleNamespace(),
-                "provider/model",
-                threading.Event(),
-                lambda value, detail=None: updates.append((value, detail)),
-            )
-
-        self.assertEqual(["ONE", "TWO", "THREE", "FOUR"], output)
-        requests = [
-            (value, detail)
-            for value, detail in updates
-            if str(detail).startswith("Completed speech optimization request")
-        ]
-        self.assertEqual([0.25, 0.5, 0.75, 1.0], [value for value, _detail in requests])
-        self.assertEqual(
-            "Completed speech optimization request 4 of 4 for 2 text units",
-            requests[-1][1],
-        )
-
-    def test_structured_response_is_retried_without_losing_rejected_usage(self):
-        calls = []
-
-        def complete(*, messages, **_kwargs):
-            calls.append(messages)
-            payload = json.loads(messages[-1]["content"].split("Input JSON:\n", 1)[1])
-            if len(calls) == 1:
-                return ChatCompletionResult(
-                    content=json.dumps({"items": [payload["items"][0]]}),
-                    cost=0.01,
-                )
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {
-                        "items": [
-                            {
-                                "index": item["index"],
-                                "text": item["text"].upper(),
-                            }
-                            for item in payload["items"]
-                        ]
-                    }
-                ),
-                cost=0.02,
-            )
-
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            side_effect=complete,
-        ):
-            output, usage = optimize_texts(
-                ["one", "two"],
-                {"llm_tts_batch_size": 2, "llm_concurrent_calls": 1},
-                SimpleNamespace(),
-                "provider/model",
-                threading.Event(),
-                lambda *_args: None,
-            )
-
-        self.assertEqual(["ONE", "TWO"], output)
-        self.assertEqual(2, usage.response_count)
-        self.assertAlmostEqual(0.03, usage.cost)
-        self.assertIn("previous response was rejected", calls[1][0]["content"])
-
-    def test_completed_optimization_batch_is_restored_without_model_call(self):
-        checkpoints = {}
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata",
-            return_value=ChatCompletionResult(
-                content='{"items":[{"index":0,"text":"Doctor Jones"}]}',
-                cost=0.02,
-                usage={"prompt_tokens": 8, "completion_tokens": 3},
-            ),
-        ) as first_completion:
-            first_output, first_usage = optimize_texts(
-                ["Dr. Jones"],
-                {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
-                SimpleNamespace(),
-                "provider/model",
-                threading.Event(),
-                lambda *_args: None,
-                on_unit_completed=lambda key, payload: checkpoints.__setitem__(
-                    key, payload
-                ),
-            )
-
-        with mock.patch(
-            "pandrator.web.tts_optimization.chat_completion_with_metadata"
-        ) as resumed_completion:
-            resumed_output, resumed_usage = optimize_texts(
-                ["Dr. Jones"],
-                {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
-                SimpleNamespace(),
-                "provider/model",
-                threading.Event(),
-                lambda *_args: None,
-                completed_units=checkpoints,
-            )
-
-        self.assertEqual(["Doctor Jones"], first_output)
-        self.assertEqual(first_output, resumed_output)
-        self.assertEqual(first_usage.response_count, resumed_usage.response_count)
-        first_completion.assert_called_once()
-        resumed_completion.assert_not_called()
-
     def test_structured_checkpoint_with_old_prompt_revision_is_recomputed(self):
         checkpoints = {
             optimization_unit_key([0], stage=0): {
@@ -400,6 +171,113 @@ class TtsOptimizationUnitTests(unittest.TestCase):
             SPEECH_PROMPT_REVISION,
             next(iter(updated_checkpoints.values()))["plan"]["prompt_revision"],
         )
+
+
+class TtsOptimizationResumeTests(unittest.TestCase):
+    def test_restored_optimized_text_keeps_its_quotation_marks(self):
+        key = optimization_unit_key([0], stage=0)
+        quoted = '"Yes," he said. "No."'
+        checkpoints = {
+            key: {
+                "original_indices": [0],
+                "items": [{"index": 0, "text": quoted}],
+                "plan": {"prompt_revision": SPEECH_PROMPT_REVISION, "status": "valid"},
+                "cost": 0.0,
+                "response_count": 0,
+                "usage": {},
+                "cost_sources": [],
+            }
+        }
+        output, _usage = optimize_texts(
+            ["Yes, he said. No."],
+            {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
+            SimpleNamespace(),
+            "provider/model",
+            threading.Event(),
+            lambda *_args: None,
+            completed_units=checkpoints,
+        )
+        self.assertEqual([quoted], output)
+
+    def test_failed_batch_stops_submitting_more_than_the_workers(self):
+        calls = []
+
+        def fail(**_kwargs):
+            calls.append(1)
+            raise LLMRequestError("provider down")
+
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=fail,
+        ), self.assertRaisesRegex(LLMRequestError, "provider down"):
+            optimize_texts(
+                [f"Line {index}." for index in range(100)],
+                {"llm_tts_batch_size": 1, "llm_concurrent_calls": 3},
+                SimpleNamespace(),
+                "provider/model",
+                threading.Event(),
+                lambda *_args: None,
+            )
+        self.assertEqual(3, len(calls))
+
+    def test_batch_pool_merges_partial_usage_from_every_failed_worker(self):
+        from pandrator.web.tts_optimization import _run_batch_pool
+
+        barrier = threading.Barrier(3, timeout=5)
+
+        def fail(_batch):
+            barrier.wait()
+            raise LLMRequestError(
+                "provider down",
+                result=ChatCompletionResult(
+                    model="provider/model",
+                    usage={"prompt_tokens": 3, "provider_response_count": 1},
+                    cost=0.02,
+                    cost_source="fixture",
+                ),
+            )
+
+        with self.assertRaises(LLMRequestError) as raised:
+            _run_batch_pool(
+                [[(index, f"Line {index}.")] for index in range(3)],
+                workers=3,
+                completion_func=object(),
+                process=fail,
+                on_result=lambda _result: None,
+                thread_name_prefix="failed-usage-test",
+            )
+        self.assertAlmostEqual(0.06, raised.exception.result.cost)
+        self.assertEqual(9, raised.exception.result.usage["prompt_tokens"])
+
+    def test_fail_after_ten_units_hands_over_finished_batches(self):
+        calls = []
+        published = []
+
+        def respond(*, messages, **_kwargs):
+            calls.append(1)
+            if len(calls) == 11:
+                raise LLMRequestError("provider refused")
+            return ChatCompletionResult(content=kept_speech_plan(messages))
+
+        with mock.patch(
+            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            side_effect=respond,
+        ), self.assertRaisesRegex(LLMRequestError, "provider refused"):
+            optimize_texts(
+                [
+                    f"The {colour} {thing} fell."
+                    for colour in ("red", "green", "blue")
+                    for thing in "cup plate bowl spoon fork knife lamp chair book coat".split()
+                ],
+                {"llm_tts_batch_size": 1, "llm_concurrent_calls": 1},
+                SimpleNamespace(),
+                "provider/model",
+                threading.Event(),
+                lambda *_args: None,
+                on_batch=lambda items: published.extend(items),
+            )
+        self.assertEqual(11, len(calls))
+        self.assertEqual(10, len(published))
 
 
 class TtsOptimizationHandlerTests(unittest.TestCase):
@@ -516,22 +394,27 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
     def _run_publication(self, case, *, event=None, progress=None):
         settings = {
-            "combined_prompt": "Speak: ",
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
+            "llm_tts_batch_size": 1,
+            "llm_tts_document_batch_size": 1,
             "llm_concurrent_calls": 1,
             "llm_provider_configs": [],
             "llm_default_model": "provider/model",
             "tts_optimization_model": "provider/model",
             "request_timeout_seconds": 30,
+            "language": "en",
         }
+        planned = SimpleNamespace(
+            text="Room one oh one",
+            plan={"prompt_revision": SPEECH_PROMPT_REVISION},
+            responses=[],
+        )
         with (
             mock.patch.object(case.handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.tts_optimization.chat_completion_with_metadata",
-                return_value=ChatCompletionResult(
-                    content='{"items":[{"index":0,"text":"Room one oh one"}]}',
-                    usage={"prompt_tokens": 8, "completion_tokens": 5},
-                    cost=0.02,
-                ),
+                "pandrator.web.speech_planning.plan_speech_text",
+                return_value=planned,
             ),
         ):
             return case.handlers.optimize_tts(
@@ -731,30 +614,38 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         )
         handlers = WorkflowHandlers(self.database, self.paths)
         handlers._store_srt_document(self.session.id, source, "transcription", language="en")
-        responses = iter(
-            [
+        planned = SimpleNamespace(
+            results=[
+                SimpleNamespace(
+                    text="Room one oh one",
+                    plan={"prompt_revision": SPEECH_PROMPT_REVISION},
+                    responses=[],
+                ),
+                SimpleNamespace(
+                    text="Doctor Jones",
+                    plan={"prompt_revision": SPEECH_PROMPT_REVISION},
+                    responses=[],
+                ),
+            ],
+            responses=[
                 ChatCompletionResult(
-                    content=json.dumps(
-                        {
-                            "items": [
-                                {"index": 0, "text": "Room one oh one"},
-                                {"index": 1, "text": "Doctor Jones"},
-                            ]
-                        }
-                    ),
+                    content="{}",
                     usage={"prompt_tokens": 8, "completion_tokens": 5},
                     cost=0.02,
                     cost_source="provider",
                 )
-            ]
+            ],
         )
         hydrated = {
-            "combined_prompt": "Speak: ",
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
+            "llm_tts_document_batch_size": 8,
             "llm_concurrent_calls": 1,
             "llm_provider_configs": [],
             "llm_default_model": "provider/model",
             "tts_optimization_model": "provider/model",
             "request_timeout_seconds": 30,
+            "language": "en",
         }
         progress_updates = []
         with (
@@ -763,8 +654,8 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 handlers, "_store_srt_document", wraps=handlers._store_srt_document
             ) as store_document,
             mock.patch(
-                "pandrator.web.tts_optimization.chat_completion_with_metadata",
-                side_effect=lambda **_kwargs: next(responses),
+                "pandrator.web.speech_planning.plan_speech_text_batch",
+                return_value=planned,
             ),
         ):
             result = handlers.optimize_tts(
@@ -829,7 +720,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         request_update = next(
             value
             for value, detail in progress_updates
-            if str(detail).startswith("Completed speech optimization request")
+            if str(detail).startswith("Planned speech for")
         )
         self.assertEqual(0.9, request_update)
         self.assertEqual(
@@ -840,6 +731,109 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 if detail == "Speech optimization preview ready"
             ),
         )
+
+    def test_guarded_job_refusal_stops_at_once_with_the_provider_message(self):
+        source_path = self.session_dir / "refusal-source.txt"
+        source_path.write_text("Hello there.", encoding="utf-8")
+        source = self.artifacts.register(
+            source_path, kind="text", role="source", session_id=self.session.id
+        )
+        handlers = WorkflowHandlers(self.database, self.paths)
+        settings = {
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
+            "llm_concurrent_calls": 1,
+            "llm_tts_batch_size": 1,
+            "llm_provider_configs": [],
+            "llm_default_model": "provider/model",
+            "tts_optimization_model": "provider/model",
+            "request_timeout_seconds": 30,
+            "language": "en",
+        }
+        calls = []
+
+        def refused(**_kwargs):
+            calls.append(1)
+            raise llm_handler.LLMRequestError(
+                "AuthenticationError: bad key", status_code=401
+            )
+
+        progress_updates = []
+        with (
+            mock.patch.object(
+                handlers, "_with_database_llm_settings", return_value=settings
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=refused,
+            ),
+            self.assertRaisesRegex(llm_handler.LLMRequestError, "bad key"),
+        ):
+            handlers.optimize_tts(
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                lambda value, detail=None: progress_updates.append((value, detail)),
+                threading.Event(),
+            )
+        self.assertEqual(1, len(calls))
+        self.assertFalse(
+            any(detail == "Speech optimization preview ready" for _value, detail in progress_updates)
+        )
+
+    def test_guarded_job_invalid_answer_counts_the_safe_fallback_at_the_end(self):
+        source_path = self.session_dir / "fallback-source.txt"
+        source_path.write_text("Hello there.", encoding="utf-8")
+        source = self.artifacts.register(
+            source_path, kind="text", role="source", session_id=self.session.id
+        )
+        handlers = WorkflowHandlers(self.database, self.paths)
+        settings = {
+            "speech_optimization_mode": "guarded",
+            "speech_plan_structured_max_attempts": 1,
+            "speech_plan_save_proposals": False,
+            "llm_concurrent_calls": 1,
+            "llm_tts_batch_size": 1,
+            "llm_provider_configs": [],
+            "llm_default_model": "provider/model",
+            "tts_optimization_model": "provider/model",
+            "request_timeout_seconds": 30,
+            "language": "en",
+        }
+        calls = []
+
+        def invalid(**_kwargs):
+            calls.append(1)
+            return ChatCompletionResult(content="not a plan")
+
+        progress_updates = []
+        with (
+            mock.patch.object(
+                handlers, "_with_database_llm_settings", return_value=settings
+            ),
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=invalid,
+            ),
+        ):
+            result = handlers.optimize_tts(
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                lambda value, detail=None: progress_updates.append((value, detail)),
+                threading.Event(),
+            )
+        self.assertEqual(1, len(calls))
+        output, _path = self.artifacts.resolve(result["artifact_id"])
+        plan_id = output.metadata_json["speech_plan_artifact_id"]
+        _plan, plan_path = self.artifacts.resolve(plan_id)
+        self.assertEqual(
+            "safe_fallback",
+            json.loads(plan_path.read_text(encoding="utf-8"))[0]["speech_plan"]["status"],
+        )
+        final = [detail for value, detail in progress_updates if value == 1.0]
+        self.assertIn(
+            "Speech optimization preview ready (1 passage keeps its own words: "
+            "the model's answer for it could not be used)",
+            final[-1],
+        )
+
 
     def test_standalone_guarded_mode_uses_document_request_batch_size(self):
         source_path = self.session_dir / "guarded-source.srt"
@@ -927,31 +921,36 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         )
         handlers = WorkflowHandlers(self.database, self.paths)
         hydrated = {
-            "combined_prompt": "Speak: ",
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
             "llm_concurrent_calls": 1,
             "llm_tts_document_batch_size": 1,
+            "llm_tts_batch_size": 1,
             "llm_provider_configs": [],
             "llm_default_model": "provider/model",
             "tts_optimization_model": "provider/model",
             "request_timeout_seconds": 30,
+            "language": "en",
         }
         first_calls = 0
 
-        def fail_second(*, messages, **_kwargs):
+        def planned_once(*args, **kwargs):
             nonlocal first_calls
+            text = args[0]
             first_calls += 1
             if first_calls == 2:
                 raise RuntimeError("provider unavailable")
-            item = json.loads(messages[-1]["content"].split("Input JSON:\n", 1)[1])[
-                "items"
-            ][0]
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {"items": [{"index": item["index"], "text": "One spoken"}]}
-                ),
-                usage={"prompt_tokens": 3, "completion_tokens": 2},
-                cost=0.01,
-                cost_source="provider",
+            return SimpleNamespace(
+                text="One spoken" if text == "One" else "Two spoken",
+                plan={"prompt_revision": SPEECH_PROMPT_REVISION},
+                responses=[
+                    ChatCompletionResult(
+                        content="{}",
+                        usage={"prompt_tokens": 3, "completion_tokens": 2},
+                        cost=0.01,
+                        cost_source="provider",
+                    )
+                ],
             )
 
         payload = {
@@ -964,8 +963,8 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 handlers, "_with_database_llm_settings", return_value=hydrated
             ),
             mock.patch(
-                "pandrator.web.tts_optimization.chat_completion_with_metadata",
-                side_effect=fail_second,
+                "pandrator.web.speech_planning.plan_speech_text",
+                side_effect=planned_once,
             ),
             self.assertRaisesRegex(RuntimeError, "provider unavailable"),
         ):
@@ -994,19 +993,20 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         resume_calls = 0
 
-        def finish_second(*, messages, **_kwargs):
+        def finish_second(*args, **kwargs):
             nonlocal resume_calls
             resume_calls += 1
-            item = json.loads(messages[-1]["content"].split("Input JSON:\n", 1)[1])[
-                "items"
-            ][0]
-            return ChatCompletionResult(
-                content=json.dumps(
-                    {"items": [{"index": item["index"], "text": "Two spoken"}]}
-                ),
-                usage={"prompt_tokens": 4, "completion_tokens": 2},
-                cost=0.02,
-                cost_source="provider",
+            return SimpleNamespace(
+                text="Two spoken",
+                plan={"prompt_revision": SPEECH_PROMPT_REVISION},
+                responses=[
+                    ChatCompletionResult(
+                        content="{}",
+                        usage={"prompt_tokens": 4, "completion_tokens": 2},
+                        cost=0.02,
+                        cost_source="provider",
+                    )
+                ],
             )
 
         with (
@@ -1014,7 +1014,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 handlers, "_with_database_llm_settings", return_value=hydrated
             ),
             mock.patch(
-                "pandrator.web.tts_optimization.chat_completion_with_metadata",
+                "pandrator.web.speech_planning.plan_speech_text",
                 side_effect=finish_second,
             ),
         ):
@@ -1045,7 +1045,6 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                     )
                 ),
             )
-
 
 if __name__ == "__main__":
     unittest.main()

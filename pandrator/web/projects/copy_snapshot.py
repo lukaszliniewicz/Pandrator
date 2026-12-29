@@ -81,7 +81,7 @@ from .copy_outputs import (
     freeze_saved_speech_output,
     validate_output_copy_graph,
 )
-from .copy_performance import PERFORMANCE_FAMILIES, validate_performance_copy_graph
+from .copy_performance import validate_performance_copy_graph
 from .copy_performance_capture import capture_current_performance
 from .copy_sound import SOUND_FAMILIES, freeze_sound_artifact, validate_sound_copy_graph
 from .copy_sound_capture import capture_current_sounds
@@ -141,13 +141,6 @@ _SUPPORTED = frozenset(
         "performance_plans",
         # 0093 owns a speaker plan's entries; they travel inside their plan.
         "performance_entries",
-    }
-)
-_UNSUPPORTED = frozenset(
-    {
-        "generation_plans",
-        "pronunciation_entries",
-        "knowledge_ledgers",
     }
 )
 _OPERATIONAL = frozenset(
@@ -1070,8 +1063,6 @@ def capture_current_project(
             max_rows=MAX_EDITORIAL_ROWS - speech_reserved, max_artifacts=MAX_ARTIFACTS,
         )
         sound_row_count = sum(len(values) for values in sound_rows.values())
-        if COPY_STATE_VERSION < 14:
-            uncaptured_sounds += len(sound_rows["project_sound_plans"])
         if uncaptured_sounds:
             blockers.add(("unsupported_state", "project_sound_plans"))
         asset_ids = {row["source_asset_id"] for row in attachments}
@@ -1358,7 +1349,7 @@ def capture_current_project(
                     session, candidate_take_headers, artifacts, rows["generation_segments"], speech_plans,
                     MAX_EDITORIAL_ROWS - editorial - speech_reserved + len(candidate_take_headers),
                     {sid: SpeechInputOwner(access.workspace_id, source_project_id, sid) for sid in ids},
-                    allow_saved_selections=COPY_STATE_VERSION >= 13,
+                    allow_saved_selections=True,
                 )
             except OverflowError as error:
                 raise _error("copy_limit_exceeded") from error
@@ -1497,7 +1488,7 @@ def capture_current_project(
         try:
             rows.update(freeze_speech_plan_rows(rows, speech_settings, allow_segment_references=True))
             validate_speech_plan_graph(rows, allow_segment_references=True)
-            validate_audio_copy_graph(rows, allow_saved_selections=COPY_STATE_VERSION >= 13)
+            validate_audio_copy_graph(rows, allow_saved_selections=True)
             validate_output_copy_graph(rows, allow_sound_mix=True)
             validate_sound_copy_graph(rows, allow_sounds=True)
             reserved = sum(len(rows[key]) for key in (
@@ -1505,10 +1496,10 @@ def capture_current_project(
                 *SPEECH_FAMILIES, "audio_takes", *SOUND_FAMILIES))
             performance, uncaptured_performance = capture_current_performance(
                 session, rows=rows, max_rows=MAX_EDITORIAL_ROWS - reserved,
-                allow_performance=COPY_STATE_VERSION >= 15,
+                allow_performance=True,
             )
             rows["performance_plans"] = performance
-            validate_performance_copy_graph(rows, allow_performance=COPY_STATE_VERSION >= 15)
+            validate_performance_copy_graph(rows, allow_performance=True)
         except (TypeError, ValueError, KeyError) as error:
             raise _error("copy_graph_invalid") from error
         for sid in sorted(ids):
@@ -1588,8 +1579,6 @@ def capture_current_project(
                 key=lambda row: json.dumps(row, sort_keys=True, ensure_ascii=False),
             )
             for key, values in rows.items()
-            if (COPY_STATE_VERSION >= 14 or key not in SOUND_FAMILIES)
-                and (COPY_STATE_VERSION >= 15 or key not in PERFORMANCE_FAMILIES)
         }
         state = {
             "schema_version": COPY_STATE_VERSION,

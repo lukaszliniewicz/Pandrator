@@ -269,6 +269,65 @@ def test_custom_payload_and_bounded_xtts_instruction_overrides(
     assert settings == original
 
 
+@pytest.mark.parametrize("provider", ("magpie", "xtts", "chatterbox"))
+def test_saved_local_service_key_is_sent_when_configured(
+    monkeypatch: pytest.MonkeyPatch, _xtts_transport_model_acquisition: None, provider: str
+) -> None:
+    settings: dict[str, object] = {
+        "provider_configs": [{"id": provider, "api_key": "saved-key"}]
+    }
+    result = response(200)
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def post(url: str, **options: object) -> requests.Response:
+        calls.append((url, deepcopy(options)))
+        return result
+
+    monkeypatch.setattr(tts_handler.requests, "post", post)
+    assert request(provider, settings) is result
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer saved-key"}
+
+
+def test_silero_sends_a_saved_key_and_no_header_without_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SILERO_API_KEY", raising=False)
+
+    def run(settings: dict[str, object]) -> dict[str, object]:
+        captured: list[dict[str, object]] = []
+        response_mock = requests.Response()
+        response_mock.status_code = 200
+        response_mock._content = b"audio"
+        response_mock.headers["Content-Type"] = "audio/wav"
+
+        def post(url: str, **options: object) -> requests.Response:
+            captured.append(deepcopy(options))
+            return response_mock
+
+        monkeypatch.setattr(tts_handler.requests, "post", post)
+        monkeypatch.setattr(tts_handler, "_decode_audio_response", lambda _: object())
+        tts_handler.text_to_audio(
+            "Hello",
+            {
+                "service": "Silero",
+                "silero_model": "v3_en",
+                "speaker": "en_0",
+                "language": "en",
+                **settings,
+            },
+            silero_base_url="http://silero.invalid",
+            max_attempts=1,
+        )
+        return captured[0]
+
+    with_key = run(
+        {"provider_configs": [{"id": "silero", "api_key": "saved-key"}]}
+    )
+    assert with_key["headers"] == {"Authorization": "Bearer saved-key"}
+    without_key = run({})
+    assert "headers" not in without_key
+
+
 @pytest.mark.parametrize("provider", PROVIDERS)
 @pytest.mark.parametrize("error_type", (requests.Timeout, requests.ConnectionError, RuntimeError))
 def test_post_exceptions_keep_identity_message_and_cause_without_fallback(
@@ -550,7 +609,7 @@ def test_local_custom_payload_and_environment_key_precedence(
     assert settings == original
 
 
-def test_chatterbox_custom_payload_preserves_raw_voice_and_ignores_credentials(
+def test_chatterbox_custom_payload_preserves_raw_voice_and_uses_saved_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings: dict[str, object] = {
@@ -583,7 +642,7 @@ def test_chatterbox_custom_payload_preserves_raw_voice_and_ignores_credentials(
         (
             URLS[0],
             {
-                "headers": {"Authorization": "Bearer sk-placeholder"},
+                "headers": {"Authorization": "Bearer ignored-key"},
                 "json": {
                     "model": "chatterbox-multilingual",
                     "input": TEXT,

@@ -49,7 +49,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--minimum-manager-version",
-        default="0.9.0",
+        # The first Manager that trusts the key in use.
+        default="0.9.15",
     )
     parser.add_argument(
         "--output",
@@ -79,7 +80,7 @@ def _load_key(path: Path) -> tuple[str, Ed25519PrivateKey]:
     return str(payload["key_id"]), private
 
 
-def _bundle(path: Path, *, product: str, version: str) -> Path:
+def _bundle(path: Path, *, product: str, version: str, system: str) -> Path:
     selected = path.expanduser().resolve(strict=True)
     if not selected.is_file() or selected.is_symlink() or selected.suffix != ".zip":
         raise RuntimeError(f"Manager runtime bundle is not a regular ZIP: {selected}")
@@ -101,6 +102,11 @@ def _bundle(path: Path, *, product: str, version: str) -> Path:
             f"Manager runtime bundle identity does not match {product} {version}: "
             f"{selected}"
         )
+    # Given the wrong way round, the bundles would be signed all the same, and
+    # each system would fetch the other's program.
+    windows_program = str(metadata.get("python") or "").endswith(".exe")
+    if windows_program != (system == "Windows"):
+        raise RuntimeError(f"Manager runtime bundle is not for {system}: {selected}")
     return selected
 
 
@@ -140,11 +146,13 @@ def main() -> int:
         args.windows_bundle,
         product="pandrator-manager",
         version=args.version,
+        system="Windows",
     )
     linux = _bundle(
         args.linux_bundle,
         product="pandrator-manager",
         version=args.version,
+        system="Linux",
     )
     base_url = (
         f"https://github.com/{args.repository}/releases/download/"

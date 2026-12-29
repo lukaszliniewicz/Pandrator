@@ -167,6 +167,7 @@ def test_native_caller_uses_real_status_retry_cause_cancellation_and_wav_decoder
     provider: str,
     mode: str,
 ):
+    monkeypatch.delenv("SILERO_API_KEY", raising=False)
     request_settings = settings(provider, monkeypatch)
     original_settings = copy.deepcopy(request_settings)
     steps = script(mode)
@@ -194,11 +195,12 @@ def test_native_caller_uses_real_status_retry_cause_cancellation_and_wav_decoder
         }[provider]
         assert url == expected_url
         assert options["timeout"] == 300
-        if provider in {"magpie", "silero"}:
+        if provider == "silero":
             assert "headers" not in options
-        elif provider in {"xtts", "chatterbox"}:
-            assert options["headers"] == {"Authorization": "Bearer sk-placeholder"}
-        elif provider in {"voxcpm", "fishs2", "voxtral", "kokoro"}:
+        elif provider in {
+            "magpie", "xtts", "chatterbox", "voxcpm", "fishs2", "voxtral", "kokoro",
+        }:
+            # A key saved for a local service goes with every request to it.
             assert options["headers"] == {"Authorization": "Bearer fixture-key"}
         else:
             headers = options["headers"]

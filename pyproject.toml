@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pandrator"
-version = "0.21.3"
+version = "0.22.0"
 description = "Browser-based audiobook, subtitle, and voiceover production workspace"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -14,14 +14,17 @@ dependencies = [
   "alembic>=1.14,<2",
   "argon2-cffi>=23.1,<26",
   "authlib>=1.9.1,<2",
-  "cryptography>=50.0.2,<51",
+  "cryptography>=50.0.2,<52",
   "flask>=3.1,<4",
   "google-auth>=2,<3",
   "beautifulsoup4>=4.12,<5",
   "deepl>=1.20,<2",
   "EbookLib>=0.18,<1",
-  "ffmpeg-python>=0.2,<1",
   "hasami>=0.0.1,<1",
+  "huggingface-hub>=1.25,<3",
+  # Burned subtitles need FFmpeg with libass, which conda-forge's build for
+  # Windows does not have. Everything else uses the FFmpeg of the environment.
+  "imageio-ffmpeg>=0.8.2,<0.9; sys_platform == 'win32'",
   "jieba==0.42.1",
   "litellm>=1.100.5,<1.101",
   "mutagen>=1.47,<2",
@@ -37,14 +40,15 @@ dependencies = [
   "SudachiDict-core==20250129",
   "Unidecode>=1.3,<2",
   "wtpsplit-lite==0.2.0",
-  "yt-dlp>=2026.12.12",
+  # YouTube needs a JavaScript runtime (Deno) and the scripts of yt-dlp-ejs.
+  "yt-dlp[default,deno]>=2026.12.12",
   "pydantic>=2.10,<3",
   "psutil>=6,<8",
   "requests>=2.32,<3",
-  # 2.1 refuses queries of 0.16 that 2.0 correlates; supporting it is separate work.
-  "sqlalchemy>=2.0,<2.2",
+  "sqlalchemy>=2.1.10,<2.2",
+  "urllib3>=2.3,<3",
   "waitress>=3.0.1,<4",
-  "websockets>=15,<16",
+  "websockets>=15,<18",
 ]
 
 [project.optional-dependencies]
@@ -115,6 +119,9 @@ addopts = "--strict-markers -p no:huggingface_hub"
 # After ten minutes in one test, print where every thread stands. The test goes
 # on; the job's own limit ends it, and the log then names the test.
 faulthandler_timeout = 600
+# What a coming version of SQLAlchemy refuses is an error here, not one more line
+# among thousands of warnings.
+filterwarnings = ["error::sqlalchemy.exc.SADeprecationWarning"]
 markers = [
   "fresh_database: runs the migrations for its databases instead of copying a finished one",
 ]
@@ -129,7 +136,7 @@ extend-exclude = [".pixi", "build", "dist", "pandrator/web/static"]
 select = ["E4", "E7", "E9", "F", "I", "B"]
 
 [tool.basedpyright]
-include = ["pandrator", "pandrator_manager", "pandrator_mcp", "pandrator_installer"]
+include = ["pandrator", "pandrator_manager", "pandrator_mcp"]
 exclude = ["**/build", "**/dist", "**/.venv", "**/__pycache__", "pandrator/web/static"]
 typeCheckingMode = "standard"
 pythonVersion = "3.11"
@@ -137,8 +144,3 @@ pythonPlatform = "All"
 reportImportCycles = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
 failOnWarnings = true
-
-[tool.vulture]
-paths = ["pandrator", "pandrator_manager", "pandrator_mcp", "pandrator_installer", "scripts"]
-exclude = ["*/build/*", "*/dist/*", "*/.venv/*", "*/.pixi/*"]
-min_confidence = 100

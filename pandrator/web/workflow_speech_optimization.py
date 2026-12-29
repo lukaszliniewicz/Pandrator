@@ -72,6 +72,14 @@ def _block_end_keys(plan: Any) -> dict[str, Any]:
     }
 
 
+def _spans_signature(spans: Any) -> list[tuple[str, int]]:
+    """Which reviewed pronunciations, in which revision, a wording was made with."""
+    return sorted(
+        (str(span.get("entry_id") or ""), int(span.get("entry_revision") or 0))
+        for span in spans or []
+    )
+
+
 def _plan_with_current_block_end(plan: Any, current: Any) -> dict[str, Any]:
     """``plan`` with the block's end keys taken from ``current``, the plan the block holds now.
 
@@ -113,13 +121,13 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
 
     from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 
-    from .pronunciations import (
-        PronunciationLibrary,
-        apply_reviewed_pronunciations,
-        normalize_backend,
-    )
+    from .pronunciations import PronunciationLibrary, normalize_backend
     from .speech_structure_analysis import annotate_speech_units
-    from .tts_optimization import OptimizationUsage, optimize_texts
+    from .tts_optimization import (
+        OptimizationUsage,
+        optimize_texts,
+        speech_optimization_mode,
+    )
 
     session_id = str(payload.get("session_id") or "")
     if operation is None:
@@ -171,8 +179,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             str(payload.get("instructions") or settings.get("instructions") or ""),
             settings,
         )
-    speech_mode = str(settings.get("speech_optimization_mode") or "").strip().lower()
-    structured_mode = speech_mode in {"guarded", "flexible"}
+    speech_mode = speech_optimization_mode(settings)
     annotation_mode = (
         str(settings.get("llm_tts_annotation_mode") or settings.get("annotation_mode") or "off")
         .strip()
@@ -260,37 +267,42 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                 optimized = list(source_texts)
                 usage = OptimizationUsage()
             else:
-                optimized, usage = optimize_texts(
-                    source_texts,
-                    settings,
-                    llm_settings,
-                    model_name,
-                    cancel_event,
-                    context._scaled_progress_callback(progress, 0.05, 0.9),
-                    on_plan_batch=keep_plans if structured_mode else None,
-                    known_pronunciation_resolver=resolve_known if structured_mode else None,
-                    languages=languages,
-                    voice_languages=[voice_language for _ in source_texts],
-                    completed_units=agent_run.completed_units,
-                    on_unit_completed=lambda key, output: persist_checkpoint(
-                        key,
-                        output,
-                        phase="tts_optimization",
-                        usage_stage="tts_optimization",
-                        usage_settings=settings,
-                    ),
-                    **({"completion_func": operation.completion()} if operation is not None else {}),
-                )
+                try:
+                    optimized, usage = optimize_texts(
+                        source_texts,
+                        settings,
+                        llm_settings,
+                        model_name,
+                        cancel_event,
+                        context._scaled_progress_callback(progress, 0.05, 0.9),
+                        on_plan_batch=keep_plans,
+                        known_pronunciation_resolver=resolve_known,
+                        languages=languages,
+                        voice_languages=[voice_language for _ in source_texts],
+                        completed_units=agent_run.completed_units,
+                        on_unit_completed=lambda key, output: persist_checkpoint(
+                            key,
+                            output,
+                            phase="tts_optimization",
+                            usage_stage="tts_optimization",
+                            usage_settings=settings,
+                        ),
+                        **({"completion_func": operation.completion()} if operation is not None else {}),
+                    )
+                except Exception as error:
+                    partial = getattr(error, "result", None)
+                    if partial is not None and operation is None:
+                        context._record_usage(
+                            session_id,
+                            "tts_optimization",
+                            settings,
+                            partial,
+                            job_id=str(payload.get("_job_id") or "") or None,
+                            agent_run_id=agent_run.id,
+                        )
+                    raise
             if operation is not None:
                 operation.prove()
-            if apply_reviewed and not structured_mode and not annotation_only:
-                optimized = [
-                    apply_reviewed_pronunciations(
-                        revised,
-                        known_by_index.get(index, []),
-                    )
-                    for index, revised in enumerate(optimized)
-                ]
             if annotation_mode != "off" or source_markup:
 
                 def record_annotation_usage(result) -> None:
@@ -329,7 +341,11 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             return optimized, usage
         except Exception as error:
             if operation is None:
-                run_store.fail(agent_run.id, error)
+                run_store.fail(
+                    agent_run.id,
+                    error,
+                    interrupted=cancel_event.is_set(),
+                )
             raise
 
     segments = None
@@ -556,7 +572,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                 "source_artifact_id": source_artifact.id,
                 "model": model_name,
                 "mode": "whole_document",
-                "speech_optimization_mode": speech_mode or "legacy",
+                "speech_optimization_mode": speech_mode,
                 "speech_plan_artifact_id": speech_plan_artifact_id or None,
                 "speech_plan_count": len([plan for plan in speech_plans if plan]),
                 "speech_markup": {
@@ -585,7 +601,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                     "source_artifact_id": source_artifact.id,
                     "model": model_name,
                     "mode": "whole_document",
-                    "speech_optimization_mode": speech_mode or "legacy",
+                    "speech_optimization_mode": speech_mode,
                     "speech_plan_artifact_id": speech_plan_artifact_id or None,
                     "speech_plan_count": len([plan for plan in speech_plans if plan]),
                     "speech_markup": {
@@ -630,7 +646,20 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             run_store.fail(agent_run.id, error, interrupted=cancel_event.is_set())
             raise
         run_store.finish(agent_run.id, artifact_id=artifact.id)
-    progress(1.0, "Speech optimization preview ready")
+    fallback_count = sum(
+        1
+        for plan in speech_plans
+        if isinstance(plan, dict) and plan.get("status") == "safe_fallback"
+    )
+    if fallback_count:
+        from .tts_optimization import own_words_message
+
+        progress(
+            1.0,
+            f"Speech optimization preview ready ({own_words_message(fallback_count)})",
+        )
+    else:
+        progress(1.0, "Speech optimization preview ready")
     input_tokens = int(usage.usage.get("prompt_tokens") or 0)
     output_tokens = int(usage.usage.get("completion_tokens") or 0)
     return {
@@ -944,7 +973,7 @@ def optimize_generation_texts(
     from copy import deepcopy
     from types import SimpleNamespace
 
-    from .tts_optimization import optimize_texts
+    from .tts_optimization import optimize_texts, speech_optimization_mode
 
     resolved = context._with_database_llm_settings(
         dict(settings), "tts_optimization", session_id=session_id
@@ -955,9 +984,12 @@ def optimize_generation_texts(
         request_timeout_seconds=resolved["request_timeout_seconds"],
     )
     model_name = str(resolved.get("tts_optimization_model") or resolved["llm_default_model"])
-    speech_mode = str(resolved.get("speech_optimization_mode") or "").strip().lower()
-    structured_mode = speech_mode in {"guarded", "flexible"}
-    from .speech_planning import SPEECH_PROMPT_REVISION
+    stored_mode = str(resolved.get("speech_optimization_mode") or "").strip().lower()
+    legacy_rewrites = stored_mode in {"", "legacy"}
+    speech_mode = speech_optimization_mode(resolved)
+    from pandrator.logic.dubbing.text_units import clean_text
+
+    from .speech_planning import SPEECH_PROMPT_REVISION, reviewed_spans
 
     default_language = str(
         resolved.get("language")
@@ -999,6 +1031,7 @@ def optimize_generation_texts(
                 }
 
     known_by_position: dict[int, list[dict[str, Any]]] = {}
+    replanned_fallbacks = 0
     for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
         state = segment_state.get(segment_id, {})
         language = pronunciation_language_override or str(state.get("language") or default_language)
@@ -1014,15 +1047,10 @@ def optimize_generation_texts(
         )
         known_by_position[position] = known
         source_hash = context._optimization_text_hash(text)
-        plan_source_hash = context._optimization_text_hash(" ".join(text.split()))
+        plan_source_hash = context._optimization_text_hash(clean_text(text))
         plan = dict(state.get("speech_plan") or {})
-        current_known_signature = sorted(
-            (str(item.get("id") or ""), int(item.get("revision") or 0)) for item in known
-        )
-        planned_known_signature = sorted(
-            (str(item.get("entry_id") or ""), int(item.get("entry_revision") or 0))
-            for item in list(plan.get("known_pronunciations") or [])
-        )
+        current_known_signature = _spans_signature(reviewed_spans(text, known))
+        planned_known_signature = _spans_signature(plan.get("known_pronunciations"))
         persisted_language = str(plan.get("language") or "").strip()
         persisted_voice_language = str(plan.get("voice_language") or "").strip()
         plan_context_matches = True
@@ -1042,6 +1070,7 @@ def optimize_generation_texts(
                 and persisted_language.casefold() == language.casefold()
                 and persisted_voice_language.casefold() == voice_language.casefold()
             )
+        compiled_with_pronunciations = False
         reusable = bool(
             state
             and state.get("optimized_text")
@@ -1049,31 +1078,36 @@ def optimize_generation_texts(
             and state.get("optimization_status") in {"optimized", "reviewed"}
         )
         if reusable and state.get("optimization_status") != "reviewed":
-            if structured_mode:
-                reusable = bool(
-                    plan
-                    and plan.get("source_hash") == plan_source_hash
-                    and plan.get("mode_requested") == speech_mode
-                    and plan.get("model") == model_name
-                    and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
-                    and planned_known_signature == current_known_signature
-                    and plan_context_matches
-                )
-            else:
-                # A block's pauses are not an optimization plan.
-                reusable = (
-                    not _plan_with_current_block_end(plan, {})
-                    and state.get("optimization_model") == model_name
-                )
+            legacy_rewritten = bool(
+                legacy_rewrites
+                and not _plan_with_current_block_end(plan, {})
+                and state.get("optimization_model") == model_name
+            )
+            compiled_with_pronunciations = not legacy_rewritten
+            reusable = legacy_rewritten or bool(
+                plan
+                and plan.get("status") != "safe_fallback"
+                and plan.get("source_hash") == plan_source_hash
+                and plan.get("mode_requested") == speech_mode
+                and plan.get("model") == model_name
+                and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
+                and planned_known_signature == current_known_signature
+                and plan_context_matches
+            )
         if reusable:
             revised = str(state["optimized_text"])
-            if apply_reviewed and not structured_mode:
+            if apply_reviewed and legacy_rewrites and not compiled_with_pronunciations:
                 revised = apply_reviewed_pronunciations(
                     revised,
                     known_by_position.get(position, []),
                 )
             output[position] = revised
             continue
+        if (
+            plan.get("status") == "safe_fallback"
+            and state.get("optimization_status") in {"optimized", "reviewed"}
+        ):
+            replanned_fallbacks += 1
         pending_positions.append(position)
         pending_texts.append(text)
         pending_languages.append(language)
@@ -1099,28 +1133,10 @@ def optimize_generation_texts(
 
     if not pending_texts:
         return output, model_name
+    if replanned_fallbacks:
+        from .tts_optimization import replan_passages_message
 
-    def persist_batch(items: list[tuple[int, str]]) -> None:
-        if cancel_event.is_set() or structured_mode:
-            return
-        with context.database.session() as session:
-            for local_index, revised in items:
-                position = pending_positions[local_index]
-                if apply_reviewed and not structured_mode:
-                    revised = apply_reviewed_pronunciations(
-                        revised,
-                        known_by_position.get(position, []),
-                    )
-                output[position] = revised
-                segment = load_block(session, segment_ids[position])
-                if segment is None:
-                    continue
-                segment.optimized_text = revised
-                segment.optimization_status = "optimized"
-                segment.optimization_source_hash = context._optimization_text_hash(texts[position])
-                segment.optimization_reviewed = False
-                segment.optimization_model = model_name
-                segment.updated_at = context.utcnow()
+        progress(0.0, replan_passages_message(replanned_fallbacks))
 
     def resolve_pending_pronunciations(
         _text: str,
@@ -1136,10 +1152,13 @@ def optimize_generation_texts(
     def persist_plan_batch(
         items: list[tuple[int, str, dict[str, Any]]],
     ) -> None:
+        nonlocal planned_fallbacks
         if cancel_event.is_set():
             return
         for local_index, revised, plan in items:
             position = pending_positions[local_index]
+            if plan.get("status") == "safe_fallback":
+                planned_fallbacks += 1
             plan["language"] = pending_languages[local_index]
             plan["voice_language"] = pending_voice_languages[local_index]
             proposals: list[dict[str, Any]] = []
@@ -1168,6 +1187,7 @@ def optimize_generation_texts(
                 segment.updated_at = context.utcnow()
 
     recorded_unit_usage = False
+    planned_fallbacks = 0
 
     def record_unit_usage(_key: str, unit: dict[str, Any]) -> None:
         nonlocal recorded_unit_usage
@@ -1212,16 +1232,23 @@ def optimize_generation_texts(
             model_name,
             cancel_event,
             progress,
-            on_batch=persist_batch,
-            on_plan_batch=persist_plan_batch if structured_mode else None,
-            known_pronunciation_resolver=(
-                resolve_pending_pronunciations if structured_mode else None
-            ),
+            on_plan_batch=persist_plan_batch,
+            known_pronunciation_resolver=resolve_pending_pronunciations,
             languages=pending_languages,
             voice_languages=pending_voice_languages,
             on_unit_completed=record_unit_usage,
         )
-    except Exception:
+    except Exception as error:
+        partial = getattr(error, "result", None)
+        if partial is not None:
+            context._record_usage(
+                session_id,
+                "tts_optimization",
+                resolved,
+                partial,
+                job_id=job_id,
+                generation_run_id=generation_run_id,
+            )
         settle_unfinished()
         raise
     if cancel_event.is_set():
@@ -1229,11 +1256,6 @@ def optimize_generation_texts(
         return output, model_name
     for local_index, revised in enumerate(optimized):
         position = pending_positions[local_index]
-        if apply_reviewed and not structured_mode:
-            revised = apply_reviewed_pronunciations(
-                revised,
-                known_by_position.get(position, []),
-            )
         output[position] = revised
     if not recorded_unit_usage:
         context._record_usage(
@@ -1244,4 +1266,8 @@ def optimize_generation_texts(
             job_id=job_id,
             generation_run_id=generation_run_id,
         )
+    if planned_fallbacks:
+        from .tts_optimization import own_words_message
+
+        progress(1.0, own_words_message(planned_fallbacks))
     return output, model_name

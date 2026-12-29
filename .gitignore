@@ -65,11 +65,9 @@ pandrator.sqlite3-*
 pandrator.startup.json
 migration-web-v1.json
 
-# User-provided voices (keep repository samples)
+# User-provided voices
 tts_voices/**/*.wav
 tts_voices/voice_library.json
-!tts_voices/sample_male_new.wav
-!tts_voices/VoiceCraft/sample_male_16k.wav
 
 # Local environment files
 .env

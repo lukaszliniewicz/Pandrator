@@ -773,22 +773,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/document-revisions/{revisionId}/words": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listTimedWords"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -1184,22 +1168,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/manager/computer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getManagerComputer"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/manager/doctor": {
         parameters: {
             query?: never;
@@ -1210,38 +1178,6 @@ export interface paths {
         get: operations["getManagerDoctorReport"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/manager/legacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getManagerLegacyImportReport"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/manager/legacy/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["importManagerLegacyWorkspace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1424,22 +1360,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/manager/uninstall/plans": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["createManagerUninstallPlan"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/manager/updates": {
         parameters: {
             query?: never;
@@ -1544,22 +1464,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getParameterDefinitions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/parity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getParityRegistry"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1691,8 +1595,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld. */
-        get: operations["getProjectCopyPreview"];
+        get?: never;
         put?: never;
         /** @description Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld. */
         post: operations["previewProjectCopy"];
@@ -2069,6 +1972,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who can read aloud, transcribe and answer as a language model
+         * @description Made of saved connections and what is on disk. No service is asked, so ready means set up, and answering what the last check found.
+         */
+        get: operations["getReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/requests/{idempotencyKey}": {
         parameters: {
             query?: never;
@@ -2195,6 +2118,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["discoverTtsService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/services/tts/discover/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Speak a trial sentence through a discovered custom speech service without saving it. */
+        post: operations["ttsServiceDiscoverSample"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2832,22 +2772,6 @@ export interface paths {
         get: operations["listGenerationRuns"];
         put?: never;
         post: operations["startGenerationRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/generation-runs/latest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getLatestGenerationRun"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3675,22 +3599,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/sources/cleanup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["cleanupResetSourceFiles"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/sources/confirm-timing": {
         parameters: {
             query?: never;
@@ -3747,22 +3655,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSessionSourceStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/sources/subtitle-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["subtitleSourceStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4767,23 +4659,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/training": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listTrainingRuns"];
-        put?: never;
-        post: operations["createTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training/{trainingId}/cancel": {
+    "/api/v1/transcription-readiness": {
         parameters: {
             query?: never;
             header?: never;
@@ -4792,23 +4668,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["cancelTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training/{trainingId}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["retryTrainingRun"];
+        /**
+         * Whether a transcription with these settings can start
+         * @description Asks nothing outside this computer and needs no project. Settings that are left out are the saved ones.
+         */
+        post: operations["assessTranscription"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5972,7 +5836,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.21.3
+             * @default 0.22.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -8022,8 +7886,6 @@ export interface components {
         };
         /** InstallationModeResponse */
         InstallationModeResponse: {
-            /** Collaboration Available */
-            collaboration_available: boolean;
             /** Collaboration Enabled */
             collaboration_enabled: boolean;
             /**
@@ -8221,16 +8083,6 @@ export interface components {
              */
             quantization?: string | null;
         };
-        /** ManagerLegacyImportRequest */
-        ManagerLegacyImportRequest: {
-            /**
-             * Confirmed
-             * @default true
-             */
-            confirmed?: boolean;
-            /** Source Digest */
-            source_digest: string;
-        };
         /** ManagerOperationRequest */
         ManagerOperationRequest: {
             /** Accepted Confirmations */
@@ -8255,7 +8107,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "install" | "update" | "repair" | "remove" | "uninstall" | "start" | "stop" | "restart" | "import";
+            kind: "install" | "update" | "repair" | "remove" | "start" | "stop" | "restart" | "import";
         };
         /**
          * ManagerReleasePlanRequest
@@ -8286,24 +8138,6 @@ export interface components {
         ManagerRuntimeRequest: {
             /** Service Ids */
             service_ids?: string[];
-        };
-        /** ManagerUninstallPlanRequest */
-        ManagerUninstallPlanRequest: {
-            /**
-             * Expected Revision
-             * @default null
-             */
-            expected_revision?: number | null;
-            /**
-             * Export Data
-             * @default null
-             */
-            export_data?: string | null;
-            /**
-             * Purge Data
-             * @default false
-             */
-            purge_data?: boolean;
         };
         /** MediaEditBoundaryRequest */
         MediaEditBoundaryRequest: {
@@ -10060,6 +9894,43 @@ export interface components {
             /** Target Session Id */
             target_session_id: string;
         };
+        /** ReadinessManager */
+        ReadinessManager: {
+            /** Configured */
+            configured: boolean;
+        };
+        /** ReadinessSummary */
+        ReadinessSummary: {
+            /** By */
+            by: components["schemas"]["ReadyProvider"][];
+            /**
+             * State
+             * @description unknown: the Manager is there and has not answered yet.
+             * @enum {string}
+             */
+            state: "ready" | "missing" | "unknown";
+        };
+        /** ReadyProvider */
+        ReadyProvider: {
+            /**
+             * Answering
+             * @description What the last check of the connection found, if there was one.
+             * @default null
+             */
+            answering?: boolean | null;
+            /** Engines */
+            engines?: string[];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Place
+             * @description On this computer, through an account with a key, or on somebody's own server.
+             * @enum {string}
+             */
+            place: "this_computer" | "account" | "server";
+        };
         /** RecordingTimingRequest */
         RecordingTimingRequest: {
             /** Expected Revision */
@@ -10360,6 +10231,19 @@ export interface components {
         SettingUpdate: {
             /** Value */
             value: unknown;
+        };
+        /** SetupReadiness */
+        SetupReadiness: {
+            /** Can Manage */
+            can_manage: boolean;
+            /** Can Refresh */
+            can_refresh: boolean;
+            language_model: components["schemas"]["ReadinessSummary"];
+            manager: components["schemas"]["ReadinessManager"];
+            speech: components["schemas"]["ReadinessSummary"];
+            transcription: components["schemas"]["ReadinessSummary"];
+            /** Workspace Id */
+            workspace_id: string;
         };
         /** SharedProjectSummary */
         SharedProjectSummary: {
@@ -11918,27 +11802,6 @@ export interface components {
             /** Scopes */
             scopes: ("app.read" | "app.write" | "app.run" | "app.cancel" | "app.workspaces.enroll" | "app.credentials.read" | "app.credentials.write" | "manager.read" | "manager.runtime" | "manager.mutate" | "app.admin")[];
         };
-        /** TrainingCreateRequest */
-        TrainingCreateRequest: {
-            /** Model Name */
-            model_name: string;
-            /** Settings */
-            settings?: {
-                [key: string]: unknown;
-            };
-            /** Source Artifact Id */
-            source_artifact_id: string;
-            /**
-             * Source Text Artifact Id
-             * @default null
-             */
-            source_text_artifact_id?: string | null;
-            /**
-             * Voice Id
-             * @default null
-             */
-            voice_id?: string | null;
-        };
         /** TraitEvidence */
         TraitEvidence: {
             /**
@@ -11961,6 +11824,35 @@ export interface components {
              * @enum {string}
              */
             status: "requested" | "described" | "reviewed";
+        };
+        /** TranscriptionAnswer */
+        TranscriptionAnswer: {
+            /**
+             * Alternatives
+             * @description What is ready and could transcribe this instead.
+             */
+            alternatives: components["schemas"]["ReadyProvider"][];
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "" | "engine_missing" | "key_missing" | "language_unsupported" | "model_needs_administrator";
+            /**
+             * Download
+             * @description A model is downloaded when the transcription starts.
+             */
+            download: boolean;
+            /** Engine */
+            engine: string;
+            /** Engine Name */
+            engine_name: string;
+            /** Message */
+            message: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "missing";
         };
         /** TranscriptionCreate */
         TranscriptionCreate: {
@@ -12199,6 +12091,45 @@ export interface components {
             expected_revision: number;
             /** Expected Source Revision */
             expected_source_revision: number;
+        };
+        /** TtsDiscoverSampleRequest */
+        TtsDiscoverSampleRequest: {
+            /**
+             * Adapter
+             * @enum {string}
+             */
+            adapter: "openai_compatible" | "generic_json";
+            /**
+             * Api Key
+             * @default null
+             */
+            api_key?: string | null;
+            /** Base Url */
+            base_url: string;
+            /**
+             * Model
+             * @default
+             */
+            model?: string;
+            /** Provider */
+            provider: string;
+            /** Request Defaults */
+            request_defaults?: {
+                [key: string]: unknown;
+            };
+            /** Request Fields */
+            request_fields?: {
+                [key: string]: string;
+            };
+            /** Speech Path */
+            speech_path: string;
+            /** Text */
+            text: string;
+            /**
+             * Voice
+             * @default
+             */
+            voice?: string;
         };
         /** TtsEndpointDiscoveryRequest */
         TtsEndpointDiscoveryRequest: {
@@ -12494,7 +12425,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "needs_reference" | "needs_link" | "needs_transcript" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
+            status: "needs_reference" | "needs_link" | "needs_transcript" | "too_long" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
             /** Supported Languages */
             supported_languages: string[];
             /**
@@ -15344,26 +15275,6 @@ export interface operations {
             };
         };
     };
-    listTimedWords: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                revisionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Immutable timed words */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     streamEvents: {
         parameters: {
             query?: never;
@@ -16278,24 +16189,6 @@ export interface operations {
             };
         };
     };
-    getManagerComputer: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description What this computer has */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getManagerDoctorReport: {
         parameters: {
             query?: never;
@@ -16307,53 +16200,6 @@ export interface operations {
         responses: {
             /** @description Non-mutating host diagnostics */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getManagerLegacyImportReport: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Read-only legacy workspace inspection */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    importManagerLegacyWorkspace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManagerLegacyImportRequest"];
-            };
-        };
-        responses: {
-            /** @description Import the exact reviewed legacy workspace */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16636,35 +16482,6 @@ export interface operations {
             };
         };
     };
-    createManagerUninstallPlan: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManagerUninstallPlanRequest"];
-            };
-        };
-        responses: {
-            /** @description Immutable whole-product uninstall plan */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getManagerUpdates: {
         parameters: {
             query?: never;
@@ -16850,24 +16667,6 @@ export interface operations {
             };
             /** @description Invalid parameter filters */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getParityRegistry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Qt-to-web parity registry */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17364,65 +17163,6 @@ export interface operations {
             };
             /** @description Request exceeds the bounded input limit */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getProjectCopyPreview: {
-        parameters: {
-            query: {
-                workspace_id: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current authorized state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectCopyPreview"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Project, workspace or copy unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Collaboration disabled, stale preview, unsupported state or receipt conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18897,6 +18637,43 @@ export interface operations {
             };
         };
     };
+    getReadiness: {
+        parameters: {
+            query?: {
+                /** @description Workspace to read; without it the caller's personal workspace. */
+                workspace_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What is set up */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupReadiness"];
+                };
+            };
+            /** @description Workspace is unavailable to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid workspace */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getRequestOutcome: {
         parameters: {
             query?: never;
@@ -19187,6 +18964,57 @@ export interface operations {
             };
             /** @description Current Administrator, workspace authority and all scopes required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ttsServiceDiscoverSample: {
+        parameters: {
+            query?: {
+                /** @description Workspace to read; omitted roots use the caller's personal workspace. */
+                workspace_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsDiscoverSampleRequest"];
+            };
+        };
+        responses: {
+            /** @description Speech sample audio */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/flac": string;
+                    "audio/mpeg": string;
+                    "audio/ogg": string;
+                    "audio/wav": string;
+                };
+            };
+            /** @description Current Administrator, workspace authority and all scopes required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid sample request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description speech_sample_failed: the service refused the sample or returned no audio */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21193,26 +21021,6 @@ export interface operations {
         responses: {
             /** @description Generation queued */
             202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getLatestGenerationRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Latest generation run */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23991,51 +23799,6 @@ export interface operations {
             };
         };
     };
-    cleanupResetSourceFiles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current state or completed action */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Session or revision not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Changed revision, active work, or idempotency conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid action */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     confirmRecordingTiming: {
         parameters: {
             query?: never;
@@ -24200,26 +23963,6 @@ export interface operations {
             };
             /** @description Invalid action */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    subtitleSourceStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description subtitleSourceStatus */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25226,6 +24969,11 @@ export interface operations {
                         /** @enum {string} */
                         stt_model_quantization?: "f16" | "q8_0" | "q5_0" | "q4_k";
                     };
+                    /**
+                     * @description Whether the time of each word is needed, as for subtitles.
+                     * @default true
+                     */
+                    word_times?: boolean;
                 };
             };
         };
@@ -25237,6 +24985,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        answer: components["schemas"]["TranscriptionAnswer"];
                         assets: {
                             /**
                              * @description A missing model this caller's run may not download.
@@ -26978,107 +26727,72 @@ export interface operations {
             };
         };
     };
-    listTrainingRuns: {
+    assessTranscription: {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Training runs */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
+            query?: {
+                /** @description Workspace to read; without it the caller's personal workspace. */
+                workspace_id?: string;
             };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    createTrainingRun: {
-        parameters: {
-            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TrainingCreateRequest"];
+                "application/json": {
+                    /** @description Selection and toggle overrides only; credentials, cache roots, endpoints and executable paths are not accepted. */
+                    settings: {
+                        crispasr_vad_enabled?: boolean;
+                        crispasr_vad_model?: string;
+                        moss_ctc_aligner_model?: string;
+                        moss_ctc_alignment_enabled?: boolean;
+                        moss_vad_enabled?: boolean;
+                        /** @enum {string} */
+                        qwen_asr_chunk_mode?: "auto" | "fixed" | "vad" | "none";
+                        /** @enum {string} */
+                        qwen_asr_model?: "qwen3_asr_0_6b" | "qwen3_asr_1_7b";
+                        /** @enum {string} */
+                        stt_engine?: "auto" | "whisper" | "parakeet" | "moss" | "qwen3" | "azure_mai_transcribe_1_5" | "azure_mai_transcribe_2" | "azure_mai_transcribe_2_5";
+                        stt_language?: string;
+                        /** @enum {string} */
+                        stt_lid_backend?: "auto" | "whisper" | "ecapa" | "off" | "none" | "disabled";
+                        /** @enum {string} */
+                        stt_model_quantization?: "f16" | "q8_0" | "q5_0" | "q4_k";
+                    };
+                    /**
+                     * @description Whether the time of each word is needed, as for subtitles.
+                     * @default true
+                     */
+                    word_times?: boolean;
+                };
             };
         };
         responses: {
-            /** @description Queued */
-            202: {
+            /** @description Ready, or what is missing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionAnswer"];
+                };
+            };
+            /** @description Workspace is unavailable to this caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
+            /** @description Request exceeds 32 KiB */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-        };
-    };
-    cancelTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                trainingId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Cancellation requested */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    retryTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                trainingId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Retry queued */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
+            /** @description Invalid selection or request shape */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

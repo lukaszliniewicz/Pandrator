@@ -190,7 +190,7 @@ class AudioEvidenceTests(unittest.TestCase):
                             result = transcribe_audio_evidence(
                                 path, "Prompt", "openai/model"
                             )
-                            self.assertEqual(expected, result.audio_consumption)
+                            self.assertEqual(expected, result.transport_metadata["audio_consumption"])
 
     def test_rejects_empty_provider_content(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -10,9 +10,6 @@ from pandrator.logic import tts_service_catalogue as catalogue
 from pandrator.logic.frozen import FrozenDict, FrozenList, freeze
 
 _INPUT_VALUES = {
-    "openai_audio_endpoints_json": json.dumps([
-        {"name": "Fixture Legacy", "base_url": "http://fixture.invalid", "models": ["m"]},
-    ]),
     "provider_configs": [
         {"id": "fixture-provider", "api_base": "http://fixture.invalid", "models": ["m"]},
     ],
@@ -330,7 +327,8 @@ def test_the_request_memo_keeps_the_eight_newest_inputs(monkeypatch):
     remembered = cache[catalogue._INPUTS_KEY_MEMO]
     assert len(remembered) == catalogue._INPUTS_KEY_MEMO_SIZE == 8
     # Newest first, holding the inputs themselves so no id is reused.
-    assert remembered[0][0][1] is variants[-1]["provider_configs"]
+    provider_index = catalogue._CATALOGUE_INPUT_KEYS.index("provider_configs")
+    assert remembered[0][0][provider_index] is variants[-1]["provider_configs"]
 
     keyings = count_keyings(monkeypatch)
     catalogue._service_config_cache_key(variants[-1], cache)

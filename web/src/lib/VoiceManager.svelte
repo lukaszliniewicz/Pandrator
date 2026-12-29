@@ -37,6 +37,7 @@
   } from './api-models';
   import { jobApi } from './domain-api';
   import { onDestroy, onMount } from 'svelte';
+  import DialogError from './DialogError.svelte';
   import ChoiceDialog from './ChoiceDialog.svelte';
   import GuidedTour from './GuidedTour.svelte';
   import SettingsModal from './SettingsModal.svelte';
@@ -170,6 +171,7 @@
   let uploadingSample = $state(false);
   let removingProviders = $state<Record<string, boolean>>({});
   let deleteDialogOpen = $state(false);
+  let deleteError = $state('');
   let deleteProviderSelection = $state<Record<string, boolean>>({});
   let editingVoice = $state(false);
   let savingVoice = $state(false);
@@ -249,6 +251,23 @@
   ) =>
     registration?.resource_kind === 'linked_reference' ||
     service?.adapter === 'audio_cpp';
+  // audio.cpp reads the sample itself, and refuses one over its limit only
+  // when the first passage is spoken.
+  const tooLong = $derived.by(() => {
+    const seconds = selected?.preferred_sample_duration_seconds ?? 0;
+    const limit = selected?.sample_seconds_limits?.audio_cpp;
+    return limit && seconds > limit ? { seconds, limit } : null;
+  });
+  const clock = (seconds: number) =>
+    `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+  // A voice whose creation Google never confirmed, or refused before 0.22.
+  const designWarning = $derived.by(() => {
+    const design = selected?.metadata_json?.google_voice_design as
+      { state?: string; warning?: string } | undefined;
+    return design?.state === 'uncertain' || design?.state === 'rejected'
+      ? (design.warning ?? '')
+      : '';
+  });
   const providerUsesLinkedReferences = $derived(
     isLinkedRegistration(providerRegistration, providerTarget)
   );
@@ -587,6 +606,7 @@
     deleteProviderSelection = Object.fromEntries(
       providerRegistrations.map(({ serviceId }) => [serviceId, false])
     );
+    deleteError = '';
     deleteDialogOpen = true;
   }
 
@@ -683,7 +703,7 @@
       workspaceId === workspace &&
       selection === voiceSelection &&
       selected?.id === voiceId;
-    error = '';
+    deleteError = '';
     try {
       for (const serviceId of Object.keys(deleteProviderSelection).filter(
         (id) => deleteProviderSelection[id]
@@ -702,10 +722,7 @@
       await loadVoices();
     } catch (caught) {
       if (current())
-        report(
-          caught,
-          'The local voice was retained because cleanup did not finish: '
-        );
+        deleteError = `The voice was not deleted. ${errorMessage(caught)}`;
     } finally {
       deletingVoice = false;
     }
@@ -1414,6 +1431,25 @@
   });
 </script>
 
+{#snippet cropAdvice()}
+  {#if tooLong}<div
+      class="mb-3 flex flex-wrap items-center gap-3 text-xs text-[var(--warning)]"
+    >
+      <p class="min-w-0 flex-1">
+        This sample is {clock(tooLong.seconds)} long, and audio.cpp takes up to {clock(
+          tooLong.limit
+        )}. Its models cannot use it; other services may. A clean half minute is
+        usually enough.
+      </p>
+      <button
+        type="button"
+        onclick={() => (referenceImportOpen = true)}
+        disabled={!canEdit || !workspaceId || uploadingSample}
+        class="btn btn-sm btn-secondary">Crop it…</button
+      >
+    </div>{/if}
+{/snippet}
+
 {#if pendingLeave}<ChoiceDialog
     title={recordingUnsaved ? 'Discard this recording?' : 'Discard your edits?'}
     description={recordingUnsaved
@@ -1645,12 +1681,19 @@
                   >{/if}<button
                   onclick={requestDeleteVoice}
                   disabled={deletingVoice || !canEdit}
-                  class="stt-control font-semibold text-red-600 disabled:opacity-40"
+                  class="stt-control font-semibold text-[var(--danger)] disabled:opacity-40"
                   ><Trash2 size={15} />
                   {deletingVoice ? 'Deleting…' : 'Delete voice'}</button
                 >{/if}
             </div>
           </div>
+
+          {#if designWarning}<p
+              role="note"
+              class="mb-5 rounded-2xl border border-[var(--line)] bg-[var(--accent-soft)] p-4 text-sm"
+            >
+              {designWarning}
+            </p>{/if}
 
           {#if editingVoice && !selected.bundled}<section
               class="mb-5 grid gap-3 rounded-2xl border border-[var(--line)] p-4 sm:grid-cols-2"
@@ -1797,7 +1840,7 @@
               otherwise. Each transcript remains editable before you save it.
             </p>
             {#if sampleLanguageProblem}<p
-                class="mb-3 text-sm text-red-600"
+                class="mb-3 text-sm text-[var(--danger)]"
                 role="alert"
               >
                 {sampleLanguageProblem}
@@ -1900,27 +1943,29 @@
                       size={17}
                     />{:else}<CloudUpload size={17} />{/if} Use with {providerTarget.name}
                 </div>
-                <p class="muted mt-1 text-xs">
-                  {#if providerRegistration?.status === 'ready' && providerUsesLinkedReferences}Linked
-                    to the newest readable local sample. Replacing the sample
-                    automatically updates what audio.cpp uses; the audio is
-                    encoded only when synthesis starts.{:else if providerRegistration?.status === 'ready'}Uploaded
-                    as “{providerRegistration.voice_id}”. The provider copy
-                    matches the current reference.{:else if providerRegistration?.status === 'stale'}Uploaded
-                    as “{providerRegistration.voice_id}”, but the local
-                    reference changed. Upload again to refresh it.{:else if providerNeedsReviewedTranscript}This
-                    provider needs an accurate reviewed transcript for the
-                    newest sample. Transcribe or enter it below, then save the
-                    review.{:else if providerUsesLinkedReferences && samples.some((sample) => sample.available !== false)}Links
-                    this voice to its newest normalized local sample. Save a
-                    reviewed transcript too: some models, such as Breeze, F5-TTS
-                    and OmniVoice, refuse a voice without one, and it helps
-                    others match the voice.{:else if samples.some((sample) => sample.available !== false)}Uploads
-                    the newest normalized sample and stores the exact provider
-                    voice ID returned by the API.{:else}Add, replace, or record
-                    a readable sample first; local library names are not sent to
-                    synthesis until the provider accepts them.{/if}
-                </p>
+                {#if providerUsesLinkedReferences && tooLong}{@render cropAdvice()}{:else}<p
+                    class="muted mt-1 text-xs"
+                  >
+                    {#if providerRegistration?.status === 'ready' && providerUsesLinkedReferences}Linked
+                      to the newest readable local sample. Replacing the sample
+                      automatically updates what audio.cpp uses; the audio is
+                      encoded only when synthesis starts.{:else if providerRegistration?.status === 'ready'}Uploaded
+                      as “{providerRegistration.voice_id}”. The provider copy
+                      matches the current reference.{:else if providerRegistration?.status === 'stale'}Uploaded
+                      as “{providerRegistration.voice_id}”, but the local
+                      reference changed. Upload again to refresh it.{:else if providerNeedsReviewedTranscript}This
+                      provider needs an accurate reviewed transcript for the
+                      newest sample. Transcribe or enter it below, then save the
+                      review.{:else if providerUsesLinkedReferences && samples.some((sample) => sample.available !== false)}Links
+                      this voice to its newest normalized local sample. Save a
+                      reviewed transcript too: some models, such as Breeze,
+                      F5-TTS and OmniVoice, refuse a voice without one, and it
+                      helps others match the voice.{:else if samples.some((sample) => sample.available !== false)}Uploads
+                      the newest normalized sample and stores the exact provider
+                      voice ID returned by the API.{:else}Add, replace, or
+                      record a readable sample first; local library names are
+                      not sent to synthesis until the provider accepts them.{/if}
+                  </p>{/if}
                 {#if providerTarget.available === false}<p
                     class="mt-1 text-xs text-[var(--warning)]"
                   >
@@ -1937,6 +1982,7 @@
                   !samples.some((sample) => sample.available !== false) ||
                   publishing ||
                   providerNeedsReviewedTranscript ||
+                  (providerUsesLinkedReferences && Boolean(tooLong)) ||
                   (providerTarget.available === false &&
                     !providerUsesLinkedReferences)}
                 class="btn btn-primary disabled:opacity-40"
@@ -1999,7 +2045,7 @@
                         disabled={!canEdit ||
                           !workspaceId ||
                           Boolean(removingProviders[item.serviceId])}
-                        class="flex items-center gap-2 rounded-xl border border-red-400/50 px-3 py-2 text-xs font-semibold text-red-600 disabled:opacity-40"
+                        class="flex items-center gap-2 rounded-xl border border-red-400/50 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
                       >
                         {#if removingProviders[item.serviceId]}<LoaderCircle
                             size={14}
@@ -2071,13 +2117,13 @@
                     !devices.length ||
                     starting ||
                     !canRecord}
-                  class="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2 font-semibold text-white disabled:opacity-40"
+                  class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-40"
                   ><Mic size={16} />
                   {starting ? 'Connecting…' : 'Record'}</button
                 >{:else}<button
                   onclick={stopRecording}
                   disabled={stopping}
-                  class="flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2 font-semibold text-white disabled:opacity-60"
+                  class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-60"
                   ><Square size={15} />
                   {stopping ? 'Finishing…' : `Stop · ${seconds}s`}</button
                 >{/if}
@@ -2169,6 +2215,7 @@
                       >Used for the next provider upload</span
                     >{/if}
                 </div>
+                {#if selected.preferred_sample_id === sample.id && tooLong}{@render cropAdvice()}{/if}
                 <div class="flex flex-wrap items-center gap-3">
                   <button
                     aria-label={playingKey === sample.id
@@ -2237,7 +2284,7 @@
                         disabled={Boolean(deletingSamples[sample.id]) ||
                           !canEdit}
                         aria-label="Delete voice sample"
-                        class="flex items-center gap-1.5 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold text-red-600 disabled:opacity-40"
+                        class="flex items-center gap-1.5 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
                         ><Trash2 size={15} />
                         {deletingSamples[sample.id]
                           ? 'Removing…'
@@ -2340,6 +2387,8 @@
       revision={selected.revision}
       language={sampleLanguage}
       {samples}
+      preferredSampleId={selected.preferred_sample_id}
+      maxSeconds={tooLong ? Math.floor(tooLong.limit) : undefined}
       onclose={() => (referenceImportOpen = false)}
       onchanged={async () => {
         await loadVoices();
@@ -2355,7 +2404,12 @@
     role="presentation"
   >
     <div
-      use:modalFocus={{ onclose: () => (deleteDialogOpen = false) }}
+      use:modalFocus={{
+        // While it is being deleted, a failure needs a place to be said.
+        onclose: () => {
+          if (!deletingVoice) deleteDialogOpen = false;
+        }
+      }}
       class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-6 shadow-2xl"
       role="dialog"
       aria-modal="true"
@@ -2411,6 +2465,7 @@
         If selected link or provider cleanup fails, the local voice will be
         retained so you can retry without losing its samples.
       </p>
+      <DialogError message={deleteError} />
       <div class="mt-6 flex justify-end gap-2">
         <button
           type="button"

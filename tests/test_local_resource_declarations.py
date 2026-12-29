@@ -14,6 +14,7 @@ from pandrator.web.models import Artifact, SessionSource, SourceAsset
 from pandrator.web.resource_keys import canonical_resource_key, tts_resource_keys
 from pandrator.web.sessions import SessionService
 from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.workflow_stages import resource_keys
 from pandrator.web.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -23,7 +24,7 @@ def _generation_tts_resources(settings):
 
 
 def _workflow_tts_resources(settings):
-    return WorkflowService._resource_keys("fixture-session", "generate_audio", settings)[1:]
+    return resource_keys("fixture-session", "generate_audio", settings)[1:]
 
 
 @pytest.mark.parametrize(
@@ -112,7 +113,7 @@ def test_explicit_gpu_device_resource_stays_distinct():
     "backend", ["cuda", "vulkan", "metal", "gpu", "mps", "rocm", "hip", "dml"]
 )
 def test_other_workflow_backends_use_default_gpu_resource(backend):
-    keys = WorkflowService._resource_keys(
+    keys = resource_keys(
         "fixture-session", "correct", {"compute_backend": backend}
     )
 
@@ -120,12 +121,12 @@ def test_other_workflow_backends_use_default_gpu_resource(backend):
 
 
 def test_video_hardware_export_claims_gpu_but_cpu_export_does_not():
-    hardware = WorkflowService._resource_keys(
+    hardware = resource_keys(
         "fixture-session",
         "export",
         {"export_mode": "media", "burn_video_encoder": "h264_nvenc"},
     )
-    cpu = WorkflowService._resource_keys(
+    cpu = resource_keys(
         "fixture-session",
         "export",
         {
@@ -140,7 +141,7 @@ def test_video_hardware_export_claims_gpu_but_cpu_export_does_not():
 
 
 def test_video_book_hardware_export_claims_gpu():
-    keys = WorkflowService._resource_keys(
+    keys = resource_keys(
         "fixture-session",
         "export",
         {"export_mode": "video_book", "burn_video_encoder": "hevc_qsv"},
@@ -151,7 +152,7 @@ def test_video_book_hardware_export_claims_gpu():
 
 @pytest.mark.parametrize("mode", ["audio", "subtitles", "text"])
 def test_non_video_export_modes_ignore_hardware_encoder_setting(mode):
-    keys = WorkflowService._resource_keys(
+    keys = resource_keys(
         "fixture-session",
         "export",
         {"export_mode": mode, "burn_video_encoder": "h264_nvenc"},
@@ -161,11 +162,11 @@ def test_non_video_export_modes_ignore_hardware_encoder_setting(mode):
 
 
 def test_workflow_transcription_uses_conservative_stt_resources():
-    automatic = WorkflowService._resource_keys("fixture-session", "transcribe", {})
-    cpu = WorkflowService._resource_keys(
+    automatic = resource_keys("fixture-session", "transcribe", {})
+    cpu = resource_keys(
         "fixture-session", "transcribe", {"stt_compute_backend": "cpu"}
     )
-    mixed_native = WorkflowService._resource_keys(
+    mixed_native = resource_keys(
         "fixture-session",
         "transcribe",
         {

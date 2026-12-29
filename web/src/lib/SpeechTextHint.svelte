@@ -115,7 +115,7 @@
     background: var(--paper-strong);
     color: var(--ink);
     box-shadow: var(--shadow);
-    font: 400 0.78rem/1.5 var(--font-body, sans-serif);
+    font: 400 0.78rem/1.5 var(--font-sans, sans-serif);
     white-space: normal;
   }
   .scope-caption {

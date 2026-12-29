@@ -141,7 +141,7 @@ def test_too_little_space_stops_the_installation_with_the_numbers(application):
         plan = _audio_plan(application)
     status = {item.code: item.status for item in plan.preflight}
     assert status["disk.headroom"] == "warning"
-    with _disk(estimate * 2):
+    with _disk(estimate * 2 + 10**11):
         plan = _audio_plan(application)
     assert {item.code: item.status for item in plan.preflight}["disk.headroom"] == "pass"
 
@@ -355,7 +355,7 @@ def test_a_slow_probe_is_not_waited_for_longer_than_five_seconds(tmp_path):
     release = threading.Event()
 
     def slow():
-        release.wait(10)
+        release.wait(120)
         return {"devices": []}
 
     with (
@@ -500,7 +500,7 @@ def test_a_source_that_hangs_is_asked_once_and_holds_nothing_up(application):
 
     def hangs():
         asked.append(1)
-        release.wait(30)
+        release.wait(120)
         return "99.0.0"
 
     check = _checking(application, pandrator=lambda: "9.0.0", manager=hangs)
@@ -514,7 +514,7 @@ def test_a_source_that_hangs_is_asked_once_and_holds_nothing_up(application):
     ]
     assert thread.daemon
     release.set()
-    thread.join(10)
+    thread.join(30)
     assert check.read()["manager"]["available"] == "99.0.0"
 
 

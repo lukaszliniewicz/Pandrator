@@ -51,7 +51,9 @@
       </label>
     {/each}
   </div>
-  {#if error}<p class="mt-3 text-xs text-red-500" role="alert">{error}</p>{/if}
+  {#if error}<p class="mt-3 text-xs text-[var(--danger)]" role="alert">
+      {error}
+    </p>{/if}
   {#if Object.keys(value).length}
     <button
       type="button"

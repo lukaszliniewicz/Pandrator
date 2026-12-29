@@ -427,6 +427,46 @@ def test_instrumental_adapter_identity_survives_admission_and_public_readback(do
     assert changed["candidate_id"] != first["candidate_id"]
 
 
+def test_a_sound_candidate_made_before_keeps_its_stored_model_identity(domain, monkeypatch):
+    database, _paths, _artifacts, _jobs, sounds, identity = domain
+    old_identity = {
+        **identity,
+        "model_sha256": "5bb1ec653134e63dac46264e336ae198a2590195fc996fcd0605021215e9b26f",
+        "model_revision": "e36610ac69b5262e914a52635324050bee8f1ad2",
+    }
+    request = {"prompt": "Wind in the trees", "duration_seconds": 1.0, "seed": 17}
+
+    def fake_generate(request, output_path, *, settings, cancel_event, progress):
+        return _write_wave(output_path)
+
+    with monkeypatch.context() as old:
+        old.setattr(
+            "pandrator.logic.audio_cpp_sfx.runtime_identity",
+            lambda _settings, *, model_id="stable_audio_3_small_sfx_q8_0": {
+                **old_identity, "model_id": model_id
+            },
+        )
+        old.setattr(
+            "pandrator.web.sound_generation_worker.audio_cpp_sfx.generate_sound",
+            fake_generate,
+        )
+        receipt = _admit(database, sounds, request, sounds.prepare_generation(request))
+        payload, owner = _claim(database, receipt)
+        _run_with_lease(sounds, payload, owner)
+
+    detail = sounds.get_candidate(receipt["candidate_id"])
+    stored = detail["provenance"]["runtime_identity"]
+    assert stored["model_sha256"] == old_identity["model_sha256"]
+    assert stored["model_revision"] == old_identity["model_revision"]
+    with database.session() as session:
+        candidate = session.get(SoundVariant, receipt["candidate_id"])
+        assert candidate is not None and candidate.state == "ready"
+        assert (
+            candidate.provenance_json["runtime_identity"]["model_sha256"]
+            == old_identity["model_sha256"]
+        )
+
+
 def test_changed_instrumental_adapter_stops_queued_work_before_generation(domain, monkeypatch):
     from pandrator.logic import audio_cpp_yue2_adapter as adapter
 
@@ -667,7 +707,7 @@ def test_cancellation_and_runtime_identity_change_stop_before_publication(domain
     new_identity = {**identity, "runtime_sha256": "c" * 64}
     monkeypatch.setattr(
         "pandrator.logic.audio_cpp_sfx.runtime_identity",
-        lambda _settings: new_identity,
+        lambda _settings, **_kwargs: new_identity,
     )
     with pytest.raises(RuntimeError, match="changed after admission"):
         _run_with_lease(sounds, payload, owner)
@@ -692,7 +732,7 @@ def test_sound_job_shows_the_engines_failure_reason(domain, monkeypatch, tmp_pat
         lambda settings: script,
     )
     monkeypatch.setattr(
-        "pandrator.logic.audio_cpp_assets.ensure_model",
+        "pandrator.logic.audio_cpp_generation_assets.ensure_model",
         lambda model_id, settings, *, cancel_event, progress: model,
     )
     sounds.settings_provider = lambda: {

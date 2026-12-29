@@ -32,23 +32,8 @@ from ..workflow_results import workflow_plan_outcome
 from .downloads import Transfers
 
 
-def _current_profile(runtime: McpRuntime):
-    """Reload non-secret target path settings so UI/CLI changes apply immediately."""
-
-    profile = runtime.profile
-    if profile is None:
-        return None
-    try:
-        from ..targets import TargetStore
-
-        profiles = TargetStore(runtime.settings.configuration_path).load(missing_ok=True)
-        return next((item for item in profiles if item.name == profile.name), profile)
-    except (AttributeError, OSError, ValueError):
-        return profile
-
-
 def _named_source_root(runtime: McpRuntime, name: str) -> tuple[str, Path]:
-    profile = _current_profile(runtime)
+    profile = runtime.current_profile()
     if profile is None:
         raise PandratorMcpError(
             "application_unavailable",
@@ -181,7 +166,7 @@ def browse_local_sources(
     runtime: McpRuntime,
     arguments: BrowseLocalSourcesInput,
 ) -> dict[str, Any]:
-    profile = _current_profile(runtime)
+    profile = runtime.current_profile()
     if profile is None:
         raise PandratorMcpError(
             "application_unavailable",
@@ -1416,7 +1401,7 @@ def download_artifact(
     runtime: McpRuntime,
     arguments: DownloadArtifactInput,
 ) -> dict[str, Any]:
-    profile = _current_profile(runtime)
+    profile = runtime.current_profile()
     output_root = profile.local_output_root if profile else None
     if (
         not output_root

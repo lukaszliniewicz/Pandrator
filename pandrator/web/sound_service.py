@@ -31,9 +31,6 @@ from .sound_imports import (
     cleanup_prepared_import,
 )
 from .sound_imports import (
-    import_audio as import_sound_audio,
-)
-from .sound_imports import (
     import_in_session as import_sound_in_session,
 )
 from .sound_imports import (
@@ -249,24 +246,6 @@ class SoundService:
             self.paths,
             self.artifacts,
             prepared,
-            workspace_id=workspace_id,
-        )
-
-    def import_audio(
-        self,
-        path: Path,
-        display_name: str,
-        *,
-        db_session: Session | None = None,
-        workspace_id: str | None = None,
-    ) -> dict[str, Any]:
-        return import_sound_audio(
-            self.database,
-            self.paths,
-            self.artifacts,
-            path,
-            display_name,
-            db_session=db_session,
             workspace_id=workspace_id,
         )
 

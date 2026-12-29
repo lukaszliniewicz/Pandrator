@@ -126,7 +126,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
         provider, style=style, model=model, selected_model=prefix + model
     )
     snapshot = deepcopy(original)
-    sdk_calls: list[bool] = []
     calls: list[str] = []
     expected_url = GEMINI_URL if provider == "gemini" else vertex_url(model)
     output = wav_bytes()
@@ -176,10 +175,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
             }
         ).encode()
 
-    def sdk(*args: object, **kwargs: object) -> requests.Response:
-        sdk_calls.append(True)
-        raise AssertionError("3.8 must use its documented native contract")
-
     def token(service: dict[str, object]) -> tuple[str, str]:
         assert service["vertex_location"] == "global"
         return "fixture-token", "project/fixture"
@@ -199,7 +194,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
         }
         return response
 
-    monkeypatch.setattr(tts_handler, "_request_litellm_audio", sdk)
     monkeypatch.setattr(tts_handler, "_vertex_access_token", token)
     monkeypatch.setattr(tts_handler.requests, "post", post)
     if provider == "gemini":
@@ -207,7 +201,6 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
     else:
         returned = tts_handler._request_vertex_ai_audio(TEXT, original)
     assert calls == [expected_url]
-    assert sdk_calls == []
     assert original == snapshot
     if status == 200:
         assert returned.content == output
@@ -279,9 +272,13 @@ def test_google_defaults_saved_models_and_pricing_overrides_are_preserved() -> N
             "default_model": "gemini-3.1-flash-tts-preview",
             "pricing": {
                 "gemini-3.8-flash-lite-tts": {
-                    "output_cost_per_million_audio_tokens": 77.0
+                    "output_cost_per_million_audio_tokens": 77.0,
+                    "own_price": True,
                 },
-                "gemini-custom-priced": {"input_cost_per_million_tokens": 3.5},
+                "gemini-custom-priced": {
+                    "input_cost_per_million_tokens": 3.5,
+                    "own_price": True,
+                },
             },
         },
         {
@@ -289,8 +286,14 @@ def test_google_defaults_saved_models_and_pricing_overrides_are_preserved() -> N
             "models": ["gemini-2.5-flash-tts", "vertex-saved-extra"],
             "default_model": "gemini-2.5-flash-tts",
             "pricing": {
-                "gemini-3.8-flash-tts": {"input_cost_per_million_tokens": 42.0},
-                "vertex-custom-priced": {"input_cost_per_million_tokens": 4.5},
+                "gemini-3.8-flash-tts": {
+                    "input_cost_per_million_tokens": 42.0,
+                    "own_price": True,
+                },
+                "vertex-custom-priced": {
+                    "input_cost_per_million_tokens": 4.5,
+                    "own_price": True,
+                },
             },
         },
         {
@@ -335,10 +338,12 @@ def test_google_defaults_saved_models_and_pricing_overrides_are_preserved() -> N
 
         expected_pricing = tts_handler._default_tts_pricing(provider, as_of=date.today())
         expected_pricing[overridden_model].update(overridden_values)
+        expected_pricing[overridden_model]["own_price"] = True
         assert service["pricing"][overridden_model] == expected_pricing[overridden_model]
         custom_input = 3.5 if provider == "gemini" else 4.5
         assert service["pricing"][custom_rate] == {
-            "input_cost_per_million_tokens": custom_input
+            "input_cost_per_million_tokens": custom_input,
+            "own_price": True,
         }
 
     assert merged["custom-google-proxy"]["models"] == ["custom-proxy-only"]
@@ -346,7 +351,8 @@ def test_google_defaults_saved_models_and_pricing_overrides_are_preserved() -> N
         "input_cost_per_million_tokens"
     ] = 99.0
     assert saved_configs[0]["pricing"]["gemini-custom-priced"] == {
-        "input_cost_per_million_tokens": 3.5
+        "input_cost_per_million_tokens": 3.5,
+        "own_price": True,
     }
     assert saved_configs == saved_snapshot
 

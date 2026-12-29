@@ -187,7 +187,6 @@ def test_admin_scope_is_explicit_in_principal_and_fresh_grant_checks() -> None:
 def test_privileged_job_scope_map_is_immutable_and_exact() -> None:
     assert dict(PRIVILEGED_JOB_SCOPES) == {
         "rvc.model.upload": frozenset({"app.admin", "app.write"}),
-        "training.xtts": frozenset({"app.admin", "app.run"}),
     }
     with pytest.raises(TypeError):
         PRIVILEGED_JOB_SCOPES["other"] = frozenset({"app.admin"})  # type: ignore[index]

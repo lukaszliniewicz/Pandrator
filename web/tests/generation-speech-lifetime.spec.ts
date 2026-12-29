@@ -139,7 +139,7 @@ async function fixture(page: Page) {
           exact: true
         })
         .click();
-      await page.getByRole('button', { name: 'Close TTS services' }).click();
+      await page.getByRole('button', { name: 'Close speech services' }).click();
       await expect.poll(() => requests).toBeGreaterThanOrEqual(2);
       await page
         .getByRole('button', { name: 'Options for segment 1', exact: true })

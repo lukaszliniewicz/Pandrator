@@ -63,22 +63,3 @@ def voice_execution_workspace(
         if not evidence:
             return initial_personal_workspace(session)
         return active_workspace(session, evidence.pop(), "Voice processing")
-
-
-def voice_reconciliation_voice(
-    session: Session, voice_id: str, *, expected_workspace_id: str
-) -> Voice:
-    """Retain an external side-effect receipt under its unchanged original owner.
-
-    Archiving prevents new work, but cannot undo a provider request already sent.
-    Only receipt reconciliation may use this check; admission and new publication
-    require active ownership through voice_execution_workspace.
-    """
-    with session.no_autoflush:
-        workspace = session.get(Workspace, expected_workspace_id)
-        voice = session.get(Voice, voice_id)
-        if workspace is None or workspace.state not in {"active", "archived"}:
-            raise ValueError("The original voice-processing workspace no longer exists.")
-        if voice is None or voice.workspace_id != workspace.id:
-            raise ValueError("The voice owner changed before provider reconciliation.")
-        return voice

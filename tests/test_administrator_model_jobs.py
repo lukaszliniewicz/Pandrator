@@ -148,48 +148,6 @@ def test_rvc_upload_queue_requires_admin_role_and_both_literal_scopes(
         ) == [admitted.id]
 
 
-@pytest.mark.parametrize("scopes", [frozenset({"app.admin"}), frozenset({"app.run"})])
-def test_training_admission_requires_both_administrator_and_run_scopes(
-    administrator_runtime: tuple[Database, JobQueue, str, int],
-    scopes: frozenset[str],
-) -> None:
-    database, queue, user_id, revision = administrator_runtime
-    actor = _browser_actor(database, user_id, revision, scopes)
-    with execution_actor_scope(actor), pytest.raises(AdministratorRequired):
-        queue.enqueue("training.xtts")
-    _assert_no_job_for_kind(database, "training.xtts")
-
-
-def test_training_admission_and_worker_recheck_actual_current_authority(
-    administrator_runtime: tuple[Database, JobQueue, str, int],
-) -> None:
-    database, queue, user_id, revision = administrator_runtime
-    with execution_actor_scope(None), pytest.raises(AdministratorRequired):
-        queue.enqueue("training.xtts")
-    _assert_no_job_for_kind(database, "training.xtts")
-    actor = _browser_actor(database, user_id, revision, frozenset({"app.admin", "app.run"}))
-    with execution_actor_scope(actor):
-        admitted = queue.enqueue("training.xtts")
-    with database.immediate_session() as session:
-        user = session.get(User, user_id)
-        assert user is not None
-        user.is_instance_admin = False
-    calls: list[str] = []
-
-    def forbidden_handler(
-        _payload: dict[str, Any],
-        _progress: Callable[[float, str | None], None],
-        _cancel_event: threading.Event,
-    ) -> dict[str, Any] | None:
-        calls.append("called")
-        return None
-
-    worker = Worker(queue, "training-authority-worker", {"training.xtts": forbidden_handler})
-    assert worker.run_once() is True
-    assert calls == []
-    assert queue.get(admitted.id).status == "failed"
-
-
 def test_unknown_and_manager_bootstrap_actors_cannot_enqueue_privileged_job(
     administrator_runtime: tuple[Database, JobQueue, str, int],
 ) -> None:

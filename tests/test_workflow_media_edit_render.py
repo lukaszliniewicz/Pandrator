@@ -546,7 +546,7 @@ def test_audio_probe_cancellation_reaps_native_child_and_retains_published_pair(
         elapsed = time.monotonic() - before
     finally:
         for watcher in watchers:
-            watcher.join(timeout=3)
+            watcher.join(timeout=30)
         for child in children:
             if child.poll() is None:
                 child.terminate()

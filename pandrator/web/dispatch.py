@@ -31,10 +31,8 @@ from pandrator.logic.dubbing.llm_correction import (
 from pandrator.logic.dubbing.llm_translation import (
     build_translation_task_instructions,
     merge_glossaries,
-    parse_translation_items_details,
     parse_translation_passage_items_details,
     parse_translation_passage_response_details,
-    parse_translation_response_details,
 )
 from pandrator.logic.dubbing.models import SubtitleSegment
 from pandrator.logic.dubbing.settings import normalize_correction_style
@@ -827,24 +825,6 @@ class DispatchRunService:
         return artifact, revision, segments, path
 
     @staticmethod
-    def _subtitle_records(segments: list[Segment]) -> tuple[str, dict[int, str]]:
-        values = [
-            SubtitleSegment(
-                index=segment.ordinal + 1,
-                start_ms=int(segment.start_ms or 0),
-                end_ms=int(segment.end_ms or 0),
-                text=str(segment.text),
-                speaker=str(segment.speaker or ""),
-            )
-            for segment in segments
-        ]
-        return compose_srt(values), {
-            segment.ordinal + 1: str(segment.speaker or "")
-            for segment in segments
-            if str(segment.speaker or "").strip()
-        }
-
-    @staticmethod
     def _review_metadata(item: Any) -> dict[str, Any]:
         metadata = item if isinstance(item, dict) else {}
         return {
@@ -854,15 +834,6 @@ class DispatchRunService:
             "uncertain_source_cue_ids": list(
                 metadata.get("uncertain_source_cue_ids") or []
             ),
-        }
-
-    @classmethod
-    def _source_review_metadata(
-        cls, segments: list[Segment]
-    ) -> dict[int, dict[str, Any]]:
-        return {
-            segment.ordinal + 1: cls._review_metadata(segment.metadata_json)
-            for segment in segments
         }
 
     @staticmethod
@@ -1251,18 +1222,13 @@ class DispatchRunService:
 
     @staticmethod
     def _glossary_for_wave(
-        run: DispatchRun,
         settings: dict[str, Any],
         *,
         wave_start: int,
     ) -> dict[str, str]:
         """Return the glossary snapshot shared by one deterministic wave."""
 
-        # Runs created before deterministic glossary deltas were introduced
-        # only have the already-merged run column. Preserve their behavior.
-        raw_deltas = settings.get("glossary_deltas")
-        if not isinstance(raw_deltas, dict):
-            return dict(run.glossary_json or {})
+        raw_deltas = settings.get("glossary_deltas") or {}
         deltas: list[tuple[int, Any]] = []
         for raw_ordinal, value in raw_deltas.items():
             try:
@@ -1281,9 +1247,7 @@ class DispatchRunService:
     def _rebuild_glossary(cls, settings: dict[str, Any]) -> dict[str, str]:
         """Merge accepted glossary updates in ordinal order, never completion order."""
 
-        raw_deltas = settings.get("glossary_deltas")
-        if not isinstance(raw_deltas, dict):
-            return merge_glossaries(settings.get("glossary"))
+        raw_deltas = settings.get("glossary_deltas") or {}
         deltas: list[tuple[int, Any]] = []
         for raw_ordinal, value in raw_deltas.items():
             try:
@@ -1355,7 +1319,6 @@ class DispatchRunService:
         context_before = self._context_count(settings, "context_before", 8)
         context_after = self._context_count(settings, "context_after", 2)
         glossary_snapshot = self._glossary_for_wave(
-            run,
             settings,
             wave_start=wave_start,
         )
@@ -1375,7 +1338,7 @@ class DispatchRunService:
                 known_speakers=known,
                 dispatch_result=True,
                 structured_context=True,
-                logical_passages=settings.get("_logical_passages_version") == 1,
+                logical_passages=True,
             )
             result_contract: dict[str, Any] = {
                 "kind": "correction",
@@ -1412,7 +1375,7 @@ class DispatchRunService:
                 known_speakers=known,
                 dispatch_result=True,
                 structured_context=True,
-                logical_passages=settings.get("_logical_passages_version") == 1,
+                logical_passages=True,
             )
             result_contract = {
                 "kind": "translation",
@@ -1429,29 +1392,27 @@ class DispatchRunService:
                     ),
                 },
             }
-        logical_mode = settings.get("_logical_passages_version") == 1
-        if logical_mode:
-            if run.kind == "correction":
-                result_contract["operations"]["actions"] = ["edit", "merge", "split"] + (
-                    [] if settings.get("no_remove_subtitles") else ["delete"]
-                )
-                result_contract["operations"]["split_evidence_tool"] = "pandrator_inspect_dispatch_split_boundaries"
-                result_contract["operations"]["split_boundary_field"] = "split_boundary_ids"
-                result_contract["operations"]["turn_boundary_field"] = "starts_new_turn"
-                result_contract["operations"]["split_turn_field"] = "new_turn_boundary_ids"
-            else:
-                result_contract["items"] = {
-                    "identity_field": "cue_id or cue_ids",
-                    "coverage": "Every actionable passage ID exactly once, in order.",
-                    "merge": "One translated passage with the combined source window.",
-                }
-            result_contract["id_namespace"] = "logical_passage"
-            instructions += (
-                "\n\nPassage evidence policy: `cue_id` identifies an actionable logical "
-                "passage, not a display subtitle. For audio evidence requests, use one "
-                "of that passage's `evidence_cue_ids` with task.source_artifact_id. "
-                "Keep the logical passage cue_id in correction operations and uncertainties."
+        if run.kind == "correction":
+            result_contract["operations"]["actions"] = ["edit", "merge", "split"] + (
+                [] if settings.get("no_remove_subtitles") else ["delete"]
             )
+            result_contract["operations"]["split_evidence_tool"] = "pandrator_inspect_dispatch_split_boundaries"
+            result_contract["operations"]["split_boundary_field"] = "split_boundary_ids"
+            result_contract["operations"]["turn_boundary_field"] = "starts_new_turn"
+            result_contract["operations"]["split_turn_field"] = "new_turn_boundary_ids"
+        else:
+            result_contract["items"] = {
+                "identity_field": "cue_id or cue_ids",
+                "coverage": "Every actionable passage ID exactly once, in order.",
+                "merge": "One translated passage with the combined source window.",
+            }
+        result_contract["id_namespace"] = "logical_passage"
+        instructions += (
+            "\n\nPassage evidence policy: `cue_id` identifies an actionable logical "
+            "passage, not a display subtitle. For audio evidence requests, use one "
+            "of that passage's `evidence_cue_ids` with task.source_artifact_id. "
+            "Keep the logical passage cue_id in correction operations and uncertainties."
+        )
         instructions += (
             "\n\nBoundary context policy:\n"
             "- `batch.context.previous_output` and "
@@ -1472,17 +1433,9 @@ class DispatchRunService:
                     item,
                     timing_context_mode=timing_context_mode,
                 ),
-                **(
-                    {
-                        "evidence_cue_ids": list(item.get("evidence_cue_ids") or []),
-                        "turn_id": (item.get("_passage") or {}).get("turn_id"),
-                        "timing_basis": (item.get("_passage") or {}).get(
-                            "timing_basis"
-                        ),
-                    }
-                    if logical_mode
-                    else {}
-                ),
+                "evidence_cue_ids": list(item.get("evidence_cue_ids") or []),
+                "turn_id": (item.get("_passage") or {}).get("turn_id"),
+                "timing_basis": (item.get("_passage") or {}).get("timing_basis"),
             }
             for item in block
         ]
@@ -1563,7 +1516,7 @@ class DispatchRunService:
                         "evidence_status_tool": "pandrator_get_subtitle_evidence",
                         "available_routes": evidence_stt_routes()
                         + (["audio_llm"] if audio_witness_models else []),
-                        "route_catalog": evidence_route_catalog(session, run.source_language, database=self.database, paths=self.artifacts.paths, session_id=run.session_id),
+                        "route_catalog": evidence_route_catalog(run.source_language, database=self.database, paths=self.artifacts.paths, session_id=run.session_id),
                         "audio_witness_models": audio_witness_models,
                         "audio_witness_policy": (
                             "Each configured model supplies an untimed bounded-clip "
@@ -1577,9 +1530,7 @@ class DispatchRunService:
                 ),
             },
             "batch": {
-                "id_namespace": "logical_passage"
-                if logical_mode
-                else "source_revision_cue",
+                "id_namespace": "logical_passage",
                 "source_revision_id": run.source_revision_id,
                 "cue_count": len(cues),
                 "valid_cue_ids": [cue["cue_id"] for cue in cues],
@@ -1804,7 +1755,6 @@ class DispatchRunService:
     ) -> tuple[list[dict[str, Any]], dict[str, str]]:
         block = list(batch.input_json or [])
         settings = dict(run.settings_json or {})
-        logical_mode = settings.get("_logical_passages_version") == 1
         known = self._known_speakers(run)
         if result is not None:
             kind = str(result.get("kind") or "").strip().lower()
@@ -1823,21 +1773,21 @@ class DispatchRunService:
                     else parse_correction_operations(str(response_text or ""))
                 )
                 split_ids = {int(cue_id) for operation in operations if operation.get("action") == "split" for cue_id in operation.get("cue_ids", [])}
-                if logical_mode and split_ids:
+                if split_ids:
                     block = self._with_split_evidence(session, run, block, split_ids)
                 validate_correction_operations(
                     block,
                     operations,
                     no_remove_subtitles=bool(settings.get("no_remove_subtitles")),
                     known_speakers=known,
-                    logical_passages=logical_mode,
+                    logical_passages=True,
                 )
                 output = apply_correction_operations(
                     block,
                     operations,
                     no_remove_subtitles=bool(settings.get("no_remove_subtitles")),
                     known_speakers=known,
-                    logical_passages=logical_mode,
+                    logical_passages=True,
                 )
                 uncertainties = self._normalize_uncertainties(
                     session,
@@ -1854,9 +1804,7 @@ class DispatchRunService:
                     str(error),
                     422,
                     details={
-                        "id_namespace": "logical_passage"
-                        if logical_mode
-                        else "source_revision_cue",
+                        "id_namespace": "logical_passage",
                         "valid_cue_ids": [int(item["index"]) for item in block],
                     },
                 ) from error
@@ -1879,23 +1827,11 @@ class DispatchRunService:
                         "Subtitle removal is disabled for this run.",
                         422,
                     )
-                matched = []
-                if logical_mode:
-                    matched = [
-                        cue_id
-                        for cue_id in item["source_cue_ids"]
-                        if cue_id in uncertainties
-                    ]
-                else:
-                    source_id = item.get("index")
-                    if source_id is not None and int(source_id) in uncertainties:
-                        matched.append(int(source_id))
-                    if not matched:
-                        for cue_id, uncertainty in uncertainties.items():
-                            if min(end_ms, int(uncertainty["end_ms"])) > max(
-                                start_ms, int(uncertainty["start_ms"])
-                            ):
-                                matched.append(cue_id)
+                matched = [
+                    cue_id
+                    for cue_id in item["source_cue_ids"]
+                    if cue_id in uncertainties
+                ]
                 evidence_ids = list(
                     dict.fromkeys(
                         evidence_id
@@ -1911,11 +1847,7 @@ class DispatchRunService:
                         "text": text,
                         "speaker": str(item.get("speaker") or "").strip() or None,
                         **{key: item[key] for key in ("split_boundary_ids", "split_part_index", "split_part_count", "starts_new_turn") if key in item},
-                        **(
-                            {"source_cue_ids": list(item["source_cue_ids"])}
-                            if logical_mode
-                            else {}
-                        ),
+                        "source_cue_ids": list(item["source_cue_ids"]),
                         **self._review_metadata(item),
                         **(
                             {
@@ -1935,7 +1867,7 @@ class DispatchRunService:
         returned_speakers: Sequence[str | None]
         try:
             no_remove_subtitles = bool(settings.get("no_remove_subtitles"))
-            if logical_mode and result is not None:
+            if result is not None:
                 translations, glossary, returned_speakers, source_groups = (
                     parse_translation_passage_items_details(
                         list(result.get("translations") or []),
@@ -1945,30 +1877,11 @@ class DispatchRunService:
                         no_remove_subtitles=no_remove_subtitles,
                     )
                 )
-            elif logical_mode:
+            else:
                 translations, glossary, returned_speakers, source_groups = (
                     parse_translation_passage_response_details(
                         str(response_text or ""),
                         block=block,
-                        known_speakers=known,
-                        no_remove_subtitles=no_remove_subtitles,
-                    )
-                )
-            elif result is not None:
-                translations, glossary, returned_speakers = (
-                    parse_translation_items_details(
-                        list(result.get("translations") or []),
-                        expected_numbers=expected_numbers,
-                        known_speakers=known,
-                        glossary=dict(result.get("glossary_updates") or {}),
-                        no_remove_subtitles=no_remove_subtitles,
-                    )
-                )
-            else:
-                translations, glossary, returned_speakers = (
-                    parse_translation_response_details(
-                        str(response_text or ""),
-                        expected_numbers=expected_numbers,
                         known_speakers=known,
                         no_remove_subtitles=no_remove_subtitles,
                     )
@@ -1979,9 +1892,7 @@ class DispatchRunService:
                 str(error),
                 422,
                 details={
-                    "id_namespace": "logical_passage"
-                    if logical_mode
-                    else "source_revision_cue",
+                    "id_namespace": "logical_passage",
                     "valid_cue_ids": expected_numbers,
                 },
             ) from error
@@ -2020,7 +1931,7 @@ class DispatchRunService:
                     ).strip()
                     or None,
                     **self._group_review_metadata(inputs),
-                    **({"source_cue_ids": list(group)} if logical_mode else {}),
+                    "source_cue_ids": list(group),
                 }
             )
         return values, merge_glossaries(glossary)
@@ -2118,11 +2029,7 @@ class DispatchRunService:
                 )
             for evidence_id in evidence_ids:
                 evidence = session.get(SubtitleEvidence, evidence_id)
-                evidence_cue_ids = (
-                    valid[cue_id].get("evidence_cue_ids") or []
-                    if (run.settings_json or {}).get("_logical_passages_version") == 1
-                    else [cue_id]
-                )
+                evidence_cue_ids = valid[cue_id].get("evidence_cue_ids") or []
                 if (
                     evidence is None
                     or evidence.session_id != run.session_id
@@ -2226,9 +2133,7 @@ class DispatchRunService:
             ):
                 return
             self._require_run_access(session, run)
-            settings = (run.settings_json or {}).get("subtitle_finalization")
-            if not isinstance(settings, dict):
-                return
+            settings = dict((run.settings_json or {}).get("subtitle_finalization") or {})
             try:
                 self._require_response_size(result, response_text)
                 values, _glossary = self._normalize_response(
@@ -2274,7 +2179,6 @@ class DispatchRunService:
         result: dict[str, Any] | None,
         response_text: str | None,
         context_delta: dict[str, Any] | None = None,
-        defer_finalization: bool = False,
     ) -> tuple[dict[str, Any], int]:
         batch = session.get(DispatchBatch, batch_id)
         if batch is None:
@@ -2305,8 +2209,6 @@ class DispatchRunService:
             )
         if batch.status == "completed":
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
-                if run.status == "finalizing" and not defer_finalization:
-                    self._retry_finalize(session, run)
                 return (
                     self._with_filler_check(
                         session, run, self._submit_payload(run, batch)
@@ -2381,15 +2283,7 @@ class DispatchRunService:
         batch.lease_expires_at = None
         batch.updated_at = now
         if run.kind == "translation":
-            glossary_deltas = settings.get("glossary_deltas")
-            legacy_glossary_state = "glossary_deltas" not in settings
-            normalized_glossary_deltas = (
-                dict(glossary_deltas) if isinstance(glossary_deltas, dict) else {}
-            )
-            if legacy_glossary_state and run.glossary_json:
-                # Preserve accepted model additions from a pre-wave run; no
-                # migration is needed, and the synthetic ordinal sorts first.
-                normalized_glossary_deltas["-1"] = dict(run.glossary_json)
+            normalized_glossary_deltas = dict(settings.get("glossary_deltas") or {})
             normalized_glossary_deltas[str(batch.ordinal)] = glossary
             settings["glossary_deltas"] = normalized_glossary_deltas
         run.settings_json = settings
@@ -2411,9 +2305,7 @@ class DispatchRunService:
             run.status = "finalizing"
             run.error_code = None
             run.error_message = None
-            if not defer_finalization:
-                self._retry_finalize(session, run)
-            status = 200 if run.status == "completed" else 202
+            status = 202
         else:
             run.status = "running"
             run.updated_at = now
@@ -2464,31 +2356,6 @@ class DispatchRunService:
         run.updated_at = now
         session.flush()
 
-    def _retry_finalize(self, session: Session, run: DispatchRun) -> None:
-        if run.status in TERMINAL_DISPATCH_RUN_STATUSES:
-            return
-        try:
-            with session.begin_nested():
-                self._materialize(session, run)
-        except _BatchReopened as error:
-            self._reopen_batches(session, run, error)
-        except DispatchError as error:
-            run.status = "failed"
-            run.error_code = error.code
-            run.error_message = str(error)[:2000]
-            run.updated_at = utcnow()
-            details = dict(error.details) if isinstance(error.details, dict) else {}
-            details.update({"batch_accepted": True, "run_id": run.id})
-            error.details = details
-            session.flush()
-            raise
-        except (OSError, RuntimeError, SQLAlchemyError, TypeError, ValueError) as error:
-            run.status = "finalizing"
-            run.error_code = "materialization_failed"
-            run.error_message = str(error)[:2000]
-            run.updated_at = utcnow()
-            session.flush()
-
     @staticmethod
     def _receipt_batch(session: Session, run: DispatchRun, batch_id: str | None) -> DispatchBatch:
         """The batch a receipt is about: the one submitted, or else the run's last."""
@@ -2506,14 +2373,11 @@ class DispatchRunService:
         *,
         run_id: str,
         batch_id: str | None = None,
-        defer_finalization: bool = False,
     ) -> tuple[dict[str, Any], int]:
         run = session.get(DispatchRun, run_id)
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
-        if run.status == "finalizing" and not defer_finalization:
-            self._retry_finalize(session, run)
         batch = self._receipt_batch(session, run, batch_id)
         return (
             self._with_filler_check(session, run, self._submit_payload(run, batch)),
@@ -2723,77 +2587,70 @@ class DispatchRunService:
             if str(item.get("text") or "").strip().upper() != "[REMOVE]"
         ]
         accepted_values = values
-        logical_values = None
-        if (run.settings_json or {}).get("_logical_passages_version") == 1:
-            split_ids = {
-                int(cue_id)
-                for item in values
-                if item.get("split_boundary_ids")
-                for cue_id in item["source_cue_ids"]
-            }
-            all_inputs = [item for batch in batches for item in (batch.input_json or [])]
-            if split_ids:
-                words = snapshot.split_words
-                if not same_timing_language(
-                    run.source_language, (snapshot.timing_reference or {}).get("language")
-                ):
-                    words = []
-                all_inputs = [
-                    {
-                        **item,
-                        "_passage": {
-                            **item["_passage"],
-                            "split_boundaries": split_boundaries(
-                                item["_passage"],
-                                words,
-                                str(
-                                    (snapshot.timing_reference or {}).get("revision_id")
-                                    or run.source_revision_id
-                                ),
+        split_ids = {
+            int(cue_id)
+            for item in values
+            if item.get("split_boundary_ids")
+            for cue_id in item["source_cue_ids"]
+        }
+        all_inputs = [item for batch in batches for item in (batch.input_json or [])]
+        if split_ids:
+            words = snapshot.split_words
+            if not same_timing_language(
+                run.source_language, (snapshot.timing_reference or {}).get("language")
+            ):
+                words = []
+            all_inputs = [
+                {
+                    **item,
+                    "_passage": {
+                        **item["_passage"],
+                        "split_boundaries": split_boundaries(
+                            item["_passage"],
+                            words,
+                            str(
+                                (snapshot.timing_reference or {}).get("revision_id")
+                                or run.source_revision_id
                             ),
-                        },
-                    }
-                    if int(item["index"]) in split_ids and item.get("_passage")
-                    else item
-                    for item in all_inputs
-                ]
-            input_passages = [item["_passage"] for item in all_inputs]
-            logical_values = map_output_passages(values, input_passages)
-            values = logical_values
-        finalization_settings = (run.settings_json or {}).get("subtitle_finalization")
+                        ),
+                    },
+                }
+                if int(item["index"]) in split_ids and item.get("_passage")
+                else item
+                for item in all_inputs
+            ]
+        input_passages = [item["_passage"] for item in all_inputs]
+        logical_values = map_output_passages(values, input_passages)
+        values = logical_values
+        finalization_settings = dict((run.settings_json or {}).get("subtitle_finalization") or {})
         accepted_srt = passage_srt(values)
         integrity = subtitle_text_integrity(accepted_srt, _values_srt(values))
         output_language = run.target_language if run.kind == "translation" else run.source_language
         timing_reference: dict[str, Any] | None = None
-        # Existing durable runs keep their original publication contract.
-        if isinstance(finalization_settings, dict):
-            timing_words, timing_reference = snapshot.timing_words, snapshot.timing_reference
-            output_language = (
-                run.target_language if run.kind == "translation" else run.source_language
+        timing_words, timing_reference = snapshot.timing_words, snapshot.timing_reference
+        match_words = self._same_timing_language(
+            output_language,
+            (timing_reference or {}).get("language"),
+        )
+        try:
+            values, integrity = _finalize_dispatch_values(
+                values,
+                {**finalization_settings, "subtitle_language": output_language},
+                timing_words=timing_words,
+                match_source_words=match_words,
             )
-            match_words = self._same_timing_language(
-                output_language,
-                (timing_reference or {}).get("language"),
-            )
-            try:
-                values, integrity = _finalize_dispatch_values(
-                    values,
-                    {**finalization_settings, "subtitle_language": output_language},
-                    timing_words=timing_words,
-                    match_source_words=match_words,
-                )
-            except _TextRefused as error:
-                refused = {owners[row].ordinal + 1: owners[row] for row in error.rows}
-                if not refused:
-                    raise RuntimeError(str(error)) from error
-                raise _BatchReopened(
-                    error.code,
-                    f"{error} Change {_name_rows(accepted_values, error.rows)}: batch "
-                    f"{', '.join(str(number) for number in refused)} is open again.",
-                    list(refused.values()),
-                ) from error
-            if timing_reference:
-                timing_reference = {**timing_reference, "word_matching_enabled": match_words}
+        except _TextRefused as error:
+            refused = {owners[row].ordinal + 1: owners[row] for row in error.rows}
+            if not refused:
+                raise RuntimeError(str(error)) from error
+            raise _BatchReopened(
+                error.code,
+                f"{error} Change {_name_rows(accepted_values, error.rows)}: batch "
+                f"{', '.join(str(number) for number in refused)} is open again.",
+                list(refused.values()),
+            ) from error
+        if timing_reference:
+            timing_reference = {**timing_reference, "word_matching_enabled": match_words}
         srt = _values_srt(values)
         try:
             source_path = self.artifacts.paths.managed_path(source.relative_path)
@@ -2818,14 +2675,11 @@ class DispatchRunService:
                 stream.write(srt)
             registration = self.artifacts.prepare_registration(destination)
             parents = source_links(snapshot.source_segments, values)
-            logical_metadata = {}
-            if logical_values is not None:
-                # Reuse canonical packet construction before taking the writer.
-                logical_metadata = {
-                    "logical_passages": passage_packet(
-                        logical_values, source, registration.content_hash
-                    )
-                }
+            logical_metadata = {
+                "logical_passages": passage_packet(
+                    logical_values, source, registration.content_hash
+                )
+            }
             return _PreparedMaterialization(
                 snapshot,
                 destination,
@@ -2980,16 +2834,6 @@ class DispatchRunService:
             from .outcome_plans import remember_completed_translation_for_generation
 
             remember_completed_translation_for_generation(session, run.session_id)
-
-    def _materialize(self, session: Session, run: DispatchRun) -> None:
-        # Compatibility for internal callers that own their transaction.
-        require_no_live_review_holds(session, run.session_id)
-        prepared = self._prepare_materialization(self._capture_materialization(session, run))
-        try:
-            self._publish_materialization(session, run, prepared)
-        except BaseException:
-            prepared.destination.unlink(missing_ok=True)
-            raise
 
     def _pending_receipt(
         self, session: Session, run: DispatchRun, batch_id: str | None

@@ -58,12 +58,7 @@ from .models import (
     generation_run_takes_table,
     utcnow,
 )
-from .outcome_plans import OutcomePlanService as OutcomePlanService
-from .outcome_plans import derive_legacy_outcome as derive_legacy_outcome
-from .outcome_plans import resolve_pipeline as resolve_pipeline
-
-# Compatibility exports; new callers import from the domain owners.
-from .output_assembly_lifecycle import mark_output_assemblies_stale as mark_output_assemblies_stale
+from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .performance_plans import adopted_plan_fits, follow_block_edits
 from .plan_revision_operations import written_by_an_edit
 from .project_segment_settings import PreparedSegmentSpeechWrite
@@ -75,34 +70,21 @@ from .project_speech_references import (
     normalize_speech_reference_slot,
 )
 from .projects.identity import session_project
-from .settings_policy import BUILTIN_DEFAULTS as BUILTIN_DEFAULTS
-from .settings_policy import RUNTIME_SETTING_ALIASES as RUNTIME_SETTING_ALIASES
-from .settings_policy import SECRET_KEYS as SECRET_KEYS
-from .settings_policy import SETTING_SECTIONS as SETTING_SECTIONS
-from .settings_policy import RevisionConflict as RevisionConflict
-from .settings_policy import _merge as _merge
-from .settings_policy import _secret_free as _secret_free
-from .settings_policy import adapt_runtime_settings as adapt_runtime_settings
-from .settings_policy import normalize_subtitle_limit_override as normalize_subtitle_limit_override
-from .settings_policy import stable_hash as stable_hash
-from .settings_policy import validate_output_settings as validate_output_settings
-from .settings_policy import validate_stt_settings as validate_stt_settings
 from .settings_policy import (
-    validate_voiceover_repair_settings as validate_voiceover_repair_settings,
+    RevisionConflict,
+    _merge,
+    _secret_free,
+    stable_hash,
+    without_zero_chapter_pauses,
 )
-from .settings_policy import without_zero_chapter_pauses
 from .sound_project_revisions import unplace_edited_words
-from .source_library import SourceLibraryService as SourceLibraryService
-
-# Public compatibility re-export used by source-cleaning dispatch.
-from .source_resolution import resolve_primary_source as resolve_primary_source
 from .speech_boundaries import record_pause_metadata
 from .speech_plan_workspace import (
     HISTORICAL_PLAN_MESSAGE,
     SEGMENT_CHANGED_MESSAGE,
     SEGMENTS_CHANGED_MESSAGE,
 )
-from .workspace_settings import WorkspaceSettingsService as WorkspaceSettingsService
+from .workspace_settings import WorkspaceSettingsService
 
 if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
@@ -297,24 +279,11 @@ def _resolve_matching_settings_run(
     session_id: str,
     plan_revision_id: str,
     *,
-    generation_run_id: str | None = None,
     expected_identity: dict[str, Any] | None = None,
 ) -> tuple[GenerationRun, dict[str, Any], dict[str, Any]]:
     """Resolve and validate one frozen settings source for a plan revision."""
     if expected_identity is not None:
         run = session.get(GenerationRun, str(expected_identity.get("id") or ""))
-    elif generation_run_id:
-        run = session.get(GenerationRun, generation_run_id)
-        if run is not None and run.output_generation_run_id:
-            output_run = session.get(GenerationRun, run.output_generation_run_id)
-            if (
-                output_run is None
-                or output_run.session_id != session_id
-                or output_run.plan_revision_id != plan_revision_id
-                or output_run.operation == "rvc"
-            ):
-                raise ValueError("The selected output generation run does not match this session and plan.")
-            run = output_run
     else:
         run = session.scalar(
             select(GenerationRun)
@@ -428,55 +397,6 @@ def expected_output_assembly_snapshot(
     return snapshot
 
 
-def _legacy_assembly_boundaries_match(
-    settings_container: dict[str, Any],
-    expected_boundaries: dict[str, Any],
-) -> bool:
-    """Validate pre-boundary-snapshot assemblies against their stored manifest."""
-
-    if not expected_boundaries:
-        return True
-    takes = settings_container.get("takes")
-    if not isinstance(takes, list) or not takes:
-        return False
-    manifest_ids = [
-        str(item.get("segment_id") or "")
-        for item in takes
-        if isinstance(item, dict) and item.get("segment_id")
-    ]
-    if set(manifest_ids) != set(expected_boundaries):
-        return False
-    if any(
-        isinstance(value, dict)
-        and (
-            value.get("text_hash") is not None
-            or value.get("boundary_after") is not None
-        )
-        for value in expected_boundaries.values()
-    ):
-        # Pre-boundary manifests did not record enough information to prove
-        # equivalence once speech markup or text-hash guards are involved.
-        return False
-    for index, item in enumerate(takes):
-        if not isinstance(item, dict):
-            return False
-        segment_id = str(item.get("segment_id") or "")
-        expected = expected_boundaries.get(segment_id)
-        if not isinstance(expected, dict):
-            return False
-        # Assembly deliberately omits trailing padding after the final segment.
-        if index == len(takes) - 1:
-            continue
-        try:
-            stored_pause = int(item.get("silence_after_ms") or 0)
-            expected_pause = int(expected.get("silence_after_ms") or 0)
-        except (TypeError, ValueError):
-            return False
-        if stored_pause != expected_pause:
-            return False
-    return True
-
-
 _BOUNDARY_FACTS = ("text_hash", "boundary_after", "silence_after_ms")
 
 
@@ -537,10 +457,7 @@ def output_assembly_matches(
             earlier = earlier_boundaries() if earlier_boundaries is not None else None
             if earlier is None or not _assembly_boundaries_match(stored_boundaries, earlier):
                 return False
-    elif not _legacy_assembly_boundaries_match(
-        settings_container,
-        expected_boundaries,
-    ):
+    elif expected_boundaries:
         return False
     stored_algorithm = stored_resolved.get("assembly_algorithm")
     if not isinstance(stored_algorithm, int) or isinstance(stored_algorithm, bool):
@@ -1551,10 +1468,7 @@ class GenerationService(GenerationHistoryReader):
 
     _segment_copy_values = staticmethod(GenerationTopologyService._segment_copy_values)
     _provenance_source_refs = staticmethod(GenerationTopologyService._provenance_source_refs)
-    _clip_local_ranges = staticmethod(GenerationTopologyService._clip_local_ranges)
-    _split_provenance = GenerationTopologyService._split_provenance
     _speech_plan_ids = staticmethod(GenerationTopologyService._speech_plan_ids)
-    _companion_offset = staticmethod(GenerationTopologyService._companion_offset)
     _merge_provenance = GenerationTopologyService._merge_provenance
     _clone_available_takes_batch = staticmethod(GenerationTopologyService._clone_available_takes_batch)
     _recompute_alignment_groups = staticmethod(GenerationTopologyService._recompute_alignment_groups)
@@ -1958,19 +1872,15 @@ class GenerationService(GenerationHistoryReader):
         from pandrator.runtime import DataPaths
 
         from .generation_audio_identity import (
-            _hash as speech_reference_item_hash,
-        )
-        from .generation_audio_identity import (
             audio_cpp_reference_identity,
             plan_audio_identities,
         )
-        from .generation_speech_preparation import (
-            GenerationSpeechPreparation,
-            PreparedNarratorSelection,
-        )
+        from .generation_speech_preparation import GenerationSpeechPreparation
         from .project_speech_reference_capture import _current_owner
         from .speech_boundaries import latest_run_boundaries
-        from .speech_plan_workspace import freeze_speech_snapshot, plan_signature
+        from .speech_input_contracts import PreparedSpeechSelection
+        from .speech_plan_context import plan_signature
+        from .speech_plan_workspace import freeze_speech_snapshot
 
         speech_preparation = None
         try:
@@ -2006,7 +1916,7 @@ class GenerationService(GenerationHistoryReader):
                             _current_owner(current, session_id), revision_id,
                             operation=operation, selected_override=selected_segment_override or {},
                             before_io=before_io, reference_identity=audio_cpp_reference_identity,
-                            reference_item_hash=speech_reference_item_hash,
+                            reference_item_hash=stable_hash,
                             project_settings=lambda unit: self.settings.resolve_in_session(
                                 unit, session_id, ["tts"], _check_host_fields=False,
                             )[0]["tts"],
@@ -2016,14 +1926,14 @@ class GenerationService(GenerationHistoryReader):
 
                 def missing_narrator_selection(
                     current: Session, selector: dict[str, Any], selected: dict[str, Any],
-                ) -> PreparedNarratorSelection | None:
+                ) -> PreparedSpeechSelection | None:
                     if "audio_cpp_voice_ref" in selected or operation == "rvc":
                         return None
                     return carrier(current).missing_selection(current, selector, selected)
 
                 def missing_audible_selection(
                     current: Session, selector: dict[str, Any], selected: dict[str, Any],
-                ) -> PreparedNarratorSelection | None:
+                ) -> PreparedSpeechSelection | None:
                     if "audio_cpp_voice_ref" in selected or operation == "rvc":
                         return None
                     return carrier(current).missing_audible_selection(current, selector, selected)
@@ -3327,7 +3237,6 @@ class GenerationService(GenerationHistoryReader):
                     GenerationRun.id.in_({take.generation_run_id for take in usable})
                 )
             )
-            .tuples()
             .all()
         )
         newest = plan_blocks.newest_listing_numbers(
@@ -3807,42 +3716,6 @@ class GenerationService(GenerationHistoryReader):
             )
             return self._assembly_payload(record, job) if record is not None else None
 
-
-class ResourceClaimService:
-    """Compatibility facade over the queue's fenced resource-lease operations."""
-
-    def __init__(self, database: Database):
-        self.queue = JobQueue(database)
-
-    def acquire(
-        self,
-        job_id: str,
-        owner: str,
-        keys: list[str],
-        lease_seconds: int = 60,
-        *,
-        lease_generation: int,
-    ) -> bool:
-        return self.queue.acquire_resources(
-            job_id,
-            owner,
-            keys,
-            lease_generation=lease_generation,
-            lease_seconds=lease_seconds,
-        )
-
-    def release(
-        self,
-        job_id: str,
-        owner: str,
-        *,
-        lease_generation: int,
-    ) -> None:
-        self.queue.release_resources(
-            job_id,
-            owner,
-            lease_generation=lease_generation,
-        )
 
 
 _ARTIFACT_READ_CHUNK = 500

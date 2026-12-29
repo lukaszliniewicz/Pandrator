@@ -7,7 +7,7 @@ from sqlalchemy import select
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.dispatch_preview import get_dispatch_preview
-from pandrator.web.models import DispatchBatch, DispatchRun
+from pandrator.web.models import DispatchBatch
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -170,33 +170,6 @@ class DispatchPreviewTests(unittest.TestCase):
         self.assertNotIn("lease_token", serialized)
         self.assertNotIn("lease_expires_at", serialized)
         self.assertNotIn("operations", preview["output_rows"][0])
-
-    def test_nonlogical_preview_returns_rows_without_fabricating_source_pairs(self):
-        session_id = self._source(("An older stored run.",))
-        run = self._create(session_id)
-        with self.services.database.immediate_session() as session:
-            stored_run = session.get(DispatchRun, run["id"])
-            stored_run.settings_json = {
-                key: value
-                for key, value in dict(stored_run.settings_json or {}).items()
-                if key != "_logical_passages_version"
-            }
-
-        claim = self._claim(run["id"], "preview-legacy-claim")
-        submitted = self._submit_edit(
-            claim,
-            text="Corrected older run.",
-            key="preview-legacy-submit",
-        )
-        self.assertEqual(200, submitted.status_code, submitted.get_json())
-
-        preview = get_dispatch_preview(self.services, run["id"])
-
-        self.assertTrue(preview["published"])
-        self.assertEqual("unavailable", preview["source_pairing"])
-        self.assertEqual([], preview["source_cues"])
-        self.assertEqual("Corrected older run.", preview["output_rows"][0]["text"])
-        self.assertNotIn("source_cue_ids", preview["output_rows"][0])
 
     def test_translation_preview_uses_persisted_normalized_rows(self):
         session_id = self._source(("A subtitle.",), target_language="pl")

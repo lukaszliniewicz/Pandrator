@@ -115,7 +115,6 @@ starts/ends, duration, and reading speed all influence the chosen boundaries.
 | `phrase_gap_ms` | `900` | A meaningful pause that rewards a boundary and permits compact same-speaker cues to be regrouped when the display constraints still fit. |
 | `hard_gap_ms` | `1500` | Silence a display cue may never cross. This is deliberately lower than the LLM editorial pause default. |
 | `sentence_boundary_threshold` | `0.25` | Minimum SaT boundary probability allowed to affect the optimizer. |
-| `boundary_correction_enabled` | `false` | Reserved/compatibility setting; the current primary cue composer is already the deterministic optimizer above. |
 
 If word timing is unavailable, Pandrator finalizes the engine's timed segments
 instead. Display cue numbers are regenerated in timeline order; immutable

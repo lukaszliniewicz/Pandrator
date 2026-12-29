@@ -73,11 +73,6 @@ class ReleasePlanner:
             ),
             estimated_disk_bytes=artifact.size_bytes * 4,
             inputs=common,
-            verification={
-                "strategy": "embedded_threshold_signature_and_host_target",
-                "manifest_digest": release.manifest.digest,
-            },
-            rollback={"strategy": "none"},
         )
         download = TaskSpec(
             id="release:download",
@@ -91,13 +86,6 @@ class ReleasePlanner:
                 "artifact": artifact.model_dump(mode="json"),
                 "offline": bool(offline),
             },
-            expected_outputs=("verified release cache artifact",),
-            verification={
-                "strategy": "sha256_and_exact_size",
-                "sha256": artifact.sha256,
-                "size_bytes": artifact.size_bytes,
-            },
-            rollback={"strategy": "retain_verified_digest_cache"},
         )
         stage = TaskSpec(
             id="release:stage",
@@ -111,12 +99,6 @@ class ReleasePlanner:
                 "version": manifest.version,
                 "artifact": artifact.model_dump(mode="json"),
             },
-            expected_outputs=("validated private runtime bundle",),
-            verification={
-                "strategy": "safe_extract_and_bundle_contract",
-                "manifest_digest": release.manifest.digest,
-            },
-            rollback={"strategy": "remove_operation_staging"},
         )
         if manifest.product == "pandrator":
             stop = TaskSpec(
@@ -126,7 +108,6 @@ class ReleasePlanner:
                 dependencies=(stage.id,),
                 resource_locks=("release:pandrator", "service:pandrator"),
                 inputs={},
-                rollback={"strategy": "restore_prior_desired_services"},
             )
             previous = stop.id
             reconcile: TaskSpec | None = None
@@ -151,16 +132,6 @@ class ReleasePlanner:
                         )
                     ),
                     inputs={"inventory": legacy_inventory.as_dict()},
-                    expected_outputs=(
-                        "known legacy data copied without overwrites",
-                    ),
-                    verification={
-                        "strategy": "atomic_copy_and_digest_or_sqlite_backup",
-                        "sources_retained": True,
-                    },
-                    rollback={
-                        "strategy": "remove_only_operation_created_copies",
-                    },
                 )
                 previous = reconcile.id
             activate = TaskSpec(
@@ -177,20 +148,6 @@ class ReleasePlanner:
                     **common,
                     "start_after_activation": bool(start_after_activation),
                 },
-                expected_outputs=(
-                    "active application slot",
-                    "healthy application API",
-                ),
-                verification={
-                    "strategy": "migration_and_service_identity_health",
-                    "version": manifest.version,
-                },
-                rollback={
-                    "strategy": (
-                        "restore_pointer_database_runtime_specs_and_services"
-                    )
-                },
-                cancellation_boundary=False,
             )
             return (
                 (verify, download, stage, stop, reconcile, activate)
@@ -204,10 +161,6 @@ class ReleasePlanner:
             dependencies=(stage.id,),
             resource_locks=("release:pandrator-manager",),
             inputs=common,
-            expected_outputs=("authenticated pending manager handoff",),
-            verification={"strategy": "stable_helper_handoff"},
-            rollback={"strategy": "remove_pending_manager_slot"},
-            cancellation_boundary=False,
         )
         return verify, download, stage, handoff
 
@@ -341,15 +294,21 @@ class ReleasePlanner:
                 "This exact signed release is already active; no host mutation "
                 "is planned."
             )
+        confirmation_message = (
+            f"Activate {payload.product} {payload.version}; the Manager will "
+            "restart and Pandrator keeps running."
+            if payload.product == "pandrator-manager"
+            else (
+                f"Activate {payload.product} {payload.version}; the application "
+                "will restart and its database may migrate."
+            )
+        )
         confirmations = (
             (
                 ConfirmationRequirement(
                     kind="restart",
                     key=f"activate-release:{payload.product}:{payload.version}",
-                    message=(
-                        f"Activate {payload.product} {payload.version}; the "
-                        "application will restart and its database may migrate."
-                    ),
+                    message=confirmation_message,
                 ),
             )
             if tasks

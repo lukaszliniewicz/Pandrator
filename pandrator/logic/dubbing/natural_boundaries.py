@@ -354,12 +354,6 @@ def resolve_speech_language(language: object, default: str = "en") -> str:
     return code
 
 
-def conjunctions_for(language: object) -> list[str]:
-    """Return the conservative conjunction list for a language."""
-
-    return list(CONJUNCTIONS.get(resolve_speech_language(language, default=""), []))
-
-
 def _resolve_language_argument(
     language: object = None, language_code: object = None, default: str = "en"
 ) -> str:
@@ -490,16 +484,6 @@ SAFE_CLAUSE_CONJUNCTIONS: dict[str, list[str]] = {
     "ko": ["왜냐하면", "만약"],
     "hi": ["क्योंकि", "अगर", "जबकि", "हालाँकि"],
 }
-
-
-def safe_conjunctions_for(language: object) -> list[str]:
-    """Return the conservative clause-opening conjunction list."""
-
-    return list(
-        SAFE_CLAUSE_CONJUNCTIONS.get(
-            _resolve_language_argument(language, default=""), []
-        )
-    )
 
 
 def conjunction_tiers(

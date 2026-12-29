@@ -16,7 +16,8 @@ from pandrator.web.models import (
     SourceAsset,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workflows import WorkflowService, _correction_output_descends_from
+from pandrator.web.workflow_stages import _correction_output_descends_from
+from pandrator.web.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 

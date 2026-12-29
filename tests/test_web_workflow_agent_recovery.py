@@ -10,11 +10,11 @@ from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import AgentRun, AgentStep, Job
+from pandrator.web.outcome_plans import OutcomePlanService
 from pandrator.web.sessions import SessionService
 from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
 from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import OutcomePlanService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import prepare_agent_resume, prepare_web_test_data_root
 
 
 @pytest.mark.parametrize("status", ["failed", "interrupted"])
@@ -87,7 +87,7 @@ def test_document_optimization_checkpoint_is_visible_for_resume(
         assert stage["optimization_timing"] == "document"
         assert stage["agent_run_id"] == started.id
         assert stage["resumable"] is True
-        resumed, previous_job = store.prepare_resume(started.id)
+        resumed, previous_job = prepare_agent_resume(store, started.id)
         assert resumed.status == "retrying"
         assert previous_job.id == job.id
     finally:

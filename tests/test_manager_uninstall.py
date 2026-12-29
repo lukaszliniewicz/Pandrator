@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -8,10 +10,13 @@ import time
 import unittest
 import zipfile
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-import pandrator_manager.operations.handlers as handlers_module
+import pandrator_manager.control_files as control_files_module
+import pandrator_manager.legacy_data as legacy_data_module
+import pandrator_manager.lifecycle as lifecycle_module
 import pandrator_manager.operations.uninstall_tasks as uninstall_tasks_module
 import pandrator_manager.uninstall as uninstall_module
 from pandrator_manager import tray_autostart as tray_autostart_module
@@ -19,6 +24,8 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.desktop import HOST_TEMP_MARKER
+from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import install_stable_launcher
@@ -109,8 +116,10 @@ class ManagerUninstallTests(unittest.TestCase):
         self.environment_patch = mock.patch.dict(
             os.environ,
             {
+                "HOME": str(Path(self.temporary.name) / "home"),
                 "APPDATA": str(Path(self.temporary.name) / "appdata"),
                 "XDG_CONFIG_HOME": str(Path(self.temporary.name) / "xdg-config"),
+                "XDG_DATA_HOME": str(Path(self.temporary.name) / "xdg-data"),
             },
         )
         self.environment_patch.start()
@@ -191,6 +200,40 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(pending.state, OperationState.HANDOFF_PENDING)
         return operation
 
+    def test_the_helper_does_not_work_in_a_folder_it_moves_away(self):
+        # A packaged helper is unpacked in its temporary folder. In that of the
+        # Manager, inside "state", Windows refuses to move "state" away.
+        operation = self._pending_operation(self._plan())
+        own = self.layout.state / "temp" / "process-manager"
+        variables = platform_temp_variables()
+        environment = {
+            **dict.fromkeys(variables, str(own)),
+            HOST_TEMP_MARKER: json.dumps(dict.fromkeys(variables, "/persons/own")),
+        }
+        process = mock.Mock(pid=4)
+        process.poll.return_value = None
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(subprocess, "Popen", return_value=process) as start,
+        ):
+            uninstall_module.UninstallHandoffCoordinator(
+                self.layout, shutdown_callback=mock.Mock()
+            )(
+                None,
+                {
+                    "handoff_descriptor": str(
+                        uninstall_module.uninstall_control_root(self.layout)
+                        / f"{operation.id}.pending.json"
+                    )
+                },
+            )
+            ManagerClient.start_daemon(self.layout.workspace)
+        self.assertEqual(2, start.call_count)
+        for call in start.call_args_list:
+            for variable in variables:
+                self.assertEqual("/persons/own", call.kwargs["env"][variable])
+
     def test_uninstall_task_overrides_and_fresh_handoff_bindings_survive_rollback(self):
         inspected: list[Path] = []
 
@@ -227,12 +270,12 @@ class ManagerUninstallTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(
-                        handlers_module,
+                        uninstall_tasks_module,
                         "prepare_uninstall_handoff",
                         side_effect=reject_after_preparation,
                     ) as prepare,
                     mock.patch.object(
-                        handlers_module,
+                        uninstall_tasks_module,
                         "rollback_prepared_uninstall",
                         wraps=native_rollback,
                     ) as rollback,
@@ -540,6 +583,387 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertFalse(destination.exists())
         self.assertEqual(source.read_bytes(), b"preserve denied candidate")
 
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_in_data_is_counted_when_kept_and_refused_when_exported_or_deleted(
+        self,
+    ):
+        elsewhere = Path(self.temporary.name) / "other-drive"
+        elsewhere.mkdir()
+        (elsewhere / "kept.wav").write_bytes(b"audio")
+        (self.layout.data / "models").mkdir()
+        link = self.layout.data / "models" / "external"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        plan = self._plan()
+        self.assertEqual(
+            plan.impacts["uninstall"]["data_path"],
+            str(self.layout.data),
+        )
+        for choice in (
+            {"purge_data": True},
+            {
+                "export_data": str(
+                    Path(self.temporary.name) / "export.zip"
+                )
+            },
+        ):
+            with self.assertRaises(ManagerError) as raised:
+                self._plan(**choice)
+            self.assertIn(str(link), raised.exception.message)
+            self.assertIn("Remove the link", raised.exception.message)
+            self.assertEqual(raised.exception.details["path"], str(link))
+        self.assertEqual((elsewhere / "kept.wav").read_bytes(), b"audio")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_in_legacy_data_is_left_in_place_and_listed(self):
+        elsewhere = Path(self.temporary.name) / "legacy-drive"
+        elsewhere.mkdir()
+        (elsewhere / "model.bin").write_bytes(b"models")
+        (self.layout.root / "models").mkdir()
+        link = self.layout.root / "models" / "linked"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["links"], [str(link)])
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((elsewhere / "model.bin").read_bytes(), b"models")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_junction_like_folder_is_not_followed_even_if_walk_descends(self):
+        elsewhere = Path(self.temporary.name) / "other-drive"
+        elsewhere.mkdir()
+        (elsewhere / "big.wav").write_bytes(b"audio")
+        (self.layout.data / "models").mkdir()
+        (self.layout.data / "models" / "linked").symlink_to(
+            elsewhere, target_is_directory=True
+        )
+        real_walk = os.walk
+
+        with mock.patch.object(
+            lifecycle_module.os,
+            "walk",
+            lambda root, *_a, **_k: real_walk(root, followlinks=True),
+        ):
+            plan = self._plan()
+        # user.txt and the link itself; the target's file is never counted.
+        self.assertEqual(plan.impacts["uninstall"]["data_files"], 2)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_linked_inventory_item_stays_in_place_and_is_listed(self):
+        elsewhere = Path(self.temporary.name) / "legacy-drive"
+        elsewhere.mkdir()
+        (elsewhere / "model.bin").write_bytes(b"models")
+        link = self.layout.root / "models"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertTrue(link.is_symlink())
+        self.assertFalse((self.layout.data / "models" / "model.bin").exists())
+        self.assertEqual((elsewhere / "model.bin").read_bytes(), b"models")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_data_under_a_folder_that_leads_out_stays_there_and_is_listed(self):
+        elsewhere = Path(self.temporary.name) / "other-installation"
+        (elsewhere / "models").mkdir(parents=True)
+        (elsewhere / "models" / "model.bin").write_bytes(b"models")
+        link = self.layout.root / "Pandrator"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertEqual(inventory.as_dict()["links"], [str(link)])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertFalse((self.layout.data / "models" / "model.bin").exists())
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_the_stock_model_is_left_out_behind_a_link_too(self):
+        stock = "tts_models--multilingual--multi-dataset--xtts_v2"
+        cache = self.layout.root / "cache-of-models" / "stock"
+        cache.mkdir(parents=True)
+        (cache / "model.pth").write_bytes(b"the downloaded model")
+        models = self.layout.root / "xtts2_api" / "xtts_models"
+        (models / "MyVoice").mkdir(parents=True)
+        (models / "MyVoice" / "model.pth").write_bytes(b"trained")
+        (models / stock).symlink_to(cache, target_is_directory=True)
+
+        reconcile_legacy_data(
+            self.layout, inventory=legacy_data_inventory(self.layout)
+        )
+        copied = self.layout.data / "models" / "xtts"
+        self.assertTrue((copied / "MyVoice" / "model.pth").is_file())
+        self.assertFalse((copied / stock).exists())
+
+    def test_a_library_left_in_the_middle_of_a_change_is_copied_without_it(self):
+        folder = Path(self.temporary.name) / "interrupted"
+        folder.mkdir()
+        library = folder / "pandrator.sqlite3"
+        with closing(sqlite3.connect(library)) as database:
+            database.execute("PRAGMA journal_mode=DELETE")
+            database.execute("CREATE TABLE kept (value TEXT)")
+            database.executemany(
+                "INSERT INTO kept VALUES (?)", [("before",)] * 2_000
+            )
+            database.commit()
+            # A small cache makes SQLite write the change before its commit.
+            database.execute("PRAGMA cache_size=1")
+            database.execute("UPDATE kept SET value = 'half done'")
+            left = Path(self.temporary.name) / "left"
+            left.mkdir()
+            for path in (library, Path(f"{library}-journal")):
+                shutil.copyfile(path, left / path.name)
+            database.rollback()
+        source = left / library.name
+        source.chmod(0o600)
+        before = source.read_bytes()
+
+        destination = Path(self.temporary.name) / "copy" / library.name
+        legacy_data_module._copy_file(source, destination)
+
+        with closing(sqlite3.connect(destination)) as database:
+            values = database.execute("SELECT DISTINCT value FROM kept").fetchall()
+        self.assertEqual(values, [("before",)])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(
+            [path.name for path in destination.parent.iterdir()], [library.name]
+        )
+        if os.name != "nt":
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
+
+    def test_a_library_protected_against_writing_can_be_used_after_the_copy(self):
+        source = Path(self.temporary.name) / "protected" / "pandrator.sqlite3"
+        source.parent.mkdir()
+        with closing(sqlite3.connect(source)) as database:
+            database.execute("CREATE TABLE kept (value TEXT)")
+            database.commit()
+        source.chmod(0o444)
+        self.addCleanup(source.chmod, 0o644)
+        destination = Path(self.temporary.name) / "copy" / source.name
+        legacy_data_module._copy_file(source, destination)
+        with closing(sqlite3.connect(destination)) as database:
+            database.execute("INSERT INTO kept VALUES ('new')")
+            database.commit()
+        self.assertFalse(source.stat().st_mode & 0o200)
+
+    def test_a_copy_that_is_read_only_is_taken_back(self):
+        copy = self.layout.data / "voices" / "one.wav"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"voice")
+        copy.chmod(0o444)
+        unlink = Path.unlink
+
+        def as_on_windows(path, missing_ok=False):
+            if not path.stat().st_mode & 0o200:
+                raise PermissionError(13, "Access is denied", str(path))
+            unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", as_on_windows):
+            legacy_data_module.rollback_legacy_data(self.layout, {"created": [str(copy)]})
+        self.assertFalse(copy.parent.exists())
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_inside_the_workspace_is_followed(self):
+        training = self.layout.root / "Pandrator" / "trained"
+        training.mkdir(parents=True)
+        (training / "voice.pth").write_bytes(b"trained model")
+        link = self.layout.root / "models"
+        link.symlink_to(training, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertIn(str(link), result["links"])
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_to_another_inventory_item_does_not_hide_it(self):
+        repository = self.layout.root / "Pandrator"
+        models = repository / "models"
+        models.mkdir(parents=True)
+        (models / "voice.pth").write_bytes(b"trained model")
+        link = self.layout.root / "models"
+        link.symlink_to(models, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        self.assertEqual({item.source for item in inventory.items}, {link, models})
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertEqual(result["conflicts"], [])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no links that lead to themselves")
+    def test_a_link_that_leads_to_itself_does_not_stop_the_inventory(self) -> None:
+        models = self.layout.root / "Pandrator" / "models"
+        models.mkdir(parents=True)
+        (models / "voice.bin").write_bytes(b"voice")
+        (models / "broken").symlink_to("broken")
+        outputs = self.layout.root / "Pandrator" / "Outputs"
+        outputs.symlink_to("Outputs")
+
+        inventory = legacy_data_inventory(self.layout)
+
+        self.assertIn(str(models / "broken"), inventory.links)
+        self.assertIn(str(outputs), inventory.links)
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.bin").read_bytes(), b"voice"
+        )
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_links_inside_an_item_do_not_loop_and_file_links_are_copied(self):
+        models = self.layout.root / "models"
+        trained = models / "trained"
+        trained.mkdir(parents=True)
+        (trained / "voice.pth").write_bytes(b"trained model")
+        (models / "back").symlink_to(models, target_is_directory=True)
+        (models / "alias.pth").symlink_to(trained / "voice.pth")
+
+        inventory = legacy_data_inventory(self.layout)
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "trained" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertEqual(
+            (self.layout.data / "models" / "alias.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertFalse((self.layout.data / "models" / "back").exists())
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_preserve_data_uninstall_saves_a_model_reached_through_a_link(self):
+        legacy = self.layout.root / "Pandrator"
+        trained = legacy / "trained"
+        trained.mkdir(parents=True)
+        (trained / "voice.pth").write_bytes(b"trained model")
+        (legacy / "models").symlink_to(trained, target_is_directory=True)
+        self.application.store.record_owned_path(
+            legacy,
+            owner_kind="legacy_component",
+            owner_id="pandrator",
+            evidence={"markers": ["Pandrator/pyproject.toml"]},
+        )
+
+        plan = self._plan()
+        operation = self._pending_operation(plan)
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(legacy.exists())
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        clear_uninstall_status(self.layout, operation.id)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_an_item_link_to_a_file_inside_the_workspace_is_copied(self):
+        (self.layout.root / "Pandrator").mkdir(parents=True)
+        target = self.layout.root / "Pandrator" / "other.json"
+        target.write_bytes(b'{"old": true}')
+        link = self.layout.root / "config.json"
+        link.symlink_to(target)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "config.json").read_bytes(),
+            b'{"old": true}',
+        )
+        self.assertGreaterEqual(inventory.size_bytes, len(b'{"old": true}'))
+        first_digest = inventory.revision_digest
+        target.write_bytes(b'{"updated": true}')
+        second = legacy_data_inventory(self.layout)
+        self.assertGreaterEqual(second.size_bytes, len(b'{"updated": true}'))
+        self.assertNotEqual(first_digest, second.revision_digest)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_file_link_inside_an_item_uses_the_target_fingerprint(self):
+        models = self.layout.root / "models"
+        models.mkdir()
+        target = self.layout.root / "Pandrator" / "trained" / "voice.pth"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"trained model")
+        (models / "alias.pth").symlink_to(target)
+
+        first = legacy_data_inventory(self.layout)
+        self.assertEqual(first.size_bytes, len(b"trained model"))
+        target.write_bytes(b"trained model with more bytes")
+        second = legacy_data_inventory(self.layout)
+        self.assertEqual(second.size_bytes, len(b"trained model with more bytes"))
+        self.assertNotEqual(first.revision_digest, second.revision_digest)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_broken_links_inside_the_workspace_are_listed_and_left(self):
+        link = self.layout.root / "models"
+        link.symlink_to(self.layout.root / "missing")
+        outputs = self.layout.root / "Pandrator" / "Outputs"
+        outputs.mkdir(parents=True)
+        dangling = outputs / "dangling"
+        dangling.symlink_to(self.layout.root / "also-missing")
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        self.assertIn(str(dangling), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertIn(str(dangling), result["links"])
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_links_to_ancestors_or_the_data_folder_are_not_followed(self):
+        models = self.layout.root / "Pandrator" / "models"
+        models.mkdir(parents=True)
+        (models / "up").symlink_to(self.layout.root)
+        (models / "to-data").symlink_to(self.layout.data)
+        external = self.layout.root / "Pandrator" / "external"
+        external.mkdir()
+        (external / "into-data").symlink_to(self.layout.data)
+        (self.layout.data / "keep.txt").write_text("data", encoding="utf-8")
+        link = self.layout.root / "models"
+        link.symlink_to(external)
+
+        inventory = legacy_data_inventory(self.layout)
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertIn(str(external / "into-data"), result["links"])
+        self.assertEqual(
+            (self.layout.data / "keep.txt").read_text(encoding="utf-8"),
+            "data",
+        )
+        self.assertFalse((self.layout.data / "Pandrator").exists())
+        self.assertFalse((self.layout.data / "models" / "up").exists())
+        self.assertFalse((self.layout.data / "models" / "to-data").exists())
+
+        inventory = legacy_data_inventory(self.layout)
+        (models / "up").unlink()
+        (models / "to-data").unlink()
+        link.unlink()
+        link.symlink_to(models, target_is_directory=True)
+        result = reconcile_legacy_data(self.layout)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertFalse((self.layout.data / "Pandrator").exists())
+
     def test_default_plan_preserves_data_and_purge_needs_second_confirmation(self):
         preserved = self._plan()
         self.assertTrue(preserved.impacts["uninstall"]["preserve_data"])
@@ -714,7 +1138,7 @@ class ManagerUninstallTests(unittest.TestCase):
         quarantine.mkdir()
         child = quarantine / "cached-artifact.zip"
         child.write_bytes(b"artifact")
-        original = uninstall_module.shutil.rmtree
+        original = control_files_module.shutil.rmtree
         calls = 0
 
         def flaky(path):
@@ -726,7 +1150,7 @@ class ManagerUninstallTests(unittest.TestCase):
             return original(path)
 
         with mock.patch.object(
-            uninstall_module.shutil,
+            control_files_module.shutil,
             "rmtree",
             side_effect=flaky,
         ):
@@ -743,7 +1167,7 @@ class ManagerUninstallTests(unittest.TestCase):
         quarantine = Path(self.temporary.name) / "quarantine-lock"
         quarantine.mkdir()
         (quarantine / "cached-artifact.zip").write_bytes(b"artifact")
-        original = uninstall_module.shutil.rmtree
+        original = control_files_module.shutil.rmtree
         calls = 0
 
         def flaky(path):
@@ -757,7 +1181,7 @@ class ManagerUninstallTests(unittest.TestCase):
 
         with (
             mock.patch.object(
-                uninstall_module.shutil,
+                control_files_module.shutil,
                 "rmtree",
                 side_effect=flaky,
             ),
@@ -819,6 +1243,43 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertIsNone(
             read_uninstall_status(self.layout, operation_id)
         )
+
+    def test_a_menu_entry_that_could_not_be_removed_is_tried_again(self):
+        operation_id = "menu-left"
+        workspace = Path(self.temporary.name) / "removed"
+        workspace.mkdir()
+        layout = WorkspaceLayout.from_value(workspace)
+        uninstall_module._safe_control_root(layout, create=True)
+        payload = mock.Mock(
+            purge_data=False, export_data=None, cleanup_executable="helper"
+        )
+        quarantine = Path(self.temporary.name) / "nothing.quarantine"
+        remove = mock.Mock(side_effect=PermissionError("menu is read-only"))
+        login = mock.Mock()
+        with (
+            mock.patch.object(uninstall_module, "remove_desktop_entry", remove),
+            mock.patch.object(uninstall_module, "configure_tray_autostart", login),
+            mock.patch.object(
+                uninstall_module, "_retire_cleanup_runtime", return_value=None
+            ),
+        ):
+            finished = uninstall_module._finish_uninstall(
+                layout, payload, operation_id, quarantine
+            )
+            self.assertEqual("succeeded_with_cleanup_residue", finished["status"])
+            self.assertIn("menu is read-only", finished["message"])
+            uninstall_module._write_status(
+                uninstall_module.uninstall_status_path(layout, operation_id),
+                finished,
+            )
+            still = clear_uninstall_status(layout, operation_id)
+            assert still is not None
+            self.assertEqual("succeeded_with_cleanup_residue", still["status"])
+            remove.side_effect = None
+            cleared = clear_uninstall_status(layout, operation_id)
+        assert cleared is not None
+        self.assertEqual("succeeded", cleared["status"])
+        self.assertIsNone(read_uninstall_status(layout, operation_id))
 
     def test_clear_status_preserves_unexpected_residue_journal(self):
         operation_id = "unexpected-residue"
@@ -1022,6 +1483,34 @@ class ManagerUninstallTests(unittest.TestCase):
         start.assert_not_called()
         self.assertFalse(layout.root.exists())
         self.assertFalse(control.exists())
+
+    @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
+    def test_uninstall_removes_the_menu_entry(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            linux_desktop_entry_path,
+            linux_icon_path,
+        )
+
+        data_home = Path(os.environ["XDG_DATA_HOME"])
+        executable = self.layout.bin / "pandrator-manager-launcher"
+        install_desktop_entry(self.layout, executable, system="linux")
+        entry = linux_desktop_entry_path(environ=os.environ)
+        icon = linux_icon_path(environ=os.environ)
+        self.assertTrue(entry.is_file())
+        self.assertTrue(icon.is_file())
+        operation = self._pending_operation(self._plan())
+        with mock.patch.object(
+            uninstall_module, "_wait_for_old_manager"
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(entry.exists())
+        self.assertFalse(icon.exists())
+        self.assertTrue(entry.is_relative_to(data_home.resolve()))
 
     def test_external_helper_success_preserves_data_and_removes_software(self):
         operation = self._pending_operation(self._plan())
@@ -1528,7 +2017,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(export.is_file())
         clear_uninstall_status(self.layout, operation.id)
 
-    def test_tray_cleanup_failure_is_journaled_and_resume_retries(self):
+    def test_a_login_entry_that_could_not_be_removed_is_tried_again(self):
         operation = self._pending_operation(self._plan())
         configure_tray = self.tray_configurator
         registration = configure_tray(self.layout, enabled=True)
@@ -1559,20 +2048,22 @@ class ManagerUninstallTests(unittest.TestCase):
                 side_effect=fail_once,
             ),
         ):
-            interrupted = uninstall_module.run_uninstall_handoff(
+            finished = uninstall_module.run_uninstall_handoff(
                 self.layout.workspace,
                 operation.id,
             )
 
-        self.assertEqual(interrupted, 3)
+        # The rest is gone, and nobody has to keep it for the sake of one entry.
+        self.assertEqual(finished, 0)
         self.assertEqual(attempts, 1)
         self.assertTrue(registration.is_file())
-        self.assertEqual(pending_uninstalls(self.layout), (operation.id,))
-        read_uninstall_handoff(self.layout, operation.id)
-        self.assertTrue(uninstall_module._commit_path(self.layout, operation.id).is_file())
+        self.assertEqual(pending_uninstalls(self.layout), ())
+        self.assertFalse(self.layout.database.exists())
         status = read_uninstall_status(self.layout, operation.id)
         assert status is not None
-        self.assertEqual(status["status"], "cleanup_interrupted")
+        self.assertEqual(status["status"], "succeeded_with_cleanup_residue")
+        self.assertTrue(status["integrations_left"])
+        self.assertIsNone(status["cleanup_residue"])
         self.assertEqual(
             (self.layout.data / "user.txt").read_bytes(),
             data_before,
@@ -1589,16 +2080,11 @@ class ManagerUninstallTests(unittest.TestCase):
                 side_effect=fail_once,
             ),
         ):
-            resumed = uninstall_module.run_uninstall_handoff(
-                self.layout.workspace,
-                operation.id,
-            )
+            completed = clear_uninstall_status(self.layout, operation.id)
 
-        self.assertEqual(resumed, 0)
         self.assertEqual(attempts, 2)
         self.assertFalse(registration.exists())
-        self.assertEqual(pending_uninstalls(self.layout), ())
-        completed = read_uninstall_status(self.layout, operation.id)
+        self.assertIsNone(read_uninstall_status(self.layout, operation.id))
         assert completed is not None
         self.assertEqual(completed["status"], "succeeded")
         self.assertEqual(
@@ -1714,7 +2200,7 @@ class ManagerUninstallTests(unittest.TestCase):
             move(source, destination)
 
         with (
-            mock.patch.object(uninstall_module, "_held_by_another_program", return_value=True),
+            mock.patch.object(control_files_module, "held_by_another_program", return_value=True),
             mock.patch.object(uninstall_module.time, "sleep"),
             mock.patch.object(uninstall_module.os, "replace", side_effect=busy_twice),
         ):

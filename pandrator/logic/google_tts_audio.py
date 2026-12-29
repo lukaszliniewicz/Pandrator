@@ -8,11 +8,16 @@ from typing import Any
 
 import requests
 
+from .google_tts_catalogue_http import (
+    GOOGLE_VOICE_DESIGN_LITE_MODEL,
+    GOOGLE_VOICE_DESIGN_MODEL,
+)
+
 # Re-exported: the decoder raises it, and callers import it from here.
 from .tts_retry import TtsNoAudioError as TtsNoAudioError
 
 STRUCTURED_TTS_MODELS = frozenset(
-    {"gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"}
+    {GOOGLE_VOICE_DESIGN_MODEL, GOOGLE_VOICE_DESIGN_LITE_MODEL}
 )
 
 

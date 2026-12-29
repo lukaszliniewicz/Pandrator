@@ -281,6 +281,7 @@ def _runtime(root: Path, output: Path | None = None):
     return (
         SimpleNamespace(
             profile=profile,
+            current_profile=lambda: profile,
             require_application=lambda: application,
         ),
         application,
@@ -1120,6 +1121,7 @@ class McpEndToEndToolTests(unittest.TestCase):
             )
             runtime = SimpleNamespace(
                 profile=profile,
+                current_profile=lambda: profile,
                 require_application=lambda: application,
             )
             downloaded = download_artifact(

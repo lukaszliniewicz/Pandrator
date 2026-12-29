@@ -57,15 +57,17 @@ from .models import (
     MediaEditPlanRevision,
     Segment,
 )
+from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_revisions import activate_speech_revision
-from .speech_plan_workspace import freeze_speech_snapshot, plan_signature
+from .speech_plan_context import plan_signature
+from .speech_plan_workspace import freeze_speech_snapshot
 from .voiceover_repair import (
     RepairCancellation,
     _record_repair_outcome,
     _selection_state,
 )
-from .workspace import GenerationService, mark_output_assemblies_stale
+from .workspace import GenerationService
 
 logger = logging.getLogger(__name__)
 

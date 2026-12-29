@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
-from typing import Any, Protocol, cast
+from typing import Any, cast
 
 from sqlalchemy import and_, case, func, literal, or_, select, text, union_all
 from sqlalchemy.orm import Session
 
 from .access.contracts import AccessContext
 from .access.session_policy import require_session_access
+from .artifact_selection import STAGE_OUTPUT_ROLES, stage_histories
 from .database import Database
 from .models import (
     AgentRun,
@@ -29,70 +29,22 @@ from .models import (
 )
 from .outcome_plans import resolve_workflow_inputs
 from .source_resolution import PrimarySourceResolution
+from .subtitle_sources import subtitle_source_status_in_session
+from .workflow_inputs import workflow_transformations
 from .workflow_stage_types import StageDefinition
-
-
-class StageHistoriesProtocol(Protocol):
-    def __call__(
-        self,
-        session: Session,
-        session_id: str,
-        stage_keys: list[str] | tuple[str, ...],
-        *,
-        limit: int,
-    ) -> tuple[dict[str, dict[str, Any]], dict[str, Artifact]]: ...
-
-
-class LatestJobsProtocol(Protocol):
-    def __call__(
-        self,
-        session: Session,
-        session_id: str,
-        kinds: set[str],
-        *,
-        include_ids: set[str] | None,
-    ) -> list[Job]: ...
-
-
-class CorrectionAncestryProtocol(Protocol):
-    def __call__(
-        self,
-        session: Session,
-        *,
-        ancestor: Artifact,
-        output: Artifact,
-        session_id: str,
-    ) -> bool: ...
-
-
-class SubtitleReadinessProtocol(Protocol):
-    def __call__(
-        self,
-        session: Session,
-        session_id: str,
-        *,
-        primary: PrimarySourceResolution | None,
-    ) -> dict[str, Any]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class WorkflowSnapshotContext:
-    database: Database
-    definitions: Callable[[SessionRecord, list[Artifact] | None], tuple[StageDefinition, ...]]
-    matches_active_media_edit_revision: Callable[[Artifact, MediaEditPlanRevision | None], bool]
-    usable_input: Callable[[StageDefinition, Artifact, str], bool]
-    valid_translation_source: Callable[[StageDefinition, Artifact | None, str, str, set[str]], bool]
-    resolve_primary_source: Callable[[Session, str], PrimarySourceResolution]
-    current_artifacts_by_role: Callable[[Session, str, set[str]], list[Artifact]]
-    stage_output_roles: Callable[[], dict[str, tuple[str, ...]]]
-    stage_histories: StageHistoriesProtocol
-    history_preview_limit: Callable[[], int]
-    latest_jobs_by_kind: LatestJobsProtocol
-    workflow_transformations: Callable[[Session, str, OutcomePlan | None, Database], dict[str, Any]]
-    attached_source_artifact_ids: Callable[[Session, str], set[str]]
-    correction_output_descends_from: CorrectionAncestryProtocol
-    job_run_metrics: Callable[[Job], dict[str, Any]]
-    subtitle_source_status_in_session: SubtitleReadinessProtocol
+from .workflow_stages import (
+    WORKFLOW_HISTORY_PREVIEW_LIMIT,
+    _attached_source_artifact_ids,
+    _correction_output_descends_from,
+    _job_run_metrics,
+    _latest_current_artifacts_by_role,
+    _latest_jobs_by_kind,
+    _workflow_primary_source,
+    definitions,
+    matches_active_media_edit_revision,
+    usable_input,
+    valid_translation_source,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,12 +178,11 @@ class _CurrentInputs:
 
 
 def _current_inputs(
-    context: WorkflowSnapshotContext,
     session: Session,
     session_id: str,
     record: SessionRecord,
 ) -> _CurrentInputs:
-    primary_source = context.resolve_primary_source(session, session_id)
+    primary_source = _workflow_primary_source(session, session_id)
     attached_sources = [primary_source.artifact] if primary_source.artifact else []
     attached_source_ids = (
         frozenset({primary_source.artifact.id})
@@ -239,7 +190,7 @@ def _current_inputs(
         and primary_source.artifact is not None
         else frozenset()
     )
-    provisional_definitions = context.definitions(record, attached_sources)
+    provisional_definitions = definitions(record, attached_sources)
     relevant_roles = {
         role
         for definition in provisional_definitions
@@ -249,7 +200,7 @@ def _current_inputs(
         )
     }
     relevant_roles.add("upload")
-    latest_current_artifacts = context.current_artifacts_by_role(
+    latest_current_artifacts = _latest_current_artifacts_by_role(
         session,
         session_id,
         relevant_roles,
@@ -266,12 +217,11 @@ def _current_inputs(
         attached_source_ids=attached_source_ids,
         latest_current_artifacts=latest_current_artifacts,
         artifacts=artifacts,
-        definitions=context.definitions(record, artifacts),
+        definitions=definitions(record, artifacts),
     )
 
 
 def _artifacts_by_role(
-    context: WorkflowSnapshotContext,
     current: _CurrentInputs,
     selections: dict[str, Artifact],
     active_media_edit_revision: MediaEditPlanRevision | None,
@@ -281,14 +231,14 @@ def _artifacts_by_role(
 
     roles: dict[str, Artifact] = {}
     for artifact in selections.values():
-        if context.matches_active_media_edit_revision(
+        if matches_active_media_edit_revision(
             artifact, active_media_edit_revision
         ):
             roles.setdefault(artifact.role, artifact)
     for artifact in current.attached_sources:
         roles.setdefault("upload", artifact)
     for artifact in current.latest_current_artifacts:
-        if context.matches_active_media_edit_revision(
+        if matches_active_media_edit_revision(
             artifact, active_media_edit_revision
         ):
             roles.setdefault(artifact.role, artifact)
@@ -296,12 +246,12 @@ def _artifacts_by_role(
 
 
 def resolve_generation_input(
-    context: WorkflowSnapshotContext, session_id: str
+    database: Database, session_id: str
 ) -> dict[str, Any] | None:
     """Read the generate_audio stage's resolved input alone, with the same
     rules as `build_workflow_snapshot`."""
 
-    with context.database.session() as session:
+    with database.session() as session:
         record_row = session.execute(
             select(
                 SessionRecord,
@@ -322,7 +272,7 @@ def resolve_generation_input(
         if record_row is None:
             raise KeyError(session_id)
         record, outcome, active_media_edit_revision = record_row
-        current = _current_inputs(context, session, session_id, record)
+        current = _current_inputs(session, session_id, record)
         definition = next(
             (item for item in current.definitions if item.key == "generate_audio"),
             None,
@@ -335,11 +285,11 @@ def resolve_generation_input(
             else None
         )
         input_choices = resolve_workflow_inputs(record, outcome_value)
-        transformations = context.workflow_transformations(
+        transformations = workflow_transformations(
             session,
             session_id,
             outcome,
-            context.database,
+            database,
         )
         document_optimization_enabled = bool(
             transformations.get("llm_tts_document_optimization")
@@ -347,16 +297,16 @@ def resolve_generation_input(
         history_stage_keys = tuple(
             item.key
             for item in current.definitions
-            if item.key in context.stage_output_roles()
+            if item.key in STAGE_OUTPUT_ROLES
         )
-        histories, selections = context.stage_histories(
+        histories, selections = stage_histories(
             session,
             session_id,
             history_stage_keys,
-            limit=context.history_preview_limit(),
+            limit=WORKFLOW_HISTORY_PREVIEW_LIMIT,
         )
         roles = _artifacts_by_role(
-            context, current, selections, active_media_edit_revision
+            current, selections, active_media_edit_revision
         )
         prerequisite_roles = stage_prerequisite_roles(
             definition,
@@ -370,7 +320,7 @@ def resolve_generation_input(
                 roles[role]
                 for role in prerequisite_roles
                 if role in roles
-                and context.usable_input(
+                and usable_input(
                     definition,
                     roles[role],
                     record.workflow_kind,
@@ -435,9 +385,9 @@ def _latest_stage_agent_states(
 
 
 def build_workflow_snapshot(
-    context: WorkflowSnapshotContext, session_id: str, *, access_context: AccessContext | None = None,
+    database: Database, session_id: str, *, access_context: AccessContext | None = None,
 ) -> dict[str, Any]:
-    with (context.database.snapshot_session() if access_context is not None else context.database.session()) as session:
+    with (database.snapshot_session() if access_context is not None else database.session()) as session:
         if access_context is not None:
             require_session_access(session, access_context, session_id)
         record_row = session.execute(
@@ -488,7 +438,7 @@ def build_workflow_snapshot(
             ).get("source_artifact_id")
             or ""
         )
-        current_inputs = _current_inputs(context, session, session_id, record)
+        current_inputs = _current_inputs(session, session_id, record)
         primary_source = current_inputs.primary_source
         attached_sources = current_inputs.attached_sources
         attached_source_ids = set(current_inputs.attached_source_ids)
@@ -499,13 +449,13 @@ def build_workflow_snapshot(
         history_stage_keys = tuple(
             definition.key
             for definition in definitions
-            if definition.key in context.stage_output_roles()
+            if definition.key in STAGE_OUTPUT_ROLES
         )
-        histories, selections = context.stage_histories(
+        histories, selections = stage_histories(
             session,
             session_id,
             history_stage_keys,
-            limit=context.history_preview_limit(),
+            limit=WORKFLOW_HISTORY_PREVIEW_LIMIT,
         )
         generation_run = session.scalar(
             select(GenerationRun)
@@ -585,7 +535,7 @@ def build_workflow_snapshot(
             definition.job_kind for definition in definitions if definition.job_kind
         }
         job_kinds.add("workflow.continue")
-        latest_jobs = context.latest_jobs_by_kind(
+        latest_jobs = _latest_jobs_by_kind(
             session,
             session_id,
             job_kinds,
@@ -620,7 +570,7 @@ def build_workflow_snapshot(
             for job in latest_jobs
         )
         roles = _artifacts_by_role(
-            context, current_inputs, selections, active_media_edit_revision
+            current_inputs, selections, active_media_edit_revision
         )
         artifact: Artifact | None
         completed_generation_run = (
@@ -643,7 +593,7 @@ def build_workflow_snapshot(
                 else None
             )
         )
-        transformations = context.workflow_transformations(session, session_id, outcome, context.database)
+        transformations = workflow_transformations(session, session_id, outcome, database)
         optimization_enabled = bool(transformations.get("llm_tts_optimization"))
         document_optimization_enabled = bool(
             transformations.get("llm_tts_document_optimization")
@@ -657,7 +607,7 @@ def build_workflow_snapshot(
         latest_roles = {
             artifact.role: artifact
             for artifact in latest_current_artifacts
-            if context.matches_active_media_edit_revision(
+            if matches_active_media_edit_revision(
                 artifact, active_media_edit_revision
             )
         }
@@ -738,7 +688,7 @@ def build_workflow_snapshot(
             )
             if (
                 artifact is not None
-                and not context.matches_active_media_edit_revision(
+                and not matches_active_media_edit_revision(
                     artifact, active_media_edit_revision
                 )
             ):
@@ -816,9 +766,9 @@ def build_workflow_snapshot(
                     and candidate.id not in attached_source_ids
                 ):
                     attached_source_ids.update(
-                        context.attached_source_artifact_ids(session, session_id)
+                        _attached_source_artifact_ids(session, session_id)
                     )
-                if context.valid_translation_source(
+                if valid_translation_source(
                     effective_definition,
                     candidate,
                     record.workflow_kind,
@@ -831,7 +781,7 @@ def build_workflow_snapshot(
                     roles[role]
                     for role in prerequisite_roles
                     if role in roles
-                    and context.usable_input(
+                    and usable_input(
                         effective_definition,
                         roles[role],
                         record.workflow_kind,
@@ -856,7 +806,7 @@ def build_workflow_snapshot(
                     # revision interchangeable with that selection.
                     artifact_matches_prerequisite = bool(
                         recorded_source_id == prerequisite.id
-                        or context.correction_output_descends_from(
+                        or _correction_output_descends_from(
                             session,
                             ancestor=prerequisite,
                             output=artifact,
@@ -1003,7 +953,7 @@ def build_workflow_snapshot(
                 usage_scope["usage_stage"] = "tts_optimization"
             stage_usage_scopes[definition.key] = usage_scope
             run_metrics = (
-                context.job_run_metrics(metric_job) if metric_job is not None else None
+                _job_run_metrics(metric_job) if metric_job is not None else None
             )
             if active and status == "failed":
                 stage_detail = active.error_message
@@ -1166,7 +1116,7 @@ def build_workflow_snapshot(
                 scope["job_id"] = linked_job_id
                 metric_job = job_by_id.get(linked_job_id)
                 if metric_job is not None:
-                    stage["run_metrics"] = context.job_run_metrics(metric_job)
+                    stage["run_metrics"] = _job_run_metrics(metric_job)
         metric_job_ids = {
             scope["job_id"]
             for scope in stage_usage_scopes.values()
@@ -1308,7 +1258,7 @@ def build_workflow_snapshot(
                 "model_id": " · ".join(models),
                 "created_at": created_at.isoformat() if created_at else None,
             }
-        source_readiness = context.subtitle_source_status_in_session(
+        source_readiness = subtitle_source_status_in_session(
             session, session_id, primary=primary_source
         )
         if source_readiness["adoption_required"]:

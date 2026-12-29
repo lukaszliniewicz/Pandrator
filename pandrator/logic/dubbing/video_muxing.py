@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol, cast
@@ -21,14 +22,15 @@ class _KeepRangeBounds(Protocol):
 
 
 def escape_ffmpeg_subtitles_filter_path(path: str) -> str:
-    """Escape an absolute subtitle path for FFmpeg's subtitles filter."""
+    """Write a path as the value of a filter option, to stand without quotes.
+
+    FFmpeg reads it twice, as part of the list of filters and then as an option
+    of one. Between quotes a backslash protects nothing, so an apostrophe in a
+    person's user name would end the value there.
+    """
     normalized_path = os.path.abspath(path).replace("\\", "/")
-    escaped_path = normalized_path.replace(":", r"\:")
-    escaped_path = escaped_path.replace("'", r"\'")
-    escaped_path = escaped_path.replace(",", r"\,")
-    escaped_path = escaped_path.replace("[", r"\[")
-    escaped_path = escaped_path.replace("]", r"\]")
-    return escaped_path
+    option = re.sub(r"([\\':])", r"\\\1", normalized_path)
+    return re.sub(r"([\\'\[\],;])", r"\\\1", option)
 
 
 BURN_VIDEO_ENCODERS = {
@@ -439,8 +441,6 @@ def build_add_subtitles_command(
     synced_video_path: str,
     equalized_srt_path: str,
     temp_output_path: str,
-    subtitle_mode: str = "soft",
-    subtitle_language: str = "en",
     ffmpeg_executable: str = "ffmpeg",
     video_encoder: str = "libx264",
     video_quality: int = 18,
@@ -453,67 +453,35 @@ def build_add_subtitles_command(
     *,
     drop_chapters: bool = False,
 ) -> list[str]:
-    """Build the FFmpeg command for soft or burned subtitle output."""
-    normalized_mode = str(subtitle_mode or "soft").strip().lower()
-    if normalized_mode not in {"soft", "burned"}:
-        normalized_mode = "soft"
-
-    if normalized_mode == "burned":
-        escaped_subtitle_path = escape_ffmpeg_subtitles_filter_path(equalized_srt_path)
-        # tpad runs BEFORE libass so captions during the extended tail render
-        # from the subtitle timeline instead of cloning an already-burned frame.
-        tail_filters = _tail_clip_filter(tail_extension_seconds)
-        before_input, arguments = _video_transcode_arguments(
-            video_encoder=video_encoder,
-            video_quality=video_quality,
-            video_speed=video_speed,
-            audio_codec=audio_codec,
-            audio_bitrate=audio_bitrate,
-            hardware_device=hardware_device,
-            video_resolution=video_resolution,
-            # Scale is inserted first by the shared builder so libass renders
-            # text at the requested output size.
-            extra_filters=(
-                *tail_filters,
-                f"subtitles=filename='{escaped_subtitle_path}'",
-            ),
-        )
-        return [
-            ffmpeg_executable,
-            "-y",
-            *before_input,
-            *LOCAL_MEDIA_INPUT_OPTIONS,
-            "-i",
-            synced_video_path,
-            *(["-map", "0:v:0", "-map", "0:a?", "-map_chapters", "-1"] if drop_chapters else []),
-            *arguments,
-            "-movflags",
-            "+faststart",
-            temp_output_path,
-        ]
-
-    subtitle_language_code = ffmpeg_subtitle_language_code(subtitle_language)
-    subtitle_title = subtitle_language_title(subtitle_language)
+    """Build the FFmpeg command for burned-in subtitle output."""
+    escaped_subtitle_path = escape_ffmpeg_subtitles_filter_path(equalized_srt_path)
+    # tpad runs BEFORE libass so captions during the extended tail render
+    # from the subtitle timeline instead of cloning an already-burned frame.
+    tail_filters = _tail_clip_filter(tail_extension_seconds)
+    before_input, arguments = _video_transcode_arguments(
+        video_encoder=video_encoder,
+        video_quality=video_quality,
+        video_speed=video_speed,
+        audio_codec=audio_codec,
+        audio_bitrate=audio_bitrate,
+        hardware_device=hardware_device,
+        video_resolution=video_resolution,
+        # Scale is inserted first by the shared builder so libass renders
+        # text at the requested output size.
+        extra_filters=(
+            *tail_filters,
+            f"subtitles=filename={escaped_subtitle_path}",
+        ),
+    )
     return [
         ffmpeg_executable,
         "-y",
+        *before_input,
         *LOCAL_MEDIA_INPUT_OPTIONS,
         "-i",
         synced_video_path,
-        *LOCAL_MEDIA_INPUT_OPTIONS,
-        "-i",
-        equalized_srt_path,
-        *(["-map", "0:v:0", "-map", "0:a?", "-map", "1:0", "-map_chapters", "-1"] if drop_chapters else []),
-        "-c",
-        "copy",
-        "-c:s",
-        "mov_text",
-        "-metadata:s:s:0",
-        f"language={subtitle_language_code}",
-        "-metadata:s:s:0",
-        f"title={subtitle_title}",
-        "-metadata:s:s:0",
-        f"handler_name={subtitle_title}",
+        *(["-map", "0:v:0", "-map", "0:a?", "-map_chapters", "-1"] if drop_chapters else []),
+        *arguments,
         "-movflags",
         "+faststart",
         temp_output_path,

@@ -59,7 +59,8 @@ from .models import (
 from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .settings_policy import stable_hash
 from .sound_project_revisions import activate_speech_revision
-from .speech_plan_workspace import freeze_speech_snapshot, plan_signature
+from .speech_plan_context import plan_signature
+from .speech_plan_workspace import freeze_speech_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -300,7 +301,7 @@ def advance_timing(
     )
     source = work / "timing-input.wav"
     duration = assemble_audio_plan(
-        plan, source, backend="streaming", work_dir=work, cancel_event=cancel_event
+        plan, source, work_dir=work, cancel_event=cancel_event
     ).duration_ms
     if trim_silence_enabled_from_settings(settings):
         # Assembly fits the trimmed block, so the preview measures that one.
@@ -401,7 +402,6 @@ def _take_speech_spans(
         duration = assemble_audio_plan(
             plan,
             decoded,
-            backend="streaming",
             work_dir=directory,
             cancel_event=cancel_event,
         ).duration_ms
@@ -2057,61 +2057,60 @@ def preview_early_blocks(
                 )
             cursor = rebuilt.cursor
             start_index = rebuilt.start_index
-        with database.session() as session:
-            for index in range(start_index, len(groups)):
-                group = groups[index]
-                if event.is_set():
-                    break
-                inspection = _inspect_group(
-                    group,
-                    index,
-                    groups,
-                    cursor,
-                    audio_settings,
-                    tts_settings,
-                    resolved_thresholds,
-                    work,
-                    event,
-                )
-                checked += 1
-                boundary = inspection.boundary
-                if boundary is None:
-                    cursor = inspection.baseline_cursor
-                    continue
-                skipped = neighbour_growth_precheck(
-                    estimated_advance_ms=boundary.estimated_advance_ms,
-                    pause_ms=pause_ms,
-                )
-                neighbours = (
-                    _context_neighbour_count(groups, index, tts_settings)
-                    if context_mode != "off"
-                    else 0
-                )
-                entry_delay = max(0, cursor - group.start_ms)
-                calls = 0 if skipped else 2 + neighbours
-                estimated_calls += calls
-                candidates.append(
-                    {
-                        "ordinal": group.segments[0].ordinal,
-                        "segment_id": group.segments[0].id,
-                        "shortfall_ms": max(
-                            0,
-                            (group.end_ms - group.start_ms)
-                            - inspection.original_audio_ms
-                            - inspection.start_delay_ms
-                            - entry_delay,
-                        ),
-                        "proposed_split": {
-                            "start_ms": boundary.start_ms,
-                            "boundary_ms": boundary.boundary_ms,
-                            "end_ms": boundary.end_ms,
-                            "estimated_advance_ms": boundary.estimated_advance_ms,
-                        },
-                        "estimated_synthesis_calls": calls,
-                        "skipped_reason": skipped,
-                    }
-                )
+        for index in range(start_index, len(groups)):
+            group = groups[index]
+            if event.is_set():
+                break
+            inspection = _inspect_group(
+                group,
+                index,
+                groups,
+                cursor,
+                audio_settings,
+                tts_settings,
+                resolved_thresholds,
+                work,
+                event,
+            )
+            checked += 1
+            boundary = inspection.boundary
+            if boundary is None:
                 cursor = inspection.baseline_cursor
+                continue
+            skipped = neighbour_growth_precheck(
+                estimated_advance_ms=boundary.estimated_advance_ms,
+                pause_ms=pause_ms,
+            )
+            neighbours = (
+                _context_neighbour_count(groups, index, tts_settings)
+                if context_mode != "off"
+                else 0
+            )
+            entry_delay = max(0, cursor - group.start_ms)
+            calls = 0 if skipped else 2 + neighbours
+            estimated_calls += calls
+            candidates.append(
+                {
+                    "ordinal": group.segments[0].ordinal,
+                    "segment_id": group.segments[0].id,
+                    "shortfall_ms": max(
+                        0,
+                        (group.end_ms - group.start_ms)
+                        - inspection.original_audio_ms
+                        - inspection.start_delay_ms
+                        - entry_delay,
+                    ),
+                    "proposed_split": {
+                        "start_ms": boundary.start_ms,
+                        "boundary_ms": boundary.boundary_ms,
+                        "end_ms": boundary.end_ms,
+                        "estimated_advance_ms": boundary.estimated_advance_ms,
+                    },
+                    "estimated_synthesis_calls": calls,
+                    "skipped_reason": skipped,
+                }
+            )
+            cursor = inspection.baseline_cursor
     return {
         "preview": True,
         "generation_run_id": run_id,

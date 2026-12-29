@@ -105,7 +105,7 @@ def _add_user(
             is_instance_admin=administrator,
         )
         session.add(user)
-        session.flush([user])
+        session.flush()
         credential = UserCredential(
             user_id=identifier,
             login_name=login_name or f"user-{identifier[:8]}",
@@ -120,7 +120,7 @@ def _add_user(
             revision=1,
         )
         session.add_all([credential, workspace])
-        session.flush([credential, workspace])
+        session.flush()
         session.add(
             WorkspaceMembership(
                 workspace_id=workspace.id,

@@ -66,11 +66,6 @@ TARGETS = (
         ROOT / "pyproject.toml",
         ("ocr", "text-normalization", "credential-stores"),
     ),
-    (
-        ROOT / "requirements-installer.txt",
-        ROOT / "pandrator_installer" / "pyproject.toml",
-        (),
-    ),
 )
 
 

@@ -17,13 +17,13 @@ from pandrator.web import performance_plans as plans
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.speech_annotation_records import record_markup
-from pandrator.web.speech_plan_preview import preview_speech_segment
-from pandrator.web.speech_plan_workspace import (
-    freeze_speech_snapshot,
+from pandrator.web.generation_performance_snapshot import (
     frozen_semantic_contexts,
     segment_performance_settings,
 )
+from pandrator.web.speech_annotation_records import record_markup
+from pandrator.web.speech_plan_preview import preview_speech_segment
+from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from pandrator_mcp.schemas.performance import CreatePerformancePlanInput
 
 
@@ -134,6 +134,16 @@ def adopt(case, plan):
     )
     assert response.status_code == 200, response.get_json()
     return get(case, plan)
+
+
+def test_a_manual_draft_can_be_claimed_by_an_assistant(case):
+    """Its batches wait there from the start; without them nothing is left to do."""
+    plan = create(case, mode="manual")
+    claimed = case["post"]("/" + plan["id"] + "/claim")
+    assert claimed.status_code == 200, claimed.get_json()
+    claimed = claimed.get_json()
+    assert claimed["batch"] is not None, claimed
+    assert len(claimed["batch"]["items"]) == get(case, plan)["total"]
 
 
 def test_manual_plan_adoption_and_immutable_copy(case):
@@ -665,6 +675,114 @@ def test_llm_runner_checkpoints_and_resumes_without_replaying_completed_work(cas
         assert all(event.model_id == "local/test" for event in events)
 
 
+def test_cancelled_performance_job_ends_cancelled_through_the_queue(case):
+    from types import SimpleNamespace
+
+    from pandrator.logic.llm_handler import ChatCompletionResult
+    from pandrator.web.jobs import Worker
+
+    plan = create(case, mode="llm", model_name="local/test")
+    job_id = plan["job_id"]
+    services = case["services"]
+    partial = ChatCompletionResult(
+        model="local/test",
+        usage={"prompt_tokens": 3, "provider_response_count": 1},
+        cost=0.02,
+        cost_source="fixture",
+    )
+
+    def canceled(**_kwargs):
+        services["jobs"].request_cancel(job_id)
+        cancel_event = _kwargs.get("cancel_event")
+        assert cancel_event is not None and cancel_event.wait(5)
+        error = InterruptedError("The language model request was cancelled.")
+        error.result = partial  # type: ignore[attr-defined]
+        raise error
+
+    with (
+        patch(
+            "pandrator.web.provider_settings.build_llm_settings",
+            return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
+        ),
+        patch(
+            "pandrator.logic.llm_handler.chat_completion_with_metadata",
+            side_effect=canceled,
+        ),
+    ):
+        assert Worker(
+            services["jobs"],
+            "performance-worker",
+            services["workflow_handlers"].handlers(),
+        ).run_once()
+    assert services["jobs"].get(job_id).status == "canceled"
+    with services["database"].session() as session:
+        events = list(
+            session.scalars(
+                select(m.UsageEvent).where(m.UsageEvent.session_id == case["session_id"])
+            )
+        )
+        assert len(events) == 1
+        assert events[0].stage == "performance_planning"
+        assert events[0].input_tokens == 3
+        assert events[0].cost_usd == pytest.approx(0.02)
+
+
+def test_failed_model_request_keeps_its_spent_usage(case):
+    from types import SimpleNamespace
+
+    from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+    plan = create(case, mode="passive", batch_size=1)
+    handlers = case["services"]["workflow_handlers"]
+    payload = {"session_id": case["session_id"], "performance_plan_id": plan["id"]}
+    partial = ChatCompletionResult(
+        model="local/test",
+        usage={
+            "prompt_tokens": 11,
+            "completion_tokens": 3,
+            "provider_response_count": 1,
+        },
+        cost=0.03,
+        cost_source="fixture",
+    )
+
+    def refused(**_kwargs):
+        raise LLMRequestError(
+            "The provider refused the request.",
+            status_code=401,
+            result=partial,
+        )
+
+    with (
+        patch(
+            "pandrator.web.provider_settings.build_llm_settings",
+            return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
+        ),
+        patch(
+            "pandrator.logic.llm_handler.chat_completion_with_metadata",
+            side_effect=refused,
+        ),
+        pytest.raises(LLMRequestError),
+    ):
+        plans.run_analysis(
+            handlers, payload, lambda *args: None, threading.Event()
+        )
+
+    with case["services"]["database"].session() as session:
+        events = list(
+            session.scalars(
+                select(m.UsageEvent).where(
+                    m.UsageEvent.session_id == case["session_id"]
+                )
+            )
+        )
+        assert len(events) == 1
+        assert events[0].stage == "performance_planning"
+        assert events[0].input_tokens == 11 and events[0].output_tokens == 3
+        assert events[0].cost_usd == pytest.approx(0.03)
+        assert events[0].raw_usage_json["response_count"] == 1
+
+
 def test_missing_performance_is_inspectable_but_generation_still_rejects_it(case):
     snapshot = {
         "tts": {
@@ -723,7 +841,6 @@ def test_real_generation_runner_applies_frozen_performance_to_each_short_request
     capabilities = TtsCapabilities(
         batch_synthesis=batch_size > 1,
         streaming_batch=batch_size > 1,
-        default_batch_size=batch_size,
         max_batch_size=batch_size,
     )
     with (

@@ -17,6 +17,7 @@ from .components.runtime_bootstrap import (
 )
 from .components.slots import active_component_path
 from .context import WorkspaceLayout
+from .environments import pixi_executable
 from .errors import ManagerError
 from .models import (
     ComputeVariant,
@@ -27,6 +28,7 @@ from .models import (
 )
 from .network import EndpointExposure
 from .releases.bundles import active_release_bundle
+from .tls import ca_bundle_environment
 
 PANDRATOR_API_SERVICE = "pandrator.api"
 PANDRATOR_MCP_SERVICE = "pandrator.mcp"
@@ -153,11 +155,12 @@ def _pixi_python(layout: WorkspaceLayout, root: Path) -> tuple[str, ...]:
     # `pixi run` creates/synchronizes the private environment from the
     # checked-in lock file. A frozen manager executable is not a Python
     # interpreter and must never receive `-m pandrator`.
+    manifest = root / "pixi.toml"
     return (
-        str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
+        str(pixi_executable(layout, manifest)),
         "run",
         "--manifest-path",
-        str(root / "pixi.toml"),
+        str(manifest),
         "--locked",
         "python",
     )
@@ -296,6 +299,7 @@ def pandrator_runtime_specs(
         "PANDRATOR_MANAGER_DESCRIPTOR": str(layout.descriptor),
         "PANDRATOR_MANAGER_CREDENTIAL": str(layout.credential),
         "PANDRATOR_WORKSPACE": str(layout.workspace),
+        **ca_bundle_environment({**os.environ, **(preferences or {})}),
         **(preferences or {}),
         "PANDRATOR_EXPECTED_WORKERS": worker_count,
     }
@@ -421,7 +425,6 @@ def pandrator_runtime_specs(
                 ),
                 startup_timeout_seconds=60,
                 restart=RestartPolicy(maximum_restarts=3),
-                required=False,
             )
         )
     for index, service_id in enumerate(PANDRATOR_WORKER_SERVICES[:int(worker_count)], 1):
@@ -457,7 +460,7 @@ def silero_runtime_spec(
     port: int = 8001,
 ) -> ManagedProcessSpec:
     repository = layout.root / "silero-fastapi"
-    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+    pixi = pixi_executable(layout)
     return ManagedProcessSpec(
         service_id="tts.silero",
         component_id="silero",
@@ -503,7 +506,7 @@ def component_runtime_spec(
     root = active_component_path(layout, component_id)
     if root is None:
         return None
-    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+    pixi = pixi_executable(layout)
     compute = resolved.compute.value
     quantization = resolved.quantization
     options = resolved.options
@@ -512,6 +515,7 @@ def component_runtime_spec(
         "HF_HOME": str(layout.cache / "huggingface"),
         "PIP_CACHE_DIR": str(layout.cache / "pip"),
         **pixi_environment(layout),
+        **ca_bundle_environment(os.environ),
         "PANDRATOR_MODELS_DIR": str(layout.data / "models"),
     }
 
@@ -566,6 +570,8 @@ def component_runtime_spec(
             label="XTTS v2",
             port=8020,
             arguments=("--backend", compute),
+            # Without it XTTS listens on every network this computer is in.
+            environment={"XTTS_HOST": "127.0.0.1"},
         )
     if component_id == "audio_cpp":
         executable = root / ("audiocpp_server.exe" if os.name == "nt" else "audiocpp_server")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pandrator-manager"
-version = "0.9.41"
+version = "0.9.42"
 description = "Per-user installation, update, repair, and runtime manager for Pandrator"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
   "certifi>=2026.10.23",
-  "cryptography>=50.0.2,<51",
+  "cryptography>=50.0.2,<52",
   "dbus-next==0.2.3",
   "dulwich>=1.2.20,<2",
   "flask>=3.1,<4",
@@ -22,6 +22,7 @@ dependencies = [
   "pystray>=0.19,<1",
   "pydantic>=2.10,<3",
   "requests>=2.32,<3",
+  "urllib3>=2.3",
   "waitress>=3.0.1,<4",
 ]
 
@@ -39,7 +40,6 @@ dev = [
 pandrator-manager = "pandrator_manager.cli:main"
 pandrator-manager-launcher = "pandrator_manager.launcher:main"
 pandrator-tray = "pandrator_manager.tray:main"
-pandrator-installer = "pandrator_manager.compat:main"
 
 [project.urls]
 Homepage = "https://github.com/lukaszliniewicz/Pandrator"
@@ -84,7 +84,6 @@ pandrator_manager = "."
 [tool.setuptools.package-data]
 "pandrator_manager" = [
   "audio_cpp_inventory.json",
-  "audio_cpp_curation.json",
   "audio_cpp_model_metadata.json",
   "model_measurements.json",
   "provider_policy.json",

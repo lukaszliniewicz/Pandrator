@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
+  import { remember as storeLocally, remembered } from './browser-storage';
   import { onMount } from 'svelte';
   import type {
     ProjectOperation,
@@ -11,7 +12,7 @@
   import { ApiError, createId } from './api';
   import { errorMessage } from './errors';
   import { browserStorageKey } from './browser-identity';
-  import { translationLanguageName } from './translation-project-display';
+  import { languageLabel } from './language-registry';
 
   let {
     project,
@@ -63,7 +64,7 @@
       clearTimeout(bundleTimer);
     }
     operation = value;
-    sessionStorage.setItem(storageKey, value.id);
+    storeLocally(storageKey, value.id, 'sessionStorage');
     schedulePoll();
   }
   async function collect() {
@@ -282,9 +283,10 @@
   }
   onMount(() => {
     alive = true;
-    const id = sessionStorage.getItem(storageKey);
+    const id = remembered(storageKey, 'sessionStorage');
     // A preview made while this loads replaces the stored operation.
-    const wanted = () => alive && sessionStorage.getItem(storageKey) === id;
+    const wanted = () =>
+      alive && remembered(storageKey, 'sessionStorage') === id;
     if (id)
       void translationProjectApi
         .operation(id)
@@ -295,7 +297,7 @@
           if (!wanted()) return;
           // A server that is restarting or updating still has the operation.
           if (caught instanceof ApiError && caught.status === 404)
-            sessionStorage.removeItem(storageKey);
+            storeLocally(storageKey, null, 'sessionStorage');
           else error = errorMessage(caught);
         });
     return () => {
@@ -342,7 +344,9 @@
       onclick={() => preview('export')}>Export selected</button
     >
   </div>
-  {#if error}<p class="mt-3 text-sm text-red-500" role="alert">{error}</p>{/if}
+  {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
+      {error}
+    </p>{/if}
   {#if operation}
     <div class="mt-5 border-t border-[var(--line)] pt-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -370,13 +374,13 @@
               {#if child.session_id && !child.session_deleted}<a
                   class="font-semibold text-[var(--accent)]"
                   href={`/sessions/${child.session_id}`}
-                  >{translationLanguageName(child.target_language)}</a
+                  >{languageLabel(child.target_language)}</a
                 >{:else}<span class="font-semibold"
-                  >{translationLanguageName(child.target_language)}</span
+                  >{languageLabel(child.target_language)}</span
                 >{/if}<span>{child.state.replaceAll('_', ' ')}</span>
             </div>
             {#if child.reason || child.error?.message}<p
-                class="mt-1 text-red-500"
+                class="mt-1 text-[var(--danger)]"
               >
                 {child.reason || child.error?.message}
               </p>{/if}
@@ -386,7 +390,7 @@
               </p>{/if}
             {#if typeof child.progress === 'number' && ['running', 'queued', 'canceling'].includes(child.state)}<progress
                 class="mt-2 w-full"
-                aria-label={`${translationLanguageName(child.target_language)} progress`}
+                aria-label={`${languageLabel(child.target_language)} progress`}
                 max="1"
                 value={child.progress}
               ></progress>{/if}
@@ -468,8 +472,8 @@
             <ul class="mt-3 space-y-2 text-sm">
               {#each manifest.manifest.languages as language (language.branch_id)}<li
                 >
-                  <strong>{translationLanguageName(language.language)}</strong
-                  >{#if language.reason}<p class="text-red-500">
+                  <strong>{languageLabel(language.language)}</strong
+                  >{#if language.reason}<p class="text-[var(--danger)]">
                       {language.reason}
                     </p>{/if}
                   {#each language.artifacts as file (file.artifact_id)}<a

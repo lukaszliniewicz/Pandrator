@@ -113,6 +113,22 @@ class ManagerStore:
             ).fetchone()
             return int(row["version"])
 
+    def prune_old_records(self, *, now: datetime | None = None) -> None:
+        timestamp = _timestamp(now)
+        with self.transaction(write=True) as connection:
+            connection.execute(
+                "DELETE FROM api_idempotency WHERE created_at < ?",
+                (timestamp - 86400,),
+            )
+            connection.execute(
+                """
+                DELETE FROM plans
+                WHERE expires_at < ?
+                  AND plan_id NOT IN (SELECT plan_id FROM operations)
+                """,
+                (timestamp,),
+            )
+
     def configuration_revision(self) -> int:
         with self.transaction() as connection:
             row = connection.execute(
@@ -128,9 +144,8 @@ class ManagerStore:
             ).fetchone()
         return json.loads(row["value_json"]) if row else default
 
-    def set_setting(self, key: str, value: Any) -> None:
-        if not key or len(key) > 200:
-            raise ValueError("Setting key is invalid.")
+    def save_setting(self, key: str, value: Any) -> None:
+        now = _timestamp()
         with self.transaction(write=True) as connection:
             connection.execute(
                 """
@@ -139,7 +154,7 @@ class ManagerStore:
                     value_json=excluded.value_json,
                     updated_at=excluded.updated_at
                 """,
-                (key, _json(value), _timestamp()),
+                (key, _json(value), now),
             )
 
     def bump_configuration_revision(self) -> int:
@@ -467,91 +482,6 @@ class ManagerStore:
             raise NotFoundError("Operation plan was not found.", {"plan_id": plan_id})
         return OperationPlan.model_validate_json(row["plan_json"])
 
-    def consume_plan(
-        self,
-        plan_id: str,
-        *,
-        now: datetime,
-        expected_digest: str,
-    ) -> OperationPlan:
-        timestamp = _timestamp(now)
-        with self.transaction(write=True) as connection:
-            row = connection.execute(
-                "SELECT plan_json, digest, expires_at, consumed_at FROM plans WHERE plan_id=?",
-                (plan_id,),
-            ).fetchone()
-            if row is None:
-                raise NotFoundError("Operation plan was not found.", {"plan_id": plan_id})
-            if row["digest"] != expected_digest:
-                raise ConflictError("Operation plan digest does not match.")
-            if row["expires_at"] <= timestamp:
-                raise ConflictError("Operation plan has expired.", {"plan_id": plan_id})
-            if row["consumed_at"] is not None:
-                raise ConflictError("Operation plan was already consumed.", {"plan_id": plan_id})
-            connection.execute(
-                "UPDATE plans SET consumed_at=? WHERE plan_id=?",
-                (timestamp, plan_id),
-            )
-            return OperationPlan.model_validate_json(row["plan_json"])
-
-    def create_operation(
-        self,
-        record: OperationRecord,
-        *,
-        idempotency_key: str,
-        request_payload: Mapping[str, Any],
-    ) -> tuple[OperationRecord, bool]:
-        request_digest = hashlib.sha256(_json(request_payload).encode("utf-8")).hexdigest()
-        now = _timestamp(record.created_at)
-        with self.transaction(write=True) as connection:
-            existing = connection.execute(
-                """
-                SELECT request_digest, operation_id
-                FROM idempotency WHERE idempotency_key=?
-                """,
-                (idempotency_key,),
-            ).fetchone()
-            if existing is not None:
-                if existing["request_digest"] != request_digest:
-                    raise ConflictError(
-                        "Idempotency key was already used for a different request."
-                    )
-                row = connection.execute(
-                    "SELECT record_json FROM operations WHERE operation_id=?",
-                    (existing["operation_id"],),
-                ).fetchone()
-                if row is None:
-                    raise RuntimeError("Idempotency record references a missing operation.")
-                return OperationRecord.model_validate_json(row["record_json"]), False
-
-            connection.execute(
-                """
-                INSERT INTO operations(
-                    operation_id, plan_id, kind, state, record_json,
-                    created_at, updated_at, finished_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record.id,
-                    record.plan_id,
-                    record.kind.value,
-                    record.state.value,
-                    record.model_dump_json(),
-                    now,
-                    _timestamp(record.updated_at),
-                    _timestamp(record.finished_at) if record.finished_at else None,
-                ),
-            )
-            connection.execute(
-                """
-                INSERT INTO idempotency(
-                    idempotency_key, request_digest, operation_id, created_at
-                ) VALUES (?, ?, ?, ?)
-                """,
-                (idempotency_key, request_digest, record.id, now),
-            )
-            return record, True
-
     def begin_operation(
         self,
         plan: OperationPlan,
@@ -773,6 +703,7 @@ class ManagerStore:
         error: Mapping[str, Any] | None = None,
         started_at: datetime | None = None,
         finished_at: datetime | None = None,
+        consume_cancellation: bool = False,
     ) -> None:
         with self.transaction(write=True) as connection:
             changed = connection.execute(
@@ -797,6 +728,11 @@ class ManagerStore:
                 raise NotFoundError(
                     "Operation task was not found.",
                     {"operation_id": operation_id, "task_id": task_id},
+                )
+            if consume_cancellation:
+                connection.execute(
+                    "UPDATE operations SET cancel_requested=0 WHERE operation_id=?",
+                    (operation_id,),
                 )
 
     def list_operations(
@@ -1284,74 +1220,6 @@ class ManagerStore:
             }
             for row in rows
         ]
-
-    def delete_owned_path(self, path: Path) -> None:
-        canonical = str(path.expanduser().resolve(strict=False))
-        with self.transaction(write=True) as connection:
-            connection.execute(
-                "DELETE FROM owned_paths WHERE canonical_path=?",
-                (canonical,),
-            )
-
-    def save_release_slot(
-        self,
-        *,
-        product: str,
-        version: str,
-        slot_path: Path,
-        manifest_digest: str,
-        active: bool,
-        healthy: bool,
-    ) -> None:
-        with self.transaction(write=True) as connection:
-            connection.execute(
-                """
-                INSERT INTO release_slots(
-                    product, version, slot_path, manifest_digest,
-                    active, healthy, installed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(product, version) DO UPDATE SET
-                    slot_path=excluded.slot_path,
-                    manifest_digest=excluded.manifest_digest,
-                    active=excluded.active,
-                    healthy=excluded.healthy
-                """,
-                (
-                    product,
-                    version,
-                    str(slot_path.expanduser().resolve(strict=False)),
-                    manifest_digest,
-                    int(active),
-                    int(healthy),
-                    _timestamp(),
-                ),
-            )
-
-    def activate_release_slot(self, *, product: str, version: str) -> None:
-        with self.transaction(write=True) as connection:
-            row = connection.execute(
-                """
-                SELECT 1 FROM release_slots
-                WHERE product=? AND version=?
-                """,
-                (product, version),
-            ).fetchone()
-            if row is None:
-                raise NotFoundError(
-                    "Release slot was not found.",
-                    {"product": product, "version": version},
-                )
-            connection.execute(
-                "UPDATE release_slots SET active=0 WHERE product=?",
-                (product,),
-            )
-            connection.execute(
-                """
-                UPDATE release_slots SET active=1, healthy=1
-                WHERE product=? AND version=?
-                """,
-                (product, version),
-            )
 
     def release_slots(self, product: str | None = None) -> list[dict[str, Any]]:
         query = (

@@ -19,7 +19,7 @@ from pandrator.logic.llm_handler import BUILTIN_PROVIDER_CONFIGS, _normalize_pro
 from ..models import Provider, ProviderModel, SessionRecord
 from ..outcome_plans import SPEECH_OPTIMIZATION_KEYS, derive_legacy_outcome, resolve_pipeline
 from ..provider_identity import NONINITIAL_LLM_PROVIDER_KEYS, provider_namespace
-from .copy_contracts import CONNECTION_BOUND_VERSIONS, project_copy_error
+from .copy_contracts import project_copy_error
 
 MAX_CHOICES = 512
 MAX_OPTIONS = 1000
@@ -490,32 +490,28 @@ def validate_connection_graph(
 def validate_connection_state(
     state: Mapping[str, Any], rows: Mapping[str, Any], *, ready: bool = True
 ) -> list[dict[str, Any]]:
-    version = state.get("schema_version")
-    expected = {"schema_version", "rows", "binding_fields", "unsupported_counts"}
-    if version in CONNECTION_BOUND_VERSIONS:
-        expected.add("destination_connections")
+    expected = {"schema_version", "rows", "binding_fields", "unsupported_counts", "destination_connections"}
     if set(state) != expected:
         raise project_copy_error("copy_graph_invalid")
     bindings = state.get("destination_connections", [])
     validate_connection_graph(rows, bindings, ready=ready)
-    if version in CONNECTION_BOUND_VERSIONS:
-        subset = {
-            key: deepcopy(rows.get(key, []))
-            for key in ("sessions", "session_settings", "outcome_plans")
-        }
-        required = collect_requirements(subset, set())
-        needed = {
-            (target["session_id"], target["section"], target["field"])
-            for binding in required
-            for target in binding["targets"]
-        }
-        present = {
-            (target["session_id"], target["section"], target["field"])
-            for binding in bindings
-            for target in binding["targets"]
-        }
-        if (ready and needed != present) or not needed <= present:
-            raise project_copy_error("copy_graph_invalid")
+    subset = {
+        key: deepcopy(rows.get(key, []))
+        for key in ("sessions", "session_settings", "outcome_plans")
+    }
+    required = collect_requirements(subset, set())
+    needed = {
+        (target["session_id"], target["section"], target["field"])
+        for binding in required
+        for target in binding["targets"]
+    }
+    present = {
+        (target["session_id"], target["section"], target["field"])
+        for binding in bindings
+        for target in binding["targets"]
+    }
+    if (ready and needed != present) or not needed <= present:
+        raise project_copy_error("copy_graph_invalid")
     return bindings
 
 

@@ -14,8 +14,8 @@ from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.domain_blueprints import DOMAIN_ORDER, route_domain
 from pandrator.web.job_registry import JobHandlerRegistry, JobPayloadContract
+from pandrator.web.tts_catalogue_projection import _audio_cpp_static_model_catalog
 from pandrator.web.tts_providers import (
-    TtsBatchItem,
     TtsCapabilities,
     TtsHealth,
     TtsProviderAdapter,
@@ -23,7 +23,6 @@ from pandrator.web.tts_providers import (
     TtsProviderError,
     TtsProviderRegistry,
     TtsRetryPolicy,
-    _audio_cpp_static_model_catalog,
 )
 
 
@@ -38,14 +37,14 @@ if sys.argv[1] == 'pandrator.web.generation_performance_snapshot':
     assert 'pandrator.web.generation_audio_identity' not in sys.modules
     assert 'pandrator.web.performance_plans' not in sys.modules
 from pandrator.web import generation_performance_snapshot as leaf
-from pandrator.web import speech_plan_workspace as workspace
+from pandrator.web import speech_plan_workspace
 from pandrator.web import generation_audio_identity
-for name in ('performance_runtime_settings', 'frozen_semantic_contexts',
-             'freeze_generation_performance_snapshot', 'segment_performance_settings'):
-    assert getattr(workspace, name) is getattr(leaf, name), name
-assert workspace.frozen_semantic_contexts({}) == {}
+from pandrator.web import speech_plan_context
+assert hasattr(speech_plan_workspace, 'freeze_speech_snapshot')
+assert hasattr(speech_plan_context, 'plan_signature')
+assert leaf.frozen_semantic_contexts({}) == {}
 try:
-    workspace.frozen_semantic_contexts({'semantic_context_snapshot': {'schema_version': 2}})
+    leaf.frozen_semantic_contexts({'semantic_context_snapshot': {'schema_version': 2}})
 except ValueError as error:
     assert str(error) == 'Unsupported semantic context snapshot. Start a new generation run.'
 else:
@@ -118,13 +117,12 @@ class BackendArchitectureTests(unittest.TestCase):
 
     def test_route_contract_is_partitioned_without_losing_rules(self):
         rules = list(self.app.url_map.iter_rules())
-        self.assertEqual(428, len(rules))
+        self.assertEqual(416, len(rules))
         self.assertEqual(
-            421,
+            410,
             sum(rule.rule.startswith("/api/") for rule in rules),
         )
         self.assertTrue({
-            "/api/v1/sessions/<session_id>/sources/subtitle-status",
             "/api/v1/sessions/<session_id>/sources/align-subtitles",
             "/api/v1/sessions/<session_id>/sources/adopt-subtitles",
             "/api/v1/sessions/<session_id>/generation-plan/revisions",
@@ -272,7 +270,7 @@ class BackendArchitectureTests(unittest.TestCase):
             ), patch.object(workflow_handlers, "_start_run_reviewable_generation") as owner:
                 owner.return_value = expected
                 optional = (
-                    {"resolved_snapshot": snapshot, "settings_hash": "selected-hash", "job_id": "job"}
+                    {"resolved_snapshot": snapshot, "job_id": "job"}
                     if explicit else {}
                 )
                 self.assertIs(expected, handlers._run_reviewable_generation(
@@ -285,7 +283,7 @@ class BackendArchitectureTests(unittest.TestCase):
                 self.assertIs(progress, sent_progress)
                 self.assertIs(cancel, sent_cancel)
                 self.assertEqual(
-                    optional or {"resolved_snapshot": None, "settings_hash": None, "job_id": None},
+                    optional or {"resolved_snapshot": None, "job_id": None},
                     owner.call_args.kwargs,
                 )
                 if explicit:
@@ -416,7 +414,7 @@ class BackendArchitectureTests(unittest.TestCase):
     def test_workflow_job_registry_has_domain_ownership_and_late_binding(self):
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         registry = handlers.handler_registry
-        self.assertEqual(50, len(registry))
+        self.assertEqual(49, len(registry))
         self.assertIn("generation.admit", registry)
         self.assertIn("outputs.refresh", registry)
         self.assertIn("voice.google_design", registry)
@@ -503,7 +501,7 @@ class BackendArchitectureTests(unittest.TestCase):
             return callback
         for name in (
             "transcribe_voice", "normalize_voice_recording", "publish_voice", "unpublish_voice",
-            "upload_rvc_model", "convert_with_rvc", "train_xtts",
+            "upload_rvc_model", "convert_with_rvc",
         ):
             with self.subTest(handler=name), patch.multiple(handlers, **fields), patch.object(
                 workflow_handlers, "_scaled_progress_callback", scale
@@ -536,10 +534,9 @@ class BackendArchitectureTests(unittest.TestCase):
             "voice.transcribe": "transcribe_voice", "voice.normalize_recording": "normalize_voice_recording",
             "voice.publish": "publish_voice", "voice.unpublish": "unpublish_voice",
             "rvc.model.upload": "upload_rvc_model", "rvc.convert": "convert_with_rvc",
-            "training.xtts": "train_xtts",
         }
         payload = {key: "test" for key in (
-            "voice_id", "sample_artifact_id", "source_artifact_id", "service_id", "pth_artifact_id", "index_artifact_id", "training_id"
+            "voice_id", "sample_artifact_id", "source_artifact_id", "service_id", "pth_artifact_id", "index_artifact_id"
         )}
         progress, cancel = lambda *_args: None, threading.Event()
         for kind, name in registrations.items():
@@ -657,7 +654,7 @@ class BackendArchitectureTests(unittest.TestCase):
         )})
         helpers = {name: lambda *_args, **_kwargs: None for name in (
             "_structured_speaker", "_speech_block_settings", "_speech_block_generation_mode",
-            "_next_available_path", "_generation_segmentation_settings",
+            "_generation_segmentation_settings",
         )}
         helpers["logger"] = object()
         cases = (
@@ -770,7 +767,7 @@ class BackendArchitectureTests(unittest.TestCase):
             registry.synthesize("Hello", {"service": "XTTS"})
         self.assertFalse(raised.exception.retryable)
 
-    def test_audio_cpp_adapter_is_selected_and_reuses_one_batch_session(self):
+    def test_audio_cpp_adapter_is_selected_and_reuses_one_session(self):
         registry = TtsProviderRegistry()
         base_settings = {
             "service": "Custom",
@@ -802,17 +799,9 @@ class BackendArchitectureTests(unittest.TestCase):
             "pandrator.logic.tts_handler.text_to_audio",
             side_effect=["one", "two"],
         ) as synthesize:
-            results = list(
-                registry.synthesize_batch(
-                    [
-                        TtsBatchItem("1", "First", dict(base_settings)),
-                        TtsBatchItem("2", "Second", dict(base_settings)),
-                    ],
-                    batch_size=10,
-                )
-            )
+            registry.synthesize("First", dict(base_settings))
+            registry.synthesize("Second", dict(base_settings))
 
-        self.assertEqual(["one", "two"], [item.audio for item in results])
         first_session = synthesize.call_args_list[0].kwargs["request_session"]
         second_session = synthesize.call_args_list[1].kwargs["request_session"]
         self.assertIs(first_session, second_session)
@@ -836,17 +825,10 @@ class BackendArchitectureTests(unittest.TestCase):
             "pandrator.logic.tts_handler.text_to_audio",
             return_value=None,
         ):
-            failed = list(
-                registry.synthesize_batch(
-                    [TtsBatchItem("failed", "No audio", dict(base_settings))],
-                    batch_size=1,
-                )
-            )
-        self.assertIsNone(failed[0].audio)
-        self.assertIsNotNone(failed[0].error)
-        self.assertTrue(failed[0].error.retryable)
+            failed = registry.synthesize("No audio", dict(base_settings))
+        self.assertIsNone(failed)
 
-    def test_audio_cpp_preserves_failure_details_and_retryability_in_single_and_batch(self):
+    def test_audio_cpp_preserves_failure_details_and_retryability(self):
         registry = TtsProviderRegistry()
         settings = {"service": "audio.cpp", "model": "voxcpm2_q8_0"}
         for retryable in (False, True):
@@ -858,13 +840,8 @@ class BackendArchitectureTests(unittest.TestCase):
                 with patch("pandrator.logic.tts_handler.text_to_audio", side_effect=failure):
                     with self.assertRaises(TtsProviderError) as caught:
                         registry.synthesize("Test.", settings)
-                    results = list(registry.synthesize_batch(
-                        [TtsBatchItem("one", "Test.", settings)], batch_size=1
-                    ))
                 self.assertEqual(str(failure), str(caught.exception))
                 self.assertEqual(retryable, caught.exception.retryable)
-                self.assertEqual(str(failure), str(results[0].error))
-                self.assertEqual(retryable, results[0].error.retryable)
 
     def test_audio_cpp_catalogue_uses_configured_models_and_model_voices(self):
         registry = TtsProviderRegistry()

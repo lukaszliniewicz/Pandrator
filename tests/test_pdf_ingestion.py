@@ -19,14 +19,13 @@ from pandrator.logic.source_cleaning import (
 )
 from pandrator.logic.source_cleaning.models import SourceBlock, SourceDocument
 from pandrator.logic.source_cleaning.pdf_adapter import (
+    build_source_document as build_pdf_source_document,
+)
+from pandrator.logic.source_cleaning.pdf_native_layout import _geometry_order, _lines_to_blocks
+from pandrator.logic.source_cleaning.pdf_structure import (
     _annotate_layout_continuations,
     _annotate_page_continuations,
     _annotate_structural_roles,
-    _geometry_order,
-    _lines_to_blocks,
-)
-from pandrator.logic.source_cleaning.pdf_adapter import (
-    build_source_document as build_pdf_source_document,
 )
 
 

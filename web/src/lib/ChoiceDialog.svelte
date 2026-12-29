@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DialogError from './DialogError.svelte';
   import { modalDialog } from './modal-dialog';
 
   type Choice = { label: string; onselect: () => void; primary?: boolean };
@@ -36,7 +37,7 @@
 >
   <h3 id={`${id}-title`} class="font-semibold">{title}</h3>
   <p id={`${id}-description`} class="muted mt-2 text-sm">{description}</p>
-  {#if error}<p role="alert" class="mt-3 text-sm text-red-600">{error}</p>{/if}
+  <DialogError message={error} />
   <div class="mt-4 flex flex-wrap justify-end gap-2">
     <button class="btn btn-secondary" disabled={busy} onclick={oncancel}
       >{cancelLabel}</button

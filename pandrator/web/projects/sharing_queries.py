@@ -35,7 +35,7 @@ def _iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat()
 
 
-def _project_viewers_statement(project_id: str) -> Select[tuple[Any, ...]]:
+def _project_viewers_statement(project_id: str) -> Select[*tuple[Any, ...]]:
     return (
         select(
             Project.revision,

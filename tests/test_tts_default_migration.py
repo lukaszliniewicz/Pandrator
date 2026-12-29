@@ -16,7 +16,7 @@ from pandrator.web.models import (
     WorkspaceSettingHistory,
 )
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.workspace import WorkspaceSettingsService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 
 
 def old_database(path):

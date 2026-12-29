@@ -320,7 +320,7 @@
         onclick={requestClose}><X size={18} /></button
       >
     </header>
-    {#if error}<p class="mt-4 text-sm text-red-600" role="alert">
+    {#if error}<p class="mt-4 text-sm text-[var(--danger)]" role="alert">
         {error}
       </p>{/if}
     {#if !stored && !error}<p class="muted mt-4" role="status">

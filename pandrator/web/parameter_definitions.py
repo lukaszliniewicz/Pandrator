@@ -12,7 +12,7 @@ from typing import Any
 
 from pandrator.logic.book_settings import BOOK_CHOICES, BOOK_LIMITS
 
-from .settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS
+from .settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS, output_builtin_defaults
 
 DOCUMENTED_SECTIONS = SETTING_SECTIONS
 WORKFLOW_SECTIONS = {
@@ -47,8 +47,6 @@ WORKFLOW_SECTIONS = {
         }
     ),
 }
-VALUE_TYPES = frozenset({"boolean", "integer", "number", "string", "object", "array"})
-
 _WEB_RESEARCH_DESCRIPTIONS = {
     "web_research_enabled": "Runs a bounded web-research pass before the LLM transformation so uncertain names and terminology can be grounded in cited evidence.",
     "web_research_provider": "Selects the web-research provider; the current runtime supports Jina and rejects other values.",
@@ -62,7 +60,6 @@ _WEB_RESEARCH_DESCRIPTIONS = {
     "web_research_blocked_domains": "Provides comma- or line-separated domains the research agent must exclude from its sources.",
     "web_research_max_iterations": "Limits model/tool turns for each bounded research run; the runtime always permits at least two turns so the agent can act and finish.",
     "web_research_timeout_seconds": "Sets the network and model request timeout used by web research, in seconds.",
-    "web_research_source_chars": "Provides the legacy target source-character budget for research input; current context-aware execution derives its actual groups from the selected model's context budget.",
     "web_research_result_chars": "Limits characters returned by an individual research tool result before it is added to the agent context.",
 }
 
@@ -93,11 +90,6 @@ _WEB_RESEARCH_METADATA: dict[str, dict[str, object]] = {
     "web_research_max_extractions": {"minimum": 0},
     "web_research_max_iterations": {"minimum": 2, "unit": "model/tool turns"},
     "web_research_timeout_seconds": {"minimum": 1, "unit": "seconds"},
-    "web_research_source_chars": {
-        "minimum": 1,
-        "unit": "characters",
-        "caveat": "Retained for compatibility; current workflow execution partitions research input from the selected model's context budget.",
-    },
     "web_research_result_chars": {"minimum": 2000, "unit": "characters"},
 }
 
@@ -138,7 +130,6 @@ def _label(name: str) -> str:
 # newly added default fail at import time until it receives an explanation.
 _DESCRIPTIONS: dict[str, dict[str, str]] = {
     "text": {
-        "enable_sentence_splitting": "Splits narration sentences that exceed max_sentence_length at suitable linguistic boundaries before speech-block creation.",
         "max_sentence_length": "Sets the custom character limit when audiobook chunking is manual. Automatic audiobook preparation uses the selected model's narration budget; structural boundaries may keep blocks shorter.",
         "audiobook_chunking": "Chooses model-aware narration length with headroom, or a custom character limit. Applies to new audiobook preparation, preserving paragraph and chapter breaks and existing reviewed plans.",
         "audiobook_sentence_packing": "Chooses whether split clauses can share narration blocks with neighbouring sentences. Automatic keeps complete sentences together when the effective character limit reaches the configured threshold. A sentence that alone exceeds a character, word or tokenizer budget still uses the existing splitting fallback.",
@@ -147,7 +138,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "enable_sentence_appending": "Combines adjacent short narration sentences when their combined text stays within max_sentence_length.",
         "remove_diacritics": "Transliterates narration text to remove diacritics before segmentation; this can change spelling and pronunciation and should be used only when the TTS voice requires it.",
         "remove_quotation_marks": "Removes quotation-mark characters from narration text before segmentation and synthesis.",
-        "disable_paragraph_detection": "Preserves single line breaks instead of applying source-aware paragraph normalization during narration preprocessing.",
         "remove_footnotes": "Drops resolved footnote text while cleaning EPUB or PDF source material instead of injecting it into narration.",
         "filter_citations": "Filters bibliographic citation references while resolving source footnotes, without indiscriminately removing ordinary numeric text.",
         "enable_nemo_normalization": "Runs NeMo text normalization before narration segmentation to verbalize forms such as numbers and abbreviations; availability is platform-dependent.",
@@ -155,7 +145,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "llm_tts_optimization": "Runs speech optimization during generation so each narration unit is revised or planned immediately before synthesis.",
         "llm_tts_document_optimization": "Runs speech optimization as a reviewable document-level stage before audio generation and stores a TTS-optimized artifact.",
         "apply_reviewed_pronunciations": "Applies active, reviewed pronunciation replacements to speech-optimization input and final TTS text.",
-        "llm_processing_enabled": "Stores the legacy master LLM-processing switch; current web workflows use the explicit correction, translation, and speech-optimization switches instead.",
         "llm_tts_batch_size": "Sets the number of narration units sent in one generation-time speech-optimization model request.",
         "llm_tts_document_batch_size": "Sets the number of narration units sent in one document-level speech-optimization model request.",
         "tts_optimization_model": "Selects the LLM used for speech optimization; blank uses the configured default model.",
@@ -165,11 +154,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "llm_tts_annotation_only": "Annotates dialogue and speakers while preserving every spoken word exactly.",
         "speech_plan_min_retention": "Sets the minimum fraction of source wording that flexible speech optimization must retain before a proposal is accepted.",
         "speech_plan_save_proposals": "Stores rejected or alternate speech-plan proposals for later inspection instead of retaining only the accepted result.",
-        "llm_multi_stage": "Runs the non-empty first, second, and third speech-optimization prompts in sequence instead of using the combined prompt.",
-        "combined_prompt": "Supplies the single-pass speech-optimization instructions used when multi-stage processing is disabled.",
-        "first_prompt": "Supplies the first speech-optimization pass when multi-stage processing is enabled.",
-        "second_prompt": "Supplies the second speech-optimization pass when multi-stage processing is enabled.",
-        "third_prompt": "Supplies the third speech-optimization pass when multi-stage processing is enabled.",
     },
     "stt": {
         "stt_engine": "Selects the speech-to-text engine: local CrispASR Whisper, Parakeet, MOSS, or Qwen3 ASR, or a configured Azure Speech MAI-Transcribe profile. Qwen3 is a recognizer; its word timestamps come from the separate Qwen3 forced aligner where the source language is supported.",
@@ -226,7 +210,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "hard_gap_ms": "Sets a hard pause boundary for Pandrator's deterministic word-timed subtitle composer. It will never create a cue across a gap this long; this value is not sent to a model.",
         "sentence_boundary_threshold": "Sets the sentence-boundary probability threshold used by subtitle finalization when scoring semantic cue breaks; the compositor bounds it to 0.01 through 0.99.",
         "clamp_overlaps": "Trims each finalized cue's end to the next cue's start minus min_gap_ms when the source timing overlaps, so a browser never stacks two cues. A cue that would fall below min_duration_ms is left as it is and counted as overlaps_unresolved. Off by default; the text is never changed.",
-        "boundary_correction_enabled": "Would enable a boundary-correction pass for subtitle timings, but this setting currently has no consumer in the finalization or workflow runtime.",
     },
     "source_passages": {
         "min_chars": "Sets the minimum characters applied to fallback clause selection only. Short genuine sentences stay independent; validation enforces min_chars at or below preferred_chars.",
@@ -252,8 +235,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "tts": {
         "service": "Selects the TTS adapter that receives synthesis requests, such as XTTS, VoxCPM, FishS2, Kokoro, Silero, or another configured compatible service.",
-        "use_external_server": "Requests that the selected first-class TTS service resolve its synthesis endpoint from external_server_url instead of its saved service profile; practical use depends on the selected service and endpoint wiring.",
-        "external_server_url": "Provides the optional base URL considered by the TTS resolver when use_external_server is enabled for the selected service; practical reachability and adapter compatibility remain deployment-dependent.",
         "model": "Selects the model identifier sent to the active TTS provider; each provider interprets available model IDs and may map the concise web value at the runtime boundary.",
         "language": "Selects the language or locale sent with each TTS request; the active provider determines supported language identifiers and interpretation.",
         "voice": "Selects the speaker, preset voice, or provider-managed voice reference sent to the active TTS provider; the available identifiers are provider-defined.",
@@ -306,12 +287,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "fishs2_min_tokens_before_end": "Sets how many tokens FishS2 generates before allowing an end token. Leave blank for the wrapper's default.",
         "fishs2_n_threads": "Sets FishS2 worker threads; zero lets the runtime choose. Leave blank for the wrapper's default.",
         "fishs2_verbose": "Controls FishS2 diagnostic verbosity. Leave unset to use the wrapper's default.",
-        "fishs2_chunk_length": "Legacy setting retained for compatibility. The FishS2 wrapper does not consume it and Pandrator omits it.",
-        "fishs2_latency": "Legacy setting retained for compatibility. The FishS2 wrapper does not consume it and Pandrator omits it.",
-        "fishs2_normalize": "Legacy setting retained for compatibility. The FishS2 wrapper does not consume it and Pandrator omits it.",
-        "fishs2_prosody_volume": "Legacy setting retained for compatibility. The FishS2 wrapper does not consume it and Pandrator omits it; adjust audio volume after generation.",
-        "fishs2_normalize_loudness": "Legacy setting retained for compatibility. The FishS2 wrapper does not consume it and Pandrator omits it; use audio processing for loudness normalization.",
-        "kokoro_default_voices": "Stores language-to-voice defaults intended for Kokoro selection, but this setting currently has no consumer in the active TTS runtime.",
         "silero_stress_mode": "Selects the stress-handling mode sent to the Silero provider; the accepted modes are provider-defined.",
         "silero_sample_rate": "Sets the sample rate requested from Silero in hertz; only the Silero adapter consumes this value.",
         "voxtral_max_frames": "Sets the Voxtral maximum generated frame count in provider-defined units; the value is embedded in Voxtral options.",
@@ -407,7 +382,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "request_timeout_seconds": "Sets the timeout for each source-cleaning model request, in seconds.",
     },
     "output": {
-        "format": "Selects the container used for assembled audio output; supported values are WAV, MP3, M4B, Opus, and FLAC, with M4B restricted to audiobook workflows.",
+        "format": "Selects the container used for assembled audio output; supported values are WAV, MP3, M4B, Opus, and FLAC, with M4B, which carries chapters and a cover, for audiobooks only. Audiobooks use M4B unless another format has been chosen for the project or as a workspace default.",
         "bitrate": "Sets the codec bitrate string used for lossy audio formats such as MP3, M4B, and Opus; the codec and provider/FFmpeg parser define accepted bitrate syntax.",
         "export_mode": "Selects media, audio, subtitle files, or text; audiobook projects also offer video_book, an MP4 with fitted reading passages. Subtitle projects allow subtitles or text.",
         "book_style": "Reading shows centred passages; captions uses conventional subtitle line and duration limits.",
@@ -447,7 +422,6 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "mix_ducking": "Selects the source-ducking preset under generated speech: off, gentle, balanced, strong, or very strong.",
         "mix_attack_ms": "Sets the ducking compressor attack in milliseconds; the mix filter bounds it to 1 through 2000 milliseconds.",
         "mix_release_ms": "Sets the ducking compressor release in milliseconds; the mix filter bounds it to 10 through 5000 milliseconds.",
-        "mix_audio_bitrate": "Sets the bitrate string used when exporting a mixed standalone audio file; FFmpeg validates the value for the selected output format.",
         "title": "Sets the exported media title metadata when the output container supports title tags.",
         "artist": "Sets the exported media artist metadata when the output container supports artist tags.",
         "album": "Sets the exported media album metadata when the output container supports album tags.",
@@ -495,9 +469,6 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         "llm_tts_document_optimization": {
             "caveat": "Generation-time and document-level speech optimization represent different workflow stages; avoid enabling both unless the text should intentionally be processed twice."
         },
-        "llm_processing_enabled": {
-            "caveat": "Legacy compatibility setting with no independent web-workflow stage; use the specific correction, translation, or speech-optimization setting."
-        },
         "llm_tts_batch_size": {"minimum": 1, "maximum": 64, "unit": "units"},
         "llm_tts_document_batch_size": {
             "minimum": 1,
@@ -512,10 +483,6 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
             "maximum": 1,
             "applicability": "Flexible speech-optimization mode.",
         },
-        "first_prompt": {"applicability": "Multi-stage speech optimization."},
-        "second_prompt": {"applicability": "Multi-stage speech optimization."},
-        "third_prompt": {"applicability": "Multi-stage speech optimization."},
-        "combined_prompt": {"applicability": "Single-stage speech optimization."},
     },
     "stt": {
         "stt_engine": {
@@ -689,9 +656,6 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         "clamp_overlaps": {
             "applicability": "Subtitle export finalization only; it changes cue end times, never text."
         },
-        "boundary_correction_enabled": {
-            "caveat": "No current consumer is wired for this setting; changing it does not currently run boundary correction."
-        },
     },
     "source_passages": {
         "min_chars": {"minimum": 1, "maximum": 500, "unit": "characters"},
@@ -722,12 +686,6 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         },
     },
     "tts": {
-        "use_external_server": {
-            "caveat": "The resolver has conditional support, but practical endpoint wiring depends on the selected service profile and deployment."
-        },
-        "external_server_url": {
-            "caveat": "The URL is only considered for the selected service when use_external_server is enabled; connectivity and adapter compatibility are not guaranteed by this registry."
-        },
         "speed": {"unit": "provider-defined"},
         "max_attempts": {"minimum": 1, "maximum": 20},
         "retry_timeout_seconds": {"minimum": 1, "maximum": 3600, "unit": "seconds"},
@@ -855,27 +813,6 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         "fishs2_verbose": {
             "value_type": "boolean",
             "nullable": True,"applicability": "FishS2 only; unset uses the wrapper default."},
-        "fishs2_chunk_length": {
-            "minimum": 100,
-            "maximum": 300,
-            "unit": "provider-defined",
-            "applicability": "FishS2 only.",
-        },
-        "fishs2_latency": {
-            "choices": ["normal", "balanced"],
-            "applicability": "FishS2 only.",
-        },
-        "fishs2_prosody_volume": {
-            "minimum": -20,
-            "maximum": 20,
-            "unit": "provider-defined",
-            "applicability": "FishS2 only.",
-        },
-        "fishs2_normalize": {"applicability": "FishS2 only."},
-        "fishs2_normalize_loudness": {"applicability": "FishS2 only."},
-        "kokoro_default_voices": {
-            "caveat": "No current consumer is wired for this setting; active Kokoro voice selection uses the selected voice/provider catalogue."
-        },
         "silero_stress_mode": {"applicability": "Silero only."},
         "silero_sample_rate": {
             "minimum": 1,
@@ -1189,7 +1126,6 @@ _REGISTRY = _build_registry()
 # Public inspection copy: mutating it cannot alter the source used by
 # describe_parameters.  Consumers should use describe_parameters for output.
 PARAMETER_DEFINITIONS = deepcopy(_REGISTRY)
-PARAMETER_DEFINITION_REGISTRY = PARAMETER_DEFINITIONS
 
 
 def _filter_values(value: Any) -> list[str]:
@@ -1291,7 +1227,10 @@ def describe_parameters(
                 ).casefold()
                 if query_lower not in searchable:
                     continue
-            matches.append(deepcopy(item))
+            item = deepcopy(item)
+            if section == "output":
+                item["default"] = output_builtin_defaults(requested_workflow)[name]
+            matches.append(item)
     return {
         "schema_version": 1,
         "items": matches[:limit],
@@ -1305,7 +1244,6 @@ def describe_parameters(
 __all__ = [
     "DOCUMENTED_SECTIONS",
     "PARAMETER_DEFINITIONS",
-    "PARAMETER_DEFINITION_REGISTRY",
     "WORKFLOW_SECTIONS",
     "describe_parameters",
 ]

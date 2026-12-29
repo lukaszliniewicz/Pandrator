@@ -1,14 +1,13 @@
-import { apiJson, typedApiJson, type ApiSchema } from './api';
+import { apiJson, apiResponse, typedApiJson, type ApiSchema } from './api';
 import type {
   ItemPage,
   JobRecord,
   RuntimeCapabilities,
-  RvcModelCatalogue,
   SttCatalogue,
   TtsCatalogue,
   TtsDiscovery
 } from './api-models';
-import { artifactApi, jobApi } from './domain-api';
+import { artifactApi } from './domain-api';
 import {
   fetchTtsCatalogue,
   speechScopeQuery,
@@ -229,19 +228,6 @@ export const managerApi = {
       '/api/v1/manager/doctor',
       'get'
     ),
-  legacy: <T>() =>
-    typedApiJson<'/api/v1/manager/legacy', 'get', T>(
-      '/api/v1/manager/legacy',
-      'get'
-    ),
-  importLegacy: <T>(body: ApiSchema<'ManagerLegacyImportRequest'>) =>
-    typedApiJson<'/api/v1/manager/legacy/import', 'post', T>(
-      '/api/v1/manager/legacy/import',
-      'post',
-      {
-        body
-      }
-    ),
   services: <T>() =>
     typedApiJson<'/api/v1/manager/services', 'get', T>(
       '/api/v1/manager/services',
@@ -265,28 +251,9 @@ export const managerApi = {
         body
       }
     ),
-  uninstallPlan: <T>(body: ApiSchema<'ManagerUninstallPlanRequest'>) =>
-    typedApiJson<'/api/v1/manager/uninstall/plans', 'post', T>(
-      '/api/v1/manager/uninstall/plans',
-      'post',
-      {
-        body
-      }
-    ),
-  operations: <T>() =>
-    typedApiJson<'/api/v1/manager/operations', 'get', T>(
-      '/api/v1/manager/operations',
-      'get'
-    ),
   operation: <T>(operationId: string) =>
     typedApiJson<'/api/v1/manager/operations/{operationId}', 'get', T>(
       '/api/v1/manager/operations/{operationId}',
-      'get',
-      { path: { operationId } }
-    ),
-  operationTasks: <T>(operationId: string) =>
-    typedApiJson<'/api/v1/manager/operations/{operationId}/tasks', 'get', T>(
-      '/api/v1/manager/operations/{operationId}/tasks',
       'get',
       { path: { operationId } }
     ),
@@ -323,13 +290,6 @@ export const managerApi = {
         body: { service_ids: serviceIds }
       }
     ),
-  logs: <T>(serviceId: string, bytes = 65536) =>
-    apiJson<T>(
-      `/api/v1/manager/logs?${new URLSearchParams({
-        service_id: serviceId,
-        bytes: String(bytes)
-      })}`
-    ),
   mcpPaths: <T>() => apiJson<T>('/api/v1/automation/local-paths'),
   saveMcpPaths: <T>(body: {
     source_roots: Array<{ name: string; path: string }>;
@@ -356,15 +316,21 @@ export const speechServiceApi = {
       'post',
       { body, query: speechScopeQuery({ workspaceId }) }
     ),
-  discoverAs: <T>(
-    body: ApiSchema<'TtsEndpointDiscoveryRequest'>,
+  /** Speech from a service that is not saved yet. */
+  discoverySample: async (
+    body: ApiSchema<'TtsDiscoverSampleRequest'>,
     workspaceId?: string
-  ) =>
-    typedApiJson<'/api/v1/services/tts/discover', 'post', T>(
-      '/api/v1/services/tts/discover',
-      'post',
-      { body, query: speechScopeQuery({ workspaceId }) }
-    ),
+  ): Promise<Blob> =>
+    (
+      await apiResponse(
+        `/api/v1/services/tts/discover/sample?${speechScopeQuery({ workspaceId })}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        }
+      )
+    ).blob(),
   preview: (
     serviceId: string,
     body: ApiSchema<'TtsVoicePreviewRequest'>,
@@ -588,18 +554,8 @@ export const voiceApi = {
 };
 
 export const toolApi = {
-  rvcModels: () =>
-    typedApiJson<'/api/v1/rvc/models', 'get', RvcModelCatalogue>(
-      '/api/v1/rvc/models',
-      'get'
-    ),
   upload: artifactApi.upload,
   artifacts: () => artifactApi.list(),
-  training: <T>() =>
-    typedApiJson<'/api/v1/training', 'get', ItemPage<T>>(
-      '/api/v1/training',
-      'get'
-    ),
   addRvcModel: (body: ApiSchema<'RvcModelUploadRequest'>) =>
     typedApiJson<'/api/v1/rvc/models', 'post', JobRecord>(
       '/api/v1/rvc/models',
@@ -611,26 +567,6 @@ export const toolApi = {
       '/api/v1/rvc/convert',
       'post',
       { body }
-    ),
-  createTraining: <T>(body: ApiSchema<'TrainingCreateRequest'>) =>
-    typedApiJson<'/api/v1/training', 'post', T>('/api/v1/training', 'post', {
-      body
-    }),
-  cancelTraining: (trainingId: string) =>
-    typedApiJson<'/api/v1/training/{trainingId}/cancel', 'post', JobRecord>(
-      '/api/v1/training/{trainingId}/cancel',
-      'post',
-      {
-        path: { trainingId }
-      }
-    ),
-  retryTraining: <T>(trainingId: string) =>
-    typedApiJson<'/api/v1/training/{trainingId}/retry', 'post', T>(
-      '/api/v1/training/{trainingId}/retry',
-      'post',
-      {
-        path: { trainingId }
-      }
     )
 };
 
@@ -701,6 +637,5 @@ export const diagnosticsApi = {
     typedApiJson<'/api/v1/capabilities', 'get', RuntimeCapabilities>(
       '/api/v1/capabilities',
       'get'
-    ),
-  job: jobApi.get
+    )
 };

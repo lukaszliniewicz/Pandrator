@@ -26,6 +26,7 @@
     unnamedSpeech
   } from './tts-provider-policy';
   import { defaultVoiceForLanguage } from './voice-catalog';
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
   import ChoiceDialog from './ChoiceDialog.svelte';
   import { jobApi, sessionApi } from './domain-api';
@@ -277,7 +278,7 @@
     )
       return azureEngine;
     if (normalized.includes('azure') && normalized.includes('mai'))
-      return 'azure_mai_transcribe_1_5';
+      return 'azure_mai_transcribe_2_5';
     if (normalized.includes('qwen')) return 'qwen3';
     if (normalized.includes('moss')) return 'moss';
     return normalized.includes('parakeet') ? 'parakeet' : 'whisper';
@@ -582,7 +583,6 @@
         ? 'faithful'
         : 'publishable';
     draft.instructions = String(saved.instructions ?? '');
-    draft.optimizationPrompt = String(saved.combined_prompt ?? '');
     draft.optimizationConcurrent = Number(saved.llm_concurrent_calls ?? 1);
     const savedTimingContextMode = String(
       saved.timing_context_mode ??
@@ -619,10 +619,6 @@
       ? (saved.llm_tts_annotation_mode as 'dialogue' | 'speakers')
       : 'off';
     draft.speechAnnotationOnly = Boolean(saved.llm_tts_annotation_only);
-    draft.optimizationMultiStage = Boolean(saved.llm_multi_stage ?? false);
-    draft.optimizationFirstPrompt = String(saved.first_prompt ?? '');
-    draft.optimizationSecondPrompt = String(saved.second_prompt ?? '');
-    draft.optimizationThirdPrompt = String(saved.third_prompt ?? '');
     draft.optimizationEnabled = Boolean(
       saved.llm_tts_optimization ??
       (stage.key === 'optimize_tts' ? stage.enabled : false) ??
@@ -644,7 +640,6 @@
         ? saved.epub_image_mode
         : 'descriptions';
     draft.maxIterations = Number(saved.max_iterations ?? 53);
-    draft.splitSentences = Boolean(saved.enable_sentence_splitting ?? true);
     draft.appendSentences = Boolean(saved.enable_sentence_appending ?? true);
     draft.audiobookDialogueFlow =
       saved.audiobook_dialogue_flow === 'off' ? 'off' : 'auto';
@@ -1074,7 +1069,11 @@
       activity.xttsModelFiles = [];
       activity.xttsModelUploadMessage = `Installed ${uploaded.id} (${(uploaded.bytes / (1024 * 1024)).toFixed(1)} MB) and selected it for this generation.`;
     } catch (caught) {
-      activity.xttsModelUploadError = errorMessage(caught);
+      activity.xttsModelUploadError =
+        errorMessage(caught) +
+        (caught instanceof ApiError && caught.code === 'network_error'
+          ? ' The Pandrator Manager has the logs of XTTS.'
+          : '');
       activity.xttsModelUploadMessage = '';
     } finally {
       activity.uploadingXttsModel = false;
@@ -1574,7 +1573,6 @@
           section: 'text',
           value: {
             llm_tts_optimization: draft.optimizationEnabled,
-            llm_processing_enabled: draft.optimizationEnabled,
             llm_tts_document_optimization: draft.documentOptimizationEnabled,
             tts_optimization_model:
               draft.model === 'default' ? '' : draft.model,
@@ -1583,12 +1581,7 @@
             llm_tts_annotation_only: draft.speechAnnotationOnly,
             llm_tts_batch_size: draft.optimizationBatchSize,
             llm_tts_document_batch_size: draft.documentOptimizationBatchSize,
-            llm_concurrent_calls: draft.optimizationConcurrent,
-            llm_multi_stage: draft.optimizationMultiStage,
-            combined_prompt: draft.optimizationPrompt,
-            first_prompt: draft.optimizationFirstPrompt,
-            second_prompt: draft.optimizationSecondPrompt,
-            third_prompt: draft.optimizationThirdPrompt
+            llm_concurrent_calls: draft.optimizationConcurrent
           }
         }
       ];
@@ -1619,12 +1612,19 @@
     return shown;
   }
 
+  /** The passages can be read a second time, long after the rest. */
+  function basesForSaving() {
+    if (sourcePassages.settingsPayload)
+      settingsBases.source_passages ??= sourcePassages.settingsPayload;
+    return settingsBases;
+  }
+
   async function revertStageToDefaults() {
     confirmRevert = false;
     if (!settingsStage || settingsLoading || settingsSaving) return;
     const stage = settingsStage;
     const updates = shownSectionKeys(stage);
-    const bases = settingsBases;
+    const bases = basesForSaving();
     const opening = settingsOpening;
     const mutation = ++settingsMutation;
     const isCurrent = () =>
@@ -1783,12 +1783,7 @@
             ? draft.documentOptimizationBatchSize
             : draft.optimizationBatchSize,
         llm_tts_document_batch_size: draft.documentOptimizationBatchSize,
-        combined_prompt: draft.optimizationPrompt,
-        llm_concurrent_calls: draft.optimizationConcurrent,
-        llm_multi_stage: draft.optimizationMultiStage,
-        first_prompt: draft.optimizationFirstPrompt,
-        second_prompt: draft.optimizationSecondPrompt,
-        third_prompt: draft.optimizationThirdPrompt
+        llm_concurrent_calls: draft.optimizationConcurrent
       };
     } else if (key === 'clean_source')
       stageSettings[key] = {
@@ -1800,7 +1795,6 @@
       };
     else if (key === 'prepare_text')
       stageSettings[key] = {
-        enable_sentence_splitting: draft.splitSentences,
         enable_sentence_appending: draft.appendSentences,
         audiobook_dialogue_flow: draft.audiobookDialogueFlow,
         max_sentence_length: draft.maxSentenceLength,
@@ -2015,7 +2009,7 @@
       ...update,
       value: structuredClone($state.snapshot(update.value))
     }));
-    const bases = structuredClone($state.snapshot(settingsBases));
+    const bases = structuredClone($state.snapshot(basesForSaving()));
     const submittedOutcome = structuredClone($state.snapshot(outcome));
     const transformations: Record<string, boolean> | null =
       mode !== 'session'
@@ -2692,13 +2686,6 @@
                 class="flex items-center gap-3 rounded-xl border border-[var(--line)] p-3 text-sm font-semibold"
                 ><input
                   type="checkbox"
-                  bind:checked={draft.splitSentences}
-                  class="size-4 accent-[var(--accent)]"
-                /> Split long sentences</label
-              ><label
-                class="flex items-center gap-3 rounded-xl border border-[var(--line)] p-3 text-sm font-semibold"
-                ><input
-                  type="checkbox"
                   bind:checked={draft.appendSentences}
                   class="size-4 accent-[var(--accent)]"
                 /> Join short sentences</label
@@ -3121,6 +3108,7 @@
     onclose={closeFullSettings}
   />{/if}
 {#if ttsServicesOpen && TtsServicesModalComponent}<TtsServicesModalComponent
+    workspaceId={session.workspace_id}
     onclose={async () => {
       ttsServicesOpen = false;
       await loadSpeechCatalogues(true, true);

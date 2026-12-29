@@ -669,7 +669,7 @@ def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_i
                     m.generation_run_takes_table.c.block_id,
                     m.generation_run_takes_table.c.take_id,
                 ).where(m.generation_run_takes_table.c.run_id == run.id)
-            ).tuples()
+            )
         )
         assert listed == [(ids[1], preserved_id)]
 
@@ -685,9 +685,10 @@ def test_v2_separator_optimization_preserves_existing_primary_parts(xml_body, te
     from uuid import uuid4
 
     from pandrator.logic.speech_performance import compile_performance, content_hash
-    from pandrator.web.generation_audio_identity import _hash, _material_settings
+    from pandrator.web.generation_audio_identity import _material_settings
     from pandrator.web.generation_cast_runtime import apply_resolved_binding, cast_resolution_key
     from pandrator.web.generation_rendering import build_render_parts
+    from pandrator.web.settings_policy import stable_hash as _hash
 
     identifier = str(uuid4())
     settings = {"service": "gemini", "model": "gemini-2.5-flash-tts", "voice": "Narrator",
@@ -716,7 +717,8 @@ def test_v2_separator_optimization_preserves_existing_primary_parts(xml_body, te
 
 
 def test_two_cast_voices_and_fallback_preserve_ordered_alternate_reference_hash(run_project):
-    from pandrator.web.generation_audio_identity import _hash, source_reference_identity
+    from pandrator.web.generation_audio_identity import source_reference_identity
+    from pandrator.web.settings_policy import stable_hash as _hash
 
     g = run_project
     identifier = cast_setup(g, fallback=True, two_sources=True)

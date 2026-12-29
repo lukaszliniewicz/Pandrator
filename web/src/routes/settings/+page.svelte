@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { ApiError } from '$lib/api';
+  import DialogError from '$lib/DialogError.svelte';
   import { errorMessage } from '$lib/errors';
   import { RefreshCw, Save, ShieldCheck } from '@lucide/svelte';
   import { settingApi } from '$lib/admin-api';
@@ -11,10 +13,19 @@
   import type PublicSharingSettings from '$lib/PublicSharingSettings.svelte';
 
   let wizardVisible = $state(false);
-  let retention = $state(30);
+  let retention = $state<number | null>(30);
   let revision = $state(0);
+  let preferencesLoaded = $state(false);
   let saving = $state(false);
   let message = $state('');
+  let saveError = $state('');
+  const retentionValid = $derived(
+    Number.isInteger(retention) &&
+      Number(retention) >= 1 &&
+      Number(retention) <= 3650
+  );
+  let checking = $state(false);
+  let checkError = $state('');
   let active = true;
   let openSections = $state<string[]>([]);
   let sharingOpen = $state(false);
@@ -81,32 +92,56 @@
       : 'VRAM unknown';
 
   async function load() {
+    saveError = '';
     try {
       const result = await settingApi.get<WebPreferences>('web.preferences');
       if (!active) return;
       revision = result.revision;
       wizardVisible = Boolean(result.value?.show_startup_wizard);
       retention = Number(result.value?.retention_days ?? 30);
-    } catch {
-      if (active) revision = 0;
+      preferencesLoaded = true;
+    } catch (caught) {
+      if (!active) return;
+      // Nothing has been saved on a new installation: the defaults hold.
+      if (caught instanceof ApiError && caught.status === 404)
+        preferencesLoaded = true;
+      else
+        saveError = `The saved preferences could not be read. ${errorMessage(caught)}`;
+    }
+  }
+
+  async function checkAgain() {
+    if (checking) return;
+    checking = true;
+    checkError = '';
+    try {
+      await appState.refreshCapabilities();
+    } catch (caught) {
+      checkError = errorMessage(caught);
+    } finally {
+      checking = false;
     }
   }
 
   async function save() {
-    if (!appState.isAdministrator) return;
+    if (!appState.isAdministrator || !retentionValid) return;
     saving = true;
     message = '';
+    saveError = '';
     try {
       const result = await settingApi.put<WebPreferences>(
         'web.preferences',
         revision,
-        { show_startup_wizard: wizardVisible, retention_days: retention }
+        {
+          show_startup_wizard: wizardVisible,
+          retention_days: Number(retention)
+        }
       );
       if (!active) return;
       revision = result.revision;
       message = 'Application preferences saved.';
     } catch (caught) {
-      if (active) message = errorMessage(caught);
+      if (active) saveError = errorMessage(caught);
     } finally {
       if (active) saving = false;
     }
@@ -130,16 +165,24 @@
     </div>
     {#if appState.isAdministrator}<button
         onclick={save}
-        disabled={saving}
+        disabled={saving || !preferencesLoaded || !retentionValid}
         class="btn btn-primary"
         ><Save size={16} />{saving
           ? 'Saving…'
           : 'Save installation settings'}</button
       >{/if}
   </header>
-  {#if message}<p class="mt-4 rounded-xl bg-[var(--accent-soft)] p-3 text-sm">
+  {#if message}<p
+      role="status"
+      class="mt-4 rounded-xl bg-[var(--accent-soft)] p-3 text-sm"
+    >
       {message}
     </p>{/if}
+  <DialogError message={saveError} />
+  {#if saveError && !preferencesLoaded}<button
+      class="btn btn-secondary mt-2"
+      onclick={() => void load()}>Read them again</button
+    >{/if}
   <section
     class="surface mt-6 rounded-2xl p-6"
     aria-labelledby="workspace-defaults-title"
@@ -216,22 +259,28 @@
         >
       </section>
       <section class="surface rounded-2xl p-6">
-        <h2 class="mt-2 text-xl font-semibold">Capability snapshot</h2>
+        <h2 class="mt-2 text-xl font-semibold">This installation</h2>
         <div class="muted mt-4 space-y-2 text-sm">
           <div>
-            FFmpeg: {appState.capabilities?.ffmpeg?.available
-              ? 'Ready'
-              : 'Missing'}
+            FFmpeg: {!appState.capabilities?.ffmpeg
+              ? 'Checking…'
+              : appState.capabilities.ffmpeg.available
+                ? 'Ready'
+                : 'Missing'}
           </div>
           <div>
-            CrispASR: {appState.capabilities?.stt?.crispasr
-              ? 'Ready'
-              : 'Missing'}
+            CrispASR: {!appState.capabilities?.stt
+              ? 'Checking…'
+              : appState.capabilities.stt.crispasr
+                ? 'Ready'
+                : 'Not installed'}
           </div>
           <div>
-            GPU: {appState.capabilities?.gpu?.available
-              ? `${gpuDevices.length} detected`
-              : 'Not detected'}
+            Graphics card: {!appState.capabilities?.gpu
+              ? 'Checking…'
+              : appState.capabilities.gpu.available
+                ? `${gpuDevices.length} found`
+                : 'None found'}
           </div>
           {#each gpuDevices as device}<div
               class="rounded-lg border border-[var(--line)] px-3 py-2"
@@ -248,11 +297,19 @@
               {appState.capabilities.gpu.guidance}
             </p>{/if}
         </div>
-        <button
-          onclick={() => appState.refreshCapabilities()}
-          class="btn btn-secondary mt-5"
-          ><RefreshCw size={15} /> Probe again</button
-        >
+        <div class="mt-5 flex flex-wrap gap-2">
+          <button
+            onclick={checkAgain}
+            aria-busy={checking}
+            class="btn btn-secondary"
+            ><RefreshCw size={15} class={checking ? 'animate-spin' : ''} />
+            {checking ? 'Checking…' : 'Check again'}</button
+          >
+          <a href="/?setup=1" class="btn btn-secondary"
+            >Who reads and transcribes</a
+          >
+        </div>
+        <DialogError message={checkError} />
       </section>
       <section class="surface rounded-2xl p-6">
         <h2 class="mt-2 text-xl font-semibold">Temporary data</h2>
@@ -262,12 +319,22 @@
             min="1"
             max="3650"
             bind:value={retention}
+            aria-invalid={!retentionValid}
+            aria-describedby="retention-range"
             class="mx-2 w-20 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1"
           />days</label
         >
         <p class="muted mt-3 text-xs">
           User-created sources and artifacts are never deleted by retention
           policy.
+        </p>
+        <p
+          id="retention-range"
+          class={retentionValid
+            ? 'muted mt-2 text-xs'
+            : 'mt-2 text-xs text-[var(--danger)]'}
+        >
+          Between 1 and 3,650 days.
         </p>
       </section>
       <section class="surface rounded-2xl p-6">
@@ -283,13 +350,11 @@
           secrets.
         </p>
         {#if appState.isAdministrator}
-          {#if appState.collaborationAvailable}<a
-              class="btn btn-secondary mt-5 mr-2"
-              href="/settings/collaboration"
-              >{appState.collaborationEnabled
-                ? 'Collaboration settings'
-                : 'Enable collaboration'}</a
-            >{/if}
+          <a class="btn btn-secondary mt-5 mr-2" href="/settings/collaboration"
+            >{appState.collaborationEnabled
+              ? 'Collaboration settings'
+              : 'Enable collaboration'}</a
+          >
           <a class="btn btn-secondary mt-5" href="/settings/users"
             >Manage users</a
           >

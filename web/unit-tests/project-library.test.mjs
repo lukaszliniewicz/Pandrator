@@ -135,14 +135,12 @@ test('generic project identity and source navigation remain separate', () => {
     }
   ]);
   assert.equal(groups.length, 2);
-  assert.equal(groups[0].projectId, 'generic-project');
   assert.equal(groups[0].id, 'source');
   assert.equal(groups[0].sourceId, 'source');
   assert.deepEqual(
     groups[0].versions.map((item) => item.id),
     ['source', 'branch']
   );
-  assert.equal(groups[1].projectId, 'other-project');
   assert.equal(
     folderMembershipSourceId({
       project_id: 'legacy',

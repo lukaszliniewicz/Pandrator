@@ -1,10 +1,5 @@
-import json
-import os
-import tempfile
 import unittest
-from unittest.mock import patch
 
-from pandrator.logic import dubbing_handler
 from pandrator.logic.dubbing import speech_blocks
 
 MERGE_SRT = """1
@@ -695,109 +690,6 @@ but spoken continuously.
             ["This is visually wrapped but spoken continuously."],
         )
         self.assertNotIn("\n", blocks[0]["text"])
-
-    def test_generate_speech_blocks_file_writes_subdub_compatible_json(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "sample.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(MERGE_SRT)
-
-            output_path = speech_blocks.generate_speech_blocks_file(
-                temp_dir,
-                srt_path,
-                target_language="en",
-                min_chars=10,
-                max_chars=80,
-                merge_threshold=200,
-            )
-
-            self.assertEqual(
-                output_path, os.path.join(temp_dir, "sample_speech_blocks.json")
-            )
-            with open(output_path, "r", encoding="utf-8") as handle:
-                payload = json.load(handle)
-            self.assertEqual(payload[0]["number"], "0001")
-            self.assertEqual(payload[0]["text"], "Hello there friend")
-            self.assertEqual(payload[0]["subtitles"], [1, 2])
-
-    def test_dubbing_handler_speech_blocks_write_native_result(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "native.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(MERGE_SRT)
-
-            self.assertEqual(
-                dubbing_handler.generate_speech_blocks_with_result(
-                    temp_dir,
-                    srt_path,
-                    target_language="en",
-                ),
-                os.path.join(temp_dir, "native_speech_blocks.json"),
-            )
-            self.assertTrue(
-                dubbing_handler.generate_speech_blocks(
-                    temp_dir,
-                    srt_path,
-                    target_language="en",
-                )
-            )
-
-            self.assertTrue(
-                os.path.exists(os.path.join(temp_dir, "native_speech_blocks.json"))
-            )
-
-    def test_dubbing_handler_equalization_writes_native_result(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            srt_path = os.path.join(temp_dir, "native.srt")
-            with open(srt_path, "w", encoding="utf-8") as handle:
-                handle.write(
-                    """1
-00:00:00,000 --> 00:00:03,000
-This subtitle line is long enough to be wrapped by the native equalizer.
-"""
-                )
-
-            self.assertEqual(
-                dubbing_handler.equalize_subtitles_with_result(srt_path),
-                os.path.join(temp_dir, "native_equalized.srt"),
-            )
-            self.assertTrue(dubbing_handler.equalize_subtitles(srt_path))
-
-            equalized_path = os.path.join(temp_dir, "native_equalized.srt")
-            self.assertTrue(os.path.exists(equalized_path))
-            with open(equalized_path, "r", encoding="utf-8") as handle:
-                self.assertIn("\n", handle.read())
-
-    def test_add_subtitles_uses_target_language_metadata(self):
-        captured_commands = []
-
-        class FakeProcess:
-            def __init__(self, command, **_kwargs):
-                captured_commands.append(command)
-                self.command = command
-                self.stdout = []
-                self.returncode = 0
-
-            def wait(self):
-                with open(self.command[-1], "wb") as handle:
-                    handle.write(b"video")
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            output_path = os.path.join(temp_dir, "final.mp4")
-            with patch("pandrator.logic.dubbing_handler.subprocess.Popen", FakeProcess):
-                self.assertTrue(
-                    dubbing_handler.add_subtitles_to_video(
-                        synced_video_path=os.path.join(temp_dir, "video.mp4"),
-                        equalized_srt_path=os.path.join(temp_dir, "subs.srt"),
-                        output_video_path=output_path,
-                        subtitle_mode="soft",
-                        subtitle_language="pl",
-                    )
-                )
-
-            self.assertTrue(os.path.exists(output_path))
-            self.assertIn("language=pol", captured_commands[0])
-
 
 if __name__ == "__main__":
     unittest.main()

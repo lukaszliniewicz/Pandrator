@@ -33,6 +33,7 @@ from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import (
+    AgentRun,
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -49,9 +50,12 @@ from pandrator.web.models import (
     UsageEvent,
     WorkspaceSetting,
 )
+from pandrator.web.outcome_plans import OutcomePlanService
+from pandrator.web.output_assembly_lifecycle import mark_output_assemblies_stale
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.pronunciations import PronunciationLibrary
 from pandrator.web.sessions import SessionService
+from pandrator.web.settings_policy import adapt_runtime_settings
 from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
 from pandrator.web.tts_optimization import OptimizationUsage
 from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
@@ -62,13 +66,8 @@ from pandrator.web.workflow_handlers import (
     _secret_free_tts_settings,
     _source_cleaning_progress_callback,
 )
-from pandrator.web.workspace import (
-    GenerationService,
-    OutcomePlanService,
-    WorkspaceSettingsService,
-    adapt_runtime_settings,
-    mark_output_assemblies_stale,
-)
+from pandrator.web.workspace import GenerationService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -98,6 +97,49 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     @staticmethod
     def progress(_value, _detail=None):
         return None
+
+    def test_retried_checkpoint_receipt_sums_both_paid_attempts(self):
+        with self.database.immediate_session() as session:
+            session.add(AgentRun(id="run-retry-receipt", session_id=self.session.id))
+        settings = {"tts_optimization_model": "provider/model"}
+        first = SimpleNamespace(
+            cost=0.02,
+            cost_sources=(),
+            cost_source="provider",
+            usage={"prompt_tokens": 4, "completion_tokens": 2},
+            response_count=1,
+        )
+        second = SimpleNamespace(
+            cost=0.03,
+            cost_sources=(),
+            cost_source="provider",
+            usage={"prompt_tokens": 5, "completion_tokens": 3},
+            response_count=1,
+        )
+        for result in (first, second):
+            self.handlers._record_usage(
+                self.session.id,
+                "tts_optimization",
+                settings,
+                result,
+                agent_run_id="run-retry-receipt",
+                request_key="unit-retry-receipt",
+            )
+        with self.database.session() as session:
+            events = list(
+                session.scalars(
+                    select(UsageEvent).where(
+                        UsageEvent.agent_run_id == "run-retry-receipt"
+                    )
+                )
+            )
+        self.assertEqual(1, len(events))
+        self.assertAlmostEqual(0.05, events[0].cost_usd)
+        self.assertEqual(9, events[0].input_tokens)
+        self.assertEqual(5, events[0].output_tokens)
+        self.assertEqual("provider", events[0].cost_source)
+        self.assertEqual(2, events[0].raw_usage_json["response_count"])
+        self.assertEqual(9, events[0].raw_usage_json["prompt_tokens"])
 
     def test_media_edit_cue_times_keep_zero_and_reject_missing_fields(self):
         cue = {
@@ -192,6 +234,132 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(provider_configs, llm_settings.provider_configs)
         self.assertEqual(model, llm_settings.default_model)
         self.assertEqual(600, llm_settings.request_timeout_seconds)
+
+    def test_media_edit_proposal_records_spent_usage_before_raising_a_refusal(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+        model = "custom:provider-id/gemini-3.7-flash"
+        revision = {
+            "plan_id": "plan-id",
+            "revision_id": "revision-id",
+            "revision": 4,
+            "keep_ranges": [{"id": "keep-1", "start_ms": 0, "end_ms": 500}],
+            "cues": [
+                {
+                    "id": "cue-000001",
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "speaker": "Speaker",
+                    "text": "Keep this.",
+                }
+            ],
+        }
+        hydrated = {
+            "correction_model": model,
+            "llm_default_model": model,
+            "llm_provider_configs": [],
+            "request_timeout_seconds": 600,
+        }
+        partial = ChatCompletionResult(
+            content="",
+            model=model,
+            usage={
+                "prompt_tokens": 5,
+                "completion_tokens": 2,
+                "provider_response_count": 1,
+            },
+            cost=0.04,
+            cost_source="fixture",
+        )
+        refusal = LLMRequestError(
+            "provider unavailable", status_code=503, result=partial
+        )
+        with (
+            mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", return_value=hydrated
+            ),
+            mock.patch.object(self.handlers, "_record_usage") as record_usage,
+            mock.patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=refusal,
+            ),
+        ):
+            with self.assertRaises(LLMRequestError):
+                self.handlers.media_edit_propose(
+                    {
+                        "session_id": self.session.id,
+                        "revision": 4,
+                        "instructions": "Remove only setup chatter.",
+                        "settings": {},
+                    },
+                    self.progress,
+                    threading.Event(),
+                )
+        record_usage.assert_called_once()
+        self.assertEqual("media_edit", record_usage.call_args.args[1])
+        self.assertIs(partial, record_usage.call_args.args[3])
+
+    def test_media_edit_proposal_cancelled_after_answer_raises_interruption(self):
+        from pandrator.logic.llm_handler import ChatCompletionResult
+
+        model = "custom:provider-id/gemini-3.7-flash"
+        revision = {
+            "plan_id": "plan-id",
+            "revision_id": "revision-id",
+            "revision": 4,
+            "keep_ranges": [{"id": "keep-1", "start_ms": 0, "end_ms": 500}],
+            "cues": [
+                {
+                    "id": "cue-000001",
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "speaker": "Speaker",
+                    "text": "Keep this.",
+                }
+            ],
+        }
+        hydrated = {
+            "correction_model": model,
+            "llm_default_model": model,
+            "llm_provider_configs": [],
+            "request_timeout_seconds": 600,
+        }
+        cancel = threading.Event()
+
+        def answer(**_kwargs):
+            cancel.set()
+            return ChatCompletionResult(
+                content='{"cuts":[]}',
+                model=model,
+                usage={"prompt_tokens": 3, "provider_response_count": 1},
+                cost=0.01,
+                cost_source="fixture",
+            )
+
+        with (
+            mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", return_value=hydrated
+            ),
+            mock.patch.object(self.handlers, "_record_usage") as record_usage,
+            mock.patch(
+                "pandrator.logic.llm_handler.chat_completion_with_metadata",
+                side_effect=answer,
+            ),
+        ):
+            with self.assertRaises(InterruptedError):
+                self.handlers.media_edit_propose(
+                    {
+                        "session_id": self.session.id,
+                        "revision": 4,
+                        "instructions": "Remove only setup chatter.",
+                        "settings": {},
+                    },
+                    self.progress,
+                    cancel,
+                )
+        record_usage.assert_called_once()
 
     def test_clean_source_txt_cancellation_preserves_source_without_publication(self):
         source_path = self.session_dir / "cancel-source.txt"
@@ -342,6 +510,80 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual((self.progress, 0.45, 0.9), phases.call_args.args)
         self.assertEqual(["metadata"], phases.call_args.kwargs["phase_names"])
         self.assertIs(phase_callback, pipeline.call_args.kwargs["progress_callback"])
+
+    def test_prepared_narration_with_old_text_settings_stays_current(self):
+        from pandrator.web.jobs import JobQueue
+        from pandrator.web.workflow_source import PREPARATION_SETTINGS_KEY
+        from pandrator.web.workflows import WorkflowService
+
+        source_path = self.session_dir / "legacy-text-settings.txt"
+        source_path.write_text("A sentence. Another sentence.", encoding="utf-8")
+        source = self.artifacts.register(
+            source_path,
+            kind="text",
+            role="clean_text",
+            session_id=self.session.id,
+        )
+        settings = WorkspaceSettingsService(self.database)
+        settings.update(
+            self.session.id,
+            "text",
+            0,
+            {
+                "enable_sentence_splitting": False,
+                "disable_paragraph_detection": True,
+            },
+        )
+        records = [{"text": "A sentence. Another sentence."}]
+        payload = dict(
+            WorkflowService(self.database, JobQueue(self.database))
+            .resolve_stage(self.session.id, "prepare_text")
+            .payload
+        )
+        payload["source_artifact_id"] = source.id
+        with mock.patch(
+            "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
+        ) as preprocess:
+            prepared = self.handlers.prepare_text(payload, self.progress, threading.Event())
+        options = preprocess.call_args.args[1]
+        self.assertNotIn("enable_sentence_splitting", options)
+        self.assertNotIn("disable_paragraph_detection", options)
+        artifact, _path = self.artifacts.resolve(prepared["artifact_id"])
+        stored = dict(artifact.metadata_json[PREPARATION_SETTINGS_KEY])
+        self.assertNotIn("enable_sentence_splitting", stored)
+        self.assertNotIn("disable_paragraph_detection", stored)
+
+        # A narration prepared by 0.21.3 recorded the two old settings.
+        with self.database.session() as db:
+            row = db.get(Artifact, artifact.id)
+            metadata = dict(row.metadata_json)
+            metadata[PREPARATION_SETTINGS_KEY] = {
+                **stored,
+                "enable_sentence_splitting": False,
+                "disable_paragraph_detection": True,
+            }
+            row.metadata_json = metadata
+
+        def state():
+            return {
+                entry["stage"]: entry
+                for entry in self.handlers.prerequisite_freshness(
+                    self.session.id, "generate_audio"
+                )
+            }["prepare_text"]
+
+        current = state()
+        self.assertTrue(current["settings_match"])
+        self.assertEqual([], current["changed_fields"])
+        self.assertEqual("preparation_settings", current["settings_evidence"])
+
+        with mock.patch(
+            "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
+        ):
+            self.handlers.prepare_text(payload, self.progress, threading.Event())
+        current = state()
+        self.assertTrue(current["settings_match"])
+        self.assertEqual([], current["changed_fields"])
 
     def test_prepare_text_fallbacks_match_canonical_text_defaults(self):
         source_path = self.session_dir / "cleaned.txt"
@@ -1002,57 +1244,60 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 side_effect=fake_run,
             ),
         ):
-            result = self.handlers.preview_output_mix(
-                {
-                    "session_id": self.session.id,
-                    "generation_run_id": "generation-run",
-                    "source_artifact_id": source.id,
-                    "dubbing_artifact_id": dubbing.id,
-                    "start_seconds": 10,
-                    "duration_seconds": 12,
-                    "settings": {
-                        "mix_ducking": "very_strong",
-                        "mix_source_gain_db": -2,
-                        "mix_voice_gain_db": 1,
+            with execution_actor_scope(HostActor("pandrator-cli")):
+                result = self.handlers.preview_output_mix(
+                    {
+                        "session_id": self.session.id,
+                        "generation_run_id": "generation-run",
+                        "source_artifact_id": source.id,
+                        "dubbing_artifact_id": dubbing.id,
+                        "start_seconds": 10,
+                        "duration_seconds": 12,
+                        "settings": {
+                            "mix_ducking": "very_strong",
+                            "mix_source_gain_db": -2,
+                            "mix_voice_gain_db": 1,
+                        },
                     },
-                },
-                self.progress,
-                threading.Event(),
-            )
-            repeated = self.handlers.preview_output_mix(
-                {
-                    "session_id": self.session.id,
-                    "generation_run_id": "next-generation-run",
-                    "source_artifact_id": next_source.id,
-                    "dubbing_artifact_id": next_dubbing.id,
-                    "start_seconds": None,
-                    "duration_seconds": 12,
-                    "settings": {"mix_ducking": "very_strong"},
-                },
-                self.progress,
-                threading.Event(),
-            )
+                    self.progress,
+                    threading.Event(),
+                )
+                repeated = self.handlers.preview_output_mix(
+                    {
+                        "session_id": self.session.id,
+                        "generation_run_id": "next-generation-run",
+                        "source_artifact_id": next_source.id,
+                        "dubbing_artifact_id": next_dubbing.id,
+                        "start_seconds": None,
+                        "duration_seconds": 12,
+                        "settings": {"mix_ducking": "very_strong"},
+                    },
+                    self.progress,
+                    threading.Event(),
+                )
 
         self.assertEqual(10, result["start_seconds"])
         self.assertEqual(12, result["duration_seconds"])
-        self.assertEqual(result["artifact_id"], repeated["artifact_id"])
+        self.assertNotEqual(result["artifact_id"], repeated["artifact_id"])
         self.assertNotEqual(
             result["artifact"]["content_hash"],
             repeated["artifact"]["content_hash"],
         )
         self.assertEqual(5.5, repeated["start_seconds"])
         self.assertEqual("assembly_timeline", repeated["automatic_start_method"])
-        self.assertEqual(
-            "sessions/"
-            + self.session.storage_key
-            + "/previews/soundtrack-mix-preview.wav",
-            repeated["artifact"]["relative_path"].replace("\\", "/"),
+        repeated_path = repeated["artifact"]["relative_path"].replace("\\", "/")
+        self.assertTrue(
+            repeated_path.startswith(
+                "sessions/" + self.session.storage_key + "/previews/soundtrack-mix-preview-"
+            )
         )
+        self.assertTrue(repeated_path.endswith(".wav"))
         self.assertTrue(
             any("threshold=0.012589" in item for item in captured[0])
         )
         with self.database.session() as session:
             preview = session.get(Artifact, result["artifact_id"])
+            repeated_preview = session.get(Artifact, repeated["artifact_id"])
             self.assertEqual("mix_preview", preview.role)
             self.assertEqual("very_strong", preview.metadata_json["mix"]["ducking"])
             parent_ids = set(
@@ -1062,211 +1307,20 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                     )
                 ).all()
             )
-        self.assertEqual({next_source.id, next_dubbing.id}, parent_ids)
-
-    def _mix_preview_publication_fixture(self, *, prior_present):
-        record = self.sessions.create("Mix publication fixture")
-        directory = self.paths.sessions / record.storage_key
-        directory.mkdir()
-        source_path = directory / "source.wav"
-        source_path.write_bytes(b"source")
-        source = self.artifacts.register(
-            source_path, kind="audio", role="upload", session_id=record.id
-        )
-        dubbing_path = directory / "dubbing.wav"
-        dubbing_path.write_bytes(b"dubbing")
-        dubbing = self.artifacts.register(
-            dubbing_path, kind="audio", role="output_assembly", session_id=record.id
-        )
-        destination = directory / "previews" / "soundtrack-mix-preview.wav"
-        previous = None
-        if prior_present:
-            destination.parent.mkdir()
-            destination.write_bytes(b"previous-preview")
-            previous = self.artifacts.register(
-                destination,
-                kind="audio",
-                role="mix_preview",
-                session_id=record.id,
-                parent_ids=[source.id],
-                settings={"mix_ducking": "off"},
-                metadata={"generation_run_id": "previous-run"},
-            )
-        return (
-            {
-                "session_id": record.id,
-                "source_artifact_id": source.id,
-                "dubbing_artifact_id": dubbing.id,
-                "generation_run_id": "replacement-run",
-                "start_seconds": 0,
-                "settings": {"mix_ducking": "strong"},
-            },
-            destination,
-            previous,
-        )
-
-    def _assert_mix_preview_rollback(self, payload, destination, previous):
-        with self.database.session() as session:
-            preview = session.scalar(
-                select(Artifact).where(
-                    Artifact.session_id == payload["session_id"],
-                    Artifact.role == "mix_preview",
-                )
-            )
-            if previous is None:
-                self.assertIsNone(preview)
-                self.assertFalse(destination.exists())
-            else:
-                self.assertEqual(b"previous-preview", destination.read_bytes())
-                self.assertEqual(previous.id, preview.id)
-                self.assertEqual(previous.content_hash, preview.content_hash)
-                self.assertEqual(previous.settings_hash, preview.settings_hash)
-                self.assertEqual(previous.metadata_json, preview.metadata_json)
-                parents = set(
-                    session.scalars(
-                        select(ArtifactEdge.parent_artifact_id).where(
-                            ArtifactEdge.child_artifact_id == preview.id
-                        )
-                    ).all()
-                )
-                self.assertEqual({payload["source_artifact_id"]}, parents)
-        self.assertFalse(any(destination.parent.glob(".soundtrack-mix-preview-*")))
-
-    def test_output_mix_preview_publication_failure_restores_file_and_receipt(self):
-        for prior_present, failure in [
-            (True, "registration"),
-            (False, "registration"),
-            (True, "progress"),
-            (False, "progress"),
-        ]:
-            with self.subTest(prior_present=prior_present, failure=failure):
-                payload, destination, previous = self._mix_preview_publication_fixture(
-                    prior_present=prior_present
-                )
-                original_register = self.handlers.artifacts.register_in_session
-
-                def fail_registration(*args, original_register=original_register, **kwargs):
-                    original_register(*args, **kwargs)
-                    raise RuntimeError("registration failed before commit")
-
-                def report(value, _detail=None, failure=failure):
-                    if failure == "progress" and value == 0.9:
-                        raise RuntimeError("publication progress failed")
-
-                def render(command, **_kwargs):
-                    Path(command[-1]).write_bytes(b"replacement-preview")
-
-                with (
-                    mock.patch(
-                        "pandrator.web.media_process.probe_audio_stream",
-                        return_value=SimpleNamespace(duration_ms=50_000),
-                    ),
-                    mock.patch("pandrator.web.media_process.run_media_process", side_effect=render),
-                    mock.patch.object(
-                        self.handlers.artifacts,
-                        "register_in_session",
-                        side_effect=fail_registration,
-                    ),
-                    self.assertRaises(RuntimeError),
-                ):
-                    self.handlers.preview_output_mix(payload, report, threading.Event())
-                self._assert_mix_preview_rollback(payload, destination, previous)
-
-    def test_output_mix_preview_cancellation_restores_file_and_receipt(self):
-        for prior_present, stage in [
-            (True, "render"),
-            (True, "replace"),
-            (False, "replace"),
-            (True, "progress"),
-        ]:
-            with self.subTest(prior_present=prior_present, stage=stage):
-                payload, destination, previous = self._mix_preview_publication_fixture(
-                    prior_present=prior_present
-                )
-                cancel_event = threading.Event()
-                original_replace = os.replace
-
-                def render(command, stage=stage, cancel_event=cancel_event, **_kwargs):
-                    Path(command[-1]).write_bytes(b"replacement-preview")
-                    if stage == "render":
-                        cancel_event.set()
-
-                def replace(
-                    source,
-                    target,
-                    original_replace=original_replace,
-                    stage=stage,
-                    destination=destination,
-                    cancel_event=cancel_event,
-                ):
-                    original_replace(source, target)
-                    if stage == "replace" and Path(target) == destination:
-                        cancel_event.set()
-
-                def report(value, _detail=None, stage=stage, cancel_event=cancel_event):
-                    if stage == "progress" and value == 0.9:
-                        cancel_event.set()
-
-                with (
-                    mock.patch(
-                        "pandrator.web.media_process.probe_audio_stream",
-                        return_value=SimpleNamespace(duration_ms=50_000),
-                    ),
-                    mock.patch("pandrator.web.media_process.run_media_process", side_effect=render),
-                    mock.patch("pandrator.web.workflow_handlers.os.replace", side_effect=replace),
-                    mock.patch.object(
-                        self.handlers.artifacts, "register", wraps=self.handlers.artifacts.register
-                    ) as register,
-                ):
-                    result = self.handlers.preview_output_mix(payload, report, cancel_event)
-                self.assertEqual({}, result)
-                register.assert_not_called()
-                self._assert_mix_preview_rollback(payload, destination, previous)
-
-    def test_output_mix_preview_postcommit_failure_preserves_receipt(self):
-        for failure in ("reporting", "cleanup"):
-            with self.subTest(failure=failure):
-                payload, destination, previous = self._mix_preview_publication_fixture(
-                    prior_present=True
-                )
-                original_unlink = Path.unlink
-
-                def render(command, **_kwargs):
-                    Path(command[-1]).write_bytes(b"replacement-preview")
-
-                def report(value, _detail=None, failure=failure):
-                    if failure == "reporting" and value == 1.0:
-                        raise RuntimeError("completed progress failed")
-
-                def unlink(path, *args, failure=failure, original_unlink=original_unlink, **kwargs):
-                    if failure == "cleanup" and path.suffix == ".previous":
-                        raise OSError("previous-file cleanup failed")
-                    return original_unlink(path, *args, **kwargs)
-
-                with (
-                    mock.patch(
-                        "pandrator.web.media_process.probe_audio_stream",
-                        return_value=SimpleNamespace(duration_ms=50_000),
-                    ),
-                    mock.patch("pandrator.web.media_process.run_media_process", side_effect=render),
-                    mock.patch.object(Path, "unlink", autospec=True, side_effect=unlink),
-                    self.assertRaises((RuntimeError, OSError)),
-                ):
-                    self.handlers.preview_output_mix(payload, report, threading.Event())
-                self.assertEqual(b"replacement-preview", destination.read_bytes())
-                with self.database.session() as session:
-                    preview = session.get(Artifact, previous.id)
-                    self.assertEqual(
-                        hashlib.sha256(destination.read_bytes()).hexdigest(), preview.content_hash
+            repeated_parent_ids = set(
+                session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == repeated_preview.id
                     )
-                    self.assertEqual("replacement-run", preview.metadata_json["generation_run_id"])
-                leftovers = list(destination.parent.glob(".soundtrack-mix-preview-*"))
-                if failure == "cleanup":
-                    self.assertEqual(1, len(leftovers))
-                    self.assertEqual(".previous", leftovers[0].suffix)
-                    self.assertEqual(b"previous-preview", leftovers[0].read_bytes())
-                else:
-                    self.assertEqual([], leftovers)
+                ).all()
+            )
+        self.assertEqual({source.id, dubbing.id}, parent_ids)
+        self.assertEqual({next_source.id, next_dubbing.id}, repeated_parent_ids)
+
+
+
+
+
 
     def test_deepl_translation_resolves_database_credential_at_runtime(self):
         source_path = self.paths.uploads / "source.srt"
@@ -1981,7 +2035,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no adopted speaker plan") as raised:
                 run_reviewable_generation(
                     context, payload, lambda value, detail=None: None, threading.Event(),
-                    resolved_snapshot=snapshot, settings_hash="caller-hash", job_id=job.id,
+                    resolved_snapshot=snapshot, job_id=job.id,
                 )
         self.assertIn("Generate without the speaker plan", str(raised.exception))
         # The guard read the revision this stage would voice.
@@ -2006,12 +2060,12 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             with self.assertRaises(PastTheGuard):
                 run_reviewable_generation(
                     context, payload, lambda value, detail=None: None, threading.Event(),
-                    resolved_snapshot=deepcopy(snapshot), settings_hash="caller-hash",
+                    resolved_snapshot=deepcopy(snapshot),
                     job_id=job.id,
                 )
 
     def test_standalone_generation_start_freezes_native_plan_with_explicit_ports(self):
-        from pandrator.web.speech_plan_workspace import plan_signature
+        from pandrator.web.speech_plan_context import plan_signature
         from pandrator.web.workflow_generation_start import (
             GenerationStartContext,
             run_reviewable_generation,
@@ -2114,7 +2168,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         )
         result = run_reviewable_generation(
             context, payload, lambda value, detail=None: progress_events.append((value, detail)),
-            cancel, resolved_snapshot=snapshot, settings_hash="caller-hash", job_id=job.id,
+            cancel, resolved_snapshot=snapshot, job_id=job.id,
         )
         self.assertIs(expected, result)
         selected_payload = {**deepcopy(payload), "speech_plan_revision_id": revision_ids[0]}
@@ -2122,7 +2176,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         selected_result = run_reviewable_generation(
             context, selected_payload,
             lambda value, detail=None: progress_events.append((value, detail)), cancel,
-            resolved_snapshot=snapshot, settings_hash="caller-hash", job_id=job.id,
+            resolved_snapshot=snapshot, job_id=job.id,
         )
         self.assertIs(expected, selected_result)
         self.assertEqual(original_selected_payload, selected_payload)
@@ -2181,7 +2235,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual("synthetic-rotated-key", rotated["provider_configs"][0]["api_key"])
 
     def test_generation_plan_reuse_redacts_legacy_settings_without_changing_topology(self):
-        from pandrator.web.speech_plan_workspace import plan_signature
+        from pandrator.web.speech_plan_context import plan_signature
 
         records, settings = [{"text": "Narration."}], {"voice": "fixture"}
         revision_id, segment_ids = self.handlers._store_generation_plan(self.session.id, records, settings=settings)
@@ -2276,7 +2330,6 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             _structured_speaker=workflow_handlers._structured_speaker,
             _speech_block_settings=workflow_handlers._speech_block_settings,
             _speech_block_generation_mode=workflow_handlers._speech_block_generation_mode,
-            _next_available_path=workflow_handlers._next_available_path,
             _generation_segmentation_settings=workflow_handlers._generation_segmentation_settings,
             _logger=workflow_handlers.logger,
         )
@@ -3508,14 +3561,16 @@ A single reviewed cue.
         )
         hydrated = {
             "llm_tts_optimization": True,
+            "speech_optimization_mode": "guarded",
+            "speech_plan_save_proposals": False,
             "llm_provider_configs": [],
             "llm_default_model": "local/test",
             "request_timeout_seconds": 30,
             "tts_optimization_model": "local/test",
         }
-        def optimize(*_args, on_batch=None, **_kwargs):
-            if on_batch:
-                on_batch([(0, "Chapter three.")])
+        def optimize(*_args, on_plan_batch=None, **_kwargs):
+            if on_plan_batch:
+                on_plan_batch([(0, "Chapter three.", {"version": 1})])
             return ["Chapter three."], OptimizationUsage()
 
         with self.database.session() as session:
@@ -4089,6 +4144,87 @@ A single reviewed cue.
                 self.progress,
             )
         self.assertEqual(["An egzistenszial fret."], optimized)
+
+    def test_legacy_rewrites_reuse_unplanned_blocks_with_pronunciations(self):
+        PronunciationLibrary(self.database).create(
+            {
+                "source_form": "existential threat",
+                "phonetic": "egzistenszial fret",
+                "language": "en",
+                "status": "reviewed",
+            }
+        )
+        for stored_mode in ("legacy", ""):
+            with self.subTest(stored_mode=stored_mode):
+                session = self.sessions.create(
+                    f"Legacy rewrite {stored_mode or 'default'}"
+                )
+                _revision_id, segment_ids = self.handlers._store_generation_plan(
+                    session.id,
+                    [
+                        {"text": "An existential threat.", "language": "en"},
+                        {"text": "A plain second line.", "language": "en"},
+                    ],
+                    settings={},
+                )
+                with self.database.session() as db_session:
+                    segment = plan_blocks.block_by_id(db_session, segment_ids[0])
+                    segment.optimized_text = (
+                        "An old rewrite of an existential threat."
+                    )
+                    segment.optimization_source_hash = (
+                        self.handlers._optimization_text_hash(
+                            "An existential threat."
+                        )
+                    )
+                    segment.optimization_status = "optimized"
+                    segment.optimization_model = "local/test"
+                    segment.speech_plan_json = {}
+                hydrated = {
+                    "llm_tts_optimization": True,
+                    "speech_optimization_mode": stored_mode,
+                    "speech_plan_save_proposals": False,
+                    "apply_reviewed_pronunciations": True,
+                    "llm_provider_configs": [],
+                    "llm_default_model": "local/test",
+                    "request_timeout_seconds": 30,
+                    "tts_optimization_model": "local/test",
+                    "service": "XTTS",
+                    "language": "en",
+                }
+                received = {}
+
+                def optimize(texts, *_args, received=received, **_kwargs):
+                    received["texts"] = list(texts)
+                    return ["A guarded second line."], OptimizationUsage()
+
+                with (
+                    mock.patch.object(
+                        self.handlers,
+                        "_with_database_llm_settings",
+                        return_value=hydrated,
+                    ),
+                    mock.patch(
+                        "pandrator.web.tts_optimization.optimize_texts",
+                        side_effect=optimize,
+                    ),
+                ):
+                    optimized, _model = self.handlers._optimize_generation_texts(
+                        session.id,
+                        segment_ids,
+                        ["An existential threat.", "A plain second line."],
+                        hydrated,
+                        threading.Event(),
+                        self.progress,
+                    )
+                self.assertEqual(
+                    [
+                        "An old rewrite of an egzistenszial fret.",
+                        "A guarded second line.",
+                    ],
+                    optimized,
+                )
+                self.assertEqual(["A plain second line."], received["texts"])
 
     def test_manual_spoken_override_is_used_without_llm_or_saved_plan_reuse(self):
         _revision_id, segment_ids = self.handlers._store_generation_plan(
@@ -4705,7 +4841,6 @@ A single reviewed cue.
                 return_value=TtsCapabilities(
                     batch_synthesis=True,
                     streaming_batch=True,
-                    default_batch_size=10,
                     max_batch_size=32,
                 ),
             ),
@@ -4822,7 +4957,7 @@ A single reviewed cue.
                 return_value=AudioSegment.silent(duration=25),
             ),
             mock.patch(
-                "pandrator.web.workspace.mark_output_assemblies_stale",
+                "pandrator.web.output_assembly_lifecycle.mark_output_assemblies_stale",
                 side_effect=fail_after_publication,
             ),
         ):
@@ -5121,9 +5256,6 @@ A single reviewed cue.
         self.assertEqual(
             sorted(value for value, _detail in progress_updates),
             [value for value, _detail in progress_updates],
-        )
-        self.assertTrue(
-            any(detail == "Prepared subtitle track 1 of 1" for _value, detail in progress_updates)
         )
         self.assertTrue(
             any(detail == "Exported track 1 of 1" for _value, detail in progress_updates)

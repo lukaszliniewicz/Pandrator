@@ -9,11 +9,13 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from ..components.kept_downloads import keep_packages
+from ..components.runtime_bootstrap import generated_runtime_files
 from ..components.slots import component_container, component_pointer
+from ..control_files import atomic_json as _atomic_json
 from ..models import OperationKind, TaskSpec
 from .contracts import OperationTaskContext
 from .source_tasks import ComponentSourceTasks
-from .task_files import _atomic_json, _sha256_file
+from .task_files import _sha256_file
 
 
 class ComponentActivationTasks(ComponentSourceTasks):
@@ -186,6 +188,12 @@ class ComponentActivationTasks(ComponentSourceTasks):
                     f"Existing {definition.label} slot {destination.name} is incomplete."
                 )
             if staged.exists():
+                # The program is the same; what starts it can be newer.
+                for relative in generated_runtime_files(definition.id):
+                    source, target = staged / relative, destination / relative
+                    # An attempt that was cut off may have moved it already.
+                    if source.exists() or not target.exists():
+                        os.replace(source, target)
                 shutil.rmtree(staged)
         else:
             os.replace(staged, destination)

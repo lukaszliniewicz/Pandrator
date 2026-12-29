@@ -34,7 +34,7 @@ from pandrator.web.sound_imports import (
 )
 from pandrator.web.sound_service import SoundService
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import import_sound, prepare_web_test_data_root
 
 
 def _use_pre_library_schema(database: Database) -> None:
@@ -408,7 +408,7 @@ def test_cross_workspace_commands_reject_before_any_change_even_when_committed(d
         candidate = session.get(SoundVariant, candidate_a)
         assert candidate is not None
         candidate.item_id = item_a
-        session.flush([candidate])
+        session.flush()
         session.get(SoundItem, item_a).preferred_variant_id = candidate_a
 
     # Model a tampered preferred link: the row FK is valid, but its variant
@@ -723,7 +723,7 @@ def test_legacy_job_and_omitted_context_keep_initial_personal_workspace_behavior
 
     source = tmp_path / "upload" / "solo.wav"
     original = _write_source_wav(source)
-    solo_import = domain.sounds.import_audio(source, "Solo import")
+    solo_import = import_sound(domain, source, "Solo import")
 
     voice_source = tmp_path / "upload" / "voice-reference.wav"
     voice_original = _write_source_wav(voice_source)

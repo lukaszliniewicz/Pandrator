@@ -9,7 +9,6 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from importlib import import_module
 from pathlib import Path
 from typing import Any, cast
 
@@ -40,6 +39,7 @@ from .workflow_source_context import (
     SourceCleaningProgressFactoryProtocol as SourceCleaningProgressFactoryProtocol,
 )
 from .workflow_source_context import SourceWorkflowContext as SourceWorkflowContext
+from .workflow_stages import _generation_segmentation_settings
 
 logger = logging.getLogger(__name__)
 
@@ -639,12 +639,6 @@ def _narration_options(
         "max_sentence_length": budget["target_chars"],
         "max_segment_words": budget.get("target_words"),
         "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
-        "enable_sentence_splitting": bool(
-            settings.get(
-                "enable_sentence_splitting",
-                text_defaults["enable_sentence_splitting"],
-            )
-        ),
         "enable_sentence_appending": bool(
             settings.get(
                 "enable_sentence_appending",
@@ -686,10 +680,8 @@ def narration_preparation_settings(
     they give a block. The value survives JSON, so a recorded one compares equal
     to a fresh one.
     """
-    # The handlers import this module, so a static import would be a cycle.
-    handlers = import_module("pandrator.web.workflow_handlers")
     compared = {
-        **handlers._generation_segmentation_settings(dict(settings)),
+        **_generation_segmentation_settings(dict(settings)),
         "clause_silence_ms": settings.get("clause_silence_ms"),
         **_narration_options(settings, captured_tts, budget, source_language, workflow_kind),
     }

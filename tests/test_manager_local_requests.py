@@ -7,9 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest import mock
 
-from pandrator_manager.components.builtin import MarkerComponentDriver
 from pandrator_manager.models import HealthProbeSpec, HealthState
-from pandrator_manager.supervisor.runtime import ProcessSupervisor
+from pandrator_manager.supervisor.health import probe_health
 
 
 class _Server:
@@ -38,7 +37,7 @@ class _Server:
     def __exit__(self, *exc):
         self.httpd.shutdown()
         self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.thread.join(timeout=30)
 
 
 def _healthy(handler):
@@ -80,22 +79,10 @@ class LocalProbesIgnoreSystemProxyTests(unittest.TestCase):
                     timeout_seconds=2,
                 ),
             )
-            result = ProcessSupervisor._health(SimpleNamespace(), spec)
+            result = probe_health(spec)
 
         self.assertEqual(result.state, HealthState.HEALTHY)
         self.assertEqual(self.proxy.requests, [])
-
-    def test_component_health_probe_reaches_the_service_not_the_proxy(self):
-        with _Server(_healthy) as service:
-            result = MarkerComponentDriver.health_probe(
-                SimpleNamespace(),
-                None,
-                SimpleNamespace(id="audio-cpp", endpoint=service.url),
-            )
-
-        self.assertEqual(result.state, HealthState.HEALTHY)
-        self.assertEqual(self.proxy.requests, [])
-
 
 if __name__ == "__main__":
     unittest.main()

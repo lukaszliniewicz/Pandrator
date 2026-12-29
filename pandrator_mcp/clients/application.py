@@ -269,7 +269,6 @@ _APPLICATION_CONFLICT_CODES = frozenset(
         "replacement_required",
         "source_in_use",
         "stage_unavailable",
-        "training_active",
         "upload_conflict",
         "video_preview_conflict",
         "voice_busy",
@@ -1101,6 +1100,15 @@ class ApplicationClient(
                 "target_identity_mismatch",
                 "The Pandrator canonical origin differs from the configured target.",
             )
+        # Also before an identity is pinned: this one comes from the computer.
+        if (
+            target.discovered_manager_instance_id
+            and payload.get("manager_instance_id") != target.discovered_manager_instance_id
+        ):
+            raise PandratorMcpError(
+                "target_identity_mismatch",
+                "Pandrator is linked to a different local Manager process.",
+            )
         if not validate_expected:
             return payload
         if (
@@ -1124,14 +1132,6 @@ class ApplicationClient(
             raise PandratorMcpError(
                 "target_identity_mismatch",
                 "The linked Pandrator Manager instance has changed.",
-            )
-        if (
-            target.discovered_manager_instance_id
-            and payload.get("manager_instance_id") != target.discovered_manager_instance_id
-        ):
-            raise PandratorMcpError(
-                "target_identity_mismatch",
-                "Pandrator is linked to a different local Manager process.",
             )
         return payload
 

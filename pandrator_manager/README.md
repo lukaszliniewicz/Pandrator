@@ -158,9 +158,20 @@ the configuration fragment for the agent host in a private terminal:
 pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
 ```
 
-Replace `codex` with `claude-code`, `opencode`, or `antigravity` as needed. The
-explicit flag is required because the fragment contains an owner credential;
-never paste it into a prompt or commit it.
+Replace `codex` with `claude-code`, `opencode`, `antigravity`, `cursor`, or
+`vscode` as needed. The explicit flag is required because those fragments
+contain an owner credential; never paste one into a prompt or commit it.
+Claude Desktop uses a key-free stdio entry instead:
+
+```bash
+pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
+```
+
+The printed entry starts `pandrator-manager mcp-stdio`, which finds the
+installed application when it runs and keeps working after updates. The guide
+[Connect an assistant to a remote Pandrator](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md)
+shows which file to add each entry to and how to finish the setup in the
+program.
 
 Approve local input and output directories without locating the application's
 private Python environment:
@@ -434,7 +445,7 @@ families while retaining their individual capabilities.
 ## Getting help
 
 Use [GitHub Issues](https://github.com/lukaszliniewicz/Pandrator/issues) for
-problems or suggestions. After a failure, use **Download diagnostics** in the
+problems or suggestions. After a failure, use **Save a report for support** in the
 Manager WebUI and attach the ZIP with the action you attempted. The bundle
 excludes Manager databases, sessions, credential files, and raw environment
 variables; it also redacts known sensitive fields and local paths. Review it

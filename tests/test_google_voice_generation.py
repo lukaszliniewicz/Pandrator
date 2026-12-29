@@ -246,7 +246,6 @@ def test_stored_voice_binding_reaches_native_request_with_provider_id_and_contex
     scope = google_voice_scope(provider, config, credential)
     local_voice_id = _save_voice(database, provider, scope["fingerprint"])
     calls: list[tuple[str, dict[str, Any]]] = []
-    sdk_calls: list[bool] = []
     expected_url = (
         "https://generativelanguage.googleapis.com/v1beta/interactions"
         if provider == "gemini"
@@ -258,12 +257,7 @@ def test_stored_voice_binding_reaches_native_request_with_provider_id_and_contex
         calls.append((url, options))
         return _response(provider, url, audio)
 
-    def no_sdk(*_args: object, **_kwargs: object) -> requests.Response:
-        sdk_calls.append(True)
-        raise AssertionError("Structured Gemini 3.8 must use the native request")
-
     monkeypatch.setattr(tts_handler.requests, "post", post)
-    monkeypatch.setattr(tts_handler, "_request_litellm_audio", no_sdk)
     token_calls: list[dict[str, object]] = []
     if provider == "vertex_ai":
         def access_token(service: dict[str, object]) -> tuple[str, str]:
@@ -291,7 +285,6 @@ def test_stored_voice_binding_reaches_native_request_with_provider_id_and_contex
         assert result.content == audio
         assert result.headers["Content-Type"] == "audio/wav"
         assert result.content.count(b"RIFF") == 1
-        assert sdk_calls == []
         assert len(calls) == 1
         url, options = calls[0]
         assert url == expected_url

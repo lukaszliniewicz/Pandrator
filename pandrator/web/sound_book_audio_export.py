@@ -19,7 +19,6 @@ from .audio_assembly import (
     assemble_audio_plan,
     build_audio_assembly_plan,
     preferred_pcm_format,
-    resolve_assembly_backend,
 )
 from .export_publication import publish_video_export
 from .job_execution import current_job_lease
@@ -27,6 +26,7 @@ from .media_process import MediaProcessCancelled
 from .models import Artifact, Job, utcnow
 from .output_settings_snapshot import build_output_settings_snapshot
 from .output_storage import estimated_assembly_bytes, reserve_output_space
+from .sound_mix_plan import _integer
 from .workflow_output_context import (
     OutputWorkflowContext,
     authorize_output_input,
@@ -36,12 +36,6 @@ from .workflow_output_context import (
 )
 
 _FORMATS = {"wav", "mp3", "m4b", "flac", "opus"}
-
-
-def _integer(value: Any, name: str, *, minimum: int = 0) -> int:
-    if type(value) is not int or value < minimum:
-        raise ValueError(f"Sound-mixed audio {name} must be an integer.")
-    return value
 
 
 def _cancel(cancel_event: threading.Event) -> None:
@@ -285,8 +279,6 @@ def export_mixed_book_audio(
         sample_rate_hz=rate,
         channels=channels,
     )
-    backend = resolve_assembly_backend()
-
     exports_dir = context._session_dir(session_id) / "exports"
     staging_parent = exports_dir / ".staging"
     check_output_io(context)
@@ -317,7 +309,6 @@ def export_mixed_book_audio(
         result = assemble_audio_plan(
             plan,
             scratch_output,
-            backend=backend,
             work_dir=Path(temp),
             cancel_event=cancel_event,
             progress=lambda fraction, detail: progress(0.1 + 0.62 * fraction, detail),

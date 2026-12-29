@@ -84,11 +84,6 @@ def authorize_output_input(
         callback(session, artifact_id)
 
 
-def output_destination(context: OutputWorkflowContext, path: Path) -> Path:
-    callback = getattr(context, "_output_destination", None)
-    return callback(path) if callback is not None else path
-
-
 def publish_output(context: OutputWorkflowContext, path: Path, **kwargs: Any) -> Artifact:
     callback = getattr(context, "_publish_output", None)
     if callback is not None:

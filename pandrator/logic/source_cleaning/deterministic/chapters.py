@@ -123,12 +123,6 @@ def get_chapter_regex(lang: str) -> re.Pattern:
         _REGEX_CACHE[lang] = re.compile(pat, re.IGNORECASE)
     return _REGEX_CACHE[lang]
 
-KNOWN_CHAPTER_CLASSES = {
-    "ct", "cn", "chap", "chapters", "chtitle", "chap_no", "ch-title",
-    "partno", "chapter-title", "chaptertitle", "chapterhead",
-    "chapter-heading", "chapter-number", "chapternum", "stave"
-}
-
 # Expanded explicit chapter patterns with numbers/words for deep checks
 EXPLICIT_CHAPTER_WORDS = (
     r"chapter|ch|part|section|book|volume|vol|stave|rozdział|rozdz|część|cz|księga|tom|"
@@ -277,14 +271,6 @@ def _direct_semantic_values(block: dict) -> list[str]:
     return values
 
 
-def _class_id_values(block: dict) -> list[str]:
-    values = []
-    values.extend(_norm_values(block.get("classes", [])))
-    values.extend(_norm_values(block.get("id", "")))
-    values.extend(_norm_values(block.get("nested_ids", [])))
-    return values
-
-
 def _has_non_chapter_semantics(block: dict) -> bool:
     values = _identity_values(block)
     for value in values:
@@ -397,11 +383,6 @@ def has_direct_chapter_semantics(block: dict) -> bool:
     return False
 
 
-def _has_strong_semantics(block: dict) -> bool:
-    """Backward-compatible internal alias for direct chapter semantics."""
-    return has_direct_chapter_semantics(block)
-
-
 def is_chapter_block(
     block: dict,
     idx_in_doc: int,
@@ -434,11 +415,11 @@ def is_chapter_block(
     if is_standalone_chapter_number(text):
         return bool(
             plausible
-            and _has_strong_semantics(block)
+            and has_direct_chapter_semantics(block)
         )
 
     # 1. Explicit EPUB semantics and known real-world chapter IDs/classes.
-    if plausible and _has_strong_semantics(block):
+    if plausible and has_direct_chapter_semantics(block):
         return True
         
     # 2. CJK chapter headings are safe anywhere; alphabetical labels require

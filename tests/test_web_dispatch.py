@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sqlalchemy import select
 
@@ -35,7 +35,7 @@ from pandrator.web.schemas import (
     DispatchBatchClaimResponse,
     DispatchBatchSubmitResponse,
 )
-from pandrator.web.workspace import WorkspaceSettingsService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -348,6 +348,34 @@ class DispatchWebTests(unittest.TestCase):
         )
         self.assertEqual(201, response.status_code, response.get_json())
         return response.get_json()
+
+    def test_startup_cancels_unfinished_pre_0_10_dispatch_runs_with_a_message(self):
+        from pandrator.web.startup import StartupMaintenance
+
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_artifact_id=source_id)
+        claimed = self._claim(created["id"])
+        with self.extension["database"].immediate_session() as session:
+            run = session.get(DispatchRun, created["id"])
+            assert run is not None
+            settings = dict(run.settings_json or {})
+            settings.pop("_logical_passages_version")
+            run.settings_json = settings
+        uploads = Mock()
+        uploads.cleanup_expired.return_value = 0
+        result = StartupMaintenance(
+            self.extension["database"], self.extension["paths"], uploads
+        ).run()
+        self.assertEqual(1, result["unfinished_dispatch_runs"])
+        with self.extension["database"].session() as session:
+            run = session.get(DispatchRun, created["id"])
+            assert run is not None
+            self.assertEqual("cancelled", run.status)
+            self.assertEqual("run_incompatible", run.error_code)
+            self.assertIn("Start it again", run.error_message)
+            batch = session.get(DispatchBatch, claimed["batch_id"])
+            assert batch is not None
+            self.assertEqual(("cancelled", None), (batch.status, batch.lease_token))
 
     def _reviewed_media_edit(self, session_id: str, *, reviewed: bool = True) -> None:
         with self.extension["database"].session() as session:

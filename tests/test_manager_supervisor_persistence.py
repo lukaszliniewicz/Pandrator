@@ -23,7 +23,8 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.state.store import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
-from pandrator_manager.supervisor.runtime import _RuntimeProcess
+from pandrator_manager.supervisor.health import probe_health
+from pandrator_manager.supervisor.runtime import _PendingRestart, _RuntimeProcess
 
 
 class _FakeClock:
@@ -151,6 +152,192 @@ class SupervisorPersistenceTests(unittest.TestCase):
             restart_count=restart_count,
         )
 
+    def test_a_dead_process_is_stored_stopped_when_services_are_registered(self) -> None:
+        existing = self._service()
+        self.store.save_service(existing)
+        self.store.saved.clear()
+        self.supervisor._runtime.clear()
+        self.supervisor._specs.clear()
+        with (
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.validate_identity",
+                return_value=None,
+            ),
+            mock.patch.object(self.supervisor, "_token_processes", return_value=[]),
+        ):
+            self.supervisor.register(self.spec)
+
+        self.assertEqual(len(self.store.saved), 1)
+        stored = self.store.saved[0]
+        self.assertIsNone(stored.process)
+        self.assertEqual(HealthState.STOPPED, stored.health.state)
+        self.assertIsNone(stored.failure)
+        self.assertTrue(stored.desired_running)
+        snapshot = self.supervisor.snapshot()[0]
+        self.assertIsNone(snapshot.process)
+        self.assertEqual(HealthState.STOPPED, snapshot.health.state)
+
+    def test_restore_takes_the_lifecycle_lock_for_each_service_only(self) -> None:
+        class RecordingLock:
+            def __init__(self) -> None:
+                self.depth = 0
+                self.max_depth = 0
+                self.events: list[str] = []
+
+            def __enter__(self):
+                self.depth += 1
+                self.max_depth = max(self.max_depth, self.depth)
+                self.events.append("enter")
+                return self
+
+            def __exit__(self, *_args):
+                self.events.append("exit")
+                self.depth -= 1
+                return False
+
+        second_spec = self._spec("other.service")
+        self.supervisor.register(second_spec)
+        for spec in (self.spec, second_spec):
+            self.store.save_service(
+                ManagedService(
+                    id=spec.service_id,
+                    component_id=spec.component_id,
+                    service_key=spec.service_id,
+                    desired_running=True,
+                    health=HealthResult(
+                        state=HealthState.STOPPED,
+                        service_id=spec.service_id,
+                    ),
+                )
+            )
+        self.supervisor._runtime.clear()
+        lock = RecordingLock()
+        started: list[str] = []
+
+        def start_one(spec, **_kwargs):
+            started.append(spec.service_id)
+            lock.events.append(f"start:{spec.service_id}")
+            return self._service(service_id=spec.service_id)
+
+        with mock.patch.object(self.supervisor, "_start_one", side_effect=start_one):
+            failures = self.supervisor.restore_desired(lifecycle_lock=lock)
+
+        self.assertEqual({}, failures)
+        self.assertEqual(1, lock.max_depth)
+        self.assertEqual(0, lock.depth)
+        self.assertEqual(
+            [
+                "enter",
+                f"start:{self.spec.service_id}",
+                "exit",
+                "enter",
+                f"start:{second_spec.service_id}",
+                "exit",
+            ],
+            lock.events,
+        )
+
+    def test_one_failing_check_does_not_stop_the_other_services(self) -> None:
+        other_spec = self._spec("other.service").model_copy(
+            update={
+                "restart": RestartPolicy(
+                    maximum_restarts=3,
+                    base_backoff_seconds=0,
+                    maximum_backoff_seconds=0,
+                    health_failure_threshold=10,
+                    stable_after_seconds=60.0,
+                )
+            }
+        )
+        self.supervisor.register(other_spec)
+        other_runtime = self._runtime(other_spec)
+        self.supervisor._runtime[other_spec.service_id] = other_runtime
+        clock = _FakeClock(100.0)
+        calls_for: list[str] = []
+
+        def probe(spec):
+            calls_for.append(spec.service_id)
+            if spec.service_id == self.spec.service_id:
+                raise RuntimeError("Unable to inspect the process.")
+            return HealthResult(
+                state=HealthState.UNHEALTHY,
+                service_id=spec.service_id,
+                message="refused",
+                details={"failure": "refused"},
+            )
+
+        with self._supervised(clock, probe) as calls:
+            with (
+                self.assertLogs(level="ERROR"),
+                self.assertRaisesRegex(RuntimeError, "Unable to inspect"),
+            ):
+                self._tick(clock, 101, 101)
+            self.assertEqual(
+                [self.spec.service_id, other_spec.service_id], calls_for
+            )
+            self.assertIn(
+                self.spec.service_id, self.supervisor._check_retry_until
+            )
+            self._tick(clock, 102, 102)
+            self.assertEqual(
+                [
+                    self.spec.service_id,
+                    other_spec.service_id,
+                    other_spec.service_id,
+                ],
+                calls_for,
+            )
+            clock.now = 107.0
+            with (
+                self.assertLogs(level="ERROR"),
+                self.assertRaisesRegex(RuntimeError, "Unable to inspect"),
+            ):
+                self._tick(clock, 107, 107)
+        self.assertEqual(
+            [
+                self.spec.service_id,
+                other_spec.service_id,
+                other_spec.service_id,
+                self.spec.service_id,
+                other_spec.service_id,
+            ],
+            calls_for,
+        )
+        calls.terminate.assert_not_called()
+
+    def test_a_queued_restart_of_an_unregistered_service_is_dropped(self) -> None:
+        self.supervisor._runtime.clear()
+        self.supervisor._pending[self.spec.service_id] = _PendingRestart(
+            spec=self.spec,
+            restart_count=1,
+            due_monotonic=0,
+        )
+        self.supervisor._specs.pop(self.spec.service_id)
+        with mock.patch.object(self.supervisor, "_start_one") as start:
+            self.supervisor.monitor_once()
+        start.assert_not_called()
+        self.assertNotIn(self.spec.service_id, self.supervisor._pending)
+
+    def test_a_queued_restart_starts_the_registered_specification_now(self) -> None:
+        self.supervisor._runtime.clear()
+        self.supervisor._pending[self.spec.service_id] = _PendingRestart(
+            spec=self.spec,
+            restart_count=1,
+            due_monotonic=0,
+        )
+        replacement = self.spec.model_copy(update={"label": "Replacement service"})
+        self.supervisor.replace_spec(replacement)
+
+        with mock.patch.object(
+            self.supervisor,
+            "_start_one",
+            return_value=self._service(),
+        ) as start:
+            self.supervisor.monitor_once()
+
+        start.assert_called_once()
+        self.assertEqual(replacement, start.call_args.args[0])
+
     def test_persistence_interval_defaults_to_five_minutes_and_is_clamped(self) -> None:
         defaulted = ProcessSupervisor(
             self.context,
@@ -192,7 +379,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(self.supervisor, "_health", side_effect=probe) as probe_mock,
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", side_effect=probe) as probe_mock,
         ):
             self.supervisor.monitor_once()
             self.assertEqual(len(self.store.saved), 1)
@@ -307,9 +494,8 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(
-                self.supervisor,
-                "_health",
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.probe_health",
                 side_effect=[unhealthy, recovered],
             ) as probe,
         ):
@@ -350,9 +536,8 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(
-                self.supervisor,
-                "_health",
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.probe_health",
                 return_value=unhealthy,
             ) as probe,
             mock.patch.object(self.supervisor, "_terminate") as terminate,
@@ -401,7 +586,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(self.supervisor, "_health", return_value=healthy),
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", return_value=healthy),
         ):
             self.supervisor.monitor_once()
 
@@ -500,7 +685,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=identity,
             ),
-            mock.patch.object(self.supervisor, "_health", side_effect=probe) as probed,
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", side_effect=probe) as probed,
             mock.patch.object(self.supervisor, "_terminate") as terminate,
             mock.patch.object(self.supervisor, "_start_one") as start,
             mock.patch.object(
@@ -727,9 +912,9 @@ class SupervisorPersistenceTests(unittest.TestCase):
         for error, failure in cases:
             with self.subTest(error=error):
                 with mock.patch(
-                    "pandrator_manager.supervisor.runtime.local_urlopen", side_effect=error
+                    "pandrator_manager.supervisor.health.local_urlopen", side_effect=error
                 ):
-                    result = self.supervisor._health(http)
+                    result = probe_health(http)
                 self.assertEqual(result.state, HealthState.UNHEALTHY)
                 self.assertEqual(result.details["failure"], failure)
 
@@ -742,7 +927,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
         ):
             with self.subTest(tcp=error):
                 with mock.patch.object(socket, "create_connection", side_effect=error):
-                    result = self.supervisor._health(tcp)
+                    result = probe_health(tcp)
                 self.assertEqual(result.details["failure"], failure)
 
 

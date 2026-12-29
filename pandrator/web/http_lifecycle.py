@@ -46,7 +46,6 @@ from .database import current_write_scope, database_problem, is_sqlite_busy
 from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .review_holds import ReviewHoldActive
-from .update_maintenance import update_maintenance_active
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 # Flask reuses the app context (and therefore ``g``) for nested request
@@ -158,7 +157,6 @@ _AMBIENT_READ_ENDPOINTS = frozenset(
         "frontend_asset",
         "manager_status",
         "pandrator_favicon",
-        "pandrator_logo_png",
         "pandrator_logo_webp",
         "spa",
         "static",
@@ -434,10 +432,7 @@ class ApiGuards:
         if method == "POST" and path in {
             "/api/v1/rvc/models",
             "/api/v1/services/tts/xtts/models",
-            "/api/v1/training",
         }:
-            return True
-        if method == "POST" and path.startswith("/api/v1/training/") and path.endswith("/retry"):
             return True
         return method == "DELETE" and path.startswith(
             "/api/v1/services/tts/xtts/models/"
@@ -506,7 +501,7 @@ class ApiGuards:
             return "app.run"
         if (
             path.endswith("/cancel")
-            or endpoint in {"job_cancel", "work_cancel", "training_cancel"}
+            or endpoint in {"job_cancel", "work_cancel"}
         ):
             return "app.cancel"
         if endpoint == "job_video_tail_decision":
@@ -530,7 +525,6 @@ class ApiGuards:
             "/agent-runs",
             "/preview",
             "/transcribe",
-            "/training",
             "/rvc/convert",
             "/sources/url",
             "/pdf/apply",
@@ -665,7 +659,6 @@ class ApiGuards:
         """Install lifecycle hooks and error handlers on the Flask app."""
 
         app = self.app
-        paths = self.services.paths
 
         @app.before_request
         def _request_context():
@@ -725,25 +718,6 @@ class ApiGuards:
                         (key, value) for key, value in request.args.items(multi=True)
                         if key != "project_link_id"
                     )
-            if (
-                update_maintenance_active(paths.root)
-                and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and endpoint
-                not in {
-                    "auth_login",
-                    "auth_logout",
-                    "auth_bootstrap",
-                    "auth_manager_bootstrap",
-                    "job_cancel",
-                    "work_cancel",
-                    "training_cancel",
-                }
-            ):
-                return self.error_response(
-                    "maintenance",
-                    "Pandrator is draining work for an update. Try again after it restarts.",
-                    503,
-                )
             if (
                 request.method in {"POST", "PUT", "PATCH", "DELETE"}
                 and endpoint

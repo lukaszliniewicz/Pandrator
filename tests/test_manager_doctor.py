@@ -1,7 +1,9 @@
 import json
+import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -57,14 +59,16 @@ class ManagerDoctorTests(unittest.TestCase):
     def test_invalid_release_pointer_and_unsafe_ownership_are_errors(self):
         slot = self.layout.app_versions / "1.0.0"
         slot.mkdir(parents=True)
-        self.application.store.save_release_slot(
-            product="pandrator",
-            version="1.0.0",
-            slot_path=slot,
-            manifest_digest="a" * 64,
-            active=True,
-            healthy=True,
-        )
+        with self.application.store.transaction(write=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO release_slots(
+                    product, version, slot_path, manifest_digest,
+                    active, healthy, installed_at
+                ) VALUES (?, ?, ?, ?, 1, 1, 0)
+                """,
+                ("pandrator", "1.0.0", str(slot.resolve(strict=False)), "a" * 64),
+            )
         pointer = self.layout.root / "app" / "current.json"
         pointer.parent.mkdir(parents=True, exist_ok=True)
         pointer.write_text(
@@ -224,18 +228,22 @@ class ManagerDoctorTests(unittest.TestCase):
                 "INSERT INTO t(v) VALUES (?)", (("x" * 300,) for _ in range(2000))
             )
 
-    def test_a_stopping_manager_abandons_the_application_database_check(self):
-        # The check reads the whole database: minutes on a large library, and
-        # the daemon's shutdown waits for every request still running.
+    def test_a_stopping_manager_abandons_the_full_library_check(self):
+        # The full check reads the whole database: minutes on a large library,
+        # and the daemon's shutdown stops it through SQLite's progress handler.
         self.write_application_database()
+        database = self.layout.data / "pandrator.sqlite3"
         stop = threading.Event()
-        with patch.object(doctor_module, "_STOP_CHECK_STEPS", 100):
-            running = self.check(self.application.doctor(stop=stop), "database.pandrator")
+        with patch.object(doctor_module, "_PROGRESS_STEP_COUNT", 100):
+            result = doctor_module._full_library_check(
+                database, stop=stop
+            )
+            self.assertEqual(result["status"], "ok")
             stop.set()
-            stopped = self.check(self.application.doctor(stop=stop), "database.pandrator")
-        self.assertEqual(running.status, "pass")
-        self.assertEqual(stopped.status, "warning")
-        self.assertIn("stopped", stopped.message)
+            stopped = doctor_module._full_library_check(
+                database, stop=stop
+            )
+        self.assertEqual(stopped["status"], "stopped")
 
     def test_a_stopping_manager_abandons_the_state_database_check(self):
         # The state database is read in full too, and the scan stops with the
@@ -262,13 +270,14 @@ class ManagerDoctorTests(unittest.TestCase):
 
     def test_a_request_during_an_inspection_shares_it(self):
         started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
         inspected = []
         inspect = ManagerDoctor.inspect
 
         def held(doctor):
             inspected.append(doctor)
             started.set()
-            release.wait(10)
+            release.wait(120)
             return inspect(doctor)
 
         reports = []
@@ -281,8 +290,8 @@ class ManagerDoctorTests(unittest.TestCase):
             second.join(0.3)
             self.assertTrue(second.is_alive())
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
             self.assertEqual(len(inspected), 1)
             self.assertIs(reports[0], reports[1])
             self.application.doctor()
@@ -312,6 +321,215 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         checks = {item["id"]: item for item in response.get_json()["checks"]}
         self.assertEqual(checks["database.pandrator"]["status"], "warning")
+
+    def test_ordinary_doctor_reports_alembic_revision_without_comparing(self):
+        database = self.layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE alembic_version(version_num TEXT NOT NULL)")
+            connection.execute("INSERT INTO alembic_version VALUES ('abc123def456')")
+        report = self.application.doctor()
+        check = self.check(report, "database.pandrator")
+        self.assertEqual(check.status, "pass")
+        self.assertEqual(check.details["alembic_revision"], "abc123def456")
+
+    def test_last_library_check_survives_a_restart_and_a_stopped_check_does_not_replace_it(
+        self,
+    ):
+        with patch.object(
+            doctor_module,
+            "_full_library_check",
+            return_value={"status": "ok", "quick_check": ["ok"]},
+        ):
+            self.application.start_library_check()
+            self.assertTrue(
+                self.application._library_check_run.done.wait(10)
+            )
+        fresh = create_application(self.temporary.name)
+        check = self.check(fresh.doctor(), "database.pandrator.full_check")
+        self.assertEqual(check.status, "pass")
+        self.assertEqual(check.details["status_of_check"], "ok")
+        self.assertIn("ran at", check.message)
+
+        with patch.object(
+            doctor_module,
+            "_full_library_check",
+            return_value={"status": "stopped"},
+        ):
+            fresh.start_library_check()
+            self.assertTrue(fresh._library_check_run.done.wait(10))
+        restarted = create_application(self.temporary.name)
+        self.assertEqual(
+            self.check(restarted.doctor(), "database.pandrator.full_check").details[
+                "status_of_check"
+            ],
+            "ok",
+        )
+
+    def test_a_damaged_library_is_called_damaged(self):
+        self.write_application_database()
+        database = self.layout.data / "pandrator.sqlite3"
+        whole = database.read_bytes()
+        broken_page = bytearray(whole)
+        broken_page[8 * 4096 : 9 * 4096] = b"\xff" * 4096
+        cases = {
+            "a page of rubbish": bytes(broken_page),
+            "cut short": whole[: len(whole) // 2],
+            "not a database": b"nothing of the kind" * 500,
+        }
+        for name, content in cases.items():
+            with self.subTest(name):
+                database.write_bytes(content)
+                result = doctor_module._full_library_check(database)
+                self.assertEqual("damaged", result["status"])
+                self.assertNotEqual(["ok"], result["quick_check"])
+                self.application._last_library_check = {
+                    "result": result,
+                    "finished_at": "2026-12-28T20:00:00+00:00",
+                }
+                check = self.check(self.application.doctor(), "database.pandrator.full_check")
+                self.assertEqual("error", check.status)
+                self.assertIn("damaged", check.message)
+                state, _details = doctor_module._sqlite_health(database)
+                self.assertEqual("error", state)
+
+    def test_library_check_routes_are_in_the_manager_openapi(self):
+        from pandrator_manager.api.openapi import build_openapi
+
+        document = build_openapi(session_cookie="pandrator-manager-session")
+        paths = document["paths"]["/v1/doctor/library"]
+        self.assertEqual(sorted(paths), ["get", "post"])
+        for method in ("get", "post"):
+            self.assertIn(
+                {"managerAutomationBearer": ["manager.read"]},
+                paths[method]["security"],
+            )
+
+    @unittest.skipIf(os.name == "nt", "sparse file sizing")
+    def test_ordinary_doctor_finishes_within_two_seconds_on_an_eight_gigabyte_library(
+        self,
+    ):
+        database = self.layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)")
+            connection.execute("PRAGMA user_version = 0")
+        with database.open("r+b") as handle:
+            handle.truncate(8 * 1024 * 1024 * 1024)
+        test = self
+        real_sqlite = doctor_module.sqlite3
+
+        class GuardedConnection:
+            def __init__(self, connection, target):
+                self._connection = connection
+                self._target = str(target)
+
+            def execute(self, statement, *args, **kwargs):
+                if (
+                    "quick_check" in str(statement).casefold()
+                    and str(database.resolve()) in self._target
+                ):
+                    test.fail("quick_check ran on the large library")
+                return self._connection.execute(statement, *args, **kwargs)
+
+            def set_progress_handler(self, *args, **kwargs):
+                return self._connection.set_progress_handler(*args, **kwargs)
+
+            def close(self):
+                return self._connection.close()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return self._connection.__exit__(*exc)
+
+        class GuardedSQLite:
+            Error = real_sqlite.Error
+
+            @staticmethod
+            def connect(*args, **kwargs):
+                target = args[0] if args else kwargs.get("database")
+                return GuardedConnection(real_sqlite.connect(*args, **kwargs), target)
+
+        started = time.monotonic()
+        with patch.object(doctor_module, "sqlite3", GuardedSQLite):
+            report = self.application.doctor()
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertEqual(report.summary["error"], 0)
+        self.assertEqual(
+            self.check(report, "database.pandrator.full_check").status,
+            "pass",
+        )
+
+    def test_two_callers_share_one_full_library_check_with_progress_and_date(self):
+        self.write_application_database()
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def held(path, *, progress=None, stop=None):
+            calls.append(path)
+            started.set()
+            release.wait(120)
+            return {
+                "status": "ok",
+                "path": str(path),
+                "quick_check": ["ok"],
+                "user_version": 0,
+                "pages_total": 100,
+                "steps": 2000,
+            }
+
+        started_results = []
+        joined = threading.Event()
+        real_lock = self.application._library_check_lock
+        entries = [0]
+
+        class ObservingLock:
+            def __enter__(self):
+                entries[0] += 1
+                if entries[0] == 2:
+                    joined.set()
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc):
+                return real_lock.__exit__(*exc)
+
+        with (
+            patch.object(doctor_module, "_full_library_check", held),
+            patch.object(self.application, "_library_check_lock", ObservingLock()),
+        ):
+            first = threading.Thread(
+                target=lambda: started_results.append(
+                    self.application.start_library_check()
+                )
+            )
+            second = threading.Thread(
+                target=lambda: started_results.append(
+                    self.application.start_library_check()
+                )
+            )
+            first.start()
+            try:
+                self.assertTrue(started.wait(10))
+                second.start()
+                self.assertTrue(joined.wait(10))
+            finally:
+                release.set()
+            first.join(30)
+            second.join(30)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(started_results), 2)
+        self.assertTrue(started_results[0]["running"])
+        self.assertEqual(started_results[0]["started_at"], started_results[1]["started_at"])
+        self.assertTrue(self.application._library_check_run.done.wait(10))
+        status = self.application.library_check_status()
+        self.assertFalse(status["running"])
+        self.assertEqual(status["result"]["quick_check"], ["ok"])
+        full = self.check(self.application.doctor(), "database.pandrator.full_check")
+        self.assertEqual(full.status, "pass")
+        self.assertEqual(full.details["checked_at"], status["finished_at"])
 
 
 if __name__ == "__main__":

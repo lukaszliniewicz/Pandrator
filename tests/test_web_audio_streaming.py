@@ -1,5 +1,4 @@
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -18,13 +17,11 @@ from pydub.generators import Sine
 from pandrator.web import audio_assembly
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.audio_assembly import (
-    PYDUB_BACKEND,
     STREAMING_BACKEND,
     AudioAssemblyCancelled,
     AudioAssemblyPart,
     assemble_audio_plan,
     build_audio_assembly_plan,
-    resolve_assembly_backend,
 )
 from pandrator.web.database import Database
 from pandrator.web.media_process import (
@@ -34,7 +31,7 @@ from pandrator.web.media_process import (
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.trailing_breath import apply_tail, detect_tail
-from pandrator.web.waveform import WaveformCancelled, generate_waveform_peaks
+from pandrator.web.waveform import generate_waveform_peaks
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -54,7 +51,6 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
         )
 
         self.assertEqual(350, plan.expected_duration_ms)
-        self.assertEqual([0, 150], [chapter.expected_start_ms for chapter in plan.chapters])
         self.assertTrue(all(isinstance(part.path, Path) for part in plan.parts))
         self.assertFalse(any(isinstance(value, AudioSegment) for part in plan.parts for value in vars(part).values()))
 
@@ -149,7 +145,7 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                 with mock.patch.object(
                     audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
                 ):
-                    assemble_audio_plan(plan, root / "out.wav", backend=STREAMING_BACKEND)
+                    assemble_audio_plan(plan, root / "out.wav")
                 with (
                     wave.open(str(root / "ffmpeg.wav")) as reference,
                     wave.open(str(root / "out.wav")) as result,
@@ -203,9 +199,9 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                 with mock.patch.object(
                     audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
                 ):
-                    direct = assemble_audio_plan(plan, root / "direct.wav", backend=STREAMING_BACKEND)
+                    direct = assemble_audio_plan(plan, root / "direct.wav")
                 with mock.patch.object(audio_assembly, "_copy_direct_pcm_wav", side_effect=through_ffmpeg):
-                    reference = assemble_audio_plan(plan, root / "ffmpeg.wav", backend=STREAMING_BACKEND)
+                    reference = assemble_audio_plan(plan, root / "ffmpeg.wav")
                 if found:
                     self.assertIsNotNone(direct.breath_ranges[0])
                 self.assertEqual(reference.breath_ranges, direct.breath_ranges)
@@ -320,29 +316,6 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertEqual([], list(root.glob(".assembly-stream-*")))
 
-    def test_pydub_backend_remains_an_explicit_compatibility_switch(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / "source.wav"
-            Sine(440).to_audio_segment(duration=100).export(source, format="wav").close()
-            plan = build_audio_assembly_plan(
-                [AudioAssemblyPart(source, 100)],
-                output_format="wav",
-                sample_rate_hz=44100,
-                channels=1,
-            )
-            destination = root / "legacy.wav"
-            with mock.patch.dict(
-                os.environ,
-                {"PANDRATOR_AUDIO_ASSEMBLER": "pydub"},
-            ):
-                self.assertEqual(PYDUB_BACKEND, resolve_assembly_backend())
-                result = assemble_audio_plan(plan, destination)
-
-            self.assertEqual(PYDUB_BACKEND, result.backend)
-            self.assertEqual(100, len(AudioSegment.from_wav(destination)))
-
-
 class MediaCancellationTests(unittest.TestCase):
     def test_cancellable_process_stops_promptly(self):
         canceled = threading.Event()
@@ -429,11 +402,10 @@ class BoundedWaveformTests(unittest.TestCase):
             canceled = threading.Event()
             canceled.set()
 
-            with self.assertRaises(WaveformCancelled):
+            with self.assertRaises(MediaProcessCancelled):
                 generate_waveform_peaks(
                     source,
                     max_points=128,
-                    work_dir=root,
                     cancel_event=canceled,
                 )
 

@@ -6,7 +6,6 @@ export const INVALIDATION_RESOURCES = [
   'sources',
   'output',
   'voices',
-  'training',
   'capabilities'
 ] as const;
 
@@ -30,6 +29,8 @@ export type InvalidationBatch = {
   session_ids: string[];
   job_ids: string[];
   events: PandratorServerEvent[];
+  /** The page missed events: whatever a view shows may be old. */
+  everything?: true;
 };
 
 const KNOWN_RESOURCES = new Set<string>(INVALIDATION_RESOURCES);

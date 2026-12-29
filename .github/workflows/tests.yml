@@ -125,13 +125,25 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      # Windows runs on pixi.lock, on exactly what the Manager installs for
+      # people, FFmpeg included. Linux runs on the newest versions that
+      # pyproject.toml allows, which is what pip installs, and shows early what
+      # a renewed lock will bring.
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        if: runner.os == 'Windows'
+        with:
+          pixi-version: v0.87.0
+          locked: true
+          cache: true
+          environments: dev
+          activate-environment: dev
       - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
         with:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: |
             pyproject.toml
-            pandrator_installer/pyproject.toml
             pandrator_manager/pyproject.toml
             pandrator_mcp/pyproject.toml
       - name: Install Linux FFmpeg
@@ -142,15 +154,11 @@ jobs:
           sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} \; -delete
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
-      - name: Install Windows FFmpeg
-        if: runner.os == 'Windows'
-        # The build the Windows installer pins, not Chocolatey's newest.
-        run: python scripts/ci_install_windows_ffmpeg.py
       - name: Install Python dependencies
+        if: runner.os == 'Linux'
         run: >-
           python -m pip install --disable-pip-version-check
           -e ".[dev]"
-          -e "./pandrator_installer"
           -e "./pandrator_manager[dev]"
           -e "./pandrator_mcp[dev]"
       - name: Measure what the tests reach
@@ -265,7 +273,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      # As above: Windows on pixi.lock, Linux on the newest allowed versions.
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        if: runner.os == 'Windows'
+        with:
+          pixi-version: v0.87.0
+          locked: true
+          cache: true
+          environments: dev
+          activate-environment: dev
       - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
         with:
           python-version: '3.11'
           cache: pip
@@ -276,6 +294,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install E2E Python dependencies
+        if: runner.os == 'Linux'
         run: python -m pip install --disable-pip-version-check -e ".[dev]"
       - name: Install frontend dependencies
         run: npm ci --prefix web
@@ -287,10 +306,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
           npx --prefix web playwright install --with-deps ${{ matrix.browser }}
-      - name: Install Windows FFmpeg
-        if: runner.os == 'Windows'
-        # The build the Windows installer pins, not Chocolatey's newest.
-        run: python scripts/ci_install_windows_ffmpeg.py
       - name: Install selected Windows browser
         if: runner.os == 'Windows'
         run: npx --prefix web playwright install ${{ matrix.browser }}

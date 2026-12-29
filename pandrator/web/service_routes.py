@@ -7,7 +7,7 @@ from functools import wraps
 from typing import Any
 
 import requests
-from flask import jsonify, request
+from flask import Response, jsonify, request
 from sqlalchemy import select
 from werkzeug.datastructures import MultiDict
 
@@ -29,7 +29,11 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .installed_speech_model import SpeechVoiceNotChosen
 from .models import ApiIdempotency
 from .route_context import RouteContext
-from .schemas import TtsEndpointDiscoveryRequest, TtsVoicePreviewRequest
+from .schemas import (
+    TtsDiscoverSampleRequest,
+    TtsEndpointDiscoveryRequest,
+    TtsVoicePreviewRequest,
+)
 from .speech_catalogue_access import (
     CatalogueChanged,
     SpeechFence,
@@ -254,8 +258,8 @@ def register_service_routes(
         return response
 
     def catalogue_response(service_id=None, *, refresh=False):
+        from .tts_catalogue_projection import TTS_CATALOGUE_VIEWS
         from .tts_providers import (
-            TTS_CATALOGUE_VIEWS,
             TtsCatalogueModelNotFoundError,
             TtsCatalogueServiceNotFoundError,
         )
@@ -327,7 +331,7 @@ def register_service_routes(
                     payload = summary_tts_payload(payload)
             else:
                 payload, revision = tts_catalogue.service_detail(
-                    service_id, models=models, allow_refresh_fallback=False, **options
+                    service_id, models=models, **options
                 )
             return finish_catalogue(payload, revision, access, fence)
         except TtsCatalogueServiceNotFoundError as error:
@@ -835,6 +839,61 @@ def register_service_routes(
         )
         fence()
         return jsonify(result), 200 if result.get("success") else 422
+
+    @app.post("/api/v1/services/tts/discover/sample")
+    @require_auth
+    @speech_errors
+    def tts_service_discover_sample():
+        from pandrator.logic.tts_discovery_sample import (
+            SpeechSampleError,
+            request_speech_sample,
+        )
+        from pandrator.logic.tts_io_policy import tts_io_scope
+
+        from .credentials import redact_secret_text
+
+        _access, _settings, fence, _allow_host_adc = capture_tts(
+            action=WorkspaceAction.MANAGE, refresh=True, admin=True, sessions=False
+        )
+        payload = TtsDiscoverSampleRequest.model_validate(request.get_json(silent=True) or {})
+        raw_api_key = str(payload.api_key or "")
+        api_key = raw_api_key.strip()
+        fence()
+
+        def redact_sample_diagnostic(value):
+            message = redact_secret_text(str(value), (api_key, raw_api_key))
+            for secret in (api_key, raw_api_key):
+                if secret:
+                    message = message.replace(secret, "[REDACTED]")
+            return message
+
+        try:
+            with tts_io_scope(
+                fence,
+                allow_environment_credentials=_allow_host_adc,
+                allow_host_adc=_allow_host_adc,
+                redact_diagnostic=redact_sample_diagnostic,
+            ):
+                sample = request_speech_sample(
+                    base_url=payload.base_url,
+                    api_key=api_key,
+                    speech_path=payload.speech_path,
+                    adapter=payload.adapter,
+                    provider=payload.provider,
+                    request_fields=payload.request_fields,
+                    request_defaults=payload.request_defaults,
+                    model=payload.model,
+                    voice=payload.voice,
+                    text=payload.text,
+                )
+        except SpeechSampleError as error:
+            fence()
+            return error_response("speech_sample_failed", redact_sample_diagnostic(str(error)), 502)
+        fence()
+        response = Response(sample.audio, content_type=sample.media_type)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.post("/api/v1/services/tts/<service_id>/preview")
     @require_auth

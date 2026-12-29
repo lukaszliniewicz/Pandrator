@@ -46,7 +46,6 @@ from .subtitle_attribution import attribution_from_principal
 from .subtitle_media import resolve_subtitle_media
 from .subtitle_review import PreparedSubtitleReview, cleanup_review_publications
 from .translation_projects import selected_translation_payload
-from .workspace_settings import WorkspaceSettingsService
 
 WRITE_OPERATION_ID = "saveTranslationBranchPassages"
 MAX_PASSAGE_TEXT = 20_000
@@ -427,7 +426,10 @@ def _live_revision_number(session: Session, artifact: Artifact | None) -> int | 
 
 
 def plan_write(
-    session: Session, branch: TranslationProjectBranch, body: Mapping[str, Any]
+    session: Session,
+    branch: TranslationProjectBranch,
+    body: Mapping[str, Any],
+    settings_service,
 ) -> WritePlan:
     """Compute a sparse write against the live head, without writing.
 
@@ -538,9 +540,9 @@ def plan_write(
     if not applied:
         raise HeadMoved(_head_payload(session, live), conflicts)
 
-    _, composition_hash = WorkspaceSettingsService.__new__(
-        WorkspaceSettingsService
-    ).resolve_in_session(session, branch.session_id, sections=["subtitles"])
+    _, composition_hash = settings_service.resolve_in_session(
+        session, branch.session_id, sections=["subtitles"]
+    )
 
     values: list[dict[str, Any]] = []
     for row in live_rows:
@@ -600,7 +602,7 @@ class BranchPassageWriter:
             authorize(session, ProjectAction.EDIT)
             branch, _project = resolve_branch(session, branch_id)
             try:
-                fresh = plan_write(session, branch, body)
+                fresh = plan_write(session, branch, body, self.services.workspace_settings)
             except HeadMoved as moved:
                 return moved
             unmoved = (
@@ -618,7 +620,7 @@ class BranchPassageWriter:
             return HeadMoved(_head_payload(session, fresh.live_head), fresh.conflicts)
 
     def _replay(
-        self, session: Session, *, principal: Principal, branch_id: str,
+        self, session: Session, *, principal: Principal,
         payload: dict[str, Any], key: str,
     ) -> tuple[dict[str, Any], int] | None:
         reservation = self.services.idempotency.replay_if_present(
@@ -664,14 +666,14 @@ class BranchPassageWriter:
                     authorize(session, ProjectAction.EDIT)
                     if not dry_run:
                         replayed = self._replay(
-                            session, principal=principal, branch_id=branch_id,
+                            session, principal=principal,
                             payload=digest_payload, key=key,
                         )
                         if replayed is not None:
                             return replayed[0], replayed[1], True
                     branch, _project = resolve_branch(session, branch_id)
                     branch_session_id = branch.session_id
-                    plan = plan_write(session, branch, body)
+                    plan = plan_write(session, branch, body, services.workspace_settings)
                     assert plan.live_head is not None and plan.live_revision is not None
 
                     if plan.noop and dry_run:

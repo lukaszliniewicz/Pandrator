@@ -12,6 +12,8 @@ from .model_acquisition import require_model_acquisition
 from .preparation_control import raise_if_stopped, report_wait
 
 __all__ = [
+    "SENTENCE_SEGMENTER_DOWNLOAD_BYTES",
+    "SENTENCE_SEGMENTER_FILE_SIZES",
     "WTPSPLIT_MODEL",
     "SentenceSegmenterAssets",
     "cached_sentence_segmenter_identity",
@@ -21,9 +23,22 @@ __all__ = [
 WTPSPLIT_MODEL = "sat-12l-sm"
 _MODEL_REPOSITORY = "segment-any-text/sat-12l-sm"
 _TOKENIZER_REPOSITORY = "facebookAI/xlm-roberta-base"
+# The versions a new computer downloads, so that a text is divided the same way
+# everywhere. One that is already in the cache goes on being used.
+_COMMITS = {
+    _MODEL_REPOSITORY: "d70c72a9331b2d5a9e82baad00c64964a23a09bb",
+    _TOKENIZER_REPOSITORY: "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089",
+}
 _MODEL_FILENAME = "model_optimized.onnx"
 _CONFIG_FILENAME = "config.json"
 _TOKENIZER_FILENAME = "tokenizer.json"
+# Published sizes at the pinned revisions above.
+SENTENCE_SEGMENTER_FILE_SIZES = {
+    (_MODEL_REPOSITORY, _MODEL_FILENAME): 556_287_754,
+    (_MODEL_REPOSITORY, _CONFIG_FILENAME): 967,
+    (_TOKENIZER_REPOSITORY, _TOKENIZER_FILENAME): 9_096_718,
+}
+SENTENCE_SEGMENTER_DOWNLOAD_BYTES = sum(SENTENCE_SEGMENTER_FILE_SIZES.values())
 _WORTH_REPORTING_BYTES = 20_000_000
 _INCOMPLETE_CACHE_MESSAGE = "The sentence segmentation model cache is incomplete."
 
@@ -45,9 +60,13 @@ def try_to_load_from_cache(*, repo_id: str, filename: str) -> object:
     from huggingface_hub import try_to_load_from_cache as load_from_cache
 
     for cache_dir in (None, _default_cache()):
-        cached = load_from_cache(repo_id=repo_id, filename=filename, cache_dir=cache_dir)
-        if cached is not None and cached is not _CACHED_NO_EXIST:
-            return cached
+        # A file fetched by its commit is not found under the branch's name.
+        for revision in (None, _COMMITS[repo_id]):
+            cached = load_from_cache(
+                repo_id=repo_id, filename=filename, cache_dir=cache_dir, revision=revision
+            )
+            if cached is not None and cached is not _CACHED_NO_EXIST:
+                return cached
     return None
 
 
@@ -167,6 +186,7 @@ def resolve_sentence_segmenter_assets() -> SentenceSegmenterAssets:
             hf_hub_download(
                 repo_id=_MODEL_REPOSITORY,
                 filename=_MODEL_FILENAME,
+                revision=_COMMITS[_MODEL_REPOSITORY],
             ),
             _MODEL_FILENAME,
         )
@@ -198,6 +218,7 @@ def resolve_sentence_segmenter_assets() -> SentenceSegmenterAssets:
             hf_hub_download(
                 repo_id=_TOKENIZER_REPOSITORY,
                 filename=_TOKENIZER_FILENAME,
+                revision=_COMMITS[_TOKENIZER_REPOSITORY],
             ),
             _TOKENIZER_FILENAME,
         )

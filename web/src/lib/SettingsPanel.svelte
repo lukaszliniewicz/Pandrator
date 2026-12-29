@@ -82,7 +82,6 @@
   }>();
   const common: Record<string, string[]> = {
     text: [
-      'enable_sentence_splitting',
       'max_sentence_length',
       'audiobook_sentence_packing',
       'audiobook_sentence_packing_threshold',
@@ -90,6 +89,10 @@
       'audiobook_dialogue_flow',
       'enable_nemo_normalization',
       'normalize_all_caps',
+      'speech_optimization_mode',
+      'speech_plan_save_proposals',
+      'tts_optimization_model',
+      'llm_concurrent_calls',
       'llm_tts_document_optimization',
       'llm_tts_optimization',
       'apply_reviewed_pronunciations',
@@ -135,8 +138,7 @@
       'min_gap_ms',
       'phrase_gap_ms',
       'hard_gap_ms',
-      'sentence_boundary_threshold',
-      'boundary_correction_enabled'
+      'sentence_boundary_threshold'
     ],
     source_passages: [
       'min_chars',
@@ -283,14 +285,6 @@
       'language'
     ]
   };
-  common.text.splice(
-    7,
-    0,
-    'speech_optimization_mode',
-    'speech_plan_save_proposals',
-    'tts_optimization_model',
-    'llm_concurrent_calls'
-  );
   const value = (key: string, fallback: unknown) =>
     Object.prototype.hasOwnProperty.call(override, key)
       ? override[key]
@@ -642,7 +636,6 @@
         );
       if (key === 'tts_concurrent_requests')
         return Boolean(selectedTts?.supports_parallel_synthesis);
-      if (key === 'kokoro_default_voices') return selectedTts?.id === 'kokoro';
       const service = String(
         value('service', payload?.effective?.service ?? '')
       ).toLowerCase();
@@ -752,7 +745,6 @@
         ([key]) =>
           advanced ||
           [
-            'enable_sentence_splitting',
             'max_sentence_length',
             'audiobook_sentence_packing',
             'audiobook_sentence_packing_threshold',
@@ -769,13 +761,7 @@
         ([key]) =>
           key.startsWith('llm_') ||
           key.startsWith('speech_') ||
-          [
-            'tts_optimization_model',
-            'combined_prompt',
-            'first_prompt',
-            'second_prompt',
-            'third_prompt'
-          ].includes(key)
+          key === 'tts_optimization_model'
       )
       .filter(([key]) => {
         if (
@@ -795,35 +781,15 @@
           )
         )
           return false;
-        const storedPlanningMode = String(
-          value(
-            'speech_optimization_mode',
-            payload?.effective?.speech_optimization_mode ?? 'guarded'
-          )
-        );
-        const planningMode =
-          storedPlanningMode === 'legacy' ? 'guarded' : storedPlanningMode;
-        if (key === 'speech_plan_min_retention')
-          return planningMode === 'flexible';
-        if (
-          [
-            'llm_multi_stage',
-            'combined_prompt',
-            'first_prompt',
-            'second_prompt',
-            'third_prompt'
-          ].includes(key) &&
-          planningMode !== 'legacy'
-        )
-          return false;
-        if (key === 'speech_plan_save_proposals' && planningMode === 'legacy')
-          return false;
-        const divided = Boolean(
-          value('llm_multi_stage', payload?.effective?.llm_multi_stage)
-        );
-        if (['first_prompt', 'second_prompt', 'third_prompt'].includes(key))
-          return divided;
-        if (key === 'combined_prompt') return !divided;
+        if (key === 'speech_plan_min_retention') {
+          const storedPlanningMode = String(
+            value(
+              'speech_optimization_mode',
+              payload?.effective?.speech_optimization_mode ?? 'guarded'
+            )
+          );
+          return storedPlanningMode === 'flexible';
+        }
         return true;
       })
   );
@@ -954,7 +920,7 @@
         Loading controls for the selected model…
       </p>
     {:else if modelDetailError}
-      <div class="mt-4 text-sm text-red-600" role="alert">
+      <div class="mt-4 text-sm text-[var(--danger)]" role="alert">
         Could not load model details: {modelDetailError}
         <button
           type="button"
@@ -1452,7 +1418,7 @@
         >{/if}
     {/if}
   {:else if loadError}
-    <div class="mt-4 text-sm text-red-600" role="alert">
+    <div class="mt-4 text-sm text-[var(--danger)]" role="alert">
       Could not load these settings: {loadError}
       <button type="button" class="tool ml-2" onclick={() => void load()}>
         Retry
@@ -1461,7 +1427,10 @@
   {:else}
     <p class="muted mt-4 text-sm" role="status">Loading settings…</p>
   {/if}
-  {#if modelTuningError}<p class="mt-4 text-sm text-red-500" role="alert">
+  {#if modelTuningError}<p
+      class="mt-4 text-sm text-[var(--danger)]"
+      role="alert"
+    >
       {modelTuningError}
     </p>{/if}
   {#if audiobook && section === 'tts'}
@@ -1476,7 +1445,7 @@
   {/if}
   {#if message}<p
       class="mt-4 text-xs"
-      class:text-red-500={message.includes('invalid') ||
+      class:text-[var(--danger)]={message.includes('invalid') ||
         message.includes('changed')}
     >
       {message}

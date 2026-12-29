@@ -309,15 +309,6 @@ def test_service_entrypoints_prove_workspace_before_runtime_and_audio_inspection
             f.services.sounds.prepare_import(
                 Path("/never-read.wav"), "denied", workspace_id=foreign
             )
-        with pytest.raises(WorkspaceNotFound):
-            sound_imports.import_audio(
-                f.case.database,
-                f.services.paths,
-                f.services.artifacts,
-                Path("/never-read.wav"),
-                "denied",
-                workspace_id=foreign,
-            )
 
 
 @pytest.mark.parametrize("phase", ["stream", "prepared"])

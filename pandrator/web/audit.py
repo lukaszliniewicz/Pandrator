@@ -137,7 +137,7 @@ class AuditService:
             metadata_json=dict(metadata), created_at=utcnow(),
         )
         session.add(event)
-        session.flush([event])
+        session.flush()
         self._add_actor(session, event.id, actor)
         session.flush()
 

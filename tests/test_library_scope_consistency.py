@@ -372,7 +372,7 @@ def _make_valid_predecessor(path: Path) -> dict[str, str]:
             assert main_item is not None and other_item is not None
             main_item.preferred_variant_id = IDS["variant_main"]
             other_item.preferred_variant_id = IDS["variant_other"]
-            session.flush([main_item, other_item])
+            session.flush()
             result = dict(IDS)
             result["workspace_main"] = workspace.id
             return result
@@ -1388,9 +1388,9 @@ def _ready_candidate(
         provenance_json={"source": "synthetic-test"},
     )
     session.add(artifact)
-    session.flush([artifact])
+    session.flush()
     session.add(candidate)
-    session.flush([candidate])
+    session.flush()
     return candidate.id, artifact.id
 
 
@@ -1427,7 +1427,7 @@ def test_save_in_session_flushes_item_and_candidate_in_scope_order(tmp_path: Pat
                 preferred_variant_id=None,
             )
             session.add(empty_item)
-            session.flush([empty_item])
+            session.flush()
             empty_candidate, _empty_artifact = _ready_candidate(
                 session, paths, ids["workspace_main"], "empty"
             )
@@ -1457,7 +1457,7 @@ def test_save_in_session_flushes_item_and_candidate_in_scope_order(tmp_path: Pat
                 preferred_variant_id=None,
             )
             session.add(preferred_item)
-            session.flush([preferred_item])
+            session.flush()
             old_preferred = SoundVariant(
                 workspace_id=ids["workspace_main"],
                 item_id=preferred_item.id,
@@ -1465,9 +1465,9 @@ def test_save_in_session_flushes_item_and_candidate_in_scope_order(tmp_path: Pat
                 provenance_json={"source": "existing"},
             )
             session.add(old_preferred)
-            session.flush([old_preferred])
+            session.flush()
             preferred_item.preferred_variant_id = old_preferred.id
-            session.flush([preferred_item])
+            session.flush()
             new_preferred_candidate, _preferred_artifact = _ready_candidate(
                 session, paths, ids["workspace_main"], "preserve"
             )

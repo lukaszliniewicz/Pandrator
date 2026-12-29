@@ -31,13 +31,13 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.tts_providers import KoboldQwenAdapter, TtsBatchItem
-from pandrator.web.usage_identity import bind_usage_ownership
-from pandrator.web.workspace import (
+from pandrator.web.settings_policy import (
     BUILTIN_DEFAULTS,
     RUNTIME_SETTING_ALIASES,
     adapt_runtime_settings,
 )
+from pandrator.web.tts_providers import KoboldQwenAdapter, TtsBatchItem
+from pandrator.web.usage_identity import bind_usage_ownership
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -1740,8 +1740,8 @@ class WebParityWorkspaceTests(unittest.TestCase):
             job.progress = 0.42
             job.error_message = "The speech endpoint rejected the request."
         latest = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-runs/latest"
-        ).get_json()["item"]
+            f"/api/v1/generation-runs/{started['id']}"
+        ).get_json()
         self.assertEqual("failed", latest["status"])
         self.assertEqual(0.42, latest["progress"])
         self.assertEqual(

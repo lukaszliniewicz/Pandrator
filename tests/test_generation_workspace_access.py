@@ -46,7 +46,6 @@ def requests_for(p):
         ("get", prefix + "/generation-plan/revisions"),
         ("get", prefix + f"/generation-plan/revisions/{p.plan['active_revision_id']}"),
         ("get", prefix + "/generation-segments"),
-        ("get", prefix + "/generation-runs/latest"),
         ("get", prefix + "/generation-runs?limit=invalid"),
         ("get", f"/api/v1/generation-runs/{p.run_id}"),
         ("get", prefix + "/output-assemblies/latest"),
@@ -130,7 +129,6 @@ def test_member_reads_and_edits_another_members_project(design):
         "generation/summary",
         "generation-plan/revisions",
         "generation-segments",
-        "generation-runs/latest",
         "generation-runs",
         "generation-controls",
         "settings/tts",
@@ -182,7 +180,6 @@ def test_can_view_reads_content_but_cannot_edit_process_or_cancel(design):
         )
     )
     prefix = f"/api/v1/sessions/{p.source['id']}"
-    body(f.users.alice.get(prefix + "/generation-runs/latest"))
     body(f.users.alice.get(f"/api/v1/generation-runs/{p.run_id}"))
     body(f.users.alice.get(prefix + "/generation-controls"))
     body(f.users.alice.get(prefix + "/settings/tts"))
@@ -294,9 +291,6 @@ def test_project_responses_hide_connections_without_rewriting_frozen_settings(de
         setting.value_json = deepcopy(private)
     prefix = f"/api/v1/sessions/{p.source['id']}"
     responses = [
-        body(f.users.bob.get(prefix + "/generation-runs/latest"))["item"]["settings_snapshot"][
-            "tts"
-        ],
         body(f.users.bob.get(prefix + "/generation-runs"))["items"][0]["settings_snapshot"]["tts"],
         body(f.users.bob.get(f"/api/v1/generation-runs/{p.run_id}"))["settings_snapshot"]["tts"],
         body(f.users.bob.get(prefix + "/settings/tts"))["override"],

@@ -33,7 +33,6 @@ from .accounts.credential_resources import (
 from .accounts.execution_actor import UserActor, actor_from_principal
 from .accounts.installation_mode import installation_mode_in_session
 from .auth import (
-    ALL_SCOPES,
     AuthService,
     Principal,
     normalize_scopes,
@@ -48,7 +47,6 @@ from .models import (
 )
 
 TTY_REDIRECT_URI = "urn:pandrator:oauth:2.0:oob"
-AUTOMATION_SCOPES = ALL_SCOPES
 _CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 
 
@@ -402,7 +400,7 @@ class AutomationEnrollmentService:
                 token_expires_at=now + timedelta(days=bounded_days),
             )
             session.add(grant)
-            session.flush([grant])
+            session.flush()
             record_resources(session, CredentialOwner.CODE, grant.id, selected_resources)
         return raw_code
 

@@ -356,24 +356,6 @@ class BrowserSessionStore:
                 .execution_options(synchronize_session=False)
             )
 
-    def revoke_user(self, user_id: str) -> None:
-        user_id = _validated_identifier(user_id, "user ID", 36)
-        with self.database.immediate_session() as session:
-            self.revoke_user_in_session(session, user_id)
-
-    @staticmethod
-    def revoke_user_in_session(session: Session, user_id: str) -> None:
-        user_id = _validated_identifier(user_id, "user ID", 36)
-        session.execute(
-            update(BrowserAuthSession)
-            .where(
-                BrowserAuthSession.user_id == user_id,
-                BrowserAuthSession.revoked_at.is_(None),
-            )
-            .values(revoked_at=utcnow())
-            .execution_options(synchronize_session=False)
-        )
-
 
 __all__ = [
     "BrowserSessionPrincipal",

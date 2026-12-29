@@ -47,7 +47,6 @@ from .startup import StartupMaintenance
 from .subtitle_evidence import SubtitleEvidenceService
 from .subtitle_review import SubtitleReviewService
 from .subtitle_review_mutations import SubtitleReviewMutationService
-from .training_lifecycle import TrainingService
 from .tts_catalogue_service import TtsCatalogueService
 from .tts_providers import TtsProviderRegistry
 from .uploads import ChunkUploadService
@@ -82,7 +81,6 @@ class ApplicationServices:
     sessions: SessionService
     session_forks: SessionForkService
     artifacts: ArtifactService
-    training: TrainingService
     sounds: SoundService
     project_sounds: ProjectSoundService
     sound_mixes: SoundMixService
@@ -162,7 +160,6 @@ class ApplicationServices:
                 max_attempts=20, initial_block_seconds=30
             )
             capabilities = CapabilityService(
-                database,
                 paths,
                 ttl_seconds=capability_ttl_seconds,
             )
@@ -178,7 +175,6 @@ class ApplicationServices:
             )
             sessions = SessionService(database)
             artifacts = ArtifactService(database, paths)
-            training = TrainingService(database, paths, jobs)
             sounds = SoundService(database, paths, artifacts, jobs)
             project_sounds = ProjectSoundService(database, artifacts)
             session_forks = SessionForkService(database, paths, artifacts)
@@ -305,7 +301,6 @@ class ApplicationServices:
                 sessions=sessions,
                 session_forks=session_forks,
                 artifacts=artifacts,
-                training=training,
                 sounds=sounds,
                 project_sounds=project_sounds,
                 sound_mixes=sound_mixes,
@@ -384,7 +379,6 @@ class ApplicationServices:
             "sessions": self.sessions,
             "session_forks": self.session_forks,
             "artifacts": self.artifacts,
-            "training": self.training,
             "sounds": self.sounds,
             "project_sounds": self.project_sounds,
             "sound_mixes": self.sound_mixes,

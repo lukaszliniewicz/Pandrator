@@ -5,24 +5,18 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
-from urllib.error import URLError
 
 from ..audio_cpp_packages import unknown_models_message
 from ..context import ManagerContext
 from ..errors import ManagerError
-from ..local_http import local_urlopen
 from ..models import (
     ComponentDefinition,
     ComponentInspection,
     ComponentState,
     ComputeVariant,
     DesiredComponentState,
-    HealthResult,
-    HealthState,
-    ManagedService,
     ResolvedComponentState,
     TaskSpec,
 )
@@ -51,6 +45,69 @@ from .slots import active_component_metadata, active_component_path
 
 _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES = 64 * 1024
 _COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
+
+# The sentence model Pandrator downloads with its first narration. Keep these
+# in step with pandrator/logic/sentence_segmenter_assets.py.
+SENTENCE_MODEL_FILES: tuple[tuple[str, str, str, int], ...] = (
+    (
+        "segment-any-text/sat-12l-sm",
+        "model_optimized.onnx",
+        "d70c72a9331b2d5a9e82baad00c64964a23a09bb",
+        556_287_754,
+    ),
+    (
+        "segment-any-text/sat-12l-sm",
+        "config.json",
+        "d70c72a9331b2d5a9e82baad00c64964a23a09bb",
+        967,
+    ),
+    (
+        "facebookAI/xlm-roberta-base",
+        "tokenizer.json",
+        "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089",
+        9_096_718,
+    ),
+)
+SENTENCE_MODEL_DOWNLOAD_BYTES = sum(item[3] for item in SENTENCE_MODEL_FILES)
+SENTENCE_MODEL_LABEL = "Finding sentences in 85 languages"
+SENTENCE_MODEL_TASK_LABEL = "Download the model that finds sentences"
+
+
+def sentence_model_cached(context: ManagerContext) -> bool:
+    """Whether the installation's cache holds the sentence model files.
+
+    All files of one repository must come from one snapshot folder, each not
+    empty. Pandrator goes on using a revision that is already in its cache, so
+    that folder may be the pinned revision or any older snapshot.
+    """
+
+    cache = context.environment.get("HF_HUB_CACHE")
+    cache_root = Path(cache) if cache else (
+        context.layout.cache / "huggingface" / "hub"
+    )
+    repositories: dict[str, list[str]] = {}
+    for repository, filename, _revision, _size in SENTENCE_MODEL_FILES:
+        repositories.setdefault(repository, []).append(filename)
+    for repository, filenames in repositories.items():
+        snapshots = (
+            cache_root / ("models--" + repository.replace("/", "--")) / "snapshots"
+        )
+        try:
+            found = any(
+                all(
+                    (folder / filename).is_file()
+                    and (folder / filename).stat().st_size > 0
+                    for filename in filenames
+                )
+                for folder in sorted(
+                    path for path in snapshots.iterdir() if path.is_dir()
+                )
+            )
+        except OSError:
+            found = False
+        if not found:
+            return False
+    return True
 
 
 class MarkerComponentDriver:
@@ -250,7 +307,6 @@ class MarkerComponentDriver:
         dependencies: tuple[str, ...] = (),
         kind: str,
         inputs: dict | None = None,
-        expected_outputs: tuple[str, ...] = (),
     ) -> TaskSpec:
         return TaskSpec(
             id=f"{definition.id}:{suffix}",
@@ -273,9 +329,6 @@ class MarkerComponentDriver:
                 else 0
             ),
             inputs=inputs or {},
-            expected_outputs=expected_outputs,
-            verification={"driver": definition.driver, "markers": definition.markers},
-            rollback={"strategy": "remove_staging_or_restore_previous_slot"},
         )
 
     def plan_install(
@@ -315,7 +368,6 @@ class MarkerComponentDriver:
                 "resolved": resolved.model_dump(mode="json"),
                 **self._release_inputs(context, definition, inspection, repair=repair),
             },
-            expected_outputs=definition.owned_paths,
         )
         verify = self._task(
             definition,
@@ -323,7 +375,6 @@ class MarkerComponentDriver:
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
-            expected_outputs=definition.markers,
         )
         activate = self._task(
             definition,
@@ -331,7 +382,6 @@ class MarkerComponentDriver:
             f"Activate {definition.label}",
             kind="activate_component",
             dependencies=(verify.id,),
-            expected_outputs=definition.owned_paths,
         )
         if definition.service_key:
             validate = self._task(
@@ -494,50 +544,6 @@ class MarkerComponentDriver:
         )
         return stop, remove
 
-    def launch_spec(
-        self,
-        context: ManagerContext,
-        definition: ComponentDefinition,
-        resolved: ResolvedComponentState,
-    ) -> ManagedService | None:
-        del context, resolved
-        if not definition.service_key:
-            return None
-        port = definition.default_port
-        return ManagedService(
-            id=f"managed:{definition.id}",
-            component_id=definition.id,
-            service_key=definition.service_key,
-            port=port,
-            endpoint=f"http://127.0.0.1:{port}" if port else None,
-        )
-
-    def health_probe(
-        self,
-        context: ManagerContext,
-        service: ManagedService,
-    ) -> HealthResult:
-        del context
-        if not service.endpoint:
-            return HealthResult(
-                state=HealthState.UNKNOWN,
-                service_id=service.id,
-                message="Service has no assigned endpoint.",
-            )
-        try:
-            with local_urlopen(f"{service.endpoint.rstrip('/')}/health", timeout=2) as response:
-                state = (
-                    HealthState.HEALTHY
-                    if 200 <= int(response.status) < 300
-                    else HealthState.UNHEALTHY
-                )
-        except (URLError, OSError, ValueError):
-            state = HealthState.UNHEALTHY
-        return HealthResult(
-            state=state,
-            service_id=service.id,
-            checked_at=datetime.now(timezone.utc),
-        )
 
 
 class CrispASRComponentDriver(MarkerComponentDriver):
@@ -567,13 +573,19 @@ class CrispASRComponentDriver(MarkerComponentDriver):
                     "sha256": asset.sha256,
                     "runtime_variant": asset.runtime_variant.value,
                     "compiled_backends": list(asset.compiled_backends),
+                    "size_bytes": asset.size_bytes,
                 },
                 "requested_compute": desired.compute.value,
                 "effective_compute": effective.value,
                 "resolved": resolved.model_dump(mode="json"),
                 "offline": bool(desired.options.get("offline")),
             },
-            expected_outputs=definition.owned_paths,
+        )
+        stage = stage.model_copy(
+            update={
+                "estimated_download_bytes": asset.size_bytes,
+                "estimated_disk_bytes": asset.size_bytes + asset.unpacked_bytes,
+            }
         )
         verify = self._task(
             definition,
@@ -581,7 +593,6 @@ class CrispASRComponentDriver(MarkerComponentDriver):
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
-            expected_outputs=definition.source_markers,
         )
         activate = self._task(
             definition,
@@ -589,7 +600,6 @@ class CrispASRComponentDriver(MarkerComponentDriver):
             f"Activate {definition.label}",
             kind="activate_component",
             dependencies=(verify.id,),
-            expected_outputs=definition.owned_paths,
         )
         return stage, verify, activate
 
@@ -802,7 +812,6 @@ class AudioCppComponentDriver(MarkerComponentDriver):
                 "offline": bool(desired.options.get("offline")),
                 "resolved": resolved.model_dump(mode="json"),
             },
-            expected_outputs=definition.owned_paths,
         )
         model_sizes = {
             model.id: int(model.estimated_download_bytes or 0)
@@ -820,22 +829,38 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             for component in component_packages(models_to_download)
             if not is_kept(context.layout, component.id)
         )
-        previous_compute = (
-            inspection.resolved.compute
-            if has_verified_install and inspection.resolved is not None
-            else None
-        )
         active = active_component_path(context.layout, definition.id)
+        previous_compute: ComputeVariant | None = None
+        if has_verified_install:
+            receipt: dict = {}
+            if active is not None:
+                try:
+                    loaded = json.loads(
+                        (active / "install.json").read_text(encoding="utf-8")
+                    )
+                except (OSError, ValueError):
+                    loaded = {}
+                if isinstance(loaded, dict):
+                    receipt = loaded
+            recorded = receipt.get("effective_backend")
+            if isinstance(recorded, str) and recorded:
+                try:
+                    previous_compute = ComputeVariant(recorded)
+                except ValueError:
+                    previous_compute = None
+            if previous_compute is None and inspection.resolved is not None:
+                previous_compute = inspection.resolved.compute
         runtime_refresh = (
             not has_verified_install
             or previous_compute != resolved.compute
             or AUDIO_CPP_VERSION not in str(inspection.installed_revision or "")
             or (active is not None and tools_missing(context, active))
         )
-        runtime_allowance = 1024 * 1024 * 1024 if runtime_refresh else 0
-        tools = [asset for asset in assets if asset.kind == TOOLS_KIND] if runtime_refresh else []
-        tools_download = sum(asset.size_bytes for asset in tools)
-        tools_disk = sum(asset.size_bytes + asset.installed_bytes for asset in tools)
+        runtime_assets = list(assets) if runtime_refresh else []
+        runtime_download = sum(asset.size_bytes for asset in runtime_assets)
+        runtime_disk = sum(
+            asset.size_bytes + asset.unpacked_bytes for asset in runtime_assets
+        )
         kokoro_count = sum(
             MODEL_PACKAGES[model_id].family == "kokoro_tts" for model_id in selected_models
         )
@@ -846,10 +871,10 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         japanese_disk = (2 + kokoro_count) * 1024**3 if japanese else 0
         stage = stage.model_copy(
             update={
-                "estimated_download_bytes": model_download_bytes + runtime_allowance
-                + tools_download + japanese_download,
+                "estimated_download_bytes": model_download_bytes + runtime_download
+                + japanese_download,
                 "estimated_disk_bytes": int(model_download_bytes * 1.25)
-                + runtime_allowance + tools_disk + japanese_disk,
+                + runtime_disk + japanese_disk,
             }
         )
         verify = self._task(
@@ -858,7 +883,6 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
-            expected_outputs=source_markers_for(context.system),
         )
         activate = self._task(
             definition,
@@ -866,7 +890,6 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             f"Activate {definition.label}",
             kind="activate_component",
             dependencies=(verify.id,),
-            expected_outputs=definition.owned_paths,
         )
         validate = self._task(
             definition,
@@ -875,7 +898,16 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             kind="validate_service",
             dependencies=(activate.id,),
         )
-        return stage, verify, activate, validate
+        speech_check = TaskSpec(
+            id=f"{definition.id}:speech-check",
+            kind="speech_check",
+            label="Say a first sentence",
+            component_id=definition.id,
+            dependencies=(validate.id,),
+            resource_locks=definition.resource_locks,
+            inputs={"weight": 20_000_000},
+        )
+        return stage, verify, activate, validate, speech_check
 
 
 def _component(
@@ -978,7 +1010,7 @@ BUILTIN_COMPONENTS: tuple[ComponentDefinition, ...] = (
         source_markers=("run.py", "pyproject.toml"),
         compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
         repo_url="https://github.com/lukaszliniewicz/xtts2_api.git",
-        source_revision="9d9421080b7db528215d6e63867b95956d36af90",
+        source_revision="cbac060809581168dabfe99a947dc438556dc1f3",
         port=8020,
         service_key="tts.xtts",
         required_runtime_tools=("pixi",),
@@ -1041,6 +1073,8 @@ BUILTIN_COMPONENTS: tuple[ComponentDefinition, ...] = (
             ComputeVariant.METAL,
         ),
         repo_url="https://github.com/remsky/Kokoro-FastAPI.git",
+        # v0.11.0, tried with the Manager's own installation steps.
+        source_revision="38426e128e7cd3282ebd25e37bbe213304785256",
         port=8880,
         service_key="tts.kokoro",
         required_runtime_tools=("pixi",),

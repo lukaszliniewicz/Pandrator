@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.21.3",
+            "default": "0.22.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -5554,10 +5554,6 @@
       },
       "InstallationModeResponse": {
         "properties": {
-          "collaboration_available": {
-            "title": "Collaboration Available",
-            "type": "boolean"
-          },
           "collaboration_enabled": {
             "title": "Collaboration Enabled",
             "type": "boolean"
@@ -5578,7 +5574,6 @@
         "required": [
           "mode",
           "revision",
-          "collaboration_available",
           "collaboration_enabled"
         ],
         "title": "InstallationModeResponse",
@@ -6107,26 +6102,6 @@
         "title": "ManagerDesiredComponentState",
         "type": "object"
       },
-      "ManagerLegacyImportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "confirmed": {
-            "default": true,
-            "title": "Confirmed",
-            "type": "boolean"
-          },
-          "source_digest": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Source Digest",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source_digest"
-        ],
-        "title": "ManagerLegacyImportRequest",
-        "type": "object"
-      },
       "ManagerOperationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6186,7 +6161,6 @@
               "update",
               "repair",
               "remove",
-              "uninstall",
               "start",
               "stop",
               "restart",
@@ -6254,45 +6228,6 @@
           }
         },
         "title": "ManagerRuntimeRequest",
-        "type": "object"
-      },
-      "ManagerUninstallPlanRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_revision": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Expected Revision"
-          },
-          "export_data": {
-            "anyOf": [
-              {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Export Data"
-          },
-          "purge_data": {
-            "default": false,
-            "title": "Purge Data",
-            "type": "boolean"
-          }
-        },
-        "title": "ManagerUninstallPlanRequest",
         "type": "object"
       },
       "MediaEditBoundaryRequest": {
@@ -10848,6 +10783,98 @@
         "title": "PurgeJobReceipt",
         "type": "object"
       },
+      "ReadinessManager": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "ReadinessManager",
+        "type": "object"
+      },
+      "ReadinessSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "items": {
+              "$ref": "#/components/schemas/ReadyProvider"
+            },
+            "title": "By",
+            "type": "array"
+          },
+          "state": {
+            "description": "unknown: the Manager is there and has not answered yet.",
+            "enum": [
+              "ready",
+              "missing",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "by"
+        ],
+        "title": "ReadinessSummary",
+        "type": "object"
+      },
+      "ReadyProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "answering": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the last check of the connection found, if there was one.",
+            "title": "Answering"
+          },
+          "engines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Engines",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "place": {
+            "description": "On this computer, through an account with a key, or on somebody's own server.",
+            "enum": [
+              "this_computer",
+              "account",
+              "server"
+            ],
+            "title": "Place",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "place"
+        ],
+        "title": "ReadyProvider",
+        "type": "object"
+      },
       "RecordingTimingRequest": {
         "additionalProperties": false,
         "properties": {
@@ -11784,6 +11811,46 @@
           "value"
         ],
         "title": "SettingUpdate",
+        "type": "object"
+      },
+      "SetupReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "can_refresh": {
+            "title": "Can Refresh",
+            "type": "boolean"
+          },
+          "language_model": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "manager": {
+            "$ref": "#/components/schemas/ReadinessManager"
+          },
+          "speech": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "transcription": {
+            "$ref": "#/components/schemas/ReadinessSummary"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speech",
+          "transcription",
+          "language_model",
+          "manager",
+          "workspace_id",
+          "can_manage",
+          "can_refresh"
+        ],
+        "title": "SetupReadiness",
         "type": "object"
       },
       "SharedProjectSummary": {
@@ -15747,56 +15814,6 @@
         "title": "TokenCreateRequest",
         "type": "object"
       },
-      "TrainingCreateRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "model_name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Model Name",
-            "type": "string"
-          },
-          "settings": {
-            "additionalProperties": true,
-            "title": "Settings",
-            "type": "object"
-          },
-          "source_artifact_id": {
-            "title": "Source Artifact Id",
-            "type": "string"
-          },
-          "source_text_artifact_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Source Text Artifact Id"
-          },
-          "voice_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Voice Id"
-          }
-        },
-        "required": [
-          "model_name",
-          "source_artifact_id"
-        ],
-        "title": "TrainingCreateRequest",
-        "type": "object"
-      },
       "TraitEvidence": {
         "additionalProperties": false,
         "properties": {
@@ -15852,6 +15869,66 @@
           "status"
         ],
         "title": "TraitEvidence",
+        "type": "object"
+      },
+      "TranscriptionAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "alternatives": {
+            "description": "What is ready and could transcribe this instead.",
+            "items": {
+              "$ref": "#/components/schemas/ReadyProvider"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "code": {
+            "enum": [
+              "",
+              "engine_missing",
+              "key_missing",
+              "language_unsupported",
+              "model_needs_administrator"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "download": {
+            "description": "A model is downloaded when the transcription starts.",
+            "title": "Download",
+            "type": "boolean"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "engine_name": {
+            "title": "Engine Name",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "missing"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "code",
+          "message",
+          "engine",
+          "engine_name",
+          "download",
+          "alternatives"
+        ],
+        "title": "TranscriptionAnswer",
         "type": "object"
       },
       "TranscriptionCreate": {
@@ -16477,6 +16554,89 @@
         "title": "TranslationProjectSourceUpdateRequest",
         "type": "object"
       },
+      "TtsDiscoverSampleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "enum": [
+              "openai_compatible",
+              "generic_json"
+            ],
+            "title": "Adapter",
+            "type": "string"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "base_url": {
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "request_defaults": {
+            "additionalProperties": true,
+            "title": "Request Defaults",
+            "type": "object"
+          },
+          "request_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Request Fields",
+            "type": "object"
+          },
+          "speech_path": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Speech Path",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "voice": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url",
+          "speech_path",
+          "adapter",
+          "provider",
+          "text"
+        ],
+        "title": "TtsDiscoverSampleRequest",
+        "type": "object"
+      },
       "TtsEndpointDiscoveryRequest": {
         "additionalProperties": false,
         "properties": {
@@ -17072,6 +17232,7 @@
               "needs_reference",
               "needs_link",
               "needs_transcript",
+              "too_long",
               "scope_mismatch",
               "unavailable",
               "ready",
@@ -21789,26 +21950,6 @@
         ]
       }
     },
-    "/api/v1/document-revisions/{revisionId}/words": {
-      "get": {
-        "operationId": "listTimedWords",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "revisionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Immutable timed words"
-          }
-        }
-      }
-    },
     "/api/v1/events": {
       "get": {
         "operationId": "streamEvents",
@@ -22920,29 +23061,6 @@
         ]
       }
     },
-    "/api/v1/manager/computer": {
-      "get": {
-        "operationId": "getManagerComputer",
-        "responses": {
-          "200": {
-            "description": "What this computer has"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "manager.read"
-            ]
-          }
-        ]
-      }
-    },
     "/api/v1/manager/doctor": {
       "get": {
         "operationId": "getManagerDoctorReport",
@@ -22963,58 +23081,6 @@
               "manager.read"
             ]
           }
-        ]
-      }
-    },
-    "/api/v1/manager/legacy": {
-      "get": {
-        "operationId": "getManagerLegacyImportReport",
-        "responses": {
-          "200": {
-            "description": "Read-only legacy workspace inspection"
-          }
-        }
-      }
-    },
-    "/api/v1/manager/legacy/import": {
-      "post": {
-        "operationId": "importManagerLegacyWorkspace",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagerLegacyImportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Import the exact reviewed legacy workspace"
-          },
-          "403": {
-            "description": "Current Administrator and both delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "manager.mutate"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "manager.mutate"
         ]
       }
     },
@@ -23388,48 +23454,6 @@
               "manager.read"
             ]
           }
-        ]
-      }
-    },
-    "/api/v1/manager/uninstall/plans": {
-      "post": {
-        "operationId": "createManagerUninstallPlan",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagerUninstallPlanRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Immutable whole-product uninstall plan"
-          },
-          "403": {
-            "description": "Current Administrator and both delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "manager.read"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "manager.read"
         ]
       }
     },
@@ -23821,16 +23845,6 @@
             ]
           }
         ]
-      }
-    },
-    "/api/v1/parity": {
-      "get": {
-        "operationId": "getParityRegistry",
-        "responses": {
-          "200": {
-            "description": "Qt-to-web parity registry"
-          }
-        }
       }
     },
     "/api/v1/project-copies/{copyId}": {
@@ -24473,77 +24487,6 @@
       }
     },
     "/api/v1/projects/{projectId}/copy-preview": {
-      "get": {
-        "description": "Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld.",
-        "operationId": "getProjectCopyPreview",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "projectId",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace_id",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectCopyPreview"
-                }
-              }
-            },
-            "description": "Current authorized state"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Current action authority required"
-          },
-          "404": {
-            "description": "Project, workspace or copy unavailable"
-          },
-          "409": {
-            "description": "Collaboration disabled, stale preview, unsupported state or receipt conflict"
-          },
-          "422": {
-            "description": "Invalid bounded request"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.read",
-              "app.write"
-            ]
-          }
-        ],
-        "x-required-scopes": [
-          "app.read",
-          "app.write"
-        ]
-      },
       "post": {
         "description": "Read a safe copy preview or the initiating user's current authorized copy status. Internal snapshots, private connections and file paths are withheld.",
         "operationId": "previewProjectCopy",
@@ -26452,6 +26395,60 @@
         "summary": "getPurgeInspection"
       }
     },
+    "/api/v1/readiness": {
+      "get": {
+        "description": "Made of saved connections and what is on disk. No service is asked, so ready means set up, and answering what the last check found.",
+        "operationId": "getReadiness",
+        "parameters": [
+          {
+            "description": "Workspace to read; without it the caller's personal workspace.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupReadiness"
+                }
+              }
+            },
+            "description": "What is set up"
+          },
+          "404": {
+            "description": "Workspace is unavailable to this caller"
+          },
+          "422": {
+            "description": "Invalid workspace"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "Who can read aloud, transcribe and answer as a language model",
+        "x-required-scopes": [
+          "app.read"
+        ]
+      }
+    },
     "/api/v1/requests/{idempotencyKey}": {
       "get": {
         "description": "Says only whether one of the caller's keyed requests is running, completed or unknown. To get the answer of a completed request, send the same request with the same Idempotency-Key again: current access and the payload are checked before the stored answer is returned.",
@@ -27110,6 +27107,101 @@
           },
           "403": {
             "description": "Current Administrator, workspace authority and all scopes required"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin",
+              "app.read",
+              "app.write",
+              "app.run",
+              "app.credentials.write"
+            ]
+          }
+        ],
+        "x-required-role": "administrator",
+        "x-required-scopes": [
+          "app.admin",
+          "app.read",
+          "app.write",
+          "app.run",
+          "app.credentials.write"
+        ],
+        "x-required-workspace-action": "manage"
+      }
+    },
+    "/api/v1/services/tts/discover/sample": {
+      "post": {
+        "description": "Speak a trial sentence through a discovered custom speech service without saving it.",
+        "operationId": "ttsServiceDiscoverSample",
+        "parameters": [
+          {
+            "description": "Workspace to read; omitted roots use the caller's personal workspace.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtsDiscoverSampleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "audio/flac": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/mpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/ogg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Speech sample audio"
+          },
+          "403": {
+            "description": "Current Administrator, workspace authority and all scopes required"
+          },
+          "422": {
+            "description": "Invalid sample request"
+          },
+          "502": {
+            "description": "speech_sample_failed: the service refused the sample or returned no audio"
           }
         },
         "security": [
@@ -30331,26 +30423,6 @@
         "responses": {
           "202": {
             "description": "Generation queued"
-          }
-        }
-      }
-    },
-    "/api/v1/sessions/{sessionId}/generation-runs/latest": {
-      "get": {
-        "operationId": "getLatestGenerationRun",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Latest generation run"
           }
         }
       }
@@ -34347,56 +34419,6 @@
         ]
       }
     },
-    "/api/v1/sessions/{sessionId}/sources/cleanup": {
-      "post": {
-        "operationId": "cleanupResetSourceFiles",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Current state or completed action"
-          },
-          "404": {
-            "description": "Session or revision not found"
-          },
-          "409": {
-            "description": "Changed revision, active work, or idempotency conflict"
-          },
-          "422": {
-            "description": "Invalid action"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.write"
-            ]
-          }
-        ]
-      }
-    },
     "/api/v1/sessions/{sessionId}/sources/confirm-timing": {
       "post": {
         "operationId": "confirmRecordingTiming",
@@ -34615,39 +34637,6 @@
           },
           "422": {
             "description": "Invalid action"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.read"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/sessions/{sessionId}/sources/subtitle-status": {
-      "get": {
-        "operationId": "subtitleSourceStatus",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "subtitleSourceStatus"
           }
         },
         "security": [
@@ -36196,6 +36185,11 @@
                       }
                     },
                     "type": "object"
+                  },
+                  "word_times": {
+                    "default": true,
+                    "description": "Whether the time of each word is needed, as for subtitles.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -36213,6 +36207,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "answer": {
+                      "$ref": "#/components/schemas/TranscriptionAnswer"
+                    },
                     "assets": {
                       "items": {
                         "properties": {
@@ -36285,7 +36282,8 @@
                     "ready",
                     "engine",
                     "assets",
-                    "runtime_check_required"
+                    "runtime_check_required",
+                    "answer"
                   ],
                   "type": "object"
                 }
@@ -38798,56 +38796,140 @@
         ]
       }
     },
-    "/api/v1/training": {
-      "get": {
-        "operationId": "listTrainingRuns",
-        "responses": {
-          "200": {
-            "description": "Training runs"
-          },
-          "403": {
-            "description": "Current Administrator and both delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "app.read"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "app.read"
-        ],
-        "x-workspace-scope": "original-personal"
-      },
+    "/api/v1/transcription-readiness": {
       "post": {
-        "operationId": "createTrainingRun",
+        "description": "Asks nothing outside this computer and needs no project. Settings that are left out are the saved ones.",
+        "operationId": "assessTranscription",
+        "parameters": [
+          {
+            "description": "Workspace to read; without it the caller's personal workspace.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TrainingCreateRequest"
+                "additionalProperties": false,
+                "properties": {
+                  "settings": {
+                    "additionalProperties": false,
+                    "description": "Selection and toggle overrides only; credentials, cache roots, endpoints and executable paths are not accepted.",
+                    "properties": {
+                      "crispasr_vad_enabled": {
+                        "type": "boolean"
+                      },
+                      "crispasr_vad_model": {
+                        "maxLength": 4096,
+                        "type": "string"
+                      },
+                      "moss_ctc_aligner_model": {
+                        "maxLength": 4096,
+                        "type": "string"
+                      },
+                      "moss_ctc_alignment_enabled": {
+                        "type": "boolean"
+                      },
+                      "moss_vad_enabled": {
+                        "type": "boolean"
+                      },
+                      "qwen_asr_chunk_mode": {
+                        "enum": [
+                          "auto",
+                          "fixed",
+                          "vad",
+                          "none"
+                        ],
+                        "type": "string"
+                      },
+                      "qwen_asr_model": {
+                        "enum": [
+                          "qwen3_asr_0_6b",
+                          "qwen3_asr_1_7b"
+                        ],
+                        "type": "string"
+                      },
+                      "stt_engine": {
+                        "enum": [
+                          "auto",
+                          "whisper",
+                          "parakeet",
+                          "moss",
+                          "qwen3",
+                          "azure_mai_transcribe_1_5",
+                          "azure_mai_transcribe_2",
+                          "azure_mai_transcribe_2_5"
+                        ],
+                        "type": "string"
+                      },
+                      "stt_language": {
+                        "maxLength": 80,
+                        "type": "string"
+                      },
+                      "stt_lid_backend": {
+                        "enum": [
+                          "auto",
+                          "whisper",
+                          "ecapa",
+                          "off",
+                          "none",
+                          "disabled"
+                        ],
+                        "type": "string"
+                      },
+                      "stt_model_quantization": {
+                        "enum": [
+                          "f16",
+                          "q8_0",
+                          "q5_0",
+                          "q4_k"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "word_times": {
+                    "default": true,
+                    "description": "Whether the time of each word is needed, as for subtitles.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "settings"
+                ],
+                "type": "object"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "202": {
-            "description": "Queued"
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionAnswer"
+                }
+              }
+            },
+            "description": "Ready, or what is missing"
           },
-          "403": {
-            "description": "Current Administrator and delegated scopes required"
+          "404": {
+            "description": "Workspace is unavailable to this caller"
+          },
+          "413": {
+            "description": "Request exceeds 32 KiB"
+          },
+          "422": {
+            "description": "Invalid selection or request shape"
           }
         },
         "security": [
@@ -38859,109 +38941,14 @@
           },
           {
             "nativeOAuth": [
-              "app.admin",
-              "app.read",
-              "app.run"
+              "app.read"
             ]
           }
         ],
-        "x-required-role": "administrator",
+        "summary": "Whether a transcription with these settings can start",
         "x-required-scopes": [
-          "app.admin",
-          "app.read",
-          "app.run"
-        ],
-        "x-workspace-scope": "original-personal"
-      }
-    },
-    "/api/v1/training/{trainingId}/cancel": {
-      "post": {
-        "operationId": "cancelTrainingRun",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "trainingId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Cancellation requested"
-          },
-          "403": {
-            "description": "Current Administrator and delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "app.read",
-              "app.cancel"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "app.read",
-          "app.cancel"
-        ],
-        "x-workspace-scope": "original-personal"
-      }
-    },
-    "/api/v1/training/{trainingId}/retry": {
-      "post": {
-        "operationId": "retryTrainingRun",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "trainingId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Retry queued"
-          },
-          "403": {
-            "description": "Current Administrator and delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "app.read",
-              "app.run"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "app.read",
-          "app.run"
-        ],
-        "x-workspace-scope": "original-personal"
+          "app.read"
+        ]
       }
     },
     "/api/v1/transcriptions": {

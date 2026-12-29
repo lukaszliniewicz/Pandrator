@@ -19,22 +19,7 @@ import regex
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .speech_capabilities import (
-    _BREEZE_EVENTS as _BREEZE_EVENTS,
-)
-from .speech_capabilities import (
     _BREEZE_ZH_EVENTS as _BREEZE_ZH_EVENTS,
-)
-from .speech_capabilities import (
-    _ELEVEN_STITCHING_MODELS as _ELEVEN_STITCHING_MODELS,
-)
-from .speech_capabilities import (
-    _ELEVEN_V3_EVENTS as _ELEVEN_V3_EVENTS,
-)
-from .speech_capabilities import (
-    _FISH_EVENTS as _FISH_EVENTS,
-)
-from .speech_capabilities import (
-    _TURBO_EVENTS as _TURBO_EVENTS,
 )
 from .speech_capabilities import (
     CAPABILITY_VERSION as CAPABILITY_VERSION,

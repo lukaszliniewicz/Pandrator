@@ -49,8 +49,9 @@ verifies the file you downloaded; it does not suppress that warning.
 ## Choose the installation location
 
 The first interactive launch opens the operating system's folder chooser.
-Select the **parent directory**. The Manager creates the managed installation
-as:
+It says that a `Pandrator` folder will be created inside the folder you choose
+and that about 4 to 5 GB of free space is needed. The Manager creates the
+managed installation as:
 
 ```text
 <selected parent>/Pandrator
@@ -58,7 +59,9 @@ as:
 
 For example, selecting `D:\Applications` creates
 `D:\Applications\Pandrator`. Selecting `/srv` creates `/srv/Pandrator`.
-Cancelling the chooser makes no installation changes.
+If you choose an empty folder called `Pandrator`, or one that already holds
+an installation, it is taken as the installation itself and its parent is
+used as the workspace. Cancelling the chooser makes no installation changes.
 Choose a directory writable by your account; `/srv` is an example for a server
 where that access has already been arranged.
 
@@ -69,8 +72,8 @@ The launcher remembers the canonical location. Selection precedence is:
 3. the workspace identified by an installed launcher; and
 4. the remembered preference.
 
-Use `--choose-workspace` to reopen the chooser. Do not select the inner
-`Pandrator` directory when the launcher asks for its parent again.
+Use `--choose-workspace` to reopen the chooser. The same choice rule applies
+to `--workspace` and `PANDRATOR_WORKSPACE`.
 
 ## Windows
 
@@ -78,6 +81,11 @@ Run the downloaded executable, choose the parent directory, and allow the
 Manager to install Pandrator. The Manager opens its setup interface and then
 the Pandrator browser interface. Under **Providers & services**, install only
 the local engines you need.
+
+Setup adds a **Pandrator** shortcut to the Start menu and lists Pandrator
+under **Installed apps** for the current user. Opening the shortcut takes you
+straight to Pandrator; if Pandrator is not installed yet, the Manager page
+opens instead. Removing Pandrator from the Manager removes both entries.
 
 The application, services, caches, and user data are placed inside the chosen
 workspace, but user data is kept separate from replaceable runtime slots.
@@ -99,7 +107,21 @@ If AppImage mounting is unavailable:
 APPIMAGE_EXTRACT_AND_RUN=1 ./PandratorManager-*-x86_64.AppImage
 ```
 
-The same folder chooser and workspace rules apply as on Windows.
+The same folder chooser and workspace rules apply as on Windows. Setup adds
+a **Pandrator** entry to the application menu for the current user, with the
+Pandrator icon. Opening it takes you straight to Pandrator; if Pandrator is
+not installed yet, the Manager page opens instead. Uninstalling removes the
+entry and its icon, and ends the connection of an assistant such as Claude
+Desktop; remove Pandrator from the assistant's own settings afterwards.
+
+Pandrator does not start when you log in unless you ask for it. A new
+installation starts with it off; installations made by older versions keep
+the login entry they already have. Choose **Start Pandrator when I log in**
+in the first installation plan, or change it later under **Maintenance**.
+Automatic start at login works on Linux with the user systemd service and on
+Windows through the current user's Run key, including paths with spaces or
+non-ASCII letters. The Manager updates an older login unit by itself when it
+starts.
 
 ## Headless Linux
 
@@ -139,8 +161,11 @@ Download and run the newer Manager for your operating system. It takes over from
 an older one that is still running, while Pandrator keeps running. If the older
 one is installing something, let it finish, then open the new one again. It
 reuses the remembered workspace when possible; if asked, choose the same parent
-directory as before. Then open **Maintenance** in the Manager: it says whether there
-is a newer Pandrator, and **Review update** shows what would change.
+directory as before. Opening an older download by mistake says so and hands
+over to the installed Manager instead of replacing it. The Manager also
+refuses a state database made by a newer Manager. Then open **Maintenance** in
+the Manager: it says whether there is a newer Pandrator, and **Review update**
+shows what would change.
 
 Projects and generated media are not runtime slots and are preserved through
 ordinary updates. Keep an independent backup of important projects before a

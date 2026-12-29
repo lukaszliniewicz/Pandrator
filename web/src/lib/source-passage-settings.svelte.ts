@@ -20,7 +20,8 @@ import {
 /** Owns the dialog draft and rejects results from an older source or opening. */
 export class SourcePassageSettingsState {
   values = $state({ ...SOURCE_PASSAGE_DEFAULTS });
-  available = $state(true);
+  /** Why the saved values could not be read; the defaults are shown then. */
+  settingsError = $state('');
   overrideCount = $state(0);
   settingsPayload = $state<SettingsPayload | null>(null);
   touched = $state(false);
@@ -41,6 +42,7 @@ export class SourcePassageSettingsState {
   private opening = 0;
   private source = 0;
   private edit = 0;
+  private previewRequest = 0;
   private statusRequest = 0;
   private active = false;
 
@@ -57,8 +59,14 @@ export class SourcePassageSettingsState {
     this.touched = false;
     this.overrideCount = 0;
     this.settingsPayload = null;
+    await this.loadSettings();
+  }
+
+  /** Read the saved values, keeping what was typed meanwhile. */
+  async loadSettings() {
     const opening = this.opening;
     const edit = this.edit;
+    this.settingsError = '';
     try {
       const settings = await sessionApi.settings(
         this.sessionId,
@@ -66,12 +74,17 @@ export class SourcePassageSettingsState {
       );
       if (!this.active || opening !== this.opening) return;
       this.settingsPayload = settings;
-      if (edit === this.edit)
+      if (edit === this.edit && !this.touched) {
         this.values = coerceSourcePassageValues(settings.effective);
+        // A preview made of the defaults meanwhile says nothing about these.
+        this.previewRequest++;
+        this.preview = null;
+        this.previewLoading = false;
+      }
       this.overrideCount = Object.keys(settings.override ?? {}).length;
-      this.available = true;
-    } catch {
-      if (this.active && opening === this.opening) this.available = false;
+    } catch (caught) {
+      if (this.active && opening === this.opening)
+        this.settingsError = errorMessage(caught);
     }
   }
 
@@ -95,6 +108,7 @@ export class SourcePassageSettingsState {
     this.status = null;
     this.statusLoading = false;
     this.statusError = '';
+    this.previewRequest++;
     this.preview = null;
     this.previewLoading = false;
     this.previewError = '';
@@ -163,6 +177,11 @@ export class SourcePassageSettingsState {
     }
     const source = this.source;
     const edit = this.edit;
+    const request = ++this.previewRequest;
+    const wanted = () =>
+      this.current(source) &&
+      edit === this.edit &&
+      request === this.previewRequest;
     this.preview = null;
     this.previewLoading = true;
     this.previewError = '';
@@ -173,14 +192,13 @@ export class SourcePassageSettingsState {
         this.artifactId,
         sourcePassagePayload(this.values)
       );
-      if (!this.current(source) || edit !== this.edit) return;
+      if (!wanted()) return;
       this.preview = preview;
       await this.loadStatus();
     } catch (caught) {
-      if (this.current(source) && edit === this.edit)
-        this.previewError = errorMessage(caught);
+      if (wanted()) this.previewError = errorMessage(caught);
     } finally {
-      if (this.current(source)) this.previewLoading = false;
+      if (request === this.previewRequest) this.previewLoading = false;
     }
   }
 
@@ -232,9 +250,9 @@ export class SourcePassageSettingsState {
           );
           if (!this.current(source)) return;
           this.overrideCount = Object.keys(settings.override ?? {}).length;
-          this.available = true;
-        } catch {
-          if (this.current(source)) this.available = false;
+          this.settingsError = '';
+        } catch (caught) {
+          if (this.current(source)) this.settingsError = errorMessage(caught);
         }
       } else {
         this.rebuildError = message;

@@ -885,19 +885,9 @@ test('provider defaults and restartable tours are keyboard reachable', async ({
   await expect(page.locator(':focus')).toBeVisible();
 });
 
-test('theme and setup dock remain available after navigation', async ({
-  page
-}) => {
+test('the theme can be changed on every page', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('link', { name: 'Review setup' }).click();
-  await expect(
-    page.getByText('Return to setup', { exact: true })
-  ).toBeVisible();
-  await page.getByRole('link', { name: 'Continue setup' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Set up Pandrator' })
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Close setup checklist' }).click();
+  await page.getByRole('link', { name: 'Voices', exact: true }).click();
   await page.getByRole('button', { name: /Dark mode|Light mode/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
@@ -2573,13 +2563,27 @@ test('editorial workspace visual smoke', async ({ page }) => {
       }
     })
   );
+  await page.route('**/api/v1/readiness*', (route) => {
+    const ready = { state: 'ready', by: [] };
+    return route.fulfill({
+      json: {
+        speech: ready,
+        transcription: ready,
+        language_model: ready,
+        manager: { configured: true },
+        workspace_id: 'workspace',
+        can_manage: true,
+        can_refresh: true
+      }
+    });
+  });
   await page.route('**/api/v1/events?after=*', (route) => route.abort());
   await signIn(page);
   await expect(
     page.getByText('A sample audiobook', { exact: true })
   ).toBeVisible();
   await expect(page).toHaveScreenshot('workspace.png', {
-    fullPage: true,
+    // The window alone: the height of the whole page follows the fonts.
     animations: 'disabled',
     maxDiffPixelRatio: 0.12
   });

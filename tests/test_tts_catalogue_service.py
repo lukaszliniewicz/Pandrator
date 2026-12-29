@@ -4,6 +4,7 @@ import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -86,6 +87,42 @@ def test_settings_fallback_preserves_revisions_without_writing(
         providers.close()
         catalogue.manager_bridge.session.close()
         database.dispose()
+
+
+def test_refreshing_all_services_is_not_capped_at_twenty(monkeypatch):
+    from pandrator.logic import tts_handler
+
+    services = [
+        {
+            "id": f"fixture-service-{index}",
+            "name": f"Fixture service {index}",
+            "kind": "local",
+            "api_base": "http://fixture.invalid/v1",
+        }
+        for index in range(21)
+    ]
+    monkeypatch.setattr(
+        tts_handler, "get_service_configs", lambda _settings: deepcopy(services)
+    )
+    providers = Mock()
+    catalogue = TtsCatalogueService(Mock(), Mock(), providers)
+    try:
+        catalogue.manager_bridge.descriptor_path = None
+        monkeypatch.setattr(
+            catalogue.manager_bridge,
+            "inventory",
+            lambda: {"components": [], "services": []},
+        )
+        found, _manager = catalogue._base_services(
+            {},
+            {},
+            selected=None,
+            refresh=True,
+            before_io=lambda: None,
+        )
+        assert len(found) == 21
+    finally:
+        catalogue.manager_bridge.close()
 
 
 def test_catalogue_owner_imports_without_runtime_provider_facade():
@@ -174,3 +211,26 @@ def test_azure_preview_uses_model_specific_default_and_catalogue(tmp_path):
         catalogue.close()
         providers.close()
         database.dispose()
+
+
+def test_installed_model_without_live_discovery_keeps_its_own_preset_voices():
+    from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_PRESETS
+    from pandrator.web.tts_catalogue_projection import _use_installed_audio_cpp_models
+
+    kokoro = "kokoro_82m_q8_0"
+    qwen = "qwen3_tts_1_7b_customvoice_q8_0"
+    service = {
+        "adapter": "audio_cpp",
+        "models": [qwen],
+        "model_catalog": [{"id": qwen}],
+        "voices": list(AUDIO_CPP_MODEL_PRESETS[qwen]),
+        "voice_catalogues": {qwen: list(AUDIO_CPP_MODEL_PRESETS[qwen])},
+    }
+    _use_installed_audio_cpp_models(
+        service, [kokoro, qwen], compact=False, default_model=kokoro
+    )
+
+    assert set(service["models"]) == {kokoro, qwen}
+    assert service["voice_catalogues"][kokoro] == AUDIO_CPP_MODEL_PRESETS[kokoro]
+    assert service["voice_catalogues"][qwen] == AUDIO_CPP_MODEL_PRESETS[qwen]
+    assert "Aiden" not in service["voice_catalogues"][kokoro]
