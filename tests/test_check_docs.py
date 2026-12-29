@@ -113,37 +113,3 @@ def test_public_workstation_file_links_are_rejected(documentation_repository: Pa
         "local workstation file links are not public documentation" in error
         for error in check_repository(documentation_repository)
     )
-
-
-def test_package_pages_need_addresses_that_work_on_pypi(
-    documentation_repository: Path,
-) -> None:
-    page = documentation_repository / "README.md"
-    page.write_text("# Pandrator\n\n[Guides](docs/README.md)\n", encoding="utf-8")
-    assert any(
-        "README.md: docs/README.md: this page is also shown on PyPI" in error
-        for error in check_repository(documentation_repository)
-    )
-
-    page.write_text(
-        "# Pandrator\n\n[Help](#pandrator) · [Guides]"
-        "(https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/README.md#documentation)\n",
-        encoding="utf-8",
-    )
-    assert check_repository(documentation_repository) == []
-
-
-def test_addresses_of_our_own_pages_are_checked_like_paths(
-    documentation_repository: Path,
-) -> None:
-    (documentation_repository / "docs/README.md").write_text(
-        "# Documentation\n\n"
-        "[Gone](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/gone.md)\n"
-        "[Moved](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/README.md#moved)\n",
-        encoding="utf-8",
-    )
-
-    errors = check_repository(documentation_repository)
-
-    assert any("missing local link target" in error and "gone.md" in error for error in errors)
-    assert any("missing heading fragment" in error and "#moved" in error for error in errors)

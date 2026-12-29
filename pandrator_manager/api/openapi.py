@@ -35,6 +35,10 @@ def build_openapi(*, session_cookie: str) -> dict:
         "/v1/operations": ("get", "listManagerOperations"),
         "/v1/operations/{operation_id}": ("get", "getManagerOperation"),
         "/v1/operations/{operation_id}/tasks": ("get", "getManagerOperationTasks"),
+        "/v1/operations/{operation_id}/speech-check.wav": (
+            "get",
+            "getOperationSpeechCheck",
+        ),
         "/v1/operations/{operation_id}/cancel": ("post", "cancelManagerOperation"),
         "/v1/operations/{operation_id}/retry": ("post", "retryManagerOperation"),
         "/v1/computer": ("get", "getManagerComputer"),
@@ -90,6 +94,8 @@ def build_openapi(*, session_cookie: str) -> dict:
         ("get", "/v1/capabilities"): "manager.read",
         ("get", "/v1/components"): "manager.read",
         ("get", "/v1/doctor"): "manager.read",
+        ("get", "/v1/doctor/library"): "manager.read",
+        ("post", "/v1/doctor/library"): "manager.read",
         ("get", "/v1/services"): "manager.read",
         ("get", "/v1/application"): "manager.read",
         ("get", "/v1/releases"): "manager.read",
@@ -102,6 +108,10 @@ def build_openapi(*, session_cookie: str) -> dict:
         (
             "get",
             "/v1/operations/{operation_id}/tasks",
+        ): "manager.read",
+        (
+            "get",
+            "/v1/operations/{operation_id}/speech-check.wav",
         ): "manager.read",
         ("get", "/v1/activity"): "manager.read",
         ("get", "/v1/computer"): "manager.read",
@@ -216,6 +226,36 @@ def build_openapi(*, session_cookie: str) -> dict:
         "responses": {
             "200": {"description": "Browser sessions revoked"},
             "401": {"description": "Browser session required"},
+        },
+    }
+    paths["/v1/doctor/library"] = {
+        "get": {
+            "operationId": "getManagerLibraryCheck",
+            "security": [
+                {"managerLocalBearer": []},
+                {"managerBrowserSession": []},
+                {"managerAutomationBearer": ["manager.read"]},
+            ],
+            "responses": {
+                "200": {"description": "Progress or last dated library check"},
+                "401": {"description": "Authentication required"},
+                "403": {"description": "Scope or route denied"},
+                "429": {"description": "Automation client request rate exceeded"},
+            },
+        },
+        "post": {
+            "operationId": "startManagerLibraryCheck",
+            "security": [
+                {"managerLocalBearer": []},
+                {"managerBrowserSession": []},
+                {"managerAutomationBearer": ["manager.read"]},
+            ],
+            "responses": {
+                "200": {"description": "Full library check started or shared"},
+                "401": {"description": "Authentication required"},
+                "403": {"description": "Scope or route denied"},
+                "429": {"description": "Automation client request rate exceeded"},
+            },
         },
     }
     return {

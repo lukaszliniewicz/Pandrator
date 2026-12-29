@@ -93,8 +93,18 @@ def _project_count(database: Path) -> int | None:
         return None
 
 
-def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, bool]:
-    """Bytes and files below ``root``; True when ``seconds`` ran out first."""
+def _tree_size(
+    root: Path,
+    *,
+    seconds: float | None = None,
+    refuse_links: bool = False,
+    purpose: str = "export",
+) -> tuple[int, int, bool]:
+    """Bytes and files below ``root``; True when ``seconds`` ran out first.
+
+    A link counts as one small entry unless the tree is being exported or
+    deleted; in that case the link is refused by path so its target stays safe.
+    """
 
     deadline = None if seconds is None else time.monotonic() + seconds
 
@@ -105,25 +115,48 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
     files = 0
     if not root.is_dir():
         return 0, 0, False
+
+    def link_entry(selected: Path) -> None:
+        nonlocal total, files
+        if refuse_links:
+            raise ManagerError(
+                "unsafe_data_export"
+                if purpose == "export"
+                else "unsafe_data_deletion",
+                f"Pandrator cannot {purpose} a folder that contains a link: "
+                f"{selected}. Remove the link yourself; what it leads to "
+                "is left alone.",
+                {"path": str(selected)},
+                409,
+            )
+        try:
+            total += selected.lstat().st_size
+        except OSError:
+            pass
+        files += 1
+
     for directory, names, filenames in os.walk(root, followlinks=False):
         current = Path(directory)
         if late():
             return total, files, True
-        for name in (*names, *filenames):
+        kept: list[str] = []
+        for name in names:
             if late():
                 return total, files, True
             selected = current / name
             if is_link_or_junction(selected):
-                raise ManagerError(
-                    "unsafe_data_export",
-                    "Data export refuses symbolic links.",
-                    {"path": str(selected)},
-                    409,
-                )
+                link_entry(selected)
+                continue
+            # Windows walks into junctions even with followlinks=False.
+            kept.append(name)
+        names[:] = kept
         for name in filenames:
             if late():
                 return total, files, True
             selected = current / name
+            if is_link_or_junction(selected):
+                link_entry(selected)
+                continue
             try:
                 total += selected.stat().st_size
             except OSError as error:
@@ -181,6 +214,8 @@ class LifecyclePlanner:
         data_bytes, data_files, cut_short = _tree_size(
             self.context.layout.data,
             seconds=_COUNT_SECONDS if purge_data and destination is None else None,
+            refuse_links=bool(purge_data or destination is not None),
+            purpose="export" if destination is not None else "delete",
         )
         legacy_inventory = legacy_data_inventory(self.context.layout)
         reconcile_legacy = bool(
@@ -333,6 +368,7 @@ class LifecyclePlanner:
         plan_id = str(uuid.uuid4())
         impacts: dict[str, dict[str, Any]] = {
             "uninstall": {
+                "data_path": str(self.context.layout.data),
                 "purge_data": bool(purge_data),
                 "preserve_data": not purge_data,
                 "export_data": (

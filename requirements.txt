@@ -11,6 +11,7 @@ deepl>=1.20,<2
 EbookLib>=0.18,<1
 hasami>=0.0.1,<1
 huggingface-hub>=1.25,<3
+imageio-ffmpeg>=0.8.2,<0.9; sys_platform == 'win32'
 jieba==0.42.1
 litellm>=1.100.5,<1.101
 mutagen>=1.47,<2

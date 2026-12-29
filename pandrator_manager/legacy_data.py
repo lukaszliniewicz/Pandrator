@@ -75,9 +75,10 @@ class LegacyDataInventory:
     size_bytes: int
     file_count: int
     revision_digest: str
+    links: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "size_bytes": self.size_bytes,
             "file_count": self.file_count,
             "revision_digest": self.revision_digest,
@@ -94,6 +95,9 @@ class LegacyDataInventory:
                 for item in self.items
             ],
         }
+        if self.links:
+            result["links"] = list(self.links)
+        return result
 
 
 def _metadata_fingerprint(
@@ -131,14 +135,17 @@ def stat_mode(value: int) -> int:
 def _inspect_tree(
     path: Path,
     excluded: frozenset[str] = frozenset(),
+    links: list[str] | None = None,
 ) -> tuple[int, int, str]:
     if is_link_or_junction(path):
-        raise ManagerError(
-            "unsafe_legacy_data",
-            "Legacy data reconciliation refuses symbolic links and junctions.",
-            {"path": str(path)},
-            409,
-        )
+        if links is not None:
+            links.append(str(path))
+        try:
+            size = path.lstat().st_size
+        except OSError:
+            size = 0
+        digest = hashlib.sha256(f"link:{path}".encode("utf-8", errors="surrogatepass"))
+        return size, 0, digest.hexdigest()
     if path.is_file():
         revision = hashlib.sha256()
         size = _metadata_fingerprint(revision, path, path.name)
@@ -152,19 +159,34 @@ def _inspect_tree(
         names.sort()
         filenames.sort()
         current = Path(directory)
-        for name in (*names, *filenames):
+        kept: list[str] = []
+        for name in names:
             selected = current / name
             if is_link_or_junction(selected):
-                raise ManagerError(
-                    "unsafe_legacy_data",
-                    "Legacy data reconciliation refuses symbolic links and junctions.",
-                    {"path": str(selected)},
-                    409,
-                )
-        if current == path:
-            names[:] = [name for name in names if name not in excluded]
+                if links is not None:
+                    links.append(str(selected))
+                try:
+                    total += selected.lstat().st_size
+                except OSError:
+                    pass
+                files += 1
+                continue
+            # Windows walks into junctions even with followlinks=False.
+            if current == path and name in excluded:
+                continue
+            kept.append(name)
+        names[:] = kept
         for name in filenames:
             selected = current / name
+            if is_link_or_junction(selected):
+                if links is not None:
+                    links.append(str(selected))
+                try:
+                    total += selected.lstat().st_size
+                except OSError:
+                    pass
+                files += 1
+                continue
             relative = selected.relative_to(path).as_posix()
             total += _metadata_fingerprint(
                 revision,
@@ -183,6 +205,7 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
         ("repository", layout.root / "Pandrator"),
     )
     items: list[LegacyDataItem] = []
+    links: list[str] = []
     seen_sources: set[Path] = set()
     for origin, source_root in roots:
         for source_name, destination_name in LEGACY_DATA_PATHS:
@@ -217,6 +240,7 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
             size_bytes, file_count, revision_digest = _inspect_tree(
                 source,
                 LEGACY_DATA_EXCLUDED_NAMES.get(source_name, frozenset()),
+                links,
             )
             items.append(
                 LegacyDataItem(
@@ -243,6 +267,7 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
         size_bytes=sum(item.size_bytes for item in items),
         file_count=sum(item.file_count for item in items),
         revision_digest=inventory_revision.hexdigest(),
+        links=tuple(sorted(set(links))),
     )
 
 
@@ -374,6 +399,8 @@ def _conflict_destination(
 def _item_files(item: LegacyDataItem) -> list[tuple[Path, Path]]:
     """The (source, relative) files one inventory item copies, without excluded folders."""
 
+    if is_link_or_junction(item.source):
+        return []  # A linked inventory item stays where it is.
     if item.source.is_file():
         return [(item.source, Path())]
     excluded = LEGACY_DATA_EXCLUDED_NAMES.get(item.relative_name, frozenset())
@@ -383,10 +410,19 @@ def _item_files(item: LegacyDataItem) -> list[tuple[Path, Path]]:
         followlinks=False,
     ):
         current = Path(directory)
-        if current == item.source:
-            names[:] = [name for name in names if name not in excluded]
+        kept: list[str] = []
+        for name in names:
+            if current == item.source and name in excluded:
+                continue
+            if is_link_or_junction(current / name):
+                continue
+            # Windows walks into junctions even with followlinks=False.
+            kept.append(name)
+        names[:] = kept
         for name in filenames:
             source = current / name
+            if is_link_or_junction(source):
+                continue
             files.append((source, source.relative_to(item.source)))
     return files
 
@@ -454,16 +490,13 @@ def reconcile_legacy_data(
     created: list[str] = []
     preserved: list[str] = []
     conflicts: list[dict[str, str]] = []
+    links: list[str] = list(selected.links)
     try:
         for item in selected.items:
             for source, relative in _item_files(item):
                 if is_link_or_junction(source):
-                    raise ManagerError(
-                        "unsafe_legacy_data",
-                        "Legacy data reconciliation refuses symbolic links and junctions.",
-                        {"path": str(source)},
-                        409,
-                    )
+                    links.append(str(source))
+                    continue
                 destination = (
                     item.destination
                     if item.source.is_file()
@@ -505,7 +538,7 @@ def reconcile_legacy_data(
                     continue
                 _copy_file(source, destination)
                 created.append(str(destination))
-        return {
+        result: dict[str, Any] = {
             "created": created,
             "preserved": preserved,
             "conflicts": conflicts,
@@ -513,6 +546,9 @@ def reconcile_legacy_data(
             "source_files": selected.file_count,
             "sources_retained": True,
         }
+        if links:
+            result["links"] = sorted(set(links))
+        return result
     except Exception:
         rollback_legacy_data(layout, {"created": created})
         raise

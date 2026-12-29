@@ -6,8 +6,11 @@ import hashlib
 import os
 import re
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable, Mapping
 from urllib.parse import urljoin, urlparse
@@ -15,9 +18,19 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from ..context import CancellationSignal, CancellationToken
+from ..errors import CancellationRequested
 from ..failures import RETRY_DELAYS, IncompleteDownload, is_transient, name_download
 from ..file_lock import FileLock, is_locked
 from ..tls import select_ca_bundle
+
+# A line that writes nothing for half a minute ends this attempt, so the next
+# one can go on from the bytes already kept.
+READ_TIMEOUT_SECONDS = 30
+# A fault that adds less than this to the kept part still counts as an attempt.
+_PROGRESS_BYTES = 64 * 1024
+# Never wait longer than five minutes on a server that asks for a rate limit.
+MAXIMUM_RETRY_AFTER_SECONDS = 5 * 60
+RATE_LIMIT_RETRIES = 2
 
 
 def _write_part_data(
@@ -61,6 +74,37 @@ def _is_broken_stream(error: BaseException) -> bool:
     return isinstance(error, (requests.RequestException, ConnectionError, TimeoutError))
 
 
+def _is_read_timeout(error: BaseException) -> bool:
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if type(current).__name__ in {"ReadTimeout", "ReadTimeoutError"}:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    if not value:
+        return None
+    text = value.strip()
+    try:
+        return min(max(0.0, float(text)), MAXIMUM_RETRY_AFTER_SECONDS)
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return min(
+        max(0.0, (when - datetime.now(timezone.utc)).total_seconds()),
+        MAXIMUM_RETRY_AFTER_SECONDS,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ArtifactSpec:
     url: str
@@ -96,10 +140,12 @@ class ArtifactDownloader:
         maximum_bytes: int = 32 * 1024 * 1024 * 1024,
         maximum_redirects: int = 10,
         on_progress: Callable[[int, int | None], None] | None = None,
+        on_resume: Callable[[int, int | None], None] | None = None,
         retry_delays: tuple[float, ...] | None = None,
     ) -> None:
         # Called with the bytes written and the size the server declared.
         self.on_progress = on_progress
+        self.on_resume = on_resume
         self.retry_delays = RETRY_DELAYS if retry_delays is None else retry_delays
         self.cancellation = cancellation or CancellationToken()
         self.session = session or requests.Session()
@@ -152,17 +198,36 @@ class ArtifactDownloader:
                 "The verified artifact is not available in the local cache."
             )
         self._cleanup_stale_parts(destination)
-        for delay in (*self.retry_delays, None):
+        delays = (*self.retry_delays, None)
+        index = 0
+        longest = 0
+        part = self._part_path(spec, destination)
+        while True:
             try:
                 self._fetch(spec, destination)
                 break
             except Exception as error:
                 if not is_transient(error):
                     raise
+                # A fault after the kept part grew by real progress restarts
+                # the delays; a retry that stays at the same place does not.
+                try:
+                    size = part.stat().st_size
+                except OSError:
+                    size = 0
+                reached_end = (
+                    spec.size_bytes is not None and size >= spec.size_bytes
+                )
+                advanced = size >= longest + _PROGRESS_BYTES or reached_end
+                longest = max(longest, size)
+                if advanced:
+                    index = 0
+                delay = delays[min(index, len(delays) - 1)]
                 if delay is None:
                     name_download(error, spec.filename or destination.name)
                     raise
                 self._wait(delay)
+                index += 1
         return ArtifactDownloadResult(destination, False)
 
     def _wait(self, seconds: float) -> None:
@@ -200,10 +265,38 @@ class ArtifactDownloader:
             try:
                 if candidate.is_file() and candidate.stat().st_mtime < cutoff:
                     candidate.unlink()
+                    ArtifactDownloader._etag_path(candidate).unlink(missing_ok=True)
             except OSError:
                 continue
             finally:
                 lock.release()
+
+    @staticmethod
+    def _etag_path(part: Path) -> Path:
+        return part.with_name(part.name + ".etag")
+
+    @classmethod
+    def _discard_part(cls, part: Path) -> None:
+        part.unlink(missing_ok=True)
+        cls._etag_path(part).unlink(missing_ok=True)
+
+    def _read_etag(self, part: Path) -> str | None:
+        try:
+            value = self._etag_path(part).read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        return value or None
+
+    @classmethod
+    def _write_etag(cls, part: Path, response) -> None:
+        raw = response.headers.get("ETag")
+        # A weak ETag cannot guard a Range: servers answer 200 every time.
+        etag = raw.strip() if raw and not raw.strip().startswith("W/") else None
+        path = cls._etag_path(part)
+        if etag:
+            path.write_text(etag + "\n", encoding="utf-8")
+        else:
+            path.unlink(missing_ok=True)
 
     def _hash_part(self, part: Path) -> tuple[int, hashlib._Hash]:
         digest = hashlib.sha256()
@@ -290,29 +383,43 @@ class ArtifactDownloader:
                     and digest.hexdigest().lower() == spec.sha256.lower()
                 ):
                     os.replace(part, destination)
+                    self._etag_path(part).unlink(missing_ok=True)
                     return
-                part.unlink(missing_ok=True)
+                self._discard_part(part)
                 n = 0
                 digest = hashlib.sha256()
             elif n > self.maximum_bytes:
-                part.unlink(missing_ok=True)
+                self._discard_part(part)
                 raise ValueError("Artifact exceeds the configured maximum size.")
         range_restart_used = False
         digest_restart_used = False
+        rate_limit_retries = RATE_LIMIT_RETRIES
         while True:
             headers = {"Accept-Encoding": "identity"}
             if n > 0:
                 headers["Range"] = f"bytes={n}-"
+                etag = self._read_etag(part)
+                if etag and not etag.startswith("W/"):
+                    headers["If-Range"] = etag
             with self._open_https(spec.url, headers=headers) as response:
                 status = response.status_code
+                if status == 429 and rate_limit_retries > 0:
+                    wait = _retry_after_seconds(response.headers.get("Retry-After"))
+                    if wait is not None:
+                        rate_limit_retries -= 1
+                        response.close()
+                        self._wait(wait)
+                        continue
                 if status == 416 and n > 0 and not range_restart_used:
-                    part.unlink(missing_ok=True)
+                    self._discard_part(part)
                     n = 0
                     digest = hashlib.sha256()
                     range_restart_used = True
                     continue
                 if status not in {200, 206}:
                     response.raise_for_status()
+                if resume:
+                    self._write_etag(part, response)
                 final_scheme = urlparse(response.url).scheme.lower()
                 if final_scheme != "https":
                     raise ValueError("Artifact redirect left HTTPS.")
@@ -351,7 +458,7 @@ class ArtifactDownloader:
                             raise ValueError(
                                 "Artifact Content-Range does not fit the download."
                             )
-                        part.unlink(missing_ok=True)
+                        self._discard_part(part)
                         n = 0
                         digest = hashlib.sha256()
                         range_restart_used = True
@@ -362,6 +469,11 @@ class ArtifactDownloader:
                     received_start = n
                     continued = n > 0
                     mode = "ab" if n > 0 else "wb"
+                    if continued:
+                        if self.on_resume is not None:
+                            self.on_resume(n, whole_size)
+                        elif self.on_progress is not None:
+                            self.on_progress(n, whole_size)
                 else:
                     if n > 0:
                         n = 0
@@ -418,8 +530,6 @@ class ArtifactDownloader:
                         except StopIteration:
                             break
                         except Exception as error:
-                            if not _is_broken_stream(error):
-                                raise
                             if pending:
                                 data = bytes(pending)
                                 pending.clear()
@@ -433,6 +543,17 @@ class ArtifactDownloader:
                                     maximum_bytes=self.maximum_bytes,
                                     on_progress=self.on_progress,
                                 )
+                            if self.cancellation.requested:
+                                raise CancellationRequested() from error
+                            if not _is_broken_stream(error):
+                                raise
+                            if _is_read_timeout(error):
+                                raise IncompleteDownload(
+                                    "Artifact download went quiet for "
+                                    f"{READ_TIMEOUT_SECONDS:g} seconds: "
+                                    f"{received_start + received} of "
+                                    f"{whole_size or 'an unknown number of'} bytes."
+                                ) from error
                             raise IncompleteDownload(
                                 "Artifact download ended early: "
                                 f"{received_start + received} of "
@@ -483,7 +604,7 @@ class ArtifactDownloader:
                     f"Artifact download ended early: {received} of {response_declared} bytes."
                 )
             if spec.size_bytes is not None and total_written != spec.size_bytes:
-                part.unlink(missing_ok=True)
+                self._discard_part(part)
                 if continued and not digest_restart_used:
                     digest_restart_used = True
                     n = 0
@@ -493,7 +614,7 @@ class ArtifactDownloader:
                     f"Artifact size mismatch: expected {spec.size_bytes}, received {total_written}."
                 )
             if digest.hexdigest().lower() != spec.sha256.lower():
-                part.unlink(missing_ok=True)
+                self._discard_part(part)
                 if continued and not digest_restart_used:
                     digest_restart_used = True
                     n = 0
@@ -501,7 +622,23 @@ class ArtifactDownloader:
                     continue
                 raise ValueError("Artifact SHA-256 verification failed.")
             os.replace(part, destination)
+            self._etag_path(part).unlink(missing_ok=True)
             return
+
+    def _close_on_cancel(self, response) -> None:
+        """End a silent read within a second of a cancellation request."""
+
+        def watch() -> None:
+            while not self.cancellation.requested:
+                time.sleep(0.2)
+                if response.raw.closed:
+                    return
+            try:
+                response.raw.shutdown()
+            except (OSError, ValueError, RuntimeError):
+                pass
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def _open_https(self, url: str, headers: Mapping[str, str] | None = None):
         current = url
@@ -512,7 +649,7 @@ class ArtifactDownloader:
                 raise ValueError("Artifact redirect left HTTPS.")
             options = {
                 "stream": True,
-                "timeout": (30, 300),
+                "timeout": (30, READ_TIMEOUT_SECONDS),
                 "allow_redirects": False,
                 "verify": self.verify,
             }
@@ -520,6 +657,7 @@ class ArtifactDownloader:
                 options["headers"] = dict(headers)
             response = self.session.get(current, **options)
             if response.status_code not in redirect_statuses:
+                self._close_on_cancel(response)
                 return response
             location = response.headers.get("Location")
             response.close()

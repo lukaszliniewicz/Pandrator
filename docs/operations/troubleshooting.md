@@ -10,7 +10,7 @@ to discover that a port was occupied.
 2. Reopen Manager and inspect active or recently failed operations.
 3. Check free disk space and whether another process owns the required port.
 4. Run the relevant readiness or `doctor` check.
-5. Download diagnostics before repair or removal.
+5. Save a report for support before repair or removal.
 6. Retry only after identifying whether the preceding action is still running.
 
 ## Manager does not open Pandrator
@@ -87,12 +87,30 @@ up to 30 seconds for its turn, and a job's change up to two minutes. After that:
 - A job fails with `database_busy`. What it had already saved is kept, so run it
   again to continue.
 
-This is usually a sign of a slow or overloaded disk. The logs name the cause
-([`pandrator.api.log` and `pandrator.worker.log`](server-reference.md#folders)): `Slow database write` is a change that kept others
+This is usually a sign of a slow or overloaded disk. The server's and the
+worker's logs name the cause: `Slow database write` is a change that kept others
 waiting, with its duration and the work it belonged to. `Slow disk` is a saved
 change that waited for the disk and held up nobody else. Let other heavy disk
 work, such as backups and large copies, finish before a long run, or move the
 data folder to a faster disk.
+
+## Downloads fail with a certificate error on Windows
+
+An antivirus program or a company network may inspect HTTPS connections with
+its own root certificate. Manager reads trusted, unexpired server certificates
+from the Windows `ROOT` and `CA` stores, writes them together with its packaged
+certificates into one file in the workspace's `state` folder, and gives that
+file to downloads and the programs it starts. The file is renewed when Manager
+starts and before an operation if it is over a day old. Certificate checking is
+never turned off.
+
+To use your own trust bundle instead, set `PANDRATOR_CA_BUNDLE` to its path
+before starting Manager. `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
+`CURL_CA_BUNDLE` also take precedence; Pixi follows `SSL_CERT_FILE` ahead of
+`tls-root-certs`, as documented in
+[Pixi configuration](https://pixi.sh/v0.87.0/reference/pixi_configuration/#tls-root-certs).
+If the Windows store cannot be read, Manager uses only its packaged
+certificates and writes a line in its log.
 
 ## Windows permission errors during Manager setup
 
@@ -237,7 +255,7 @@ Open a [GitHub issue](https://github.com/lukaszliniewicz/Pandrator/issues) with:
 - session kind and selected provider/model/backend;
 - exact action and smallest reproducible sequence;
 - expected and actual result; and
-- the reviewed **Download diagnostics** archive when relevant.
+- the file from **Save a report for support**, read through, when relevant.
 
 Diagnostics exclude known credential stores and redact known sensitive fields,
 but third-party logs may still contain media names, paths, or provider detail.

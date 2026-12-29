@@ -1,8 +1,10 @@
 import base64
+import contextlib
 import ctypes
 import errno
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import subprocess
@@ -13,7 +15,7 @@ import unittest
 import zipfile
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +26,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import pandrator_manager.control_files as control_files_module
+import pandrator_manager.daemon as daemon
 import pandrator_manager.releases.handoff as handoff_module
+import pandrator_manager.releases.slots as slots_module
 import pandrator_manager.releases.trust as trust_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
@@ -57,6 +61,7 @@ from pandrator_manager.operations import (
     OperationEngine,
     OperationTaskContext,
 )
+from pandrator_manager.operations import release_tasks as release_tasks_module
 from pandrator_manager.operations.release_tasks import ReleaseTasks
 from pandrator_manager.releases import (
     ReleaseSlotManager,
@@ -71,6 +76,7 @@ from pandrator_manager.releases.handoff import (
 )
 from pandrator_manager.releases.models import ReleaseArtifact
 from pandrator_manager.runtime_specs import pandrator_runtime_specs
+from pandrator_manager.state import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
 
 
@@ -164,12 +170,14 @@ class _ReleaseSupervisor(ProcessSupervisor):
         database: Path,
         *,
         fail_new_health: bool = False,
+        fail_start_service: str | None = None,
     ):
         self.specs = {spec.service_id: spec for spec in specs}
         self.running = set(self.specs)
         self.desired = set(self.specs)
         self.database = database
         self.fail_new_health = fail_new_health
+        self.fail_start_service = fail_start_service
 
     def snapshot(self, *, wait_seconds=-1):
         return [
@@ -196,6 +204,15 @@ class _ReleaseSupervisor(ProcessSupervisor):
         selected = self.specs.get(service_id)
         return selected.model_copy(deep=True) if selected is not None else None
 
+    def service_process_status(self, service_id):
+        if service_id in self.running:
+            return "running"
+        if service_id in self.desired:
+            return "restarting"
+        if service_id in self.specs:
+            return "ended"
+        return "unknown"
+
     def stop(self, service_id):
         self.running.discard(service_id)
         self.desired.discard(service_id)
@@ -208,6 +225,8 @@ class _ReleaseSupervisor(ProcessSupervisor):
     def start(self, service_id, **_options):
         spec = self.specs[service_id]
         expected = spec.readiness.expected_json.get("version")
+        if service_id == self.fail_start_service:
+            raise RuntimeError(f"{service_id} could not start.")
         if service_id == "pandrator.api" and expected and self.fail_new_health:
             with closing(sqlite3.connect(self.database)) as connection, connection:
                 connection.execute("UPDATE state SET value='migrated'")
@@ -265,6 +284,33 @@ class _FakeLaunchedProcess:
     def wait(self, timeout=None):
         del timeout
         return self.returncode
+
+
+def _start_health_server(responder):
+    """A loopback health endpoint for release activation tests."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(responder()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            del format, args
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def _stop_health_server(server, thread):
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=5)
 
 
 class ReleaseTrustTests(unittest.TestCase):
@@ -702,12 +748,15 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         task_handler: FilesystemTaskHandler | None = None,
         start_after_activation: bool = True,
         initially_running: set[str] | None = None,
+        fail_start_service: str | None = None,
+        real_ready_wait: bool = False,
     ):
         old_specs = pandrator_runtime_specs(self.layout)
         supervisor = _ReleaseSupervisor(
             old_specs,
             self.database,
             fail_new_health=fail_new_health,
+            fail_start_service=fail_start_service,
         )
         if initially_running is not None:
             supervisor.running = set(initially_running)
@@ -734,7 +783,22 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             task_handler=task_handler,
             release_authority=self.application.release_authority,
         )
-        engine._execute(operation.id)
+        real_wait = release_tasks_module.wait_for_application_ready
+        ready_patch = (
+            mock.patch.object(
+                release_tasks_module,
+                "wait_for_application_ready",
+                new=real_wait,
+            )
+            if real_ready_wait
+            else mock.patch.object(
+                release_tasks_module,
+                "wait_for_application_ready",
+                return_value=None,
+            )
+        )
+        with ready_patch:
+            engine._execute(operation.id)
         return (
             plan,
             self.application.store.get_operation(operation.id),
@@ -746,11 +810,11 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         original_start = _ReleaseSupervisor.start
         observed = []
 
-        def start(supervisor, service_id):
+        def start(supervisor, service_id, **options):
             if service_id == "pandrator.api":
                 observed.append(set(supervisor.running))
                 self.assertFalse({"pandrator.worker", "pandrator.worker.2"} & supervisor.running)
-            return original_start(supervisor, service_id)
+            return original_start(supervisor, service_id, **options)
 
         with mock.patch.object(_ReleaseSupervisor, "start", autospec=True, side_effect=start):
             _plan, operation, supervisor = self._execute_manifest(
@@ -1174,6 +1238,223 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
     def test_failed_activation_task_write_failure_rolls_back(self):
         self._assert_activation_task_write_failure_rolls_back(fail_new_health=True)
+
+    def test_failed_library_upgrade_restores_the_old_release(self):
+        server, thread = _start_health_server(
+            lambda: {
+                "status": "ok",
+                "ready": False,
+                "migration": "failed",
+                "startup": {
+                    "phase": "failed",
+                    "error": "The library could not be upgraded.",
+                },
+            }
+        )
+        self.addCleanup(_stop_health_server, server, thread)
+        save_network_configuration(
+            self.layout,
+            NetworkConfiguration(
+                application=EndpointExposure(port=server.server_port)
+            ),
+        )
+        with mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01):
+            _plan, operation, supervisor = self._execute_manifest(
+                self._prepare_manifest(),
+                fail_new_health=False,
+                idempotency_key="failed-library-upgrade",
+                real_ready_wait=True,
+            )
+
+        self.assertEqual(operation.state, OperationState.FAILED)
+        self.assertIn("The library could not be upgraded.", operation.error_message or "")
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "0.9.0")
+        self.assertEqual(self._database_value(self.database), "old")
+        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
+        self.assertIsNone(self.application.store.accepted_release("pandrator"))
+        self.assertEqual(supervisor.specs["pandrator.api"].readiness.expected_json, {})
+        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker"})
+
+    def test_failure_after_upgrade_is_reported_and_new_release_stays(self):
+        server, thread = _start_health_server(
+            lambda: {"status": "ok", "ready": True, "migration": "complete"}
+        )
+        self.addCleanup(_stop_health_server, server, thread)
+        save_network_configuration(
+            self.layout,
+            NetworkConfiguration(
+                application=EndpointExposure(port=server.server_port)
+            ),
+        )
+        with mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01):
+            _plan, operation, _supervisor = self._execute_manifest(
+                self._prepare_manifest(),
+                fail_new_health=False,
+                idempotency_key="post-ready-failure",
+                fail_start_service="pandrator.worker",
+                real_ready_wait=True,
+            )
+
+        self.assertEqual(operation.state, OperationState.SUCCEEDED)
+        self.assertIsNotNone(self.application.store.accepted_release("pandrator"))
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
+        self.assertTrue((self.layout.app_versions / "1.0.0").is_dir())
+        failed = operation.recovery.get("failed_start")
+        self.assertIsInstance(failed, dict)
+        self.assertIn("pandrator.worker could not start.", failed["message"])
+
+    def test_an_upgrade_longer_than_fifteen_minutes_succeeds(self):
+        polls = 0
+
+        def responder():
+            nonlocal polls
+            polls += 1
+            if polls <= 16:
+                return {
+                    "ready": False,
+                    "startup": {
+                        "phase": "migrating",
+                        "step": f"revision-{polls}",
+                        "step_index": polls,
+                        "step_count": 16,
+                    },
+                }
+            return {"ready": True}
+
+        server, thread = _start_health_server(responder)
+        self.addCleanup(_stop_health_server, server, thread)
+        now = [0.0]
+
+        def monotonic():
+            return now[0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        reported = []
+        execution = SimpleNamespace(
+            check_cancelled=lambda: None,
+            report_progress=lambda fraction, detail: reported.append((fraction, detail)),
+        )
+        spec = SimpleNamespace(
+            readiness=SimpleNamespace(
+                url=f"http://127.0.0.1:{server.server_port}/api/v1/health"
+            )
+        )
+
+        release_tasks_module.wait_for_application_ready(
+            execution,
+            spec,
+            progress_timeout_seconds=30 * 60,
+            poll_seconds=60,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+
+        self.assertGreater(now[0], 15 * 60)
+        self.assertTrue(
+            any("step 1 of 16" in (detail or "") for _fraction, detail in reported)
+        )
+
+    def test_no_upgrade_progress_for_thirty_minutes_fails(self):
+        now = [0.0]
+
+        def monotonic():
+            return now[0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        execution = SimpleNamespace(
+            check_cancelled=lambda: None,
+            report_progress=lambda _fraction, _detail: None,
+        )
+        spec = SimpleNamespace(readiness=SimpleNamespace(url="http://fixture/health"))
+        with self.assertRaisesRegex(RuntimeError, "stopped reporting progress"):
+            release_tasks_module.wait_for_application_ready(
+                execution,
+                spec,
+                progress_timeout_seconds=30 * 60,
+                poll_seconds=300,
+                monotonic=monotonic,
+                sleep=sleep,
+                fetch=lambda _url: {
+                    "ready": False,
+                    "startup": {"phase": "migrating", "step": "revision-1"},
+                },
+            )
+        self.assertGreaterEqual(now[0], 30 * 60)
+
+    def test_a_health_answer_without_startup_counts_as_ready(self):
+        clock = [0.0]
+        sleeps = []
+
+        def monotonic():
+            return clock[0]
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        execution = SimpleNamespace(
+            check_cancelled=lambda: None,
+            report_progress=lambda _fraction, _detail: None,
+        )
+        spec = SimpleNamespace(readiness=SimpleNamespace(url="http://fixture/health"))
+        release_tasks_module.wait_for_application_ready(
+            execution,
+            spec,
+            progress_timeout_seconds=30 * 60,
+            poll_seconds=60,
+            monotonic=monotonic,
+            sleep=sleep,
+            fetch=lambda _url: {"status": "ok", "version": "0.21.0"},
+        )
+        self.assertEqual(sleeps, [])
+
+    def test_rollback_activation_keeps_a_migrated_library(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+            connection.execute(
+                "INSERT INTO alembic_version VALUES ('0099_old_revision')"
+            )
+            connection.commit()
+        manifest_document = self._prepare_manifest()
+        verified = self.application.release_authority.verify(manifest_document)
+        staged = self.layout.staging / "rollback-migrated" / "release" / "bundle"
+        staged.mkdir(parents=True)
+        (staged / "old.txt").write_text("release", encoding="utf-8")
+        slots = ReleaseSlotManager(self.layout, self.application.store)
+        journal = slots.prepare_activation(
+            verified.manifest,
+            staged,
+            operation_id="rollback-migrated",
+            database=self.database,
+        )
+        self.assertEqual(journal["database_revision"], "0099_old_revision")
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE alembic_version SET version_num = '0100_new_revision'"
+            )
+            connection.execute("UPDATE state SET value = 'migrated'")
+            connection.commit()
+        self.assertTrue(
+            slots.activation_keeps_upgrade(
+                operation_id="rollback-migrated",
+                product="pandrator",
+                result=journal,
+            )
+        )
+        self.assertFalse(
+            slots.rollback_activation(
+                operation_id="rollback-migrated",
+                product="pandrator",
+                result=journal,
+            )
+        )
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
+        self.assertEqual(self._database_value(self.database), "migrated")
+        self.assertTrue((self.layout.app_versions / "1.0.0").is_dir())
 
     def test_activation_not_started_does_not_replace_service_specs_during_rollback(self):
         old_pointer = self.pointer.read_bytes()
@@ -2174,6 +2455,612 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 os.getpid(),
                 json.loads((own / "process.json").read_text(encoding="utf-8"))["pid"],
             )
+
+    def _run_daemon_without_listening(self, *, real_application=False):
+        server = mock.Mock()
+        server.effective_port = 12345
+        server._map = {}
+        supervisor = mock.Mock()
+        supervisor.restore_desired.return_value = {}
+        contexts = [
+            mock.patch.object(daemon, "ProcessSupervisor", return_value=supervisor),
+            mock.patch.object(daemon, "create_api", return_value=object()),
+            mock.patch.object(daemon, "create_server", return_value=server),
+            mock.patch.object(daemon, "pandrator_runtime_specs", return_value=()),
+            mock.patch.object(
+                daemon, "installed_component_runtime_specs", return_value=()
+            ),
+            mock.patch.object(daemon.signal, "signal"),
+            mock.patch.object(daemon.logging, "basicConfig"),
+            mock.patch.object(
+                daemon, "RotatingFileHandler", return_value=logging.NullHandler()
+            ),
+            mock.patch.object(daemon, "_refresh_launcher_and_entry"),
+            mock.patch.object(daemon, "cleanup_manager_helpers"),
+            mock.patch.object(daemon, "autostart_adapter"),
+            mock.patch.object(daemon, "_renew_launcher_and_tray"),
+            mock.patch.object(daemon, "tidy_kept_downloads"),
+        ]
+        if not real_application:
+            contexts.extend(
+                [
+                    mock.patch.object(
+                        daemon, "create_application", return_value=self.application
+                    ),
+                    mock.patch.object(self.application.computer, "start"),
+                ]
+            )
+        with contextlib.ExitStack() as stack:
+            for context in contexts:
+                stack.enter_context(context)
+            return daemon.run_daemon(self.layout.workspace, register_silero=False)
+
+    def test_interrupted_manager_handoff_is_set_aside_and_the_manager_starts(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        store = self.application.store
+        record = store.get_operation(operation.id)
+        record.state = OperationState.RUNNING
+        store.update_operation(record)
+        handoff_task = next(
+            task
+            for task in store.operation_tasks(operation.id)
+            if task.task.kind == "prepare_manager_handoff"
+        )
+        store.update_operation_task(
+            operation.id,
+            handoff_task.task.id,
+            state=TaskState.RUNNING,
+            attempt=1,
+        )
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+
+        self.assertEqual(pending_handoffs(self.layout), ())
+        set_aside = handoff_module.set_aside_handoff_descriptor(
+            self.layout, operation.id
+        )
+        self.assertTrue(set_aside.is_file())
+        reason = handoff_module.set_aside_handoff_reason(self.layout, operation.id)
+        self.assertIn("state: running", reason.read_text(encoding="utf-8"))
+        self.assertFalse((self.layout.manager_versions / "1.0.0").exists())
+        finished = store.get_operation(operation.id)
+        self.assertEqual(finished.state, OperationState.FAILED)
+        self.assertIn(
+            "The Manager update did not finish, so the Manager was started again.",
+            finished.recovery["failure"]["explanation"],
+        )
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+        self.assertEqual(pending_handoffs(self.layout), ())
+        self.assertTrue(set_aside.is_file())
+
+    def test_recovery_required_manager_handoff_is_set_aside_and_the_manager_starts(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        launched = _FakeLaunchedProcess()
+        with (
+            mock.patch.object(handoff_module, "protect_path"),
+            mock.patch.object(handoff_module, "_wait_for_old_manager"),
+            mock.patch.object(handoff_module, "_probe_new_runtime"),
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
+            mock.patch.object(
+                handoff_module, "LaunchedManagerProcess", return_value=launched
+            ),
+            mock.patch.object(
+                handoff_module,
+                "_wait_for_new_manager",
+                side_effect=RuntimeError("unhealthy"),
+            ),
+            mock.patch.object(
+                launched,
+                "terminate",
+                side_effect=RuntimeError("owned child still running"),
+            ),
+            mock.patch.object(handoff_module, "_restore_sqlite") as restore,
+            mock.patch.object(handoff_module.shutil, "rmtree") as remove,
+            mock.patch.object(handoff_module, "_restart_previous_manager") as restart,
+            self.assertRaisesRegex(RuntimeError, "handoff and rollback both failed"),
+        ):
+            handoff_module.run_handoff(self.layout.workspace, operation.id)
+        restore.assert_not_called()
+        remove.assert_not_called()
+        restart.assert_not_called()
+        self.assertEqual(
+            self.application.store.get_operation(operation.id).state,
+            OperationState.RECOVERY_REQUIRED,
+        )
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+
+        self.assertEqual(pending_handoffs(self.layout), ())
+        self.assertTrue(
+            handoff_module.set_aside_handoff_descriptor(
+                self.layout, operation.id
+            ).is_file()
+        )
+        recovered = self.application.store.get_operation(operation.id)
+        self.assertEqual(recovered.state, OperationState.RECOVERY_REQUIRED)
+        self.assertIn(
+            "The Manager update did not finish",
+            recovered.recovery["failure"]["explanation"],
+        )
+        self.assertTrue((self.layout.manager_versions / "1.0.0").is_dir())
+
+    def test_slot_in_use_is_left_for_the_next_start_to_tidy(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        launched = _FakeLaunchedProcess()
+        restart = mock.Mock()
+        with (
+            mock.patch.object(handoff_module, "protect_path"),
+            mock.patch.object(handoff_module, "_wait_for_old_manager"),
+            mock.patch.object(handoff_module, "_probe_new_runtime"),
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
+            mock.patch.object(
+                handoff_module, "LaunchedManagerProcess", return_value=launched
+            ),
+            mock.patch.object(
+                handoff_module,
+                "_wait_for_new_manager",
+                side_effect=RuntimeError("unhealthy"),
+            ),
+            mock.patch.object(
+                handoff_module.shutil,
+                "rmtree",
+                side_effect=PermissionError(13, "held by a scanner"),
+            ),
+            mock.patch.object(
+                handoff_module, "_restart_previous_manager", restart
+            ),
+        ):
+            result = handoff_module.run_handoff(self.layout.workspace, operation.id)
+
+        self.assertEqual(result, 2)
+        restart.assert_called_once()
+        self.assertEqual(
+            self.application.store.get_operation(operation.id).state,
+            OperationState.FAILED,
+        )
+        self.assertEqual(pending_handoffs(self.layout), (operation.id,))
+        self.assertTrue((self.layout.manager_versions / "1.0.0").is_dir())
+        self.assertFalse((self.layout.root / "manager" / "current.json").exists())
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+
+        self.assertEqual(pending_handoffs(self.layout), ())
+        self.assertFalse((self.layout.manager_versions / "1.0.0").exists())
+        reason = handoff_module.set_aside_handoff_reason(self.layout, operation.id)
+        self.assertIn("state: failed", reason.read_text(encoding="utf-8"))
+
+    def test_rollback_restores_the_manager_database_when_the_new_manager_migrated_it(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        launched = _FakeLaunchedProcess()
+
+        def migrate_then_fail(*_args):
+            with closing(sqlite3.connect(self.layout.database)) as connection:
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (999, 0.0),
+                )
+                connection.execute("CREATE TABLE future_table (value TEXT)")
+                connection.commit()
+            raise RuntimeError("unhealthy")
+
+        with (
+            mock.patch.object(handoff_module, "protect_path"),
+            mock.patch.object(handoff_module, "_wait_for_old_manager"),
+            mock.patch.object(handoff_module, "_probe_new_runtime"),
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
+            mock.patch.object(
+                handoff_module, "LaunchedManagerProcess", return_value=launched
+            ),
+            mock.patch.object(
+                handoff_module, "_wait_for_new_manager", side_effect=migrate_then_fail
+            ),
+            mock.patch.object(handoff_module, "_restart_previous_manager"),
+        ):
+            result = handoff_module.run_handoff(self.layout.workspace, operation.id)
+
+        self.assertEqual(result, 2)
+        self.assertEqual(
+            self.application.store.get_operation(operation.id).state,
+            OperationState.FAILED,
+        )
+        restored = ManagerStore(self.layout.database)
+        self.assertEqual(restored.schema_version(), 6)
+        with closing(sqlite3.connect(self.layout.database)) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        self.assertNotIn("future_table", tables)
+        self.assertEqual(pending_handoffs(self.layout), ())
+
+    def test_restore_sqlite_failure_leaves_the_live_database_whole(self):
+        snapshot = self.layout.backups / "snapshot.sqlite3"
+        live = self.layout.data / "live.sqlite3"
+        with closing(sqlite3.connect(snapshot)) as connection:
+            connection.execute("CREATE TABLE state(value TEXT)")
+            connection.execute("INSERT INTO state VALUES ('snapshot')")
+            connection.commit()
+        with closing(sqlite3.connect(live)) as connection:
+            connection.execute("CREATE TABLE state(value TEXT)")
+            connection.execute("INSERT INTO state VALUES ('live')")
+            connection.commit()
+        live_wal = Path(f"{live}-wal")
+        live_shm = Path(f"{live}-shm")
+        live_wal.write_bytes(b"wal")
+        live_shm.write_bytes(b"shm")
+
+        def failing_copy(source, target, *args, **kwargs):
+            Path(target).write_bytes(b"partial")
+            raise OSError(28, "No space left on device")
+
+        with (
+            mock.patch.object(slots_module.shutil, "copy2", side_effect=failing_copy),
+            self.assertRaises(OSError),
+        ):
+            slots_module._restore_sqlite(snapshot, live)
+        self.assertTrue(live_wal.is_file())
+        self.assertTrue(live_shm.is_file())
+        self.assertEqual(
+            {entry.name for entry in live.parent.iterdir() if "restore" in entry.name},
+            set(),
+        )
+        self.assertEqual(self._database_value(live), "live")
+
+        slots_module._restore_sqlite(snapshot, live)
+        self.assertEqual(self._database_value(live), "snapshot")
+        self.assertFalse(live_wal.exists())
+        self.assertFalse(live_shm.exists())
+
+    def test_restore_sqlite_without_snapshot_keeps_the_live_database(self):
+        live = self.layout.data / "live.sqlite3"
+        with closing(sqlite3.connect(live)) as connection:
+            connection.execute("CREATE TABLE state(value TEXT)")
+            connection.execute("INSERT INTO state VALUES ('live')")
+            connection.commit()
+        with self.assertRaises(FileNotFoundError):
+            slots_module._restore_sqlite(
+                self.layout.backups / "missing.sqlite3", live
+            )
+        with closing(sqlite3.connect(live)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT value FROM state").fetchone(),
+                ("live",),
+            )
+
+    def test_snapshot_sqlite_keeps_its_previous_file_on_failure(self):
+        source = self.layout.data / "not-a-database.sqlite3"
+        source.write_bytes(b"not a database")
+        destination = self.layout.backups / "snapshot.sqlite3"
+        destination.write_bytes(b"old snapshot")
+        with self.assertRaises(sqlite3.DatabaseError):
+            slots_module._snapshot_sqlite(source, destination)
+        self.assertEqual(destination.read_bytes(), b"old snapshot")
+        self.assertFalse(
+            destination.with_name(f"{destination.name}.part").exists()
+        )
+
+    def test_pending_handoff_with_nobody_alive_runs_the_helper_again(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
+            self.assertEqual(daemon.run_daemon(self.layout.workspace), 0)
+        helper.assert_called_once_with(self.layout.workspace, operation.id)
+        self.assertEqual(pending_handoffs(self.layout), (operation.id,))
+
+    def test_pending_handoff_with_live_helper_runs_handoff_as_before(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        lock = handoff_module.handoff_descriptor_path(
+            self.layout, operation.id
+        ).with_suffix(".lock")
+        lock.write_text(
+            json.dumps(
+                {"pid": os.getpid(), "create_time": psutil.Process().create_time()}
+            ),
+            encoding="ascii",
+        )
+        with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
+            self.assertEqual(daemon.run_daemon(self.layout.workspace), 0)
+        helper.assert_called_once_with(self.layout.workspace, operation.id)
+
+    def test_manager_update_confirmation_says_pandrator_keeps_running(self):
+        plan = self._prepare_native_manager_plan()
+        messages = [confirmation.message for confirmation in plan.confirmations]
+        self.assertTrue(
+            any(
+                "the Manager will restart and Pandrator keeps running" in message
+                for message in messages
+            ),
+            messages,
+        )
+
+    def test_two_failed_manager_handoff_descriptors_are_both_set_aside_and_manager_starts(self):
+        _plan, first = self._prepare_pending_manager_handoff()
+        store = self.application.store
+        record = store.get_operation(first.id)
+        record.state = OperationState.FAILED
+        record.error_code = "manager_handoff_failed"
+        record.error_message = "first attempt failed"
+        record.finished_at = datetime.now(UTC)
+        record.updated_at = record.finished_at
+        store.update_operation(record)
+        second_plan = self._prepare_native_manager_plan()
+        second = self._submit_manager_plan(second_plan)
+        record = store.get_operation(second.id)
+        record.state = OperationState.FAILED
+        record.error_code = "manager_handoff_failed"
+        record.error_message = "second attempt failed"
+        record.finished_at = datetime.now(UTC)
+        record.updated_at = record.finished_at
+        store.update_operation(record)
+        envelope, _descriptor = read_handoff(self.layout, first.id)
+        payload = envelope.payload.model_copy(
+            update={
+                "operation_id": second.id,
+                "created_at": envelope.payload.created_at + timedelta(seconds=1),
+            }
+        )
+        control_files_module.write_authenticated_json(
+            handoff_module.handoff_descriptor_path(self.layout, second.id),
+            payload.model_dump(mode="json"),
+            handoff_module.read_client_secret(self.layout.credential),
+        )
+        self.assertEqual(
+            daemon._pending_manager_handoffs_oldest_first(self.layout),
+            [first.id, second.id],
+        )
+        self.assertEqual(len(pending_handoffs(self.layout)), 2)
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+
+        self.assertEqual(pending_handoffs(self.layout), ())
+        for operation in (first, second):
+            self.assertTrue(
+                handoff_module.set_aside_handoff_descriptor(
+                    self.layout, operation.id
+                ).is_file()
+            )
+            reason = handoff_module.set_aside_handoff_reason(
+                self.layout, operation.id
+            ).read_text(encoding="utf-8")
+            self.assertIn("state: failed", reason)
+
+    def test_start_restores_old_manager_database_migrated_by_newer_manager(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        backup = (
+            self.layout.backups
+            / operation.id
+            / "manager-handoff"
+            / "manager.sqlite3"
+        )
+        self.assertTrue(
+            handoff_module._snapshot_sqlite(self.layout.database, backup)
+        )
+        with closing(sqlite3.connect(self.layout.database)) as connection:
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                (999, 0.0),
+            )
+            connection.execute("CREATE TABLE future_table (value TEXT)")
+            connection.commit()
+
+        self.assertEqual(self._run_daemon_without_listening(), 0)
+
+        self.assertEqual(pending_handoffs(self.layout), ())
+        self.assertTrue(
+            handoff_module.set_aside_handoff_descriptor(
+                self.layout, operation.id
+            ).is_file()
+        )
+        restored = ManagerStore(self.layout.database)
+        self.assertEqual(restored.schema_version(), 6)
+        with closing(sqlite3.connect(self.layout.database)) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        self.assertNotIn("future_table", tables)
+        failed = restored.get_operation(operation.id)
+        self.assertEqual(failed.state, OperationState.FAILED)
+        self.assertIn("failure", failed.recovery)
+
+    def test_newer_manager_database_without_snapshot_still_refuses_start(self):
+        _plan, _operation = self._prepare_pending_manager_handoff()
+        with closing(sqlite3.connect(self.layout.database)) as connection:
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                (999, 0.0),
+            )
+            connection.execute("CREATE TABLE future_table (value TEXT)")
+            connection.commit()
+
+        with self.assertRaisesRegex(RuntimeError, "made by a newer Manager"):
+            self._run_daemon_without_listening(real_application=True)
+
+    def test_wait_fails_at_once_when_the_service_process_ended_without_a_restart(self):
+        clock = [0.0]
+        execution = SimpleNamespace(
+            check_cancelled=lambda: None,
+            report_progress=lambda _fraction, _detail: None,
+            supervisor=SimpleNamespace(
+                service_process_status=lambda _service_id: "ended"
+            ),
+        )
+        spec = SimpleNamespace(
+            service_id="pandrator.api",
+            readiness=SimpleNamespace(url="http://fixture/health"),
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "process ended while it was upgrading"
+        ):
+            release_tasks_module.wait_for_application_ready(
+                execution,
+                spec,
+                progress_timeout_seconds=30 * 60,
+                poll_seconds=60,
+                monotonic=lambda: clock[0],
+                sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+                fetch=lambda _url: None,
+            )
+        self.assertEqual(clock[0], 0.0)
+
+    def test_ended_process_from_snapshot_without_status_method_is_detected(self):
+        clock = [0.0]
+        execution = SimpleNamespace(
+            check_cancelled=lambda: None,
+            report_progress=lambda _fraction, _detail: None,
+            supervisor=SimpleNamespace(
+                snapshot=lambda: [
+                    ManagedService(
+                        id="pandrator.api",
+                        component_id="pandrator",
+                        service_key="pandrator.api",
+                        desired_running=True,
+                        process=None,
+                        health=HealthResult(
+                            state=HealthState.FAILED,
+                            service_id="pandrator.api",
+                        ),
+                    )
+                ]
+            ),
+        )
+        spec = SimpleNamespace(
+            service_id="pandrator.api",
+            readiness=SimpleNamespace(url="http://fixture/health"),
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "process ended while it was upgrading"
+        ):
+            release_tasks_module.wait_for_application_ready(
+                execution,
+                spec,
+                progress_timeout_seconds=30 * 60,
+                poll_seconds=60,
+                monotonic=lambda: clock[0],
+                sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+                fetch=lambda _url: None,
+            )
+        self.assertEqual(clock[0], 0.0)
+
+    def test_an_unanswered_health_request_alone_does_not_fail_the_wait(self):
+        calls = [0]
+        clock = [0.0]
+
+        def fetch(_url):
+            calls[0] += 1
+            if calls[0] <= 3:
+                return None
+            return {"ready": True}
+
+        execution = SimpleNamespace(
+            check_cancelled=lambda: None,
+            report_progress=lambda _fraction, _detail: None,
+            supervisor=SimpleNamespace(
+                service_process_status=lambda _service_id: "running"
+            ),
+        )
+        spec = SimpleNamespace(
+            service_id="pandrator.api",
+            readiness=SimpleNamespace(url="http://fixture/health"),
+        )
+        release_tasks_module.wait_for_application_ready(
+            execution,
+            spec,
+            progress_timeout_seconds=30 * 60,
+            poll_seconds=60,
+            monotonic=lambda: clock[0],
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            fetch=fetch,
+        )
+        self.assertEqual(calls[0], 4)
+        self.assertEqual(clock[0], 180.0)
+
+    def test_cancel_after_library_upgrade_is_ignored_and_operation_succeeds(self):
+        server, thread = _start_health_server(
+            lambda: {"status": "ok", "ready": True, "migration": "complete"}
+        )
+        self.addCleanup(_stop_health_server, server, thread)
+        save_network_configuration(
+            self.layout,
+            NetworkConfiguration(
+                application=EndpointExposure(port=server.server_port)
+            ),
+        )
+        original_start = _ReleaseSupervisor.start
+        cancelled = []
+
+        def start_and_cancel(supervisor, service_id, **options):
+            if service_id == "pandrator.worker":
+                for active in self.application.store.list_operations(
+                    active_only=True
+                ):
+                    self.application.store.request_cancellation(active.id)
+                    cancelled.append(active.id)
+            return original_start(supervisor, service_id, **options)
+
+        with (
+            mock.patch.object(
+                _ReleaseSupervisor,
+                "start",
+                autospec=True,
+                side_effect=start_and_cancel,
+            ),
+            mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01),
+        ):
+            _plan, operation, _supervisor = self._execute_manifest(
+                self._prepare_manifest(),
+                fail_new_health=False,
+                idempotency_key="cancel-after-upgrade",
+                real_ready_wait=True,
+            )
+
+        self.assertTrue(cancelled)
+        self.assertEqual(operation.state, OperationState.SUCCEEDED)
+        self.assertIsNotNone(self.application.store.accepted_release("pandrator"))
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
+
+    def test_cancel_during_library_upgrade_takes_effect(self):
+        requested = []
+
+        def responder():
+            if not requested:
+                for active in self.application.store.list_operations(
+                    active_only=True
+                ):
+                    self.application.store.request_cancellation(active.id)
+                    requested.append(active.id)
+            return {
+                "status": "ok",
+                "ready": False,
+                "migration": "running",
+                "startup": {"phase": "migrating", "step": "revision-1"},
+            }
+
+        server, thread = _start_health_server(responder)
+        self.addCleanup(_stop_health_server, server, thread)
+        save_network_configuration(
+            self.layout,
+            NetworkConfiguration(
+                application=EndpointExposure(port=server.server_port)
+            ),
+        )
+        with mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01):
+            _plan, operation, _supervisor = self._execute_manifest(
+                self._prepare_manifest(),
+                fail_new_health=False,
+                idempotency_key="cancel-during-upgrade",
+                real_ready_wait=True,
+            )
+
+        self.assertTrue(requested)
+        self.assertEqual(operation.state, OperationState.CANCELLED)
+        self.assertEqual(json.loads(self.pointer.read_text())["version"], "0.9.0")
+        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
+        self.assertIsNone(self.application.store.accepted_release("pandrator"))
 
     def test_packaged_manager_starts_its_update_helper_from_a_private_copy(self):
         _plan, operation = self._prepare_pending_manager_handoff()

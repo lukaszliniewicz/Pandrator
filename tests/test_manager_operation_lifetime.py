@@ -9,7 +9,9 @@ import threading
 import unittest
 import uuid
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Protocol, cast
 from unittest import mock
 
@@ -435,8 +437,15 @@ class OperationLifetimeTests(unittest.TestCase):
         ready, release, shutdown_entered = (threading.Event() for _ in range(3))
         engines: list[OperationEngine] = []
         failures: list[BaseException] = []
-        supervisor = mock.Mock()
-        supervisor.restore_desired.return_value = {}
+        # The real restoration takes the lock itself, for each service.
+        supervisor = mock.Mock(_specs={"fixture": mock.Mock()}, _runtime={})
+        supervisor._topological_order.return_value = ("fixture",)
+        supervisor.store.list_services.return_value = [
+            SimpleNamespace(id="fixture", desired_running=True)
+        ]
+        supervisor.restore_desired.side_effect = partial(
+            ProcessSupervisor.restore_desired, supervisor
+        )
         server = mock.Mock()
         server.effective_port = 12345
         server._map = {}
@@ -491,12 +500,12 @@ class OperationLifetimeTests(unittest.TestCase):
             try:
                 worker.start()
                 self.assertTrue(shutdown_entered.wait(5))
-                supervisor.restore_desired.assert_not_called()
+                supervisor.start.assert_not_called()
                 release.set()
                 worker.join(timeout=5)
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(failures, [])
-                supervisor.restore_desired.assert_not_called()
+                supervisor.start.assert_not_called()
             finally:
                 release.set()
                 worker.join(timeout=5)

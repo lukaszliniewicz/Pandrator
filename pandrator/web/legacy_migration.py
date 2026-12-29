@@ -10,6 +10,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +22,7 @@ from pandrator.runtime import DataPaths, startup_status
 
 from . import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
 from .artifacts import ArtifactService
-from .database import SCHEMA_HEAD, Database, upgrade_database
+from .database import SCHEMA_HEAD, Database, revision_known, upgrade_database
 from .models import (
     Artifact,
     AudioTake,
@@ -42,7 +43,15 @@ from .sound_project_revisions import activate_speech_revision
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1
 _SECRET_KEYS = {"api_key", "token", "password", "secret", "access_token", "refresh_token"}
+# Kept free for an upgrade itself, beside the room for the copy it makes first.
+UPGRADE_SPACE_RESERVE_BYTES = 200 * 1024 * 1024
+_PRE_WEB_STAMP = re.compile(r"^pre-web-\d{8}T\d{6,}Z$")
+_CORRUPTION_CODES = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 logger = logging.getLogger(__name__)
+
+
+class LibraryUpgradeRefusal(RuntimeError):
+    """A library cannot be upgraded now; the message is for the person starting it."""
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
@@ -124,43 +133,250 @@ def _legacy_session_rows(paths: DataPaths) -> list[dict[str, Any]]:
     return rows
 
 
+def _sqlite_identity(connection: sqlite3.Connection) -> tuple[int, str | None]:
+    """How many pages a database has and which revision it records."""
+    pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
+    try:
+        row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+    except sqlite3.DatabaseError:
+        row = None
+    return pages, (str(row[0]) if row else None)
+
+
+def _is_damage(error: sqlite3.DatabaseError) -> bool:
+    """Only a damaged or non-database file is copied byte for byte.
+
+    A busy, locked or full disk says nothing about the file itself and must
+    not be taken for damage.
+    """
+    code = getattr(error, "sqlite_errorcode", None)
+    if not isinstance(code, int):
+        return False
+    return (code & 0xFF) in _CORRUPTION_CODES
+
+
 def _copy_sqlite_database(source: Path, target: Path) -> None:
     """Copy one SQLite database with SQLite's own online backup.
 
     In WAL mode a database file holds only what has been checkpointed: the
     newest commits wait in the ``-wal`` file beside it, so a byte copy can miss
     them and a copy taken during a write can be torn. The backup reads through
-    the source connection and writes one self-contained file.
+    the source connection and writes one self-contained file. Only a damaged
+    or non-database file falls back to a byte copy, which keeps its ``-wal``
+    file too.
     """
     try:
-        with (
-            closing(sqlite3.connect(source, timeout=30)) as source_connection,
-            closing(sqlite3.connect(target)) as target_connection,
-        ):
-            source_connection.backup(target_connection)
-    except sqlite3.DatabaseError:
+        with closing(
+            sqlite3.connect(
+                f"{source.resolve().as_uri()}?mode=ro",
+                uri=True,
+                timeout=30,
+            )
+        ) as source_connection:
+            original = _sqlite_identity(source_connection)
+            with closing(sqlite3.connect(target)) as target_connection:
+                source_connection.backup(target_connection)
+                copied = _sqlite_identity(target_connection)
+        if copied != original:
+            raise RuntimeError(
+                f"The backup of {source.name} does not match the original "
+                f"({copied[0]} pages at {copied[1]}; expected {original[0]} pages at {original[1]})."
+            )
+    except sqlite3.DatabaseError as error:
+        if not _is_damage(error):
+            raise
         # A damaged or non-database file is still worth keeping a copy of.
         logger.warning("Could not back up %s with SQLite; copying its bytes instead.", source)
         target.unlink(missing_ok=True)
+        target_wal = target.with_name(f"{target.name}-wal")
+        target_wal.unlink(missing_ok=True)
         shutil.copy2(source, target)
+        source_wal = source.with_name(f"{source.name}-wal")
+        if source_wal.is_file():
+            shutil.copy2(source_wal, target_wal)
+        if target.stat().st_size != source.stat().st_size or (
+            source_wal.is_file()
+            and (
+                not target_wal.is_file()
+                or target_wal.stat().st_size != source_wal.stat().st_size
+            )
+        ):
+            raise RuntimeError(f"The byte copy of {source.name} does not match its size.") from error
 
 
-def create_metadata_backup(paths: DataPaths) -> Path:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    backup = paths.backups / f"pre-web-{stamp}"
-    backup.mkdir(parents=True, exist_ok=False)
+def _format_size(size: int) -> str:
+    if size >= 1024**3:
+        return f"{size / 1024**3:.1f} GB"
+    if size >= 1024**2:
+        return f"{size / 1024**2:.0f} MB"
+    if size >= 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size} bytes"
+
+
+def _upgrade_space_needed(paths: DataPaths) -> int:
+    needed = UPGRADE_SPACE_RESERVE_BYTES
     for database in (paths.legacy_database, paths.database):
-        if database.is_file():
-            _copy_sqlite_database(database, backup / database.name)
-    candidates = [paths.root / "global_settings.json", paths.root / "config.json"]
-    for candidate in candidates:
-        if candidate.is_file():
-            shutil.copy2(candidate, backup / candidate.name)
-    if paths.legacy_outputs.is_dir():
-        for config in paths.legacy_outputs.glob("*/session_config.json"):
-            target = backup / "sessions" / config.parent.name / config.name
+        if not database.is_file():
+            continue
+        needed += database.stat().st_size
+        wal = database.with_name(f"{database.name}-wal")
+        if wal.is_file():
+            needed += wal.stat().st_size
+    return needed
+
+
+def _check_upgrade_space(paths: DataPaths) -> None:
+    probe = paths.root if paths.root.exists() else paths.root.parent
+    free = shutil.disk_usage(probe).free
+    needed = _upgrade_space_needed(paths)
+    if free < needed:
+        raise LibraryUpgradeRefusal(
+            "There is not enough free disk space to upgrade this library: "
+            f"about {_format_size(needed)} is needed and {_format_size(free)} is free. "
+            "Free up space and start Pandrator again."
+        )
+
+
+def _remove_partial_backups(paths: DataPaths) -> None:
+    try:
+        leftovers = list(paths.backups.glob(".pre-web-*.partial"))
+    except OSError:
+        return
+    for leftover in leftovers:
+        if not leftover.is_dir() or leftover.is_symlink():
+            continue
+        try:
+            shutil.rmtree(leftover)
+        except OSError:
+            # A file held elsewhere; the next start tries again.
+            continue
+
+
+def _pre_web_revision(folder: Path, database_name: str) -> str | None:
+    database = folder / database_name
+    if not database.is_file():
+        return None
+    try:
+        with closing(
+            sqlite3.connect(
+                f"{database.resolve().as_uri()}?mode=ro&immutable=1",
+                uri=True,
+                timeout=1,
+            )
+        ) as connection:
+            row = connection.execute(
+                "SELECT version_num FROM alembic_version LIMIT 1"
+            ).fetchone()
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    return str(row[0]) if row and row[0] else None
+
+
+def _restorable_pre_web_backup(paths: DataPaths) -> Path | None:
+    try:
+        folders = [
+            entry
+            for entry in paths.backups.glob("pre-web-*")
+            if entry.is_dir()
+            and not entry.is_symlink()
+            and _PRE_WEB_STAMP.match(entry.name)
+        ]
+    except OSError:
+        return None
+    for folder in sorted(folders, key=lambda entry: entry.name, reverse=True):
+        revision = _pre_web_revision(folder, paths.database.name)
+        if revision is not None and revision_known(revision):
+            return folder
+    return None
+
+
+def _newer_library_message(paths: DataPaths) -> str:
+    backup = _restorable_pre_web_backup(paths)
+    message = "This library was last used by a newer Pandrator. Install the newest version"
+    if backup is not None:
+        message += f", or restore the copy made before that upgrade: {backup}"
+    return message + "."
+
+
+def _remove_backup_folder(path: Path) -> None:
+    """Remove one old copy, trying again when a file is briefly held."""
+    for attempt in range(3):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt == 2:
+                logger.warning("Could not remove the old library copy %s.", path)
+            else:
+                time.sleep(0.2)
+
+
+def _prune_pre_web_backups(paths: DataPaths, current: Path | None) -> None:
+    """Keep the two newest timestamped copies, never a renamed folder."""
+    try:
+        candidates = [
+            entry
+            for entry in paths.backups.iterdir()
+            if entry.is_dir()
+            and not entry.is_symlink()
+            and _PRE_WEB_STAMP.match(entry.name)
+        ]
+    except OSError:
+        return
+    ordered = sorted(candidates, key=lambda entry: entry.name, reverse=True)
+    keep = ordered[:2]
+    if current is not None and current not in keep:
+        keep = [current, *keep[:1]]
+    for entry in ordered:
+        if entry not in keep:
+            _remove_backup_folder(entry)
+
+
+def create_metadata_backup(paths: DataPaths) -> Path | None:
+    """Copy the data an upgrade may change, or nothing when there is none."""
+    _remove_partial_backups(paths)
+    databases = [
+        database
+        for database in (paths.legacy_database, paths.database)
+        if database.is_file()
+    ]
+    candidates = [
+        candidate
+        for candidate in (paths.root / "global_settings.json", paths.root / "config.json")
+        if candidate.is_file()
+    ]
+    session_configs = (
+        list(paths.legacy_outputs.glob("*/session_config.json"))
+        if paths.legacy_outputs.is_dir()
+        else []
+    )
+    if not databases and not candidates and not session_configs:
+        return None
+    _check_upgrade_space(paths)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    partial = paths.backups / f".pre-web-{stamp}.partial"
+    backup = paths.backups / f"pre-web-{stamp}"
+    paths.backups.mkdir(parents=True, exist_ok=True)
+    partial.mkdir()
+    try:
+        for database in databases:
+            _copy_sqlite_database(database, partial / database.name)
+        for candidate in candidates:
+            shutil.copy2(candidate, partial / candidate.name)
+        for config in session_configs:
+            target = partial / "sessions" / config.parent.name / config.name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(config, target)
+        os.replace(partial, backup)
+    except BaseException:
+        try:
+            shutil.rmtree(partial)
+        except OSError:
+            pass
+        raise
     return backup
 
 
@@ -361,10 +577,15 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
             "status": "complete",
         }
         current_schema = _web_schema(paths.database)
+        backup: Path | None = None
         if current_schema != SCHEMA_HEAD:
+            if current_schema is not None and not revision_known(current_schema):
+                raise LibraryUpgradeRefusal(_newer_library_message(paths))
             startup_status.report(startup_status.BACKUP)
-            create_metadata_backup(paths)
+            backup = create_metadata_backup(paths)
         upgrade_database(paths.database)
+        if current_schema != SCHEMA_HEAD:
+            _prune_pre_web_backups(paths, backup)
         promoted = 0
         promotion_version = int(result.get("generation_promotion_version") or 0)
         promotion_changed = promotion_version < GENERATION_PROMOTION_VERSION
@@ -465,7 +686,6 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
             "version": MIGRATION_VERSION,
             "status": "complete",
             "database": paths.database.name,
-            "backup": str(backup.relative_to(paths.root)),
             "sessions": imported_sessions,
             "segments": imported_segments,
             "artifacts": imported_artifacts,
@@ -474,8 +694,11 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
             "generation_promotion_version": GENERATION_PROMOTION_VERSION,
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
+        if backup is not None:
+            result["backup"] = str(backup.relative_to(paths.root))
         _atomic_json(paths.migration_marker, result)
         paths.migration_in_progress.unlink(missing_ok=True)
+        _prune_pre_web_backups(paths, backup)
         return result
     except Exception:
         if paths.database.exists():

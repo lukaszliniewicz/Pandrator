@@ -33,6 +33,7 @@ class PixiAsset:
     url: str
     sha256: str
     member: str
+    size_bytes: int = 0
 
     @property
     def filename(self) -> str:
@@ -43,6 +44,7 @@ class PixiAsset:
         return ArtifactSpec(
             url=self.url,
             sha256=self.sha256,
+            size_bytes=self.size_bytes or None,
             filename=self.filename,
         )
 
@@ -54,6 +56,7 @@ _PIXI_ASSETS = {
         url=f"{_PIXI_RELEASE_BASE}/pixi-x86_64-pc-windows-msvc.zip",
         sha256="1228849939ff63824c5747942f3b18afa6d8daca3803eab22e34f7e9a0587420",
         member="pixi.exe",
+        size_bytes=35_460_068,
     ),
     ("linux", "x86_64"): PixiAsset(
         system="linux",
@@ -61,6 +64,7 @@ _PIXI_ASSETS = {
         url=f"{_PIXI_RELEASE_BASE}/pixi-x86_64-unknown-linux-musl.tar.gz",
         sha256="8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7",
         member="pixi",
+        size_bytes=34_366_042,
     ),
     ("linux", "aarch64"): PixiAsset(
         system="linux",
@@ -68,6 +72,7 @@ _PIXI_ASSETS = {
         url=f"{_PIXI_RELEASE_BASE}/pixi-aarch64-unknown-linux-musl.tar.gz",
         sha256="d30d089b12d00802d01cb5c87a5a74b2259feee045b4fef75956249910c08f34",
         member="pixi",
+        size_bytes=37_295_076,
     ),
 }
 

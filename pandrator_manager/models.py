@@ -343,6 +343,7 @@ class OperationPlan(StrictModel):
     confirmations: tuple[ConfirmationRequirement, ...] = ()
     warnings: tuple[str, ...] = ()
     impacts: dict[str, Any] = Field(default_factory=dict)
+    additional_downloads: list[dict[str, Any]] = Field(default_factory=list)
     estimated_download_bytes: int = Field(default=0, ge=0)
     estimated_disk_bytes: int = Field(default=0, ge=0)
     created_at: datetime = Field(default_factory=utc_now)
@@ -463,6 +464,10 @@ class ManagedService(StrictModel):
     health: HealthResult | None = None
     process: ProcessIdentity | None = None
     restart_count: int = Field(default=0, ge=0)
+    # How it ended, when a process did, and why it failed, in words for a person.
+    exit_code: int | None = None
+    exit_signal: str | None = None
+    failure: str | None = None
 
 
 class HealthProbeSpec(StrictModel):

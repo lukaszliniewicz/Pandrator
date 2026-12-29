@@ -394,7 +394,9 @@ def test_g3_a_failed_preparation_keeps_the_server_up(tmp_path: Path) -> None:
         )
         assert payload["ready"] is False
         assert payload["migration"] == "failed"
-        assert "zzzz_unknown" in payload["startup"]["error"]
+        assert "This library was last used by a newer Pandrator." in payload["startup"]["error"]
+        assert "Traceback" not in payload["startup"]["error"]
+        assert "CommandError" not in payload["startup"]["error"]
         page = requests.get(BASE.format(port=run.port) + "/", timeout=10)
         assert page.status_code == 200
         assert PAGE_TEXT in page.text

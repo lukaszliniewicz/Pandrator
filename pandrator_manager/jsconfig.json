@@ -17,6 +17,7 @@
     "recovery_ui/static/models.js",
     "recovery_ui/static/request.js",
     "recovery_ui/static/store.js",
+    "recovery_ui/static/library-check.js",
     "recovery_ui/static/operations.js"
   ]
 }

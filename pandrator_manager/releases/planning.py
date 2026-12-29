@@ -294,15 +294,21 @@ class ReleasePlanner:
                 "This exact signed release is already active; no host mutation "
                 "is planned."
             )
+        confirmation_message = (
+            f"Activate {payload.product} {payload.version}; the Manager will "
+            "restart and Pandrator keeps running."
+            if payload.product == "pandrator-manager"
+            else (
+                f"Activate {payload.product} {payload.version}; the application "
+                "will restart and its database may migrate."
+            )
+        )
         confirmations = (
             (
                 ConfirmationRequirement(
                     kind="restart",
                     key=f"activate-release:{payload.product}:{payload.version}",
-                    message=(
-                        f"Activate {payload.product} {payload.version}; the "
-                        "application will restart and its database may migrate."
-                    ),
+                    message=confirmation_message,
                 ),
             )
             if tasks

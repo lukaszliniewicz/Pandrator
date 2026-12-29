@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+# Used when an archive's unpacked size cannot be measured from a cache.
+UNPACKED_ARCHIVE_FACTOR = 2.7
+
+
+def unpacked_archive_bytes(archive_bytes: int, measured: int = 0) -> int:
+    """The space an archive takes once unpacked, measured or estimated."""
+
+    if measured > 0:
+        return int(measured)
+    return int(max(0, int(archive_bytes)) * UNPACKED_ARCHIVE_FACTOR)
+
 
 def _approximate_size(value: int) -> str:
     """Format a byte count like the Manager page, or name an unknown size."""

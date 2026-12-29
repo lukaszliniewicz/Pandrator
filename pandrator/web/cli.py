@@ -47,7 +47,7 @@ from .job_handler_domains import DELIVERY_LANE_JOB_KINDS
 from .job_inputs import artifact_job_ownership
 from .job_registry import JobHandlerRegistry
 from .jobs import JOB_WRITE_WAIT_MS, JobQueue, Worker, noop_handler
-from .legacy_migration import import_legacy_data
+from .legacy_migration import LibraryUpgradeRefusal, import_legacy_data
 from .models import (
     Artifact,
     Provider,
@@ -423,8 +423,14 @@ REMOTE_OWNER_REQUIRED = (
     "'pandrator auth init' first or provide PANDRATOR_OWNER_PASSWORD "
     "for first startup."
 )
-# 10013 is how Windows refuses a port that is held exclusively or reserved.
-_PORT_TAKEN = frozenset({errno.EADDRINUSE, 10013})
+
+
+def _port_is_taken(error: OSError) -> bool:
+    # Windows refuses a port that is held exclusively or reserved with 10013,
+    # which Python reports as a plain "permission denied" in ``errno``.
+    return error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10013
+
+
 STOPPED_WHILE_PREPARING = (
     "Stopped while preparing; the upgrade runs again from the start next time."
 )
@@ -522,6 +528,12 @@ def command_serve(args) -> int:
                 public_origin=network.browser_url,
                 remote_mode=network.remote,
             )
+        except LibraryUpgradeRefusal as error:
+            # The page shows the sentence itself, without a traceback.
+            print(str(error), file=sys.stderr)
+            startup_status.fail(str(error))
+            exit_code = 3
+            return
         except Exception as error:
             # The process stays up showing this: a restart would only run the
             # same preparation into the same failure.
@@ -576,7 +588,7 @@ def command_serve(args) -> int:
         raise
     except OSError as error:
         # The preparation begins once the port is ours.
-        if thread.ident is not None or error.errno not in _PORT_TAKEN:
+        if thread.ident is not None or not _port_is_taken(error):
             raise
         print(
             f"Port {args.port} is in use. Pandrator may already be running: open "

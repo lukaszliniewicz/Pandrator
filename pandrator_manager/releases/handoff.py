@@ -260,11 +260,30 @@ def _write_preparation_journal(
     protect_path(path)
 
 
-def read_handoff(
+def set_aside_handoff_directory(layout: WorkspaceLayout) -> Path:
+    return _safe_handoff_directory(layout) / "set-aside"
+
+
+def set_aside_handoff_descriptor(
     layout: WorkspaceLayout,
     operation_id: str,
+) -> Path:
+    selected = _validated_operation_id(operation_id)
+    path = set_aside_handoff_directory(layout) / f"{selected}.json"
+    return layout.require_within(path, roots=(layout.state,))
+
+
+def set_aside_handoff_reason(layout: WorkspaceLayout, operation_id: str) -> Path:
+    selected = _validated_operation_id(operation_id)
+    path = set_aside_handoff_directory(layout) / f"{selected}.reason.txt"
+    return layout.require_within(path, roots=(layout.state,))
+
+
+def _read_handoff_at(
+    layout: WorkspaceLayout,
+    operation_id: str,
+    path: Path,
 ) -> tuple[ManagerHandoffEnvelope, Path]:
-    path = handoff_descriptor_path(layout, operation_id)
     _require_regular_control_file(
         path,
         label="manager handoff descriptor",
@@ -302,6 +321,24 @@ def read_handoff(
             500,
         )
     return envelope, path
+
+
+def read_handoff(
+    layout: WorkspaceLayout,
+    operation_id: str,
+) -> tuple[ManagerHandoffEnvelope, Path]:
+    path = handoff_descriptor_path(layout, operation_id)
+    return _read_handoff_at(layout, operation_id, path)
+
+
+def read_set_aside_handoff(
+    layout: WorkspaceLayout,
+    operation_id: str,
+) -> tuple[ManagerHandoffEnvelope, Path] | None:
+    path = set_aside_handoff_descriptor(layout, operation_id)
+    if not os.path.lexists(path):
+        return None
+    return _read_handoff_at(layout, operation_id, path)
 
 
 def read_preparation_journal(
@@ -731,6 +768,16 @@ def rollback_prepared_manager_handoff(
                 roots=(layout.manager_versions,),
             )
         )
+    else:
+        set_aside = read_set_aside_handoff(layout, operation_id)
+        if set_aside is not None:
+            envelope, _ = set_aside
+            slots.append(
+                layout.require_within(
+                    envelope.payload.slot_path,
+                    roots=(layout.manager_versions,),
+                )
+            )
     journal_path: Path | None = None
     if os.path.lexists(journal):
         preparation, journal_path = read_preparation_journal(
@@ -1064,7 +1111,17 @@ def _mark_handoff_failed(
     operation.error_message = str(error)[:2000]
     operation.finished_at = datetime.now(timezone.utc)
     operation.updated_at = operation.finished_at
-    operation.recovery = {"manager_handoff_rolled_back": True}
+    recovery = dict(operation.recovery)
+    recovery["manager_handoff_rolled_back"] = True
+    failure = recovery.get("failure")
+    if not isinstance(failure, dict) or not failure.get("explanation"):
+        recovery["failure"] = {
+            "explanation": (
+                "The Manager update did not finish, so the previous Manager was restored."
+            ),
+            "retry": True,
+        }
+    operation.recovery = recovery
     store.update_operation(operation)
     for record in store.operation_tasks(operation_id):
         if record.task.kind != "prepare_manager_handoff":
@@ -1143,6 +1200,40 @@ def _restart_previous_manager(
     )
 
 
+def _unlink_with_retries(path: Path, *, label: str) -> bool:
+    for attempt in range(5):
+        try:
+            path.unlink()
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as error:
+            if attempt == 4:
+                _LOGGER.warning("Could not remove the %s %s: %s", label, path, error)
+                return False
+            time.sleep(0.1)
+    return False
+
+
+def _remove_slot_tolerant(layout: WorkspaceLayout, slot_path: str) -> bool:
+    slot = layout.require_within(
+        slot_path,
+        roots=(layout.manager_versions,),
+    )
+    if not slot.exists():
+        return True
+    try:
+        remove_tree(slot, attempts=5)
+    except OSError as error:
+        _LOGGER.warning(
+            "The failed Manager update's slot %s could not be removed yet: %s",
+            slot,
+            error,
+        )
+        return False
+    return True
+
+
 def _rollback_handoff(
     *,
     layout: WorkspaceLayout,
@@ -1153,44 +1244,39 @@ def _rollback_handoff(
     error: Exception,
 ) -> None:
     _terminate_launched(launched)
-    try:
-        layout.descriptor.unlink()
-    except FileNotFoundError:
-        pass
+    _unlink_with_retries(layout.descriptor, label="connection descriptor")
     pointer = layout.root / "manager" / "current.json"
     if isinstance(payload.previous_pointer, dict):
         atomic_json(pointer, payload.previous_pointer)
     else:
-        try:
-            pointer.unlink()
-        except FileNotFoundError:
-            pass
+        _unlink_with_retries(pointer, label="manager pointer")
     if database_backup.is_file():
         _restore_sqlite(database_backup, layout.database)
     restored = ManagerStore(layout.database)
     _mark_handoff_failed(restored, payload.operation_id, error)
-    slot = layout.require_within(
-        payload.slot_path,
-        roots=(layout.manager_versions,),
-    )
-    if slot.exists():
-        remove_tree(slot)
     failure_report = database_backup.parent / "failure.json"
-    atomic_json(
-        failure_report,
-        {
-            "operation_id": payload.operation_id,
-            "version": payload.version,
-            "error_type": type(error).__name__,
-            "message": str(error)[:2000],
-            "rolled_back_at": datetime.now(timezone.utc).isoformat(),
-        },
-    )
     try:
-        descriptor.unlink()
-    except FileNotFoundError:
-        pass
+        atomic_json(
+            failure_report,
+            {
+                "operation_id": payload.operation_id,
+                "version": payload.version,
+                "error_type": type(error).__name__,
+                "message": str(error)[:2000],
+                "slot_path": payload.slot_path,
+                "rolled_back_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    except OSError as report_error:
+        _LOGGER.warning(
+            "Could not write the handoff failure report %s: %s",
+            failure_report,
+            report_error,
+        )
     _restart_previous_manager(payload)
+    if _remove_slot_tolerant(layout, payload.slot_path):
+        _unlink_with_retries(descriptor, label="manager handoff descriptor")
+    # Otherwise the descriptor stays so the next start can tidy the slot.
 
 
 def run_handoff(

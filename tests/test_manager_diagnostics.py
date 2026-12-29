@@ -1,11 +1,13 @@
 import io
 import json
+import os
 import tempfile
+import threading
 import time
 import unittest
 import uuid
 import zipfile
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from pandrator_manager.api import create_api
@@ -383,6 +385,210 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             )
         self.assertGreater(tray_bytes, 0)
         self.assertLessEqual(tray_bytes, 1024 * 1024)
+
+    def test_service_logs_and_their_rotated_copies_come_before_manager_logs(self):
+        logs = self.application.context.layout.logs
+        logs.mkdir(parents=True, exist_ok=True)
+        services = logs / "services"
+        services.mkdir(parents=True, exist_ok=True)
+        for name in ("manager.log", "manager.log.1", "manager.log.2", "manager.log.3"):
+            (logs / name).write_bytes(b"m" * (4 * 1024 * 1024))
+        (services / "pandrator.api.log").write_text("engine latest\n", encoding="utf-8")
+        (services / "pandrator.api.log.1").write_text(
+            "engine before restart\n", encoding="utf-8"
+        )
+        (logs / "manager-launch.log.1").write_text("launcher older\n", encoding="utf-8")
+        now = time.time()
+        os.utime(services / "pandrator.api.log", (now, now))
+        os.utime(services / "pandrator.api.log.1", (now - 10, now - 10))
+
+        response = self.client.get(
+            "/v1/diagnostics/bundle",
+            headers=self.auth,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            names = archive.namelist()
+            self.assertIn("logs/services/pandrator.api.log", names)
+            self.assertIn("logs/services/pandrator.api.log.1", names)
+            self.assertEqual(
+                archive.read("logs/services/pandrator.api.log").decode("utf-8"),
+                "engine latest\n",
+            )
+            self.assertEqual(
+                archive.read("logs/services/pandrator.api.log.1").decode("utf-8"),
+                "engine before restart\n",
+            )
+            self.assertLess(
+                names.index("logs/services/pandrator.api.log"),
+                names.index("logs/services/pandrator.api.log.1"),
+            )
+            self.assertLess(
+                names.index("logs/services/pandrator.api.log"),
+                names.index("logs/manager.log"),
+            )
+            self.assertIn("logs/manager-launch.log.1", names)
+
+    def test_bundle_survives_a_broken_ca_setting(self):
+        missing = str(Path(self.temporary.name) / "does-not-exist.pem")
+        with mock.patch.dict(
+            self.application.context.environment,
+            {"SSL_CERT_FILE": missing},
+        ):
+            response = self.client.get(
+                "/v1/diagnostics/bundle",
+                headers=self.auth,
+            )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            raw = archive.read("summary.json").decode("utf-8")
+            summary = json.loads(raw)
+        self.assertIn("error", summary["tls"])
+        self.assertNotIn(missing, raw)
+
+    def test_bundle_adds_redacted_failed_jobs_queue_revision_ffmpeg_and_graphics(self):
+        import sqlite3
+        from contextlib import closing
+
+        book_text = "the secret passage behind the library bookcase"
+        database = self.application.context.layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE alembic_version(version_num TEXT NOT NULL)")
+            connection.execute("INSERT INTO alembic_version VALUES ('4a2f9c1e')")
+            connection.execute(
+                "CREATE TABLE jobs(id TEXT, kind TEXT, status TEXT, "
+                "error_code TEXT, error_message TEXT, created_at TEXT, "
+                "started_at TEXT, finished_at TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "job-1",
+                    "generate_speech",
+                    "failed",
+                    "speech_failed",
+                    "x" * 400 + " " + book_text,
+                    "2026-12-28T10:00:00Z",
+                    "2026-12-28T10:00:01Z",
+                    "2026-12-28T10:00:02Z",
+                ),
+            )
+        with mock.patch.object(
+            self.application.computer,
+            "describe",
+            return_value={"graphics": [{"name": "Test GPU"}], "memory_bytes": 1024},
+        ):
+            response = self.client.get(
+                "/v1/diagnostics/bundle",
+                headers=self.auth,
+            )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            combined = b"\n".join(
+                archive.read(name) for name in archive.namelist()
+            ).decode("utf-8")
+            summary = json.loads(archive.read("summary.json"))
+        self.assertNotIn(book_text, combined)
+        self.assertEqual(summary["database_revision"]["alembic_revision"], "4a2f9c1e")
+        self.assertEqual(summary["jobs"]["queue"], {"failed": 1})
+        failed = summary["jobs"]["failed_jobs"]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["code"], "speech_failed")
+        self.assertEqual(failed[0]["kind"], "generate_speech")
+        self.assertEqual(failed[0]["finished_at"], "2026-12-28T10:00:02Z")
+        self.assertNotIn(book_text, failed[0]["message"])
+        self.assertLessEqual(len(failed[0]["message"]), 300)
+        self.assertIn("ffmpeg", summary)
+        self.assertIn("computer", summary)
+
+    def test_failed_job_message_is_redacted_before_it_is_cut(self):
+        import sqlite3
+        from contextlib import closing
+
+        database = self.application.context.layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE jobs(id TEXT, kind TEXT, status TEXT, "
+                "error_code TEXT, error_message TEXT, created_at TEXT, "
+                "started_at TEXT, finished_at TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "job-1",
+                    "generate_speech",
+                    "failed",
+                    "speech_failed",
+                    "access_token=SUPERSECRETVALUE " + "z" * 400,
+                    "2026-12-28T10:00:00Z",
+                    None,
+                    "2026-12-28T10:00:02Z",
+                ),
+            )
+        response = self.client.get(
+            "/v1/diagnostics/bundle",
+            headers=self.auth,
+        )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            combined = b"\n".join(
+                archive.read(name) for name in archive.namelist()
+            ).decode("utf-8")
+            summary = json.loads(archive.read("summary.json"))
+        self.assertNotIn("SUPERSECRETVALUE", combined)
+        message = summary["jobs"]["failed_jobs"][0]["message"]
+        self.assertIn("<redacted>", message)
+        self.assertLessEqual(len(message), 300)
+
+    def test_bundle_finishes_in_under_ten_seconds_with_a_hanging_doctor(self):
+        release = threading.Event()
+
+        def slow_doctor(**_kwargs):
+            release.wait(12)
+            return {
+                "healthy": True,
+                "checks": [],
+                "summary": {"pass": 0, "warning": 0, "error": 0},
+                "generated_at": "2026-12-28T10:00:00Z",
+            }
+
+        started = time.monotonic()
+        try:
+            with mock.patch.object(self.application, "doctor", slow_doctor):
+                response = self.client.get(
+                    "/v1/diagnostics/bundle",
+                    headers=self.auth,
+                )
+        finally:
+            release.set()
+        self.assertEqual(response.status_code, 200)
+        self.assertLess(time.monotonic() - started, 10.0)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            summary = json.loads(archive.read("summary.json"))
+        self.assertIn("error", summary["doctor"])
+
+    def test_ffmpeg_uses_pandrators_environment_before_the_path(self):
+        from pandrator_manager import diagnostics as diagnostics_module
+        from pandrator_manager.runtime_specs import runtime_python
+
+        layout = self.application.context.layout
+        python = layout.cache / "env" / "bin" / "python"
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_bytes(b"")
+        ffmpeg = python.parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+        ffmpeg.write_text("#!/bin/sh\necho 'ffmpeg version pandrator-env'\n", encoding="utf-8")
+        ffmpeg.chmod(0o755)
+        with mock.patch(
+            "pandrator_manager.runtime_specs.runtime_python",
+            return_value=python,
+        ):
+            reported = diagnostics_module._ffmpeg_version(layout)
+        self.assertEqual(reported["source"], "pandrator")
+        self.assertIn("pandrator-env", reported["version"])
+        self.assertEqual(runtime_python(layout).name, "python")
 
     def test_bundle_requires_authentication(self):
         response = self.client.get("/v1/diagnostics/bundle")

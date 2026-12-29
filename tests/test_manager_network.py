@@ -505,7 +505,7 @@ class _FakeSupervisor:
         self.calls.append(("stop", service_id))
         self.running.discard(service_id)
 
-    def start(self, service_id, cancellation=None):
+    def start(self, service_id, cancellation=None, stoppable=True):
         self.calls.append(("start", service_id))
         self.running.add(service_id)
 
@@ -576,10 +576,12 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         real_start = _FakeSupervisor.start
         failures = [RuntimeError("the port is taken")]
 
-        def start(supervisor, service_id, cancellation=None):
+        def start(supervisor, service_id, cancellation=None, stoppable=True):
             if service_id == PANDRATOR_MCP_SERVICE and failures:
                 raise failures.pop()
-            real_start(supervisor, service_id, cancellation)
+            real_start(
+                supervisor, service_id, cancellation, stoppable=stoppable
+            )
 
         with mock.patch.object(_FakeSupervisor, "start", start):
             response = self._change(running)
@@ -592,10 +594,12 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         running = {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
         real_start, real_stop = _FakeSupervisor.start, _FakeSupervisor.stop
 
-        def start(supervisor, service_id, cancellation=None):
+        def start(supervisor, service_id, cancellation=None, stoppable=True):
             if service_id in PANDRATOR_WORKER_SERVICES:
                 raise RuntimeError("the worker ended")
-            real_start(supervisor, service_id, cancellation)
+            real_start(
+                supervisor, service_id, cancellation, stoppable=stoppable
+            )
 
         def stop(supervisor, service_id):
             if ("start", PANDRATOR_API_SERVICE) in supervisor.calls:
@@ -632,12 +636,14 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
                 for service_id in _PANDRATOR_SERVICES
             ]
 
-        def start(supervisor, service_id, cancellation=None):
+        def start(supervisor, service_id, cancellation=None, stoppable=True):
             if service_id == PANDRATOR_MCP_SERVICE and failures:
                 raise failures.pop()
             if service_id == PANDRATOR_API_SERVICE:
                 addresses.append(given[-1])
-            real_start(supervisor, service_id, cancellation)
+            real_start(
+                supervisor, service_id, cancellation, stoppable=stoppable
+            )
 
         def stop(supervisor, service_id):
             if service_id == worker and ("start", worker) in supervisor.calls:
@@ -1009,7 +1015,7 @@ class _TrackingSupervisor:
     def stop(self, service_id):
         self.running.discard(service_id)
 
-    def start(self, service_id, cancellation=None):
+    def start(self, service_id, cancellation=None, stoppable=True):
         del cancellation
         if service_id == self.failing_service:
             self.failing_service = None

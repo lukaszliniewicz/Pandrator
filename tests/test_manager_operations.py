@@ -538,7 +538,10 @@ class OperationEngineTests(unittest.TestCase):
                 mock.call.replace_spec(api_spec),
                 mock.call.replace_spec(worker_spec),
                 mock.call.start(
-                    "pandrator.worker", cancellation=execution.cancellation, report=mock.ANY
+                    "pandrator.worker",
+                    cancellation=execution.cancellation,
+                    report=mock.ANY,
+                    stoppable=False,
                 ),
             ],
         )
@@ -606,7 +609,10 @@ class OperationEngineTests(unittest.TestCase):
 
         self.assertTrue(validated["kept_running"])
         supervisor.start.assert_called_once_with(
-            "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+            "fixture.service",
+            cancellation=execution.cancellation,
+            report=mock.ANY,
+            stoppable=False,
         )
         # The first start of an engine is its installation: the operation shows it.
         supervisor.start.call_args.kwargs["report"]("Fixture: 40 MB", 40_000_000)
@@ -628,9 +634,12 @@ class OperationEngineTests(unittest.TestCase):
             supervisor.start.call_args_list,
             [
                 mock.call(
-                    "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+                    "fixture.service",
+                    cancellation=execution.cancellation,
+                    report=mock.ANY,
+                    stoppable=False,
                 ),
-                mock.call("fixture.service"),
+                mock.call("fixture.service", stoppable=False),
             ],
         )
 

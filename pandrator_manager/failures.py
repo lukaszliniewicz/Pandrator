@@ -13,7 +13,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +36,10 @@ class CommandStalled(subprocess.TimeoutExpired):
     """A command that downloads wrote nothing new for too long."""
 
 
+class ServiceFailure(RuntimeError):
+    """A managed service could not be started or stopped; the text is the sentence."""
+
+
 @dataclass(frozen=True, slots=True)
 class Failure:
     explanation: str
@@ -44,7 +48,7 @@ class Failure:
 
 _NO_CONNECTION = re.compile(
     r"name or service not known|temporary failure in name resolution|getaddrinfo failed"
-    r"|nameresolutionerror|failed to resolve|failed to establish a new connection"
+    r"|nameresolutionerror|failed to resolve '|failed to establish a new connection"
     r"|network is unreachable|no route to host|nodename nor servname|no address associated"
     r"|connection refused|actively refused",
     re.IGNORECASE,
@@ -71,6 +75,34 @@ def name_download(error: BaseException, subject: str) -> None:
     """Remember what was being downloaded, for the sentence shown to a person."""
 
     setattr(error, _SUBJECT, subject)
+
+
+def log_last_words(
+    path: Path,
+    *,
+    redact: Callable[[str], str],
+    maximum_characters: int = 300,
+    maximum_bytes: int = 8192,
+) -> str:
+    """The log's own last words, redacted and bounded for a sentence."""
+
+    try:
+        if path.is_symlink():
+            return ""
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            handle.seek(max(0, size - maximum_bytes))
+            payload = handle.read(maximum_bytes)
+    except (FileNotFoundError, OSError):
+        return ""
+    text = payload.decode("utf-8", errors="replace")
+    words = " ".join(redact(text).split())
+    if len(words) <= maximum_characters:
+        return words
+    bounded = words[-maximum_characters:]
+    if " " in bounded:
+        bounded = bounded.split(" ", 1)[1]
+    return bounded.strip()
 
 
 def _chain(error: BaseException) -> Iterator[BaseException]:
@@ -192,10 +224,16 @@ def explain(error: BaseException, *, folder: Path) -> Failure | None:
     """One or two sentences for a person, or None when the cause is unknown."""
 
     errors = list(_chain(error))
+    service_failure = next(
+        (item for item in errors if isinstance(item, ServiceFailure)),
+        None,
+    )
+    if service_failure is not None:
+        return Failure(str(service_failure))
     if any(isinstance(item, CancellationRequested) for item in errors):
         return Failure(
             "This was stopped before it finished. You can start it again; "
-            "finished downloads are kept."
+            "what has been downloaded is kept, except for models, which start again."
         )
     if any(_disk_full(item, folder) for item in errors):
         return Failure(f"The disk is full. Free up some space in {folder}, then try again.")
@@ -213,7 +251,8 @@ def explain(error: BaseException, *, folder: Path) -> Failure | None:
             "a file",
         )
         return Failure(
-            f"The download of {subject} stopped. Try again; what has been downloaded is kept."
+            f"The download of {subject} stopped. Try again; what has been downloaded "
+            "is kept, except for models, which start again."
         )
     if any(_blocked(item) for item in errors):
         return Failure(

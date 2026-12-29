@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import pandrator_manager.control_files as control_files_module
+import pandrator_manager.lifecycle as lifecycle_module
 import pandrator_manager.operations.uninstall_tasks as uninstall_tasks_module
 import pandrator_manager.uninstall as uninstall_module
 from pandrator_manager import tray_autostart as tray_autostart_module
@@ -577,6 +578,90 @@ class ManagerUninstallTests(unittest.TestCase):
         link.assert_not_called()
         self.assertFalse(destination.exists())
         self.assertEqual(source.read_bytes(), b"preserve denied candidate")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_in_data_is_counted_when_kept_and_refused_when_exported_or_deleted(
+        self,
+    ):
+        elsewhere = Path(self.temporary.name) / "other-drive"
+        elsewhere.mkdir()
+        (elsewhere / "kept.wav").write_bytes(b"audio")
+        (self.layout.data / "models").mkdir()
+        link = self.layout.data / "models" / "external"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        plan = self._plan()
+        self.assertEqual(
+            plan.impacts["uninstall"]["data_path"],
+            str(self.layout.data),
+        )
+        for choice in (
+            {"purge_data": True},
+            {
+                "export_data": str(
+                    Path(self.temporary.name) / "export.zip"
+                )
+            },
+        ):
+            with self.assertRaises(ManagerError) as raised:
+                self._plan(**choice)
+            self.assertIn(str(link), raised.exception.message)
+            self.assertIn("Remove the link", raised.exception.message)
+            self.assertEqual(raised.exception.details["path"], str(link))
+        self.assertEqual((elsewhere / "kept.wav").read_bytes(), b"audio")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_in_legacy_data_is_left_in_place_and_listed(self):
+        elsewhere = Path(self.temporary.name) / "legacy-drive"
+        elsewhere.mkdir()
+        (elsewhere / "model.bin").write_bytes(b"models")
+        (self.layout.root / "models").mkdir()
+        link = self.layout.root / "models" / "linked"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["links"], [str(link)])
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((elsewhere / "model.bin").read_bytes(), b"models")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_junction_like_folder_is_not_followed_even_if_walk_descends(self):
+        elsewhere = Path(self.temporary.name) / "other-drive"
+        elsewhere.mkdir()
+        (elsewhere / "big.wav").write_bytes(b"audio")
+        (self.layout.data / "models").mkdir()
+        (self.layout.data / "models" / "linked").symlink_to(
+            elsewhere, target_is_directory=True
+        )
+        real_walk = os.walk
+
+        with mock.patch.object(
+            lifecycle_module.os,
+            "walk",
+            lambda root, *_a, **_k: real_walk(root, followlinks=True),
+        ):
+            plan = self._plan()
+        # user.txt and the link itself; the target's file is never counted.
+        self.assertEqual(plan.impacts["uninstall"]["data_files"], 2)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_linked_inventory_item_stays_in_place_and_is_listed(self):
+        elsewhere = self.layout.root / "legacy-drive"
+        elsewhere.mkdir()
+        (elsewhere / "model.bin").write_bytes(b"models")
+        link = self.layout.root / "models"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertTrue(link.is_symlink())
+        self.assertFalse((self.layout.data / "models" / "model.bin").exists())
+        self.assertEqual((elsewhere / "model.bin").read_bytes(), b"models")
 
     def test_default_plan_preserves_data_and_purge_needs_second_confirmation(self):
         preserved = self._plan()

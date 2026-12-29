@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -31,8 +32,15 @@ from .autostart import autostart_adapter
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
-from .control_files import atomic_write, is_loopback
+from .control_files import (
+    atomic_write,
+    is_loopback,
+    move_path,
+    remove_tree,
+    safe_control_directory,
+)
 from .desktop import host_process_environment
+from .errors import ManagerError
 from .launcher_runtime import (
     _launcher_is_running,
     _newer_than,
@@ -43,6 +51,7 @@ from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
     ManagedProcessSpec,
+    OperationState,
     ProcessIdentity,
 )
 from .network import (
@@ -58,15 +67,23 @@ from .processes.identity import (
 )
 from .releases.handoff import (
     ManagerHandoffCoordinator,
+    _mark_handoff_failed,
     cleanup_manager_helpers,
+    handoff_descriptor_path,
     pending_handoffs,
+    read_handoff,
     run_handoff,
+    set_aside_handoff_descriptor,
+    set_aside_handoff_directory,
+    set_aside_handoff_reason,
 )
+from .releases.slots import _restore_sqlite
 from .runtime_specs import (
     component_runtime_spec,
     pandrator_runtime_specs,
     silero_runtime_spec,
 )
+from .state import ManagerStore
 from .supervisor import ProcessSupervisor
 from .uninstall import (
     UninstallHandoffCoordinator,
@@ -504,6 +521,289 @@ def create_manager_server(api: Any, exposure: EndpointExposure) -> _ApiServer:
     )
 
 
+def _handoff_helper_alive(layout: WorkspaceLayout, operation_id: str) -> bool:
+    lock_path = handoff_descriptor_path(layout, operation_id).with_suffix(".lock")
+    try:
+        owner = json.loads(lock_path.read_text(encoding="ascii").strip())
+        pid = int(owner["pid"])
+        created = float(owner["create_time"])
+        process = psutil.Process(pid)
+        return abs(process.create_time() - created) <= 0.01
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+
+
+def _recorded_manager_alive(layout: WorkspaceLayout) -> bool:
+    try:
+        descriptor = ConnectionDescriptor.model_validate_json(
+            layout.descriptor.read_text(encoding="utf-8")
+        )
+        if Path(descriptor.workspace).resolve(strict=False) != layout.workspace:
+            return False
+        process = psutil.Process(descriptor.pid)
+        return abs(process.create_time() - descriptor.process_create_time) <= 0.01
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _set_aside_manager_handoff(
+    layout: WorkspaceLayout,
+    operation_id: str,
+    reason: str,
+    payload: Any = None,
+) -> None:
+    descriptor = handoff_descriptor_path(layout, operation_id)
+    try:
+        safe_control_directory(
+            layout.state / "handoffs",
+            create=True,
+            error_code="unsafe_manager_handoff",
+            label="manager handoff",
+        )
+        directory = set_aside_handoff_directory(layout)
+        safe_control_directory(
+            directory,
+            create=True,
+            error_code="unsafe_manager_handoff",
+            label="manager handoff set-aside",
+        )
+        if os.path.lexists(descriptor):
+            move_path(
+                descriptor,
+                set_aside_handoff_descriptor(layout, operation_id),
+                attempts=5,
+            )
+        lines = [reason]
+        if payload is not None:
+            lines.append(f"Version: {payload.version}")
+            lines.append(f"Slot: {payload.slot_path}")
+        atomic_write(
+            set_aside_handoff_reason(layout, operation_id),
+            "\n".join(lines) + "\n",
+            protect=True,
+        )
+    except (OSError, ManagerError) as error:
+        logging.warning(
+            "Could not set aside the manager handoff %s: %s",
+            operation_id,
+            error,
+        )
+
+
+def _tidy_failed_manager_slot(
+    layout: WorkspaceLayout,
+    slot_path: str,
+    operation: Any = None,
+) -> None:
+    if operation is not None and operation.state == OperationState.SUCCEEDED:
+        return
+    try:
+        slot = layout.require_within(slot_path, roots=(layout.manager_versions,))
+        pointer = layout.root / "manager" / "current.json"
+        try:
+            current = json.loads(pointer.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            current = None
+        if (
+            isinstance(current, dict)
+            and isinstance(current.get("path"), str)
+            and Path(current["path"]).resolve(strict=False)
+            == slot.resolve(strict=False)
+        ):
+            return
+        if slot.is_dir():
+            remove_tree(slot, attempts=5)
+    except (OSError, ManagerError, ValueError) as error:
+        logging.warning(
+            "Could not tidy the failed update's Manager slot %s: %s",
+            slot_path,
+            error,
+        )
+
+
+def _note_failed_manager_handoff(
+    store: ManagerStore | None,
+    operation_id: str,
+) -> None:
+    if store is None:
+        return
+    try:
+        operation = store.get_operation(operation_id)
+    except Exception:
+        return
+    if operation.state in {OperationState.SUCCEEDED, OperationState.CANCELLED}:
+        return
+    failure = operation.recovery.get("failure")
+    if isinstance(failure, dict) and failure.get("explanation"):
+        return
+    operation.recovery = {
+        **operation.recovery,
+        "failure": {
+            "explanation": (
+                "The Manager update did not finish, so the Manager was started again."
+            ),
+            "retry": True,
+        },
+    }
+    operation.updated_at = datetime.now(timezone.utc)
+    try:
+        store.update_operation(operation)
+    except Exception:
+        logging.warning(
+            "Could not record the failed Manager update %s",
+            operation_id,
+            exc_info=True,
+        )
+
+
+def _pending_manager_handoffs_oldest_first(layout: WorkspaceLayout) -> list[str]:
+    ordered: list[tuple[float, str]] = []
+    for operation_id in pending_handoffs(layout):
+        descriptor = handoff_descriptor_path(layout, operation_id)
+        created: float | None = None
+        try:
+            envelope, _ = read_handoff(layout, operation_id)
+            created = envelope.payload.created_at.timestamp()
+        except Exception:
+            try:
+                created = descriptor.stat().st_mtime
+            except OSError:
+                created = 0.0
+        if created is None:
+            created = 0.0
+        ordered.append((created, operation_id))
+    ordered.sort(key=lambda item: (item[0], item[1]))
+    return [operation_id for _created, operation_id in ordered]
+
+
+def _manager_handoff_is_waiting(layout: WorkspaceLayout, operation_id: str) -> bool:
+    if _handoff_helper_alive(layout, operation_id):
+        return True
+    try:
+        read_handoff(layout, operation_id)
+        store = ManagerStore(layout.database)
+        operation = store.get_operation(operation_id)
+    except Exception:
+        return False
+    return operation.state == OperationState.HANDOFF_PENDING
+
+
+def _restore_migrated_manager_database(
+    layout: WorkspaceLayout,
+    operation_id: str,
+) -> tuple[ManagerStore | None, Any, str]:
+    """Put back the snapshot of a Manager database migrated by a newer one."""
+    backup = layout.require_within(
+        layout.backups / operation_id / "manager-handoff" / "manager.sqlite3",
+        roots=(layout.backups,),
+    )
+    if not backup.is_file():
+        return None, None, ""
+    try:
+        _restore_sqlite(backup, layout.database)
+        store = ManagerStore(layout.database)
+        _mark_handoff_failed(
+            store,
+            operation_id,
+            RuntimeError(
+                "The Manager update did not finish, so the previous Manager "
+                "database was restored."
+            ),
+        )
+        operation = store.get_operation(operation_id)
+    except Exception as error:
+        logging.warning(
+            "Could not restore the Manager database for %s: %s",
+            operation_id,
+            error,
+        )
+        return None, None, str(error) or type(error).__name__
+    return store, operation, ""
+
+
+def _resolve_manager_handoff(
+    layout: WorkspaceLayout,
+    operation_id: str,
+) -> int | None:
+    """Decide what one pending handoff descriptor means before anything starts.
+
+    Returns an exit code when the start is handled here: the helper runs
+    again, or another Manager is alive. Returns None when the descriptor was
+    set aside and this Manager should start normally.
+    """
+    descriptor = handoff_descriptor_path(layout, operation_id)
+    if not descriptor.is_file():
+        return run_handoff(layout.workspace, operation_id)
+    if _handoff_helper_alive(layout, operation_id):
+        return run_handoff(layout.workspace, operation_id)
+    payload = None
+    read_error = ""
+    try:
+        envelope, _ = read_handoff(layout, operation_id)
+        payload = envelope.payload
+    except Exception as error:
+        read_error = str(error) or type(error).__name__
+    store: ManagerStore | None = None
+    operation = None
+    store_error = ""
+    if payload is not None:
+        try:
+            store = ManagerStore(layout.database)
+            operation = store.get_operation(operation_id)
+        except Exception as error:
+            store_error = str(error) or type(error).__name__
+    if _recorded_manager_alive(layout):
+        if operation is not None and operation.state == OperationState.SUCCEEDED:
+            return run_handoff(layout.workspace, operation_id)
+        return 0
+    if (
+        payload is not None
+        and store is None
+        and store_error
+        and "made by a newer Manager" in store_error
+        and payload.version != __version__
+    ):
+        store, operation, restore_error = _restore_migrated_manager_database(
+            layout,
+            operation_id,
+        )
+        if store is not None:
+            store_error = ""
+        elif restore_error:
+            store_error = restore_error
+    if (
+        payload is not None
+        and operation is not None
+        and operation.state == OperationState.HANDOFF_PENDING
+    ):
+        return run_handoff(layout.workspace, operation_id)
+    if payload is None:
+        reason = f"The manager handoff descriptor could not be read: {read_error}."
+    elif operation is not None:
+        reason = (
+            "The Manager update did not finish and the operation was not waiting "
+            f"for the handoff (state: {operation.state.value})."
+        )
+    else:
+        reason = (
+            "The Manager update did not finish and its operation could not be read"
+            + (f": {store_error}." if store_error else ".")
+        )
+    _set_aside_manager_handoff(layout, operation_id, reason, payload)
+    if payload is not None:
+        _tidy_failed_manager_slot(layout, payload.slot_path, operation)
+        _note_failed_manager_handoff(store, operation_id)
+    return None
+
+
 def run_daemon(
     workspace: str | Path,
     *,
@@ -513,13 +813,18 @@ def run_daemon(
 ) -> int:
     layout = WorkspaceLayout.from_value(workspace)
     if handoff_child is None:
-        manager_pending = pending_handoffs(layout)
+        manager_pending = _pending_manager_handoffs_oldest_first(layout)
         uninstall_pending = pending_uninstalls(layout)
-        if len(manager_pending) + len(uninstall_pending) > 1:
+        if uninstall_pending and any(
+            _manager_handoff_is_waiting(layout, operation_id)
+            for operation_id in manager_pending
+        ):
             raise RuntimeError(
                 "More than one pending external handoff requires recovery."
             )
         if uninstall_pending:
+            for operation_id in manager_pending:
+                _resolve_manager_handoff(layout, operation_id)
             command = uninstall_helper_command(
                 layout,
                 uninstall_pending[0],
@@ -532,9 +837,25 @@ def run_daemon(
                 shell=False,
                 check=False,
             ).returncode
-        if manager_pending:
-            return run_handoff(layout.workspace, manager_pending[0])
+        handled: int | None = None
+        waiting: list[str] = []
+        for operation_id in manager_pending:
+            if _manager_handoff_is_waiting(layout, operation_id):
+                waiting.append(operation_id)
+                continue
+            resolved = _resolve_manager_handoff(layout, operation_id)
+            if resolved is not None and handled is None:
+                handled = resolved
+        if waiting:
+            resolved = _resolve_manager_handoff(layout, waiting[0])
+            if resolved is not None:
+                return resolved
+        if handled is not None:
+            return handled
     layout.ensure_base_directories()
+    from .tls import refresh_ca_bundle
+
+    refresh_ca_bundle(layout.state, force=True)
     protect_path(layout.state, directory=True)
     network = load_network_configuration(layout)
     manager_exposure = network.manager
@@ -719,20 +1040,20 @@ def run_daemon(
 
         def restore_desired_services() -> None:
             # Restoration reads durable running intent and can spawn services.
-            # Keep that snapshot/start sequence outside complete maintenance
-            # operations, including their rollback and finalization.
-            with application.lifecycle_lock:
-                if api_shutdown.is_set():
-                    return
-                failures = supervisor.restore_desired(
-                    cancellation=DirectStartSignal(api_shutdown)
+            # Each service takes the lifecycle lock of its own, so a person
+            # can open or stop while the next service waits its turn.
+            if api_shutdown.is_set():
+                return
+            failures = supervisor.restore_desired(
+                cancellation=DirectStartSignal(api_shutdown),
+                lifecycle_lock=application.lifecycle_lock,
+            )
+            for service_id, message in failures.items():
+                logging.error(
+                    "Could not restore desired managed service %s: %s",
+                    service_id,
+                    message,
                 )
-                for service_id, message in failures.items():
-                    logging.error(
-                        "Could not restore desired managed service %s: %s",
-                        service_id,
-                        message,
-                    )
 
         restoration_thread = threading.Thread(
             target=restore_desired_services,

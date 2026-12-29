@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -11,6 +12,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+import psutil
 
 from ..artifacts.download import ArtifactDownloader, ArtifactSpec
 from ..artifacts.extract import SafeExtractor
@@ -20,8 +23,10 @@ from ..components.audiocpp import (
     TOOLS_DIRECTORY,
     TOOLS_KIND,
     AudioCppModelPackage,
+    backend_has_device,
     component_download_bytes,
     component_packages,
+    list_devices,
     model_package,
     server_config,
 )
@@ -48,10 +53,12 @@ from ..components.kept_downloads import keep_packages, kept_slot
 from ..components.slots import active_component_path
 from ..computer import free_bytes
 from ..control_files import atomic_json as _atomic_json
+from ..errors import CancellationRequested
 from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
 from ..planning import _approximate_size
 from ..processes.runner import CommandRunner, CommandSpec
+from ..processes.written_bytes import WrittenBytes
 from ..runtime_specs import application_pixi_environment, python_command
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
@@ -65,6 +72,48 @@ _UNKNOWN_ARCHIVE_BYTES = 100 * 1024 * 1024
 _MODEL_STALL_SECONDS = 10 * 60
 _MODEL_LIMIT_SECONDS = 24 * 60 * 60
 _MODEL_TICK_SECONDS = 2.0
+
+
+def _going_on_progress(
+    execution: OperationTaskContext,
+    saved: int,
+    whole: int | None,
+) -> None:
+    """Say once that a download is continuing from what is already on disk."""
+
+    execution.report_progress(
+        min(saved / whole, 1.0) if whole else None,
+        f"Going on at {_approximate_size(saved)} of {_approximate_size(whole or 0)}",
+    )
+
+
+def _folder_bytes(folder: Path) -> int:
+    total = 0
+    try:
+        for entry in os.scandir(folder):
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    total += _folder_bytes(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return total
+
+
+def _move_or_copy(source: Path, destination: Path) -> None:
+    """Move an unpacked path into the slot; copy only across drives."""
+
+    try:
+        os.replace(source, destination)
+    except OSError:
+        if source.is_dir():
+            shutil.copytree(source, destination)
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
 
 
 def _partial_folders(models_root: Path, package: AudioCppModelPackage) -> list[Path]:
@@ -104,7 +153,7 @@ def _install_tools(archive_root: Path, slot: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for source in (program, *archive_root.glob("*.so*"), *archive_root.glob("LICENSE*")):
         if source.is_file():
-            shutil.copy2(source, destination / source.name)
+            _move_or_copy(source, destination / source.name)
     installed = destination / "audiocpp_cli"
     installed.chmod(installed.stat().st_mode | 0o755)
 
@@ -174,9 +223,38 @@ class ComponentStagingTasks(ComponentSourceTasks):
         offline = bool(task.inputs.get("offline")) or (
             isinstance(options, dict) and bool(options.get("offline"))
         )
+        declared_size = int(
+            raw_asset.get("size_bytes") or specification.size_bytes or 0
+        )
+
+        def download_progress(
+            written: int,
+            declared: int | None,
+            *,
+            whole_size: int = declared_size,
+        ) -> None:
+            whole = declared or whole_size
+            fraction = min(written / whole, 1.0) if whole else None
+            execution.report_progress(
+                fraction,
+                f"Downloading {definition.label}: "
+                f"{_approximate_size(written)} of {_approximate_size(whole or 0)}",
+            )
+
+        going_on_shown = False
+
+        def resumed(saved: int, declared: int | None) -> None:
+            nonlocal going_on_shown
+            if going_on_shown:
+                return
+            going_on_shown = True
+            _going_on_progress(execution, saved, declared or declared_size)
+
         selected = ArtifactDownloader(
             cancellation=execution.cancellation,
             environment=execution.context.environment,
+            on_progress=download_progress,
+            on_resume=resumed,
         ).download(specification, cache_path, offline=offline)
         unpacked = staging_root / "unpacked"
         SafeExtractor().extract(selected, unpacked)
@@ -186,7 +264,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         )
         if executable is None:
             raise RuntimeError(f"The verified CrispASR archive did not contain {executable_name}.")
-        shutil.copytree(executable.parent, target)
+        _move_or_copy(executable.parent, target)
         staged_executable = target / executable_name
         if os.name != "nt":
             staged_executable.chmod(staged_executable.stat().st_mode | 0o755)
@@ -356,7 +434,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
     def _run_download(
         execution: OperationTaskContext,
         command: CommandSpec,
-        progress: Callable[[], int],
+        progress: Callable[[subprocess.Popen | None], int],
         name: str,
         *,
         clean: Callable[[], None] = lambda: None,
@@ -373,7 +451,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             tick_seconds=_MODEL_TICK_SECONDS,
         )
         for delay in (*RETRY_DELAYS, None):
-            progress()
+            progress(None)
             try:
                 runner.run(command)
                 return
@@ -393,6 +471,103 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     execution.check_cancelled()
                     time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
 
+    def _execute_download_sentence_model(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+    ) -> dict:
+        """Fetch the model that finds sentences at the end of a first start.
+
+        It is optional: Pandrator still prepares texts with its rules when the
+        model is absent, and fetches it with the first narration.
+        """
+
+        from ..components.builtin import (
+            SENTENCE_MODEL_DOWNLOAD_BYTES,
+            SENTENCE_MODEL_FILES,
+        )
+
+        layout = execution.context.layout
+        try:
+            command = python_command(layout)
+            cache_setting = execution.context.environment.get("HF_HUB_CACHE")
+            cache = Path(cache_setting) if cache_setting else (
+                layout.cache / "huggingface" / "hub"
+            )
+            cache.mkdir(parents=True, exist_ok=True)
+            baseline = _folder_bytes(cache)
+            environment = {
+                **application_pixi_environment(layout),
+                "SSL_CERT_FILE": str(
+                    select_ca_bundle(execution.context.environment).path
+                ),
+                "HF_HUB_DISABLE_TELEMETRY": "1",
+            }
+            lines = [
+                "from huggingface_hub import hf_hub_download",
+                f"cache_dir = {str(cache)!r}",
+                "for repo_id, filename, revision in (",
+            ]
+            for repository, filename, revision, _size in SENTENCE_MODEL_FILES:
+                lines.append(
+                    f"    ({repository!r}, {filename!r}, {revision!r}),"
+                )
+            lines.extend(
+                [
+                    "):",
+                    "    hf_hub_download(repo_id=repo_id, filename=filename, "
+                    "revision=revision, cache_dir=cache_dir)",
+                ]
+            )
+            script = "\n".join(lines) + "\n"
+
+            def progress(_process: subprocess.Popen | None = None) -> int:
+                arrived = max(0, _folder_bytes(cache) - baseline)
+                fraction = (
+                    min(arrived / SENTENCE_MODEL_DOWNLOAD_BYTES, 1.0)
+                    if SENTENCE_MODEL_DOWNLOAD_BYTES
+                    else None
+                )
+                execution.report_progress(
+                    fraction,
+                    "Downloading the model that finds sentences: "
+                    f"{_approximate_size(arrived)} of "
+                    f"{_approximate_size(SENTENCE_MODEL_DOWNLOAD_BYTES)}",
+                )
+                return arrived
+
+            self._run_download(
+                execution,
+                CommandSpec(
+                    argv=(*command, "-c", script),
+                    env=environment,
+                    timeout_seconds=60 * 60,
+                    label="sentence-model",
+                ),
+                progress,
+                "the model that finds sentences",
+            )
+        except CancellationRequested:
+            raise
+        except Exception as error:
+            logging.warning("Could not fetch the sentence model: %s", error)
+            execution.context.event_sink.emit(
+                "sentence_model.failed",
+                {
+                    "error": str(error)[:300],
+                    "message": "Pandrator fetches it with the first narration.",
+                },
+                component_id="pandrator",
+                operation_id=execution.operation.id,
+            )
+            return {
+                "fetched": False,
+                "error": str(error)[:500],
+                "message": "Pandrator fetches it with the first narration.",
+            }
+        execution.report_progress(1.0, "The model that finds sentences is ready")
+        return {"fetched": True}
+
     def _prepare_python(
         self, execution: OperationTaskContext, environment: dict[str, str], reached: float
     ) -> None:
@@ -407,11 +582,31 @@ class ComponentStagingTasks(ComponentSourceTasks):
         if len(command) == 1:
             return  # An interpreter that is there.
 
-        def progress() -> int:
-            execution.report_progress(
-                reached, "Downloading Pandrator's Python packages, which happens once"
-            )
-            return 0
+        shown = -1
+        tracker: WrittenBytes | None = None
+
+        def progress(process: subprocess.Popen | None = None) -> int:
+            nonlocal shown, tracker
+            now = time.monotonic()
+            if process is not None:
+                try:
+                    observed = psutil.Process(process.pid)
+                except (psutil.Error, OSError):
+                    observed = None
+                if observed is not None:
+                    if tracker is None:
+                        tracker = WrittenBytes(observed, now, sample_seconds=0.0)
+                    tracker.sample(now, process=observed)
+            total = tracker.total if tracker is not None else 0
+            if total != shown:
+                shown = total
+                message = (
+                    "Downloading Pandrator's Python packages, which happens once"
+                )
+                if total > 0:
+                    message += f" ({total / 1e6:,.0f} MB written so far)"
+                execution.report_progress(reached, message)
+            return total
 
         self._run_download(
             execution,
@@ -589,11 +784,23 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     f"{_approximate_size(whole)}",
                 )
 
+            going_on_shown = False
+
+            def resumed(
+                saved: int, declared: int | None, *, size: int = size
+            ) -> None:
+                nonlocal going_on_shown
+                if going_on_shown:
+                    return
+                going_on_shown = True
+                _going_on_progress(execution, saved, declared or size)
+
             try:
                 selected = ArtifactDownloader(
                     cancellation=execution.cancellation,
                     environment=execution.context.environment,
                     on_progress=archive_progress,
+                    on_resume=resumed,
                 ).download(specification, cache_path, offline=offline)
             except Exception as error:
                 name_download(error, "the speech program")
@@ -633,10 +840,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         target.mkdir(parents=True, exist_ok=True)
         for source in unpacked.iterdir():
             destination = target / source.name
-            if source.is_dir():
-                shutil.copytree(source, destination)
-            else:
-                shutil.copy2(source, destination)
+            _move_or_copy(source, destination)
         staged_server = target / server_name
         if execution.context.system.casefold() != "windows":
             staged_server.chmod(staged_server.stat().st_mode | 0o755)
@@ -706,6 +910,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             invocations.append(invocation)
 
             def model_progress(
+                _process: subprocess.Popen | None = None,
                 *,
                 package: AudioCppModelPackage = package,
                 before: int = done_bytes,
@@ -805,6 +1010,27 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 downloader=support_downloader("Japanese support", done_bytes, japanese_bytes),
                 check_cancelled=execution.check_cancelled,
             )
+        requested_backend = str(task.inputs.get("requested_compute") or "auto")
+        device_changed_from: str | None = None
+        devices = list_devices(
+            target / server_name,
+            target,
+            execution.context.environment,
+        )
+        if devices is not None and not backend_has_device(devices, effective):
+            if requested_backend != "auto":
+                raise RuntimeError(
+                    f"audio.cpp cannot use {effective.upper()}: no "
+                    f"{effective.upper()} device was found. Choose CPU, or install "
+                    "the graphics driver, then try again."
+                )
+            if effective != "cpu":
+                device_changed_from = effective
+                effective = "cpu"
+                revision = (
+                    f"audio-cpp-{task.inputs.get('version') or AUDIO_CPP_VERSION}-"
+                    f"{effective}-{execution.operation.id}"
+                )
         config = server_config(
             effective,
             [package.id for package in packages],
@@ -827,8 +1053,9 @@ class ComponentStagingTasks(ComponentSourceTasks):
             {
                 "component": definition.id,
                 "version": str(task.inputs.get("version") or AUDIO_CPP_VERSION),
-                "requested_backend": str(task.inputs.get("requested_compute") or "auto"),
+                "requested_backend": requested_backend,
                 "effective_backend": effective,
+                "device_changed_from": device_changed_from,
                 "assets": selected_assets,
                 "tools": (
                     {"archive": tools_archive, "directory": TOOLS_DIRECTORY}
@@ -869,4 +1096,6 @@ class ComponentStagingTasks(ComponentSourceTasks):
             "model_manager": invocations,
             "reused_models": reused_models,
             "reused": False,
+            "effective_compute": effective,
+            "device_changed_from": device_changed_from,
         }

@@ -1,8 +1,11 @@
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -12,6 +15,7 @@ from unittest import mock
 import pytest
 
 from pandrator_manager import runtime_specs
+from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components import builtin_registry, host
 from pandrator_manager.components.audiocpp import (
@@ -38,12 +42,16 @@ from pandrator_manager.models import (
     ComponentState,
     ComputeVariant,
     DesiredComponentState,
+    HealthProbeSpec,
+    ManagedProcessSpec,
     OperationKind,
+    TaskSpec,
 )
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.planning import _approximate_size
 from pandrator_manager.preflight import long_for_windows
+from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.tls import select_ca_bundle
 
 
@@ -131,6 +139,172 @@ def _present_audio_cpp_inspection(context: ManagerContext, model_ids: tuple[str,
         }
     )
     return definition, driver, inspection
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def _prepare_speech_slot(
+    application,
+    model_id: str,
+    *,
+    device: str = "cpu",
+    changed_from: str | None = None,
+) -> Path:
+    active = (
+        component_container(application.context.layout, "audio_cpp")
+        / "versions"
+        / "speech-fixture"
+    )
+    active.mkdir(parents=True, exist_ok=True)
+    pointer = component_pointer(application.context.layout, "audio_cpp")
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    pointer.write_text(
+        json.dumps({"component_id": "audio_cpp", "path": str(active)}),
+        encoding="utf-8",
+    )
+    package = MODEL_PACKAGES[model_id]
+    for path in package.required_paths(active / "models"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"model")
+    (active / "server.json").write_text(
+        json.dumps({"backend": device, "models": [{"id": model_id}]}),
+        encoding="utf-8",
+    )
+    receipt: dict[str, object] = {
+        "effective_backend": device,
+        "models": [model_id],
+    }
+    if changed_from is not None:
+        receipt["device_changed_from"] = changed_from
+    (active / "install.json").write_text(json.dumps(receipt), encoding="utf-8")
+    return active
+
+
+_STANDIN_SERVER_SCRIPT = """\
+import http.server
+import json
+import sys
+import time
+from pathlib import Path
+
+port = int(sys.argv[1])
+mode = sys.argv[2] if len(sys.argv) > 2 else "speak"
+root = Path(__file__).parent
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/health":
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = b'{"status":"ok"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if self.path != "/v1/audio/speech":
+            self.send_response(404)
+            self.end_headers()
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        (root / "speech-request.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+        if mode == "sleep":
+            (root / "speech-started").write_text("1", encoding="utf-8")
+            deadline = time.monotonic() + 10
+            while not (root / "speech-release").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        if mode == "refuse":
+            body = b'{"error":"no voice for this model"}'
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        body = b"RIFF" + b"0" * 40
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+"""
+
+
+def _standin_speech_spec(
+    active: Path,
+    port: int,
+    *,
+    mode: str = "speak",
+) -> ManagedProcessSpec:
+    script = active / "standin-server.py"
+    if not script.exists():
+        script.write_text(_STANDIN_SERVER_SCRIPT, encoding="utf-8")
+    return ManagedProcessSpec(
+        service_id="tts.audio_cpp",
+        component_id="audio_cpp",
+        label="audio.cpp",
+        executable=sys.executable,
+        arguments=(str(script), str(port), mode),
+        cwd=str(active),
+        ports=(port,),
+        readiness=HealthProbeSpec(
+            kind="http",
+            url=f"http://127.0.0.1:{port}/health",
+            expected_json={"status": "ok"},
+            timeout_seconds=1,
+        ),
+        startup_timeout_seconds=10,
+        shutdown_timeout_seconds=1,
+    )
+
+
+def _speech_check_execution(application, supervisor, operation_id: str, model_id: str):
+    updates: list[dict] = []
+    operation = SimpleNamespace(id=operation_id, recovery={})
+    store = SimpleNamespace(
+        update_operation=lambda record: updates.append(record.recovery.get("speech_check"))
+    )
+    execution = OperationTaskContext(
+        context=application.context,
+        store=store,
+        registry=application.registry,
+        supervisor=supervisor,
+        operation=operation,
+        plan=SimpleNamespace(
+            desired={
+                "audio_cpp": DesiredComponentState(
+                    options={"models": [model_id]}
+                )
+            }
+        ),
+        prior_results={},
+        cancellation=CancellationToken(),
+    )
+    task = TaskSpec(
+        id="audio_cpp:speech-check",
+        kind="speech_check",
+        label="Say a first sentence",
+        component_id="audio_cpp",
+        inputs={"interface_language": "en"},
+    )
+    return execution, task, operation, updates
 
 
 class AudioCppManagerTests(unittest.TestCase):
@@ -905,8 +1079,15 @@ class AudioCppManagerTests(unittest.TestCase):
             )
             stage = next(task for task in plan.tasks if task.kind == "stage_audio_cpp")
             self.assertEqual([model.id], stage.inputs["models"])
+            definition = application.registry.definition("audio_cpp")
+            runtime_assets, _effective = resolve_assets(
+                application.context, ComputeVariant.CPU, definition
+            )
+            runtime_download = sum(asset.size_bytes for asset in runtime_assets)
             self.assertEqual(
-                component_download_bytes(model.id) + component_download_bytes(codec.id) + 1024**3,
+                component_download_bytes(model.id)
+                + component_download_bytes(codec.id)
+                + runtime_download,
                 stage.estimated_download_bytes,
             )
             archive = root / "audio-cpp-runtime.zip"
@@ -1442,6 +1623,359 @@ def test_a_folder_too_long_for_kokoro_on_windows_is_named(folder, long):
     versions = folder + r"\services\kokoro\versions"
     assert long_for_windows(versions, own_python=True) is long
     assert not long_for_windows(versions, own_python=False)
+
+
+class FirstSentenceTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch(
+            "pandrator_manager.components.host.host_glibc_version",
+            return_value=(2, 43),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name, result in (("prepare_espeak", {}), ("espeak_ready", True)):
+            patcher = mock.patch(
+                f"pandrator_manager.operations.staging_tasks.{name}",
+                return_value=result,
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _supervisor(self, application):
+        supervisor = ProcessSupervisor(
+            application.context,
+            application.store,
+            manager_instance_id="speech-check-test",
+        )
+        self.addCleanup(supervisor.shutdown, stop_children=True)
+        return supervisor
+
+    def test_the_first_sentence_is_spoken_and_stored_for_the_page(self):
+        model_id = "qwen3_tts_1_7b_customvoice_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(Path(directory) / "workspace")
+            active = _prepare_speech_slot(
+                application,
+                model_id,
+                device="cpu",
+                changed_from="vulkan",
+            )
+            supervisor = self._supervisor(application)
+            port = _free_port()
+            supervisor.register(_standin_speech_spec(active, port))
+            execution, task, operation, updates = _speech_check_execution(
+                application, supervisor, "speech-op", model_id
+            )
+
+            result = FilesystemTaskHandler().execute(execution, task)
+
+            self.assertEqual("spoken", result["status"])
+            self.assertEqual(model_id, result["model"])
+            self.assertEqual("Aiden", result["voice"])
+            self.assertEqual("en", result["language"])
+            self.assertEqual("Hello! This is your new voice.", result["text"])
+            self.assertEqual("cpu", result["device"])
+            self.assertEqual("vulkan", result["device_changed_from"])
+            self.assertEqual(
+                "/v1/operations/speech-op/speech-check.wav",
+                result["audio_url"],
+            )
+            self.assertEqual(result["status"], operation.recovery["speech_check"]["status"])
+            self.assertEqual(result["status"], updates[-1]["status"])
+            audio = (
+                application.context.layout.state
+                / "operations"
+                / "speech-op"
+                / "speech-check.wav"
+            )
+            self.assertTrue(audio.is_file())
+            self.assertTrue(audio.read_bytes().startswith(b"RIFF"))
+            request = json.loads(
+                (active / "speech-request.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(model_id, request["model"])
+            self.assertEqual("Aiden", request["voice"])
+            self.assertEqual("Hello! This is your new voice.", request["input"])
+            self.assertEqual("English", request["language"])
+            service = next(
+                item for item in supervisor.snapshot() if item.id == "tts.audio_cpp"
+            )
+            self.assertIsNone(service.process)
+
+            secret = "s" * 43
+            client = create_api(
+                application,
+                supervisor,
+                client_secret=secret,
+            ).test_client()
+            self.assertEqual(401, client.get(result["audio_url"]).status_code)
+            with mock.patch.object(
+                application.store,
+                "get_operation",
+                return_value=operation,
+            ):
+                response = client.get(
+                    result["audio_url"],
+                    headers={"Authorization": f"Bearer {secret}"},
+                )
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("audio/wav", response.mimetype)
+            self.assertTrue(response.data.startswith(b"RIFF"))
+
+    def test_a_server_that_refuses_to_speak_keeps_the_installation(self):
+        model_id = "qwen3_tts_1_7b_customvoice_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(Path(directory) / "workspace")
+            active = _prepare_speech_slot(application, model_id)
+            supervisor = self._supervisor(application)
+            supervisor.register(_standin_speech_spec(active, _free_port(), mode="refuse"))
+            execution, task, operation, _updates = _speech_check_execution(
+                application, supervisor, "refused-op", model_id
+            )
+
+            result = FilesystemTaskHandler().execute(execution, task)
+
+            self.assertEqual("failed", result["status"])
+            self.assertIn("HTTP 400", result["reason"])
+            self.assertIn("no voice for this model", result["reason"])
+            self.assertIn("Open Pandrator", result["reason"])
+            self.assertIsNone(result["audio_url"])
+            self.assertEqual(
+                "failed", operation.recovery["speech_check"]["status"]
+            )
+            self.assertFalse(
+                (
+                    application.context.layout.state
+                    / "operations"
+                    / "refused-op"
+                    / "speech-check.wav"
+                ).exists()
+            )
+
+    def test_the_first_sentence_is_skipped_while_pandrator_is_working(self):
+        import sqlite3
+
+        model_id = "qwen3_tts_1_7b_customvoice_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(Path(directory) / "workspace")
+            active = _prepare_speech_slot(application, model_id)
+            database = application.context.layout.data / "pandrator.sqlite3"
+            database.parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "CREATE TABLE jobs(id TEXT, kind TEXT, status TEXT, created_at REAL)"
+                )
+                connection.execute(
+                    "CREATE TABLE generation_runs(id TEXT, status TEXT, created_at REAL)"
+                )
+                connection.execute(
+                    "INSERT INTO generation_runs VALUES ('run', 'running', 1)"
+                )
+            supervisor = self._supervisor(application)
+            supervisor.register(_standin_speech_spec(active, _free_port()))
+            execution, task, operation, _updates = _speech_check_execution(
+                application, supervisor, "busy-op", model_id
+            )
+
+            result = FilesystemTaskHandler().execute(execution, task)
+
+            self.assertEqual("skipped", result["status"])
+            self.assertIn("working on a job", result["reason"])
+            self.assertEqual("skipped", operation.recovery["speech_check"]["status"])
+            self.assertFalse((active / "speech-request.json").exists())
+
+    def test_a_slow_first_sentence_times_out_as_skipped_with_the_reason(self):
+        model_id = "qwen3_tts_1_7b_customvoice_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(Path(directory) / "workspace")
+            active = _prepare_speech_slot(application, model_id)
+            supervisor = self._supervisor(application)
+            supervisor.register(_standin_speech_spec(active, _free_port(), mode="sleep"))
+            execution, task, operation, updates = _speech_check_execution(
+                application, supervisor, "slow-op", model_id
+            )
+            said: list[tuple[float | None, str | None]] = []
+            execution.report_progress = lambda fraction, detail: said.append(
+                (fraction, detail)
+            )
+            with (
+                mock.patch(
+                    "pandrator_manager.operations.service_tasks.SPEECH_CHECK_LIMIT_SECONDS",
+                    0.3,
+                ),
+                mock.patch(
+                    "pandrator_manager.operations.service_tasks.SPEECH_CHECK_REPORT_SECONDS",
+                    0.05,
+                ),
+            ):
+                result = FilesystemTaskHandler().execute(execution, task)
+            self.assertEqual("skipped", result["status"])
+            self.assertEqual(
+                "Loading the model takes longer than four minutes on this "
+                "computer, so the new voice was not tried. The first narration "
+                "will use it.",
+                result["reason"],
+            )
+            self.assertIsNone(result["audio_url"])
+            self.assertIn(
+                (
+                    None,
+                    "Trying your new voice. A large model can take a few "
+                    "minutes the first time",
+                ),
+                said,
+            )
+            self.assertEqual("skipped", operation.recovery["speech_check"]["status"])
+
+    def test_the_first_sentence_can_be_cancelled_without_undoing_anything(self):
+        model_id = "qwen3_tts_1_7b_customvoice_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(Path(directory) / "workspace")
+            active = _prepare_speech_slot(application, model_id)
+            supervisor = self._supervisor(application)
+            supervisor.register(_standin_speech_spec(active, _free_port(), mode="sleep"))
+            execution, task, operation, _updates = _speech_check_execution(
+                application, supervisor, "cancelled-op", model_id
+            )
+            answers: list[dict] = []
+
+            def speak() -> None:
+                try:
+                    answers.append(FilesystemTaskHandler().execute(execution, task))
+                except BaseException as error:
+                    answers.append({"raised": error})
+
+            thread = threading.Thread(target=speak, daemon=True)
+            self.addCleanup(thread.join, 10)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not (active / "speech-started").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            execution.cancellation.request()
+            thread.join(10)
+            (active / "speech-release").write_text("1", encoding="utf-8")
+
+            self.assertFalse(thread.is_alive())
+            result = answers[0]
+            self.assertEqual("skipped", result["status"])
+            self.assertIn("stopped", result["reason"])
+            self.assertTrue(result["keep_installation"])
+            self.assertEqual("skipped", operation.recovery["speech_check"]["status"])
+            service = next(
+                item for item in supervisor.snapshot() if item.id == "tts.audio_cpp"
+            )
+            self.assertIsNone(service.process)
+
+    def _stage_audio_cpp(self, *, compute: ComputeVariant, devices: dict):
+        model_id = "qwen3_tts_1_7b_base_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            application = create_application(root / "workspace")
+            definition = application.registry.definition("audio_cpp")
+            driver = application.registry.driver("audio_cpp")
+            desired = DesiredComponentState(
+                compute=compute,
+                options={"models": [model_id]},
+            )
+            with (
+                mock.patch(
+                    "pandrator_manager.components.builtin.resolve_auto_compute",
+                    return_value=ComputeVariant.VULKAN,
+                ),
+                mock.patch(
+                    "pandrator_manager.components.audiocpp.resolve_auto_compute",
+                    return_value=ComputeVariant.VULKAN,
+                ),
+                mock.patch(
+                    "pandrator_manager.components.audiocpp.compute_choices",
+                    return_value=[],
+                ),
+            ):
+                inspection = driver.inspect(
+                    application.context, definition, desired
+                )
+                tasks = driver.plan_install(
+                    application.context, definition, desired, inspection
+                )
+            stage = next(task for task in tasks if task.kind == "stage_audio_cpp")
+            archive = root / "audio-cpp-runtime.zip"
+            _write_audio_cpp_archive(archive, application.context.system, [model_id])
+            package = MODEL_PACKAGES[model_id]
+            digests = dict(zip(package.files, package.sha256, strict=True))
+            execution = OperationTaskContext(
+                context=application.context,
+                store=application.store,
+                registry=application.registry,
+                supervisor=None,
+                operation=SimpleNamespace(id="device-op"),
+                plan=SimpleNamespace(desired={"audio_cpp": desired}),
+                prior_results={},
+                cancellation=CancellationToken(),
+            )
+
+            def install_model(spec):
+                argv = list(spec.argv)
+                models_root = Path(argv[argv.index("--models-root") + 1])
+                for path in package.required_paths(models_root):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"model")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with (
+                mock.patch(
+                    "pandrator_manager.operations.handlers.ArtifactDownloader.download",
+                    return_value=archive,
+                ),
+                mock.patch(
+                    "pandrator_manager.operations.handlers.CommandRunner.run",
+                    side_effect=install_model,
+                ),
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks._sha256_file",
+                    side_effect=lambda path: digests[path.name],
+                ),
+                mock.patch(
+                    "pandrator_manager.operations.staging_tasks.list_devices",
+                    return_value=devices,
+                ),
+            ):
+                result = FilesystemTaskHandler().execute(execution, stage)
+                target = Path(result["staged_path"])
+                return (
+                    result,
+                    json.loads(
+                        (target / "server.json").read_text(encoding="utf-8")
+                    ),
+                    json.loads(
+                        (target / "install.json").read_text(encoding="utf-8")
+                    ),
+                )
+
+    def test_a_backend_without_a_device_falls_back_to_the_processor(self):
+        result, config, receipt = self._stage_audio_cpp(
+            compute=ComputeVariant.AUTO,
+            devices={"schema_version": 1, "devices": [{"backend": "cpu", "index": 0}]},
+        )
+        self.assertEqual("cpu", config["backend"])
+        self.assertEqual("cpu", receipt["effective_backend"])
+        self.assertEqual("vulkan", receipt["device_changed_from"])
+        self.assertEqual("cpu", result["effective_compute"])
+        self.assertEqual("vulkan", result["device_changed_from"])
+
+    def test_a_chosen_backend_without_a_device_fails_in_words(self):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"audio\.cpp cannot use VULKAN: no VULKAN device was found",
+        ):
+            self._stage_audio_cpp(
+                compute=ComputeVariant.VULKAN,
+                devices={
+                    "schema_version": 1,
+                    "devices": [{"backend": "cpu", "index": 0}],
+                },
+            )
+
 
 
 class ManagerPlanSizeFormattingTests(unittest.TestCase):

@@ -10,7 +10,7 @@ from ..artifacts import ArtifactDownloader
 from ..components.kept_downloads import keep_packages
 from ..components.kept_downloads import tidy as tidy_kept_downloads
 from ..components.slots import component_container
-from ..environments import PIXI_VERSION, PixiBootstrapper
+from ..environments import PIXI_VERSION, PixiBootstrapper, pixi_asset_for
 from ..errors import ManagerError
 from ..legacy_data import (
     legacy_data_inventory,
@@ -19,11 +19,12 @@ from ..legacy_data import (
 from ..models import TaskSpec
 from ..preflight import HostPreflight
 from ..processes import CommandRunner
+from ..sizes import _approximate_size
 from .activation_tasks import ComponentActivationTasks
 from .contracts import OperationTaskContext, UnsupportedTask
 from .release_tasks import ReleaseTasks
 from .service_tasks import ServiceTasks
-from .staging_tasks import ComponentStagingTasks
+from .staging_tasks import ComponentStagingTasks, _going_on_progress
 from .task_files import _sha256_file
 from .uninstall_tasks import UninstallTasks
 
@@ -41,10 +42,12 @@ class FilesystemTaskHandler(
             "verify_component",
             "activate_component",
             "validate_service",
+            "speech_check",
             "stop_service",
             "remove_owned_component",
             "preflight_operation",
             "ensure_runtime_tool",
+            "download_sentence_model",
             "verify_release",
             "download_release",
             "stage_release",
@@ -90,6 +93,11 @@ class FilesystemTaskHandler(
         ).evaluate(
             desired=execution.plan.desired,
             tasks=execution.plan.tasks,
+            additional_disk_bytes=sum(
+                int(item.get("bytes") or 0)
+                for item in execution.plan.additional_downloads
+                if isinstance(item, dict)
+            ),
         )
         HostPreflight.require_success(checks)
         return {"checks": [check.model_dump(mode="json") for check in checks]}
@@ -103,6 +111,29 @@ class FilesystemTaskHandler(
         version = str(task.inputs.get("version") or "")
         if tool != "pixi" or version != PIXI_VERSION:
             raise UnsupportedTask(f"Unsupported runtime tool requirement: {tool} {version}")
+        asset = pixi_asset_for(
+            execution.context.system,
+            execution.context.architecture,
+        )
+
+        def download_progress(written: int, declared: int | None) -> None:
+            whole = declared or asset.size_bytes
+            fraction = min(written / whole, 1.0) if whole else None
+            execution.report_progress(
+                fraction,
+                f"Downloading Pixi: {_approximate_size(written)} of "
+                f"{_approximate_size(whole or 0)}",
+            )
+
+        going_on_shown = False
+
+        def resumed(saved: int, declared: int | None) -> None:
+            nonlocal going_on_shown
+            if going_on_shown:
+                return
+            going_on_shown = True
+            _going_on_progress(execution, saved, declared or asset.size_bytes)
+
         bootstrapper = PixiBootstrapper(
             execution.context,
             runner=CommandRunner(
@@ -112,7 +143,10 @@ class FilesystemTaskHandler(
             downloader=ArtifactDownloader(
                 cancellation=execution.cancellation,
                 environment=execution.context.environment,
+                on_progress=download_progress,
+                on_resume=resumed,
             ),
+            asset=asset,
         )
         target = bootstrapper.target.resolve(strict=False)
         manager_owned = any(

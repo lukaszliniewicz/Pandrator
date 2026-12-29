@@ -16,9 +16,15 @@ from .audio_cpp_inventory import still_offered
 from .audio_cpp_packages import unknown_models_message
 from .components import ComponentRegistry
 from .components.audiocpp import SUPPORTED_MODEL_IDS
+from .components.builtin import (
+    SENTENCE_MODEL_DOWNLOAD_BYTES,
+    SENTENCE_MODEL_LABEL,
+    SENTENCE_MODEL_TASK_LABEL,
+    sentence_model_cached,
+)
 from .context import ManagerContext
-from .environments import PIXI_VERSION
-from .errors import RevisionConflict
+from .environments import PIXI_VERSION, pixi_asset_for
+from .errors import ManagerError, RevisionConflict
 from .models import (
     ComponentDefinition,
     ComponentInspection,
@@ -30,7 +36,7 @@ from .models import (
     TaskSpec,
 )
 from .preflight import HostPreflight
-from .sizes import _approximate_size
+from .sizes import _approximate_size, unpacked_archive_bytes
 
 
 class PlannerValidationError(ValueError):
@@ -361,6 +367,7 @@ class Planner:
             str,
             DesiredComponentState | None,
         ] | None = None,
+        interface_language: str | None = None,
     ) -> OperationPlan:
         if expected_revision != actual_revision:
             raise RevisionConflict(expected_revision, actual_revision)
@@ -472,9 +479,48 @@ class Planner:
             task_groups[component_id] = tasks
 
         tasks = self._link_component_dependencies(task_groups)
+        if interface_language:
+            tasks = tuple(
+                task.model_copy(
+                    update={
+                        "inputs": {
+                            **task.inputs,
+                            "interface_language": str(interface_language)[:64],
+                        }
+                    }
+                )
+                if task.kind == "speech_check"
+                else task
+                for task in tasks
+            )
+        additional_downloads: list[dict[str, Any]] = []
+        pandrator_installation = any(
+            task.kind in {"stage_component", "verify_component", "activate_component"}
+            for task in task_groups.get("pandrator", ())
+        )
+        if (
+            kind in {
+                OperationKind.INSTALL,
+                OperationKind.UPDATE,
+                OperationKind.REPAIR,
+            }
+            and pandrator_installation
+            and not sentence_model_cached(self.context)
+        ):
+            additional_downloads.append(
+                {
+                    "id": "sentence-model",
+                    "label": SENTENCE_MODEL_LABEL,
+                    "bytes": SENTENCE_MODEL_DOWNLOAD_BYTES,
+                }
+            )
+        additional_disk = sum(
+            int(item.get("bytes") or 0) for item in additional_downloads
+        )
         preflight = self.preflight.evaluate(
             desired=normalized,
             tasks=tasks,
+            additional_disk_bytes=additional_disk,
         )
         self.preflight.require_success(preflight)
         warnings.extend(
@@ -504,6 +550,15 @@ class Planner:
                 ).required_runtime_tools
                 for task in tasks
             )
+            pixi_asset = None
+            if needs_pixi:
+                try:
+                    pixi_asset = pixi_asset_for(
+                        self.context.system,
+                        self.context.architecture,
+                    )
+                except ManagerError:
+                    pixi_asset = None
             pixi_task = (
                 TaskSpec(
                     id="runtime:pixi",
@@ -511,6 +566,15 @@ class Planner:
                     label=f"Ensure verified Pixi {PIXI_VERSION}",
                     dependencies=(preflight_task.id,),
                     resource_locks=("runtime-tool:pixi",),
+                    estimated_download_bytes=(
+                        pixi_asset.size_bytes if pixi_asset is not None else 0
+                    ),
+                    estimated_disk_bytes=(
+                        pixi_asset.size_bytes
+                        + unpacked_archive_bytes(pixi_asset.size_bytes)
+                        if pixi_asset is not None
+                        else 0
+                    ),
                     inputs={"tool": "pixi", "version": PIXI_VERSION},
                 )
                 if needs_pixi
@@ -575,6 +639,21 @@ class Planner:
                     },
                 ),
             )
+        if additional_downloads and any(
+            task.id == "pandrator:start" for task in tasks
+        ):
+            tasks = (
+                *tasks,
+                TaskSpec(
+                    id="pandrator:sentence-model",
+                    kind="download_sentence_model",
+                    label=SENTENCE_MODEL_TASK_LABEL,
+                    component_id="pandrator",
+                    dependencies=("pandrator:start",),
+                    resource_locks=("component:pandrator",),
+                    inputs={"weight": int(additional_downloads[0]["bytes"])},
+                ),
+            )
         if not tasks:
             warnings.append("The requested state already matches the inspected host.")
         created_at = datetime.fromtimestamp(self.context.clock.time(), timezone.utc)
@@ -603,6 +682,7 @@ class Planner:
                 for requirement in confirmations
             ],
             "warnings": warnings,
+            "additional_downloads": additional_downloads,
             "created_at": created_at.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
@@ -625,10 +705,13 @@ class Planner:
             preflight=preflight,
             confirmations=tuple(confirmations),
             warnings=tuple(warnings),
+            additional_downloads=additional_downloads,
             estimated_download_bytes=sum(
                 task.estimated_download_bytes for task in tasks
-            ),
-            estimated_disk_bytes=sum(task.estimated_disk_bytes for task in tasks),
+            )
+            + additional_disk,
+            estimated_disk_bytes=sum(task.estimated_disk_bytes for task in tasks)
+            + additional_disk,
             created_at=created_at,
             expires_at=expires_at,
             digest=digest,

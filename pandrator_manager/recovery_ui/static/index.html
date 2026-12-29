@@ -180,7 +180,7 @@
             class="button secondary"
             type="button"
           >
-            Download diagnostics
+            Save a report for support
           </button>
           <button
             id="copy-failure-summary"
@@ -763,6 +763,28 @@
           </div>
 
           <div class="maintenance-grid">
+            <div class="maintenance-block library-check">
+              <div class="row">
+                <div>
+                  <h3>Your library</h3>
+                  <p id="library-check-status" class="muted" role="status"></p>
+                </div>
+                <button
+                  id="check-library"
+                  class="button secondary"
+                  type="button"
+                >
+                  Check the library
+                </button>
+              </div>
+              <progress
+                id="library-check-progress"
+                class="progress hidden"
+                max="1"
+                aria-label="Progress of the library check"
+              ></progress>
+            </div>
+
             <div class="maintenance-block">
               <h3>Import from the old desktop version</h3>
               <p class="muted">
