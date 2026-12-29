@@ -7350,6 +7350,36 @@ export interface components {
             /** Translations */
             translations: components["schemas"]["DispatchTranslationItem"][];
         };
+        /**
+         * EditingDispatchRunTerminationRequest
+         * @description Cancel or supersede one open editing dispatch run.
+         *
+         *     Every field has a default so a bare Cancel request works; a newer
+         *     assistant sends optional fields only when their value differs from it.
+         */
+        EditingDispatchRunTerminationRequest: {
+            /**
+             * Action
+             * @default cancelled
+             * @enum {string}
+             */
+            action?: "cancelled" | "superseded";
+            /**
+             * Expected Status
+             * @default null
+             */
+            expected_status?: string | null;
+            /**
+             * Reason
+             * @default Cancelled.
+             */
+            reason?: string;
+            /**
+             * Replacement Run Id
+             * @default null
+             */
+            replacement_run_id?: string | null;
+        };
         /** EnableCollaborationRequest */
         EnableCollaborationRequest: {
             /** Expected Revision */
