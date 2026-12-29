@@ -379,7 +379,7 @@
     gap: 0.3rem;
     flex: 1;
     min-width: 10rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .input {
@@ -396,7 +396,7 @@
   }
   p {
     margin-top: 0.55rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--muted);
   }

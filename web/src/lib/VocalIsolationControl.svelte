@@ -16,10 +16,7 @@
   >
   <label class="mt-3 block text-sm font-semibold"
     >Vocal isolation
-    <select
-      bind:value
-      class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
-    >
+    <select bind:value class="input mt-2 w-full">
       {#if value === ''}<option value="" disabled>Saved default</option>{/if}
       <option value="off">Off · use the original audio</option>
       <option value="htdemucs"

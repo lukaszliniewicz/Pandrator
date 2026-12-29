@@ -115,19 +115,19 @@
     background: var(--paper-strong);
     padding: 1rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     line-height: 1.65;
   }
   .add {
     border-radius: 0.2rem;
-    background: color-mix(in srgb, #22c55e 22%, transparent);
-    color: color-mix(in srgb, #15803d 85%, var(--ink));
+    background: color-mix(in srgb, var(--success) 22%, transparent);
+    color: color-mix(in srgb, var(--success) 85%, var(--ink));
     text-decoration: none;
   }
   .remove {
     border-radius: 0.2rem;
-    background: color-mix(in srgb, #ef4444 20%, transparent);
-    color: color-mix(in srgb, #b91c1c 85%, var(--ink));
+    background: color-mix(in srgb, var(--danger) 20%, transparent);
+    color: color-mix(in srgb, var(--danger) 85%, var(--ink));
     text-decoration: line-through;
     text-decoration-thickness: 0.08em;
   }

@@ -988,7 +988,7 @@
                 !settingsDirty}
               onclick={() => void saveSettings()}
               >Save generation defaults</button
-            >{#if settingsDirty}<span class="text-xs text-amber-700"
+            >{#if settingsDirty}<span class="text-xs text-[var(--warning)]"
                 >Unsaved settings</span
               ><button
                 class="btn btn-secondary"
@@ -1210,7 +1210,7 @@
         >{/if}
       {#if selected.stale}<div
           role="status"
-          class="space-y-2 text-sm text-amber-700"
+          class="space-y-2 text-sm text-[var(--warning)]"
           data-testid="performance-stale-plan"
         >
           {#if selected.status === 'adopted' && (selected.changed_segment_count ?? 0) > 0}<p
@@ -1545,7 +1545,7 @@
                 disabled={blocked || !validWindows || Boolean(parseError)}
                 onclick={() => void compilePreview()}
                 >Preview model request</button
-              >{#if editorDirty}<span class="text-xs text-amber-700"
+              >{#if editorDirty}<span class="text-xs text-[var(--warning)]"
                   >Unsaved block changes</span
                 >{/if}
             </div>

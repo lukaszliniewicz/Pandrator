@@ -230,14 +230,18 @@
       {/if}
       <div class="mt-6 grid gap-3 sm:grid-cols-2">
         <label class="text-sm font-semibold"
-          >Source language<select bind:value={sourceLanguage} class="field"
+          >Source language<select
+            bind:value={sourceLanguage}
+            class="input mt-1.5 w-full"
             >{#each LANGUAGE_OPTIONS as item}<option value={item.value}
                 >{item.label}</option
               >{/each}</select
           ></label
         >
         {#if transformations.translate}<label class="text-sm font-semibold"
-            >Target language<select bind:value={targetLanguage} class="field"
+            >Target language<select
+              bind:value={targetLanguage}
+              class="input mt-1.5 w-full"
               >{#each LANGUAGE_OPTIONS.filter((item) => item.value !== 'auto') as item}<option
                   value={item.value}>{item.label}</option
                 >{/each}</select
@@ -272,7 +276,7 @@
                     value={speechOptimizationTiming}
                     onchange={(event) =>
                       setSpeechOptimizationTiming(event.currentTarget.value)}
-                    class="mt-3 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs"
+                    class="input input-sm mt-3 w-full"
                     ><option value="document"
                       >Before generation · reviewable revision</option
                     ><option value="generation"
@@ -307,7 +311,7 @@
               class="mt-5 block text-sm font-semibold"
               >Translation input<select
                 bind:value={payload.value.inputs.translation}
-                class="field"
+                class="input mt-1.5 w-full"
                 ><option value="source">Source / transcription directly</option
                 ><option value="correction" disabled={!transformations.correct}
                   >Corrected subtitles</option
@@ -317,7 +321,7 @@
               class="mt-4 block text-sm font-semibold"
               >Generation input<select
                 bind:value={payload.value.inputs.generation}
-                class="field"
+                class="input mt-1.5 w-full"
                 ><option value="source">Source text/subtitles</option><option
                   value="correction"
                   disabled={!transformations.correct}>Correction</option
@@ -357,7 +361,7 @@
         ><button
           onclick={save}
           disabled={saving}
-          class="rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white"
+          class="rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white"
           >{saving ? 'Saving…' : 'Save workflow'}</button
         >
       </footer>
@@ -366,15 +370,6 @@
 </div>
 
 <style>
-  .field {
-    margin-top: 0.5rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
-    padding: 0.65rem 0.75rem;
-    font-weight: 400;
-  }
   .workspace-kind {
     display: flex;
     flex-direction: column;
@@ -386,7 +381,7 @@
   }
   .workspace-kind span {
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     line-height: 1.45;
   }
   .workspace-kind.active {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { ArrowRight, Eye, Search } from '@lucide/svelte';
+  import { ArrowRight, Search } from '@lucide/svelte';
   import { appState } from '$lib/app-state.svelte';
   import { errorMessage } from '$lib/errors';
   import { languageLabel } from '$lib/language-registry';
@@ -50,8 +50,7 @@
 
 <svelte:head><title>Shared with me · Pandrator</title></svelte:head>
 <div class="mx-auto max-w-5xl">
-  <p class="section-label flex items-center gap-2"><Eye size={17} />Can view</p>
-  <h1 class="mt-2 text-3xl font-semibold tracking-tight">Shared with me</h1>
+  <h1 class="text-3xl font-semibold tracking-tight">Shared with me</h1>
   <p class="muted mt-3 max-w-2xl text-sm">
     Read projects shared with your account and download their existing outputs.
     Projects you can edit are in your workspaces.
@@ -73,7 +72,7 @@
         >Find a shared project</label
       ><input
         id="shared-project-search"
-        class="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2"
+        class="input min-w-0 flex-1"
         bind:value={query}
         maxlength="255"
         placeholder="Find a shared project"

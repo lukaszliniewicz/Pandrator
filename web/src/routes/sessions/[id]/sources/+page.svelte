@@ -158,12 +158,12 @@
     </div>
     <button
       onclick={() => (sourceDialog = true)}
-      class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white"
+      class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white"
       ><Plus size={16} /> Add source</button
     >
   </div>
   {#if error}<p
-      class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+      class="mt-4 rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}{#if message}<p
@@ -187,10 +187,10 @@
           </div>
           <div class="min-w-0 flex-1">
             <h3 class="truncate font-semibold">{source.display_name}</h3>
-            <div class="muted mt-1 text-xs uppercase">
+            <div class="muted mt-1 text-xs">
               {source.kind} · {source.attachment.role}
             </div>
-            <div class="mt-2 flex flex-wrap gap-2 text-[.68rem] font-semibold">
+            <div class="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
               <span class:current={source.attachment.is_current} class="badge"
                 >{source.attachment.is_current
                   ? 'Current input'
@@ -287,7 +287,7 @@
     border: 1px solid var(--line);
     border-radius: 0.65rem;
     padding: 0.5rem 0.7rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .action.primary {
@@ -298,7 +298,7 @@
     background: var(--action-hover);
   }
   .action.danger {
-    color: #dc4b4b;
+    color: var(--danger);
   }
   .badge {
     border-radius: 999px;

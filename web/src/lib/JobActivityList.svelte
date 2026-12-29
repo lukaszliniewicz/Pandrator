@@ -364,7 +364,7 @@
                 style={`width:${progressPercent(job)}%`}
               ></div>
             </div>
-            <div class="muted mt-1 text-right text-[.65rem]">
+            <div class="muted mt-1 text-right text-xs">
               {progressPercent(job)}%
             </div>
           </div>
@@ -397,7 +397,7 @@
                 onclick={() => cancel(job)}
                 disabled={canceling[job.id] ||
                   job.status === 'cancel_requested'}
-                class="btn btn-sm border-red-400/40 text-[var(--danger)]"
+                class="btn btn-sm border-[var(--danger)]/40 text-[var(--danger)]"
                 ><Ban size={14} />
                 {canceling[job.id] || job.status === 'cancel_requested'
                   ? 'Canceling...'
@@ -412,8 +412,7 @@
           class="job-log border-t border-[var(--line)] bg-[var(--paper)] px-4 py-3"
         >
           <div class="mb-2 flex items-center justify-between gap-3">
-            <strong class="text-xs uppercase tracking-wider">Job log</strong
-            ><button
+            <strong class="text-xs">Job log</strong><button
               onclick={() => loadLogs(job.id, true)}
               disabled={loading[job.id]}
               class="btn btn-sm btn-quiet"
@@ -466,7 +465,7 @@
             </p>
           {:else if logs[job.id]?.length}
             <div
-              class="max-h-96 overflow-auto rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] font-mono text-[.72rem] leading-5"
+              class="max-h-96 overflow-auto rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] font-mono text-xs leading-5"
             >
               {#each logs[job.id] as event (event.id)}
                 <div
@@ -512,11 +511,11 @@
 
 <style>
   .error-line {
-    background: color-mix(in srgb, #ef4444 8%, transparent);
-    color: #dc2626;
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+    color: var(--danger);
   }
   .warning-line {
-    background: color-mix(in srgb, #f59e0b 8%, transparent);
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
   }
   @media (max-width: 640px) {
     .log-line {

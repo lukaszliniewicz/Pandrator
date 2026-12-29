@@ -662,7 +662,7 @@
     </div>
   </div>
   {#if error}<p
-      class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+      class="mt-4 rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}{#if message}<p
@@ -675,7 +675,7 @@
       <div class="mt-5 max-w-xl">
         <label
           >Subtitle text<select
-            class="field"
+            class="input mt-1.5 w-full"
             value={String(value('subtitle_text_source', 'current'))}
             onchange={(event) =>
               set('subtitle_text_source', event.currentTarget.value)}
@@ -718,7 +718,7 @@
           >Export target<select
             value={exportMode}
             onchange={(event) => set('export_mode', event.currentTarget.value)}
-            class="field"
+            class="input mt-1.5 w-full"
             ><option value="subtitles">Subtitle file</option><option
               value="text">Concatenated text</option
             ></select
@@ -729,7 +729,7 @@
               value={String(value('subtitle_format', 'srt'))}
               onchange={(event) =>
                 set('subtitle_format', event.currentTarget.value)}
-              class="field"
+              class="input mt-1.5 w-full"
               ><option value="srt">SubRip (.srt)</option><option value="vtt"
                 >WebVTT (.vtt)</option
               ></select
@@ -740,7 +740,7 @@
             value={String(value('subtitle_selection', 'source'))}
             onchange={(event) =>
               set('subtitle_selection', event.currentTarget.value)}
-            class="field"
+            class="input mt-1.5 w-full"
             ><option value="auto">Automatic (available documents)</option
             ><option value="source" disabled={unavailableSource}
               >Source / corrected</option
@@ -751,7 +751,8 @@
               disabled={unavailableSource || unavailableTranslation}
               >Source and translation</option
             ></select
-          >{#if subtitleChoiceIssue}<small class="mt-2 block text-amber-700"
+          >{#if subtitleChoiceIssue}<small
+              class="mt-2 block text-[var(--warning)]"
               >{subtitleChoiceIssue}</small
             >{/if}
         </label>
@@ -760,7 +761,7 @@
             value={String(value('language', ''))}
             oninput={(event) => set('language', event.currentTarget.value)}
             placeholder="en"
-            class="field"
+            class="input mt-1.5 w-full"
           /></label
         >
       </div>
@@ -781,7 +782,7 @@
               >Format<select
                 value={String(value('format', 'wav'))}
                 onchange={(event) => set('format', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
                 ><option value="m4b">M4B audiobook</option><option value="mp3"
                   >MP3</option
                 ><option value="opus">Opus</option><option value="flac"
@@ -793,7 +794,7 @@
                 >Bitrate<input
                   value={String(value('bitrate', '192k'))}
                   oninput={(event) => set('bitrate', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >{/if}
           {/if}
@@ -802,35 +803,35 @@
               value={String(value('language', ''))}
               oninput={(event) => set('language', event.currentTarget.value)}
               placeholder="en"
-              class="field"
+              class="input mt-1.5 w-full"
             /></label
           >
           {#if exportMode !== 'subtitles'}<label
               >Title<input
                 value={String(value('title', ''))}
                 oninput={(event) => set('title', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
               /></label
             >{/if}
           {#if ['media', 'audio'].includes(exportMode)}<label
               >Author / artist<input
                 value={String(value('artist', ''))}
                 oninput={(event) => set('artist', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
               /></label
             >
             <label
               >Album / series<input
                 value={String(value('album', ''))}
                 oninput={(event) => set('album', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
               /></label
             >
             <label
               >Genre<input
                 value={String(value('genre', 'Audiobook'))}
                 oninput={(event) => set('genre', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
               /></label
             >
             <div
@@ -871,7 +872,7 @@
               value={coverId}
               onchange={(event) =>
                 set('cover_artifact_id', event.currentTarget.value)}
-              class="field mt-3"
+              class="input w-full mt-3"
               ><option value="">No cover</option>{#each images as image}<option
                   value={image.id}>{artifactFilename(image)}</option
                 >{/each}</select
@@ -901,7 +902,7 @@
               value={exportMode}
               onchange={(event) =>
                 set('export_mode', event.currentTarget.value)}
-              class="field"
+              class="input mt-1.5 w-full"
               ><option value="media"
                 >{hasSourceVideo
                   ? 'Rendered video'
@@ -918,7 +919,7 @@
                   value={audioMode}
                   onchange={(event) =>
                     set('audio_mode', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   ><option value="mixed"
                     >Mixed source and voiceover (recommended)</option
                   ><option value="preserve">Preserve source audio</option
@@ -937,7 +938,7 @@
                   value={subtitleMode}
                   onchange={(event) =>
                     set('subtitle_mode', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   ><option value="none">No subtitles</option><option
                     value="soft">Soft / selectable tracks</option
                   ><option value="burned">Burned into video</option></select
@@ -947,10 +948,10 @@
                     value={String(value('burn_audio_bitrate', '192k'))}
                     oninput={(event) =>
                       set('burn_audio_bitrate', event.currentTarget.value)}
-                    class="field"
+                    class="input mt-1.5 w-full"
                     placeholder="192k"
                     inputmode="text"
-                  /><span class="muted mt-1 block text-[.68rem] font-normal"
+                  /><span class="muted mt-1 block text-xs font-normal"
                     >Used for the new voiceover or mixed MP4 soundtrack.</span
                   ></label
                 >{/if}
@@ -958,7 +959,7 @@
                 >Audio format<select
                   value={String(value('format', 'wav'))}
                   onchange={(event) => set('format', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   ><option value="wav">PCM WAV</option><option value="mp3"
                     >MP3</option
                   ><option value="opus">Opus</option><option value="flac"
@@ -970,7 +971,7 @@
                     value={String(value('bitrate', '192k'))}
                     oninput={(event) =>
                       set('bitrate', event.currentTarget.value)}
-                    class="field"
+                    class="input mt-1.5 w-full"
                   /></label
                 >{/if}{/if}
           {:else if exportMode === 'subtitles'}<label
@@ -978,7 +979,7 @@
                 value={String(value('subtitle_format', 'srt'))}
                 onchange={(event) =>
                   set('subtitle_format', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
                 ><option value="srt">SubRip (.srt)</option><option value="vtt"
                   >WebVTT (.vtt)</option
                 ></select
@@ -989,7 +990,7 @@
                 value={String(value('subtitle_selection', 'auto'))}
                 onchange={(event) =>
                   set('subtitle_selection', event.currentTarget.value)}
-                class="field"
+                class="input mt-1.5 w-full"
                 ><option value="auto">Automatic (available documents)</option
                 ><option value="source" disabled={unavailableSource}
                   >Source / corrected</option
@@ -1000,7 +1001,8 @@
                   disabled={unavailableSource || unavailableTranslation}
                   >Source and translation</option
                 ></select
-              >{#if subtitleChoiceIssue}<small class="mt-2 block text-amber-700"
+              >{#if subtitleChoiceIssue}<small
+                  class="mt-2 block text-[var(--warning)]"
                   >{subtitleChoiceIssue}</small
                 >{/if}
             </label>{/if}
@@ -1044,7 +1046,7 @@
                   value={Number(value('mix_source_gain_db', 0))}
                   onchange={(event) => commitLevel(event, 'mix_source_gain_db')}
                   onblur={(event) => restoreLevel(event, 'mix_source_gain_db')}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1056,7 +1058,7 @@
                   value={Number(value('mix_voice_gain_db', 0))}
                   onchange={(event) => commitLevel(event, 'mix_voice_gain_db')}
                   onblur={(event) => restoreLevel(event, 'mix_voice_gain_db')}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1064,7 +1066,7 @@
                   value={String(value('mix_ducking', 'strong'))}
                   onchange={(event) =>
                     set('mix_ducking', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   ><option value="very_strong"
                     >Very strong (voice priority)</option
                   ><option value="strong">Strong (recommended)</option><option
@@ -1083,7 +1085,7 @@
                   value={Number(value('mix_voice_lufs', -16))}
                   onchange={(event) => commitLevel(event, 'mix_voice_lufs')}
                   onblur={(event) => restoreLevel(event, 'mix_voice_lufs')}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1094,7 +1096,7 @@
                   value={Number(value('mix_attack_ms', 25))}
                   onchange={(event) => commitLevel(event, 'mix_attack_ms')}
                   onblur={(event) => restoreLevel(event, 'mix_attack_ms')}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1105,7 +1107,7 @@
                   value={Number(value('mix_release_ms', 350))}
                   onchange={(event) => commitLevel(event, 'mix_release_ms')}
                   onblur={(event) => restoreLevel(event, 'mix_release_ms')}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
             </div>
@@ -1120,7 +1122,7 @@
                   step="1"
                   bind:value={previewStartSeconds}
                   placeholder="Auto"
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <div class="min-w-48 flex-1 text-xs">
@@ -1177,7 +1179,7 @@
                       'synchronization_delay_ms',
                       Number(event.currentTarget.value)
                     )}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1192,7 +1194,7 @@
                       'synchronization_speed',
                       Number(event.currentTarget.value)
                     )}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1209,7 +1211,7 @@
                       'synchronization_sentence_gap_ms',
                       Number(event.currentTarget.value)
                     )}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
               <label
@@ -1226,7 +1228,7 @@
                       'synchronization_min_block_gap_ms',
                       Number(event.currentTarget.value)
                     )}
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               >
             </div>
@@ -1284,7 +1286,7 @@
                   value={String(value('burn_video_resolution', 'source'))}
                   onchange={(event) =>
                     set('burn_video_resolution', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   ><option value="source">Source resolution</option><option
                     value="360p">360p</option
                   ><option value="480p">480p</option><option value="720p"
@@ -1298,7 +1300,7 @@
                   value={String(value('burn_video_encoder', 'libx264'))}
                   onchange={(event) =>
                     set('burn_video_encoder', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   >{#if !burnVideoEncoders.some((item) => item.id === String(value('burn_video_encoder', 'libx264')))}<option
                       value={String(value('burn_video_encoder', 'libx264'))}
                       >{String(value('burn_video_encoder', 'libx264'))} (currently
@@ -1319,14 +1321,14 @@
                   min="0"
                   max="51"
                   step="1"
-                  class="field"
+                  class="input mt-1.5 w-full"
                 /></label
               ><label
                 >Encoding speed<select
                   value={String(value('burn_video_speed', 'balanced'))}
                   onchange={(event) =>
                     set('burn_video_speed', event.currentTarget.value)}
-                  class="field"
+                  class="input mt-1.5 w-full"
                   ><option value="fast">Fast</option><option value="balanced"
                     >Balanced</option
                   ><option value="quality">Quality</option></select
@@ -1336,7 +1338,7 @@
                     value={String(value('burn_audio_codec', 'copy'))}
                     onchange={(event) =>
                       set('burn_audio_codec', event.currentTarget.value)}
-                    class="field"
+                    class="input mt-1.5 w-full"
                     ><option value="copy">Copy without transcoding</option
                     ><option value="aac">Transcode to AAC</option></select
                   ></label
@@ -1345,7 +1347,7 @@
                     value={String(value('burn_audio_bitrate', '192k'))}
                     oninput={(event) =>
                       set('burn_audio_bitrate', event.currentTarget.value)}
-                    class="field"
+                    class="input mt-1.5 w-full"
                   /></label
                 >{/if}
             </fieldset>
@@ -1366,24 +1368,6 @@
   />{/if}
 
 <style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.7rem;
-    background: var(--paper);
-    padding: 0.65rem 0.75rem;
-    font-weight: 400;
-    min-height: 2.75rem;
-    font-size: 0.9375rem;
-    line-height: 1.4;
-  }
-  .field:hover {
-    border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
-  }
-  select.field {
-    cursor: pointer;
-  }
   .tool {
     display: flex;
     align-items: center;

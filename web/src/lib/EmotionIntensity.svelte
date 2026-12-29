@@ -65,7 +65,7 @@
         Delivery is off; the value remains saved.{/if}
     </p>
     {#if active && native && (value! < native.min || value! > native.max)}<p
-        class="mt-2 text-xs text-amber-700"
+        class="mt-2 text-xs text-[var(--warning)]"
       >
         Outside this model’s range; retained, but not sent.
       </p>{/if}

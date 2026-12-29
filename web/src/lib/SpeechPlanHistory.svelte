@@ -532,7 +532,7 @@
     border-radius: 0.35rem;
     padding: 0.12rem 0.4rem;
     border: 1px solid var(--line);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .active-badge,

@@ -187,7 +187,7 @@
     height: 2px;
   }
   .risky .boundary-line {
-    background: #d97706;
+    background: var(--warning);
   }
   .boundary-trigger:hover .boundary-line,
   .boundary-trigger:focus-visible .boundary-line {
@@ -217,7 +217,7 @@
     padding: 0.65rem;
     color: var(--ink);
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2);
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-style: normal;
     font-weight: 500;
     line-height: 1.35;
@@ -230,7 +230,7 @@
   .reason-code {
     color: var(--muted);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.6rem;
+    font-size: 0.8125rem;
   }
   .measurements {
     display: flex;
@@ -255,7 +255,7 @@
     font-weight: 700;
   }
   .risks {
-    color: #b45309;
+    color: var(--warning);
   }
   .merge-action {
     display: inline-flex;

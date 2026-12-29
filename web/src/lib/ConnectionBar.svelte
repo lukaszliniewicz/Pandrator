@@ -16,9 +16,9 @@
 
 <div role="status" class="sticky top-16 z-30 md:top-3">
   {#if words}<div
-      class="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/40 bg-[var(--paper)] p-3 text-sm shadow-lg"
+      class="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--warning)]/40 bg-[var(--paper)] p-3 text-sm shadow-lg"
     >
-      <PlugZap class="shrink-0 text-amber-600" size={18} />
+      <PlugZap class="shrink-0 text-[var(--warning)]" size={18} />
       <span class="min-w-0 flex-1 basis-60">{words}</span>
       {#if appState.connection === 'updated'}<button
           class="btn btn-sm btn-primary"

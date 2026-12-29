@@ -49,7 +49,7 @@
     class="pointer-events-none fixed inset-x-4 bottom-4 z-[100] flex justify-center"
   >
     <div
-      class="pointer-events-auto flex max-w-xl items-start gap-3 rounded-xl border border-red-400/40 bg-[var(--paper)] p-3 text-sm shadow-lg"
+      class="pointer-events-auto flex max-w-xl items-start gap-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--paper)] p-3 text-sm shadow-lg"
     >
       <CircleAlert class="mt-0.5 shrink-0 text-[var(--danger)]" size={18} />
       <span class="min-w-0 break-words">{message}</span>

@@ -40,7 +40,7 @@
     <div class="relative mt-2">
       <select
         id="active-workspace"
-        class="min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+        class="input min-h-11 w-full"
         style:font-size="var(--workspace-select-font-size, 0.875rem)"
         style:appearance="var(--workspace-select-appearance, auto)"
         title={appState.activeWorkspace?.kind === 'personal'

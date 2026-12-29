@@ -110,7 +110,7 @@
     display: block;
     color: var(--muted);
     font-family: var(--font-sans, sans-serif);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     margin-top: 0.35rem;
   }

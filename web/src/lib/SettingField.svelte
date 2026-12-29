@@ -85,7 +85,7 @@
     {compact}
   />
   {#if typeof value === 'boolean'}
-    <span class="field boolean-field flex items-center gap-2"
+    <span class="input boolean-field mt-1.5 flex w-full items-center gap-2"
       ><input
         id={controlId}
         type="checkbox"
@@ -97,7 +97,7 @@
   {:else if choices}
     <select
       id={controlId}
-      class="field"
+      class="input mt-1.5 w-full"
       value={value ?? ''}
       onchange={(event) => onchange(cast(event.currentTarget.value))}
     >
@@ -126,7 +126,7 @@
         >{/each}
     </select>
   {:else if typeof value === 'number' && numberMeta.range}
-    <span class="field range-field"
+    <span class="input range-field mt-1.5 w-full"
       ><input
         id={controlId}
         type="range"
@@ -140,7 +140,7 @@
   {:else if typeof value === 'number'}
     <input
       id={controlId}
-      class="field"
+      class="input mt-1.5 w-full"
       type="number"
       {value}
       min={numberMeta.min}
@@ -157,7 +157,7 @@
       }}
     />
   {:else if value && typeof value === 'object'}
-    <span class="field block space-y-2">
+    <span class="input mt-1.5 block w-full space-y-2">
       {#each objectEntries as [key, item]}
         <span class="object-row"
           ><span class="min-w-0 text-xs font-semibold"
@@ -171,7 +171,7 @@
             aria-label={settingLabel(key)}
             value={String(item ?? '')}
             oninput={(event) => setObject(key, event.currentTarget.value)}
-            class="subfield"
+            class="input input-sm w-full"
           /><button
             type="button"
             onclick={() => removeObject(key)}
@@ -185,7 +185,7 @@
         ><input
           bind:value={newKey}
           placeholder="Add named value"
-          class="subfield min-w-0 flex-1"
+          class="input input-sm min-w-0 flex-1"
         /><button
           type="button"
           onclick={addObject}
@@ -196,13 +196,13 @@
   {:else if isMultiline(keyName)}
     <textarea
       id={controlId}
-      class="field min-h-24 resize-y"
+      class="input mt-1.5 w-full min-h-24 resize-y"
       value={String(value ?? '')}
       oninput={(event) => onchange(event.currentTarget.value)}></textarea>
   {:else}
     <input
       id={controlId}
-      class="field"
+      class="input mt-1.5 w-full"
       value={String(value ?? '')}
       oninput={(event) => onchange(event.currentTarget.value)}
     />
@@ -210,31 +210,8 @@
 </div>
 
 <style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    padding: 0.65rem 0.72rem;
-    font-weight: 400;
-    color: var(--ink);
-  }
-  .subfield {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.55rem;
-    background: var(--paper-strong);
-    padding: 0.45rem 0.55rem;
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--ink);
-  }
-  input.field,
-  select.field,
   .boolean-field,
   .range-field {
-    box-sizing: border-box;
     height: 2.75rem;
   }
   .range-field {
@@ -252,7 +229,7 @@
     min-width: 2.8rem;
     text-align: right;
     font-variant-numeric: tabular-nums;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .object-row {

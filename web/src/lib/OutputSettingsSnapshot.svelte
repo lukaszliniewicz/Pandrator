@@ -85,7 +85,7 @@
           <dl class="mt-2 space-y-1.5">
             {#each Object.entries(section.values) as [key, value] (key)}
               <div
-                class="grid grid-cols-[minmax(0,1fr)_minmax(6rem,1fr)] gap-3 text-[.7rem]"
+                class="grid grid-cols-[minmax(0,1fr)_minmax(6rem,1fr)] gap-3 text-xs"
               >
                 <dt class="muted">{humanize(key)}</dt>
                 <dd

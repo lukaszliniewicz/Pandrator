@@ -97,7 +97,8 @@
         {#each report.assets as asset}
           <li class="flex flex-wrap justify-between gap-x-3 gap-y-1">
             <span>{assetLabel(asset.kind)}</span>
-            <strong class={asset.status === 'missing' ? 'text-amber-700' : ''}
+            <strong
+              class={asset.status === 'missing' ? 'text-[var(--warning)]' : ''}
               >{asset.status === 'cached'
                 ? 'File present'
                 : asset.status === 'not_required'

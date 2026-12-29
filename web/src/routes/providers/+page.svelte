@@ -151,7 +151,7 @@
     border-radius: 0.55rem;
     padding: 0.55rem 1rem;
     color: var(--muted);
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .speech-tab.active {
@@ -162,7 +162,7 @@
     border-bottom: 2px solid transparent;
     padding: 0.65rem 0.85rem;
     color: var(--muted);
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .service-tab.active {

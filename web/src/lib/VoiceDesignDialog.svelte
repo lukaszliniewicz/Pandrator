@@ -652,7 +652,7 @@
             saving ||
             googleBusy ||
             Boolean(googleReceipt)}
-          class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+          class="input mt-1 w-full"
         >
           <option value="audio_cpp">audio.cpp · local models</option>
           {#each googleDesignServices as service}<option value={service.id}
@@ -697,7 +697,7 @@
 
         {#if error}<div
             role="alert"
-            class="mt-5 flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+            class="mt-5 flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
           >
             <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span
             >
@@ -752,7 +752,7 @@
                 bind:value={designModel}
                 onchange={invalidatePreview}
                 disabled={generating || saving || !designModels.length}
-                class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                class="input mt-1 w-full"
               >
                 {#if !designModels.length}<option value=""
                     >Install a voice-design model</option
@@ -768,7 +768,7 @@
                 bind:value={targetVoiceId}
                 onchange={chooseTarget}
                 disabled={generating || saving}
-                class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                class="input mt-1 w-full"
                 ><option value="">A new library voice</option
                 >{#each availableVoices as voice}<option value={voice.id}
                     >Existing · {voice.name}</option
@@ -781,7 +781,7 @@
                   maxlength="255"
                   disabled={generating || saving}
                   placeholder="e.g. Measured lecturer"
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                  class="input mt-1 w-full"
                 /></label
               >{:else}<div
                 class="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
@@ -802,7 +802,7 @@
                   onchange={chooseLanguage}
                   maxlength="40"
                   placeholder="e.g. en, pl, ja"
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                  class="input mt-1 w-full"
                 />
                 <span class="muted mt-1 block text-xs font-normal"
                   >Upstream reports broad language coverage without a complete
@@ -812,7 +812,7 @@
                   bind:value={language}
                   onchange={chooseLanguage}
                   disabled={generating || saving}
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                  class="input mt-1 w-full"
                 >
                   {#if !(language in languageChoices)}<option
                       value={language}
@@ -832,7 +832,7 @@
                 >Candidates per audition<select
                   bind:value={candidateCount}
                   disabled={generating || saving}
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                  class="input mt-1 w-full"
                 >
                   {#each [1, 2, 3, 4] as count}<option value={count}
                       >{count} candidate{count === 1 ? '' : 's'}</option
@@ -868,7 +868,7 @@
                     max="4294967295"
                     aria-invalid={!validSeed}
                     disabled={generating || saving || !fixedSeed}
-                    class="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-mono font-normal"
+                    class="input min-w-0 flex-1 font-mono"
                   /><button
                     type="button"
                     onclick={chooseAnotherSeed}
@@ -899,7 +899,7 @@
               maxlength="4000"
               disabled={generating || saving}
               placeholder="Warm, thoughtful middle-aged lecturer; intimate microphone; measured pace; gentle confidence…"
-              class="mt-1 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal leading-relaxed"
+              class="input mt-1 w-full resize-y leading-relaxed"
             ></textarea><span class="muted mt-1 block text-xs font-normal"
               >Describe identity, age, accent, texture, pace, emotion, and
               recording style. Avoid naming a real person.</span
@@ -913,7 +913,7 @@
               rows="4"
               maxlength="1000"
               disabled={generating || saving}
-              class="mt-1 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal leading-relaxed"
+              class="input mt-1 w-full resize-y leading-relaxed"
             ></textarea><span class="muted mt-1 block text-xs font-normal"
               >These exact words are sent to the selected model and saved as the
               sample's transcript. The suggested passage is translated for each

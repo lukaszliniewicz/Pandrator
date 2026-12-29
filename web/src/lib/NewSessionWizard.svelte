@@ -624,10 +624,7 @@
   >
     <header class="flex items-start justify-between gap-4">
       <div>
-        <div class="section-label">
-          New project: {KIND_LABELS[kind]} · step {step} of 4
-        </div>
-        <h1 id="wizard-title" class="mt-1 text-2xl font-semibold">
+        <h1 id="wizard-title" class="text-2xl font-semibold">
           {step === 1
             ? 'What would you like to make?'
             : step === 2
@@ -636,6 +633,9 @@
                 ? 'Choose the result'
                 : 'Review your project'}
         </h1>
+        <p class="muted mt-1 text-sm">
+          New project: {KIND_LABELS[kind]} · step {step} of 4
+        </p>
         {#if destinationWorkspace}<p class="muted mt-2 text-sm">
             Create in {destinationWorkspace.kind === 'personal'
               ? 'My workspace (private)'
@@ -679,7 +679,7 @@
     </fieldset>
     {#if error}<div
         role="alert"
-        class="mt-5 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm"
+        class="mt-5 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm"
       >
         {error}
       </div>{/if}
@@ -724,7 +724,7 @@
               type="file"
               accept={kind === 'media_edit' ? ACCEPT_VIDEO : undefined}
               bind:files={sourceFiles}
-              class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3"
+              class="input mt-2 block w-full"
             /></label
           >
         {:else if sourceMode === 'paste'}
@@ -733,8 +733,7 @@
             bind:value={pastedText}
             rows="8"
             placeholder="Paste text here…"
-            class="w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4"
-          ></textarea>
+            class="input w-full"></textarea>
           <div class="mt-2">
             <SearchReplaceBar
               texts={[pastedText]}
@@ -752,7 +751,7 @@
               bind:value={sourceUrl}
               type="url"
               placeholder="https://www.youtube.com/watch?v=…"
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
             /></label
           >
           <p class="muted mt-3 text-xs leading-relaxed">
@@ -764,7 +763,7 @@
             >Source library<select
               bind:value={sourceAssetId}
               disabled={sourcesBusy}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
               >{#each reusableCandidates as source}<option value={source.id}
                   >{source.display_name} · {source.kind}</option
                 >{/each}</select
@@ -813,7 +812,7 @@
                 type="file"
                 accept=".srt,.vtt,.txt,text/plain,text/vtt,application/x-subrip"
                 bind:files={captionFiles}
-                class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3"
+                class="input mt-2 block w-full"
               /></label
             >
             <p class="muted mt-2 text-xs leading-relaxed">
@@ -865,7 +864,7 @@
           {/if}<label class="text-sm font-semibold"
             >Narration language<select
               bind:value={sourceLanguage}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
               >{#each LANGUAGE_OPTIONS.filter((item) => item.value !== 'auto') as item}<option
                   value={item.value}>{item.label}</option
                 >{/each}</select
@@ -876,7 +875,7 @@
               bind:value={
                 () => audiobookFormat, (next) => (chosenFormat = next)
               }
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
               ><option value="m4b">M4B · chapters, metadata, and cover</option
               ><option value="mp3">MP3</option><option value="opus">Opus</option
               ><option value="flac">FLAC</option><option value="wav"
@@ -910,7 +909,7 @@
           <label class="text-sm font-semibold"
             >Source language<select
               bind:value={sourceLanguage}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
               >{#each LANGUAGE_OPTIONS as item}<option value={item.value}
                   >{item.label}</option
                 >{/each}</select
@@ -929,7 +928,7 @@
             >{/if}<label class="text-sm font-semibold">
             Translation workflow<select
               bind:value={translationMode}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
             >
               <option value="none">Source language only</option>
               <option value="single">Translate into one language</option>
@@ -991,7 +990,7 @@
           {#if translate}<label class="text-sm font-semibold"
               >Target language<select
                 bind:value={targetLanguage}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+                class="input mt-2 w-full"
                 >{#each LANGUAGE_OPTIONS.filter((item) => item.value !== 'auto') as item}<option
                     value={item.value}>{item.label}</option
                   >{/each}</select
@@ -1017,7 +1016,7 @@
             >{/if}{#if kind === 'subtitles'}<label class="text-sm font-semibold"
               >Export as<select
                 bind:value={subtitleExport}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+                class="input mt-2 w-full"
                 ><option value="srt">SubRip (.srt)</option><option value="vtt"
                   >WebVTT (.vtt)</option
                 ><option value="text">Concatenated plain text (.txt)</option
@@ -1029,7 +1028,7 @@
             >{:else}<label class="text-sm font-semibold"
               >Video subtitles<select
                 bind:value={subtitleMode}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+                class="input mt-2 w-full"
                 ><option value="none">No subtitle track</option><option
                   value="soft">Soft / selectable subtitles</option
                 ><option value="burned">Burn into video</option></select
@@ -1043,7 +1042,7 @@
           <label class="text-sm font-semibold"
             >Project name<input
               bind:value={name}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3"
+              class="input mt-2 w-full"
             /></label
           >
           <p class="muted mt-3 text-sm">
@@ -1085,10 +1084,13 @@
       {#if duplicateSession && !creating}
         <div
           role="alert"
-          class="mt-5 rounded-2xl border border-amber-400/50 bg-amber-500/10 p-4"
+          class="mt-5 rounded-2xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4"
         >
           <div class="flex items-start gap-3">
-            <CircleAlert class="mt-0.5 shrink-0 text-amber-600" size={19} />
+            <CircleAlert
+              class="mt-0.5 shrink-0 text-[var(--warning)]"
+              size={19}
+            />
             <div>
               <strong class="text-sm"
                 >A project named “{duplicateSession.name}” already exists.</strong
@@ -1111,7 +1113,7 @@
               disabled={creating ||
                 Boolean(createdSessionId) ||
                 !languageSelectionValid}
-              class="flex items-center gap-2 rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)]"
+              class="flex items-center gap-2 rounded-xl border border-[var(--danger)]/40 px-4 py-2.5 text-sm font-semibold text-[var(--danger)]"
               ><Trash2 size={15} />
               {creating ? 'Replacing...' : 'Replace older project'}</button
             >
@@ -1215,7 +1217,7 @@
   .choice span,
   .option small {
     color: var(--muted);
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
   }
   .source-choice {

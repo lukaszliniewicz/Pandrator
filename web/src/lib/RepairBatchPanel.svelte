@@ -249,7 +249,7 @@
     gap: 0.45rem;
   }
   .explanation {
-    font-size: 0.76rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     margin-top: 0.4rem;
   }
@@ -275,7 +275,7 @@
     gap: 0.75rem;
     border-bottom: 1px solid var(--line);
     padding: 0.5rem 0;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
   }
   li > div {
     min-width: 0;

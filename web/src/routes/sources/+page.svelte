@@ -188,7 +188,7 @@
     </div>
     <div class="flex items-center gap-3">
       <label
-        class="flex cursor-pointer items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-white"
+        class="flex cursor-pointer items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-3 text-sm font-semibold text-white"
         ><Plus size={17} />{uploading
           ? `Uploading ${Math.round(progress * 100)}%`
           : 'Add source'}<input
@@ -211,7 +211,7 @@
     </div>
   </header>
   {#if error}<p
-      class="mt-4 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+      class="mt-4 rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}{#if message}<p
@@ -220,7 +220,7 @@
       {message}
     </p>{/if}
   <div
-    class="mt-7 flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-4"
+    class="mt-7 flex items-center gap-3 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-4"
   >
     <Search class="muted" size={17} /><input
       bind:value={search}
@@ -231,9 +231,7 @@
   </div>
   <div class="mt-3 flex flex-wrap items-end gap-3">
     <label class="text-xs font-semibold"
-      >Type<select
-        bind:value={category}
-        class="mt-1 block rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+      >Type<select bind:value={category} class="input mt-1 block"
         ><option value="">All types</option
         >{#each SOURCE_CATEGORIES as option}<option value={option.value}
             >{option.label}</option
@@ -241,18 +239,14 @@
       ></label
     >
     <label class="text-xs font-semibold"
-      >Usage<select
-        bind:value={usage}
-        class="mt-1 block rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+      >Usage<select bind:value={usage} class="input mt-1 block"
         ><option value="">Any usage</option><option value="used"
           >Attached to projects</option
         ><option value="unused">Unattached</option></select
       ></label
     >
     <label class="text-xs font-semibold"
-      >Sort<select
-        bind:value={sort}
-        class="mt-1 block rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+      >Sort<select bind:value={sort} class="input mt-1 block"
         ><option value="updated">Recently updated</option><option value="name"
           >Name</option
         ><option value="size">Largest first</option><option value="references"
@@ -296,7 +290,7 @@
             {#if editingId === item.id}<div class="flex gap-1">
                 <input
                   bind:value={editName}
-                  class="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1 text-sm"
+                  class="input input-sm min-w-0 flex-1"
                 /><button
                   onclick={() => rename(item)}
                   aria-label="Save source name"><Save size={15} /></button
@@ -316,7 +310,7 @@
                   aria-label="Rename source"><Pencil size={14} /></button
                 >
               </div>{/if}
-            <div class="muted mt-1 text-xs uppercase">
+            <div class="muted mt-1 text-xs">
               {item.kind} · {item.state}
             </div>
           </div>
@@ -452,11 +446,11 @@
     border: 1px solid var(--line);
     border-radius: 0.65rem;
     padding: 0.5rem 0.7rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .action.danger {
-    color: #dc4b4b;
+    color: var(--danger);
   }
   .action:disabled {
     cursor: not-allowed;
@@ -471,7 +465,7 @@
     border-radius: 0.75rem;
     padding: 0.55rem 0.7rem;
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .trash-toggle.active {

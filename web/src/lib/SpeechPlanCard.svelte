@@ -105,7 +105,7 @@
           {/if}
         </p>
         {#if notCarried}<p
-            class="text-sm text-amber-700"
+            class="text-sm text-[var(--warning)]"
             role="status"
             data-testid="speech-plan-not-carried"
           >
@@ -136,7 +136,7 @@
           />
         </div>
       </details>{/if}
-    {#if plan?.warning}<p class="text-sm text-amber-700" role="status">
+    {#if plan?.warning}<p class="text-sm text-[var(--warning)]" role="status">
         {plan.warning}
       </p>{/if}
     {#if plan?.blocked_reason}<p class="muted text-sm">

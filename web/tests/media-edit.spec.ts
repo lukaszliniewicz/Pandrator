@@ -259,7 +259,7 @@ async function editor(
       .click();
   } else {
     await page.getByRole('button', { name: 'Process', exact: true }).click();
-    await page.getByRole('button', { name: /Configured LLM/ }).click();
+    await page.getByRole('button', { name: /A language model/ }).click();
     await page
       .getByRole('button', { name: 'Generate proposal', exact: true })
       .click();
@@ -792,4 +792,29 @@ test('a recording the browser cannot play gets a playable preview', async ({
   await expect(
     page.getByRole('button', { name: 'Prepare a playable preview' })
   ).toHaveCount(0);
+});
+
+test('a task that waits for an assistant can be cancelled', async ({
+  page
+}) => {
+  const { server, url } = await cutEditor(page);
+  server.run = { id: 'waiting-task', status: 'ready' };
+  await page.route(
+    '**/api/v1/media-edit-dispatch-runs/waiting-task/terminate',
+    async (route) => {
+      expect(route.request().headers()['idempotency-key']).toBeTruthy();
+      server.run!.status = 'cancelled';
+      await route.fulfill({ json: server.run });
+    }
+  );
+  await page.goto(url);
+  await expect(page.getByText('Waiting for your assistant')).toBeVisible();
+  await button(page, 'Cancel task').click();
+  await expect(page.getByText('The task was cancelled')).toBeVisible();
+  await expect(button(page, 'Cancel task')).toHaveCount(0);
+
+  // It has been said, so the next visit does not say it again.
+  await page.goto(url);
+  await expect(button(page, 'Save')).toBeVisible();
+  await expect(page.getByText('The task was cancelled')).toHaveCount(0);
 });

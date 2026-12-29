@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AssistantEditTask from '$lib/AssistantEditTask.svelte';
   import { projectLinkUrl } from '$lib/project-link-context';
   import WorkspacePane from '$lib/WorkspacePane.svelte';
   let transcriptOpen = $state(false);
@@ -836,10 +837,7 @@
       );
       if (ended.status === 'completed') {
         await load();
-        message =
-          'The passive proposal is ready. Review every red range before rendering.';
-      } else if (ended.status === 'failed')
-        error = ended.error_message || 'The passive media-edit task failed.';
+      }
     } catch (caught) {
       if (!leaving.signal.aborted) error = errorMessage(caught);
     } finally {
@@ -853,7 +851,12 @@
       const active = payload.items.find((item) =>
         ['ready', 'running', 'finalizing'].includes(item.status)
       );
-      passiveRun = active ?? payload.items[0] ?? null;
+      const latest = payload.items[0] ?? null;
+      passiveRun =
+        active ??
+        (latest && ['completed', 'failed'].includes(latest.status)
+          ? latest
+          : null);
       void followPassiveRun();
     } catch {
       // The editable plan remains usable if passive-run status is unavailable.
@@ -874,9 +877,20 @@
         instructions
       );
       proposalOpen = false;
-      message =
-        'Passive task created. A connected MCP agent can now claim the transcript and submit a proposal.';
       void followPassiveRun();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function cancelPassiveRun() {
+    if (!passiveRun || busy) return;
+    error = '';
+    busy = 'cancel-task';
+    try {
+      passiveRun = await mediaEditApi.cancelDispatch(passiveRun.id);
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -1152,7 +1166,7 @@
         ><button
           onclick={openProposal}
           disabled={Boolean(busy)}
-          title="Create a provider-free task for a connected MCP agent, or run the proposal with a configured LLM. Nothing is rendered automatically."
+          title="Ask your assistant or a language model which parts to cut. Nothing is rendered by itself."
           class="secondary"><Sparkles size={15} /> Process</button
         ><button
           onclick={openRender}
@@ -1175,7 +1189,7 @@
     </div>{/if}
   {#if timingCues.length}<section
       aria-label="Timing warnings"
-      class="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4"
+      class="rounded-2xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4"
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex min-w-0 items-start gap-2">
@@ -1249,57 +1263,11 @@
       </div>
     </div>{/if}
 
-  {#if passiveRun}<section
-      class="surface rounded-2xl border border-[var(--accent)]/30 p-4"
-      aria-live="polite"
-    >
-      <div class="flex min-w-0 items-start gap-3">
-        {#if passiveRun.status === 'ready'}<Bot
-            class="mt-0.5 shrink-0 text-[var(--accent)]"
-            size={19}
-          />{:else if ['running', 'finalizing'].includes(passiveRun.status)}<LoaderCircle
-            class="mt-0.5 shrink-0 animate-spin text-[var(--accent)]"
-            size={19}
-          />{:else if passiveRun.status === 'completed'}<Check
-            class="mt-0.5 shrink-0 text-emerald-500"
-            size={19}
-          />{:else}<CircleAlert
-            class="mt-0.5 shrink-0 text-[var(--danger)]"
-            size={19}
-          />{/if}
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <strong class="text-sm"
-              >{passiveRun.status === 'ready'
-                ? 'Waiting for an MCP agent'
-                : passiveRun.status === 'running'
-                  ? 'Agent is reviewing the recording'
-                  : passiveRun.status === 'finalizing'
-                    ? 'Applying the passive proposal'
-                    : passiveRun.status === 'completed'
-                      ? 'Passive proposal applied'
-                      : 'Passive task failed'}</strong
-            >
-            <span class="badge">provider-free</span>
-          </div>
-          <p class="muted mt-1 text-xs leading-relaxed">
-            {passiveRun.status === 'ready'
-              ? 'This durable task is ready to be claimed through Pandrator MCP. You can leave this page open or return later.'
-              : passiveRun.status === 'running'
-                ? 'The transcript and exact source revision are leased to an external agent. Pandrator will reject a stale result rather than rebase it.'
-                : passiveRun.status === 'finalizing'
-                  ? 'The submitted cue ranges are being validated and refined against local timing evidence.'
-                  : passiveRun.status === 'completed'
-                    ? 'A new unreviewed edit-plan revision was created. Review every red range before rendering.'
-                    : passiveRun.error_message ||
-                      'The task did not create a new edit-plan revision.'}
-          </p>
-          <p class="muted mt-1 font-mono text-[.62rem]">
-            task {passiveRun.id}
-          </p>
-        </div>
-      </div>
-    </section>{/if}
+  {#if passiveRun}<AssistantEditTask
+      run={passiveRun}
+      cancelling={busy === 'cancel-task'}
+      oncancel={cancelPassiveRun}
+    />{/if}
 
   {#if !workspaceState}<section
       class="surface grid min-h-56 place-items-center rounded-2xl"
@@ -1377,8 +1345,8 @@
         {#snippet tools()}{#if plan}<div class="space-y-5">
               {#if alignmentSummary}<details
                   class={alignmentSummary.reliable
-                    ? 'alignment-card rounded-2xl border border-emerald-400/35 bg-emerald-500/10'
-                    : 'alignment-card rounded-2xl border border-amber-400/40 bg-amber-500/10'}
+                    ? 'alignment-card rounded-2xl border border-[var(--success)]/40 bg-[var(--success-soft)]'
+                    : 'alignment-card rounded-2xl border border-[var(--warning)]/40 bg-[var(--warning-soft)]'}
                 >
                   <summary
                     class="flex cursor-pointer list-none items-center gap-2 p-4 text-sm"
@@ -1470,7 +1438,7 @@
                   <Clock3 class="muted" size={17} />
                 </div>
                 <label
-                  class="mt-4 flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3"
+                  class="mt-4 flex items-center gap-2 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-3"
                   ><Search class="muted" size={15} /><span class="sr-only"
                     >Search transcript</span
                   ><input
@@ -1832,12 +1800,12 @@
               onclick={() => (proposalMode = 'passive')}
             >
               <span class="proposal-mode-heading"
-                ><Bot size={17} /> Passive agent
+                ><Bot size={17} /> Your assistant
                 <span class="badge">recommended</span></span
               >
               <span class="muted"
-                >Create a durable MCP task. No configured provider or billing is
-                required.</span
+                >For Claude, Codex or another assistant connected to Pandrator.
+                It costs nothing more here.</span
               >
             </button>
             <button
@@ -1848,10 +1816,11 @@
               onclick={() => (proposalMode = 'configured')}
             >
               <span class="proposal-mode-heading"
-                ><Sparkles size={17} /> Configured LLM</span
+                ><Sparkles size={17} /> A language model</span
               >
               <span class="muted"
-                >Run inside Pandrator with one of your enabled provider models.</span
+                >Pandrator asks one of the models you have connected, which its
+                provider may charge for.</span
               >
             </button>
           </div>
@@ -1861,28 +1830,27 @@
             id="media-edit-instructions"
             bind:value={instructions}
             rows="8"
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal leading-relaxed text-[var(--ink)]"
-          ></textarea></label
+            class="input mt-2 w-full leading-relaxed"></textarea></label
         >
         {#if proposalMode === 'passive'}<div
             class="rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] p-4 text-sm"
           >
             <strong
               >{passiveActive
-                ? 'A passive task is already active'
+                ? 'A task is already waiting'
                 : 'What happens next'}</strong
             >
             <p class="muted mt-1 text-xs leading-relaxed">
               {passiveActive
-                ? `Task ${passiveRun?.id ?? ''} is still waiting, running, or applying its result. You can monitor it above, or choose Configured LLM without creating a duplicate passive task.`
-                : 'A connected agent claims one whole-recording transcript lease, submits cue ranges and reasons, and Pandrator applies the result only if this exact revision is still current. You may leave this page and return later.'}
+                ? 'You see it at the top of the page and can cancel it there. Or choose a language model here.'
+                : 'Your assistant reads the text of the recording and proposes cuts with a reason for each. They appear in the list when it is done, unless you have changed the cuts by then. You can leave this page.'}
             </p>
           </div>{:else}<div class="grid gap-3">
             <label class="text-sm font-semibold"
               >LLM model<select
                 bind:value={proposalModel}
                 disabled={proposalModelsLoading || !proposalModels.length}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal disabled:opacity-50"
+                class="input mt-2 w-full"
                 >{#if proposalModelsLoading}<option value="default"
                     >Loading configured models…</option
                   >{:else if !proposalModels.length}<option value="default"
@@ -1899,7 +1867,7 @@
               >
                 {proposalModelsError}
               </p>{:else if !proposalModelsLoading && !proposalModels.length}<p
-                class="rounded-xl bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-600"
+                class="rounded-xl bg-[var(--warning-soft)] p-3 text-xs leading-relaxed text-[var(--warning)]"
               >
                 No enabled LLM model is available. Use passive mode or configure
                 a provider first.
@@ -1931,8 +1899,8 @@
             />{:else}<Sparkles size={16} />{/if}
           {proposalMode === 'passive'
             ? passiveActive
-              ? 'Agent task already active'
-              : 'Create agent task'
+              ? 'A task is already waiting'
+              : 'Create the task'
             : 'Generate proposal'}</button
         >
       </div>
@@ -1994,7 +1962,7 @@
                   'burn_video_encoder',
                   event.currentTarget.value
                 )}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              class="input mt-2 w-full"
               >{#each renderEncoderOptions as item}<option value={item.id}
                   >{item.label}{item.hardware ? ' · verified' : ''}</option
                 >{/each}</select
@@ -2005,7 +1973,7 @@
               value={String(renderSetting('burn_video_speed', 'balanced'))}
               onchange={(event) =>
                 setRenderSetting('burn_video_speed', event.currentTarget.value)}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              class="input mt-2 w-full"
               ><option value="fast">Fast</option><option value="balanced"
                 >Balanced</option
               ><option value="quality">Quality</option></select
@@ -2019,7 +1987,7 @@
                   'burn_video_resolution',
                   event.currentTarget.value
                 )}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              class="input mt-2 w-full"
               ><option value="source">Source resolution</option><option
                 value="2160p">2160p</option
               ><option value="1440p">1440p</option><option value="1080p"
@@ -2050,7 +2018,7 @@
             </div></label
           >
           {#if !verifiedHardwareEncoderAvailable}<div
-              class="rounded-xl bg-amber-500/10 p-4 text-sm leading-relaxed text-amber-700 sm:col-span-2"
+              class="rounded-xl bg-[var(--warning-soft)] p-4 text-sm leading-relaxed text-[var(--warning)] sm:col-span-2"
             >
               No hardware encoder passed a real FFmpeg encode probe. Software
               encoding is available; Fast trades a larger file for less waiting.
@@ -2153,7 +2121,7 @@
     gap: 0.45rem;
     border-radius: 0.75rem;
     padding: 0.65rem 0.85rem;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .primary {
@@ -2176,8 +2144,8 @@
     font-size: 0.8rem;
   }
   .alert.error {
-    background: rgb(220 75 75 / 0.1);
-    color: #dc4b4b;
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    color: var(--danger);
   }
   .alert.success {
     background: var(--accent-soft);
@@ -2191,7 +2159,7 @@
     background: var(--paper);
     padding: 0.85rem;
     text-align: left;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     line-height: 1.45;
   }
   .proposal-mode:hover,
@@ -2219,7 +2187,7 @@
     border-radius: 0.7rem;
     padding: 0.55rem 0.7rem;
     text-align: left;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .marker small {
@@ -2234,7 +2202,7 @@
     border-radius: 0.65rem;
     background: var(--paper-strong);
     padding: 0.55rem 0.65rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .badge {
@@ -2242,24 +2210,22 @@
     background: var(--accent-soft);
     padding: 0.3rem 0.6rem;
     color: var(--accent);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
   }
   .cut-card {
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
-    border: 1px solid rgb(220 75 75 / 0.25);
+    border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
     border-radius: 0.9rem;
-    background: rgb(220 75 75 / 0.04);
+    background: color-mix(in srgb, var(--danger) 4%, transparent);
     padding: 0.8rem;
   }
   .cut-card label {
     color: var(--muted);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 700;
-    text-transform: uppercase;
   }
   .cut-card input {
     width: 100%;
@@ -2268,7 +2234,7 @@
     background: var(--paper-strong);
     padding: 0.45rem 0.55rem;
     color: var(--ink);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     text-transform: none;
   }
   .cut-card label small {
@@ -2285,7 +2251,7 @@
     border: 1px solid var(--line);
     border-radius: 0.5rem;
     padding: 0.35rem 0.45rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .boundary-control-row {
@@ -2298,9 +2264,8 @@
   .boundary-control-row > span {
     width: 2.5rem;
     color: var(--muted);
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
   }
   .alignment-card > summary::-webkit-details-marker {
     display: none;
@@ -2312,7 +2277,7 @@
     transform: rotate(180deg);
   }
   .delete {
-    color: #dc4b4b;
+    color: var(--danger);
   }
   .status-dot {
     margin-top: 0.3rem;
@@ -2320,10 +2285,10 @@
     height: 0.55rem;
     flex: none;
     border-radius: 999px;
-    background: #d29a37;
+    background: var(--warning);
   }
   .status-dot.ready {
-    background: #45a66c;
+    background: var(--success);
   }
   .transcript {
     max-height: 42rem;
@@ -2347,7 +2312,7 @@
   }
   .cue .time {
     color: var(--muted);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
   }
   .cue strong,
@@ -2358,16 +2323,16 @@
   .cue strong {
     margin-bottom: 0.12rem;
     color: var(--accent);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
   }
   .cue span {
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     line-height: 1.45;
   }
   .cue small {
     margin-top: 0.25rem;
     color: var(--muted);
-    font-size: 0.58rem;
+    font-size: 0.8125rem;
   }
   .cue .timing-flags {
     display: flex;
@@ -2376,9 +2341,9 @@
     margin-top: 0.3rem;
   }
   .cue .timing-flags span {
-    border: 1px solid color-mix(in srgb, #b7791f 55%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent);
     border-radius: 0.35rem;
     padding: 0.12rem 0.35rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
   }
 </style>

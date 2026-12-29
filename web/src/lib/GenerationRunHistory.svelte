@@ -159,7 +159,7 @@
     border-radius: 0.8rem;
     background: var(--paper-strong);
     padding: 0.85rem 1rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   .repair-heading {
     display: flex;

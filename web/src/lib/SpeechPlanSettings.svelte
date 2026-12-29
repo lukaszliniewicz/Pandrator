@@ -331,7 +331,7 @@
         Your changes haven’t been saved. Save them for this project, or discard
         them and keep the previous settings.
       </p>
-      {#if !valid}<p class="mt-3 text-sm text-amber-700" role="status">
+      {#if !valid}<p class="mt-3 text-sm text-[var(--warning)]" role="status">
           Some values are invalid. Return to editing to correct them before
           saving.
         </p>{/if}
@@ -371,7 +371,7 @@
         prepare a new one later.
       </p>
       {#if plan?.blocked_reason}<p
-          class="mt-3 text-sm text-amber-700"
+          class="mt-3 text-sm text-[var(--warning)]"
           role="status"
         >
           {plan.blocked_reason} Your saved settings can be used once this work finishes.
@@ -466,7 +466,7 @@
                 step="1"
                 required
                 bind:value={values[control.key]}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                class="input mt-2 w-full"
               />{#if control.key === 'speech_block_max_chars'}<span
                   class="muted mt-1 block text-xs font-normal"
                 >
@@ -529,7 +529,7 @@
                         step="1"
                         required
                         bind:value={values[control.key]}
-                        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                        class="input mt-2 w-full"
                       />
                     </label>
                   {/each}
@@ -587,7 +587,7 @@
                       step="1"
                       required
                       bind:value={values[control.key]}
-                      class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+                      class="input mt-2 w-full"
                     />
                   </label>
                 {/each}

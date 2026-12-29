@@ -121,14 +121,14 @@
   .scope-caption {
     margin: 0.25rem 0;
     color: var(--muted);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
   }
   .edit-annotation {
     display: block;
     margin-top: 0.6rem;
     padding: 0;
     color: var(--accent);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     text-decoration: underline;
   }
 </style>

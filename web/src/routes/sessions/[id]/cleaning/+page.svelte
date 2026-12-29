@@ -167,9 +167,7 @@
         </p>
       </div>
       <div class="flex gap-2">
-        <select
-          bind:value={selectedSource}
-          class="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+        <select bind:value={selectedSource} class="input"
           >{#each sources as source}<option value={source.artifact_id}
               >{source.display_name}</option
             >{/each}</select
@@ -181,7 +179,7 @@
           >{:else}<button
             onclick={run}
             disabled={!selectedSource || acting}
-            class="action bg-[var(--accent)] text-white disabled:opacity-40"
+            class="action bg-[var(--action-bg)] text-white disabled:opacity-40"
             ><Play size={15} /> Run cleaning</button
           >{/if}
       </div>
@@ -261,7 +259,7 @@
     border: 1px solid var(--line);
     border-radius: 0.75rem;
     padding: 0.65rem 0.8rem;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .run {
@@ -278,7 +276,7 @@
   .run strong,
   .run span {
     display: block;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
   }
   .run span {
     margin-top: 0.2rem;

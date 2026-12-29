@@ -21,10 +21,7 @@
         name="epub_table_mode"
         label="Tables"
       />
-      <select
-        bind:value={tableMode}
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-      >
+      <select bind:value={tableMode} class="input mt-2 w-full">
         <option value="headers">Read rows with published headings</option>
         <option value="rows">Read plain rows</option>
         <option value="skip">Skip table content</option>
@@ -41,10 +38,7 @@
         name="epub_image_mode"
         label="Illustrations"
       />
-      <select
-        bind:value={imageMode}
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-      >
+      <select bind:value={imageMode} class="input mt-2 w-full">
         <option value="descriptions">Read captions and descriptions</option>
         <option value="captions">Read captions only</option>
         <option value="skip">Skip illustrations</option>

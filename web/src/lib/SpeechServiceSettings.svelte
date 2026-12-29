@@ -261,7 +261,7 @@
   <div class="modal-scroll px-5 pb-6 pt-5 sm:px-7">
     {#if opened.manager_component_id}<label
         class="mb-4 block text-sm font-semibold"
-        >Where it runs<select bind:value={mode} class="field"
+        >Where it runs<select bind:value={mode} class="input mt-1.5 w-full"
           ><option value="external">At the address below</option><option
             value="managed_local"
             disabled={!opened.manager_available ||
@@ -275,7 +275,7 @@
           bind:value={address}
           autocomplete="off"
           spellcheck="false"
-          class="field"
+          class="input mt-1.5 w-full"
         />{#if kind === 'elevenlabs'}<small class="muted mt-1 block font-normal"
             >ElevenLabs' own address. Pandrator adds the rest.</small
           >{/if}</label
@@ -285,13 +285,13 @@
           >Google Cloud project<input
             bind:value={vertexProject}
             placeholder="Taken from the JSON when empty"
-            class="field"
+            class="input mt-1.5 w-full"
           /></label
         ><label class="block text-sm font-semibold"
           >Vertex location<input
             bind:value={vertexLocation}
             placeholder="us-central1"
-            class="field"
+            class="input mt-1.5 w-full"
           /></label
         >
       </div>{/if}
@@ -335,13 +335,13 @@
       </div>{:else}<label class="mt-5 block text-sm font-semibold"
         >Default model{#if choices.length}<select
             bind:value={model}
-            class="field"
+            class="input mt-1.5 w-full"
             >{#each choices as item}<option value={item}>{item}</option
               >{/each}</select
           >{:else}<input
             bind:value={model}
             placeholder="Model ID"
-            class="field"
+            class="input mt-1.5 w-full"
           />{/if}</label
       >{/if}
     <label class="mt-4 block text-sm font-semibold"
@@ -349,7 +349,7 @@
         bind:value={ownText}
         rows="3"
         spellcheck="false"
-        class="field font-mono text-xs"></textarea><small
+        class="input mt-1.5 w-full font-mono"></textarea><small
         class="muted mt-1 block font-normal"
         >{listed.length
           ? 'For a model that is not in the list yet: one ID or Azure deployment name per line.'
@@ -376,7 +376,7 @@
                 />
                 {#if key === 'fishs2_verbose'}
                   <select
-                    class="field"
+                    class="input mt-1.5 w-full"
                     value={settings[key] == null ? '' : String(settings[key])}
                     onchange={(event) =>
                       setServiceSetting(
@@ -392,7 +392,7 @@
                   </select>
                 {:else}
                   <input
-                    class="field"
+                    class="input mt-1.5 w-full"
                     type="number"
                     min={meta.min}
                     max={meta.max}
@@ -464,17 +464,6 @@
   }
   .service-settings::backdrop {
     background: rgb(0 0 0 / 45%);
-  }
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    padding: 0.65rem 0.72rem;
-    font-weight: 400;
-    color: var(--ink);
   }
   .provider-default-grid {
     display: grid;

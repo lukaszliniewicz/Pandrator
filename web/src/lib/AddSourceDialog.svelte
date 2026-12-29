@@ -322,7 +322,7 @@
     </header>
     {#if error}<p
         role="alert"
-        class="mt-5 rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+        class="mt-5 rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}
@@ -381,14 +381,14 @@
                 : ACCEPT_VIDEO
               : undefined}
             bind:files
-            class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal"
+            class="input mt-2 block w-full"
           /></label
         >
       {:else if mode === 'paste'}
         <label class="text-sm font-semibold"
           >Source name<input
             bind:value={pastedName}
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+            class="input mt-2 w-full"
           /></label
         >
         <label class="mt-4 block text-sm font-semibold"
@@ -397,8 +397,7 @@
             bind:value={pastedText}
             rows="8"
             placeholder="Paste text here…"
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 font-normal"
-          ></textarea></label
+            class="input mt-2 w-full"></textarea></label
         >
         <div class="mt-2">
           <SearchReplaceBar
@@ -417,7 +416,7 @@
             bind:value={sourceUrl}
             type="url"
             placeholder="https://www.youtube.com/watch?v=…"
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+            class="input mt-2 w-full"
           /></label
         >
         <p class="muted mt-3 text-xs leading-relaxed">
@@ -429,7 +428,7 @@
           >Reusable source<select
             bind:value={sourceAssetId}
             disabled={sourcesBusy}
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+            class="input mt-2 w-full"
             ><option value="">No source-library items available</option
             >{#each compatibleSources as source}<option value={source.id}
                 >{source.display_name} · {source.kind}</option
@@ -488,7 +487,7 @@
       ><button
         onclick={add}
         disabled={busy || !valid()}
-        class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
+        class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
         >{#if busy}<LoaderCircle class="animate-spin" size={16} />{:else}<Upload
             size={16}
           />{/if}
@@ -529,7 +528,7 @@
   .source-role small {
     margin-top: 0.15rem;
     color: var(--muted);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
   }
   .source-mode :global(svg) {
     margin-top: 0.1rem;
@@ -546,7 +545,7 @@
   .source-mode small {
     margin-top: 0.2rem;
     color: var(--muted);
-    font-size: 0.67rem;
+    font-size: 0.8125rem;
     line-height: 1.35;
   }
 </style>

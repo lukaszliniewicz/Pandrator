@@ -102,7 +102,7 @@
     <div class="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <label class="text-xs font-semibold"
         >Provider
-        <select class="field mt-1 w-full" bind:value={provider}>
+        <select class="input mt-1 w-full" bind:value={provider}>
           <option value="">All providers</option>
           {#each catalogue?.providers ?? [] as entry}<option value={entry.id}
               >{entry.name}</option
@@ -112,7 +112,7 @@
       <label class="text-xs font-semibold sm:col-span-2 lg:col-span-1"
         >Search models
         <input
-          class="field mt-1 w-full"
+          class="input mt-1 w-full"
           type="search"
           bind:value={query}
           placeholder="Qwen, compact, cloning…"
@@ -121,7 +121,7 @@
       </label>
       <label class="text-xs font-semibold"
         >Task family
-        <select class="field mt-1 w-full" bind:value={category}>
+        <select class="input mt-1 w-full" bind:value={category}>
           <option value="">All tasks</option><option value="tts"
             >Speech generation</option
           ><option value="asr">Transcription</option><option
@@ -134,7 +134,7 @@
       </label>
       <label class="text-xs font-semibold"
         >Capability
-        <select class="field mt-1 w-full" bind:value={capability}>
+        <select class="input mt-1 w-full" bind:value={capability}>
           <option value="">Any capability</option>
           {#each MODEL_CAPABILITY_OPTIONS as entry}<option value={entry.id}
               >{entry.label}</option
@@ -147,7 +147,7 @@
       <label class="text-xs font-semibold"
         >Language
         <input
-          class="field mt-1 w-full"
+          class="input mt-1 w-full"
           bind:value={language}
           aria-label="Language"
           list="model-catalogue-languages"
@@ -163,7 +163,7 @@
     </div>
     <label class="mt-3 block max-w-sm text-xs font-semibold"
       >Commercial use
-      <select class="field mt-1 w-full" bind:value={commercialUse}>
+      <select class="input mt-1 w-full" bind:value={commercialUse}>
         <option value="">All licences</option>
         <option value="permitted">Permitted, including attribution terms</option
         >
@@ -189,7 +189,7 @@
   </p>
   {#if error}<div
       role="alert"
-      class="surface rounded-xl border border-red-500/30 p-4"
+      class="surface rounded-xl border border-[var(--danger)]/40 p-4"
     >
       {error}<button class="btn btn-sm ml-3" onclick={() => load()}
         >Retry</button
@@ -205,12 +205,7 @@
       <article
         class="surface min-w-0 rounded-2xl border border-[var(--line)] p-5"
       >
-        {#if model.recommended_for}<p
-            class="text-xs font-semibold text-[var(--accent)]"
-          >
-            {model.recommended_for}
-          </p>{/if}
-        <h2 class="mt-1 text-lg font-semibold">{model.label}</h2>
+        <h2 class="text-lg font-semibold">{model.label}</h2>
         <p class="muted mt-1 text-xs">
           {model.provider_name ?? 'audio.cpp'}
           {#if model.family_label !== model.provider_name}
@@ -233,6 +228,10 @@
           </p>
         {/if}
         <p class="mt-3 text-sm leading-relaxed">{model.description}</p>
+        {#if model.recommended_for}<p class="mt-2 text-sm">
+            <strong>Recommended:</strong>
+            {model.recommended_for}
+          </p>{/if}
         {#if model.generation_limits}<p class="muted mt-2 text-xs">
             Default audiobook target: <strong
               >{model.generation_limits.default_segment_characters.toLocaleString()}
@@ -274,14 +273,3 @@
     </nav>
   {/if}
 </div>
-
-<style>
-  .field {
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0.65rem 0.7rem;
-    font-weight: 400;
-  }
-</style>

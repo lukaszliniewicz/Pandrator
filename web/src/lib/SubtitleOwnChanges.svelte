@@ -34,7 +34,7 @@
 
 <section
   aria-labelledby="own-changes-title"
-  class="mx-5 my-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm sm:mx-7"
+  class="mx-5 my-3 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-sm sm:mx-7"
 >
   <div class="flex flex-wrap items-center gap-2">
     <h3 id="own-changes-title" class="mr-auto font-semibold">

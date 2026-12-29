@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { onDestroy, onMount } from 'svelte';
-  import { Download, Eye, RefreshCw } from '@lucide/svelte';
+  import { Download, RefreshCw } from '@lucide/svelte';
   import { appState } from '$lib/app-state.svelte';
   import { sessionApi, translationProjectApi } from '$lib/domain-api';
   import { artifactRoleLabel, formatBytes } from '$lib/artifact-display';
@@ -207,10 +207,7 @@
   <a href="/shared" class="text-sm font-semibold text-[var(--accent)]"
     >← Shared with me</a
   >
-  <p class="section-label mt-6 flex items-center gap-2">
-    <Eye size={16} />Can view
-  </p>
-  <h1 class="mt-2 break-words text-3xl font-semibold tracking-tight">
+  <h1 class="mt-6 break-words text-3xl font-semibold tracking-tight">
     {group?.name ?? source?.name ?? 'Shared project'}
   </h1>
   <p class="muted mt-3 text-sm">
@@ -241,7 +238,7 @@
       <label class="text-sm font-semibold" for="shared-project-language"
         >Project language<select
           id="shared-project-language"
-          class="mt-2 block max-w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+          class="input mt-2 block max-w-full"
           value={selectedId}
           onchange={(event) =>
             void goto(
@@ -279,8 +276,7 @@
             <h3 class="break-words font-semibold">
               {artifactRoleLabel(file.role)}
               {#if previewMime[file.kind]}<span
-                  class="muted ml-2 text-xs font-normal uppercase"
-                  >{file.kind}</span
+                  class="muted ml-2 text-xs font-normal">{file.kind}</span
                 >{/if}
             </h3>
             <p class="muted mt-1 text-xs">

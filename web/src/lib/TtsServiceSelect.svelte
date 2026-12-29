@@ -70,7 +70,7 @@
   <label class="block text-xs font-semibold">
     Service
     <select
-      class="field mt-1 w-full"
+      class="input mt-1 w-full"
       value={selected?.id ?? value}
       disabled={loading || Boolean(error)}
       onchange={(event) =>
@@ -108,16 +108,3 @@
       Could not load speech providers: {error}
     </p>{/if}
 </div>
-
-<style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    padding: 0.65rem 0.72rem;
-    font-weight: 400;
-    color: var(--ink);
-  }
-</style>

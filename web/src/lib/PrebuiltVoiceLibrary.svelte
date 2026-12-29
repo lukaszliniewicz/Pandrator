@@ -536,7 +536,7 @@
   </div>
   {#if error}<div
       role="alert"
-      class="mt-4 flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+      class="mt-4 flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
     >
       <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span>
     </div>{/if}
@@ -550,7 +550,7 @@
   <div class="surface mt-5 rounded-3xl p-4 sm:p-6">
     <div class="catalogue-controls">
       <label class="control-label"
-        >Service<select bind:value={serviceId} class="field"
+        >Service<select bind:value={serviceId} class="input mt-1.5 w-full"
           ><option value="">Choose a service</option
           >{#each services as item}<option
               value={item.id}
@@ -562,7 +562,7 @@
         ></label
       >
       <label class="control-label"
-        >Model<select bind:value={model} class="field"
+        >Model<select bind:value={model} class="input mt-1.5 w-full"
           >{#each models as item}<option value={item}>{modelLabel(item)}</option
             >{/each}</select
         ></label
@@ -570,7 +570,7 @@
       <label class="control-label"
         >Language<select
           bind:value={language}
-          class="field"
+          class="input mt-1.5 w-full"
           disabled={!languages.length}
           >{#if !languages.length}<option value="">Multilingual</option
             >{/if}{#each languages as item}<option value={item.value}
@@ -615,7 +615,7 @@
         bind:value={previewText}
         rows="2"
         maxlength="1000"
-        class="field resize-y"></textarea></label
+        class="input mt-1.5 w-full resize-y"></textarea></label
     >
     <label class="mt-3 flex items-center gap-2 text-sm">
       <input type="checkbox" bind:checked={inheritDirections} />
@@ -657,7 +657,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="font-semibold">{voice.name}</h3>
             {#if voice.id === languageDefault}<span
-                class="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[.65rem] font-bold uppercase text-[var(--accent)]"
+                class="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-bold text-[var(--accent)]"
                 ><Check size={10} /> Default</span
               >{/if}
           </div>
@@ -753,20 +753,9 @@
 </section>
 
 <style>
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
-    padding: 0.68rem 0.78rem;
-    font-weight: 400;
-    color: var(--ink);
-  }
   .control-label {
     min-width: 0;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .catalogue-controls {
@@ -789,10 +778,8 @@
     background: var(--accent-soft);
     padding: 0.2rem 0.5rem;
     color: var(--accent);
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
     font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .model-badge-muted {
     background: var(--paper-strong);
@@ -804,7 +791,7 @@
     border: 1px solid var(--line);
     padding: 0.35rem 0.65rem;
     color: var(--accent);
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     text-decoration: none;
   }
@@ -822,7 +809,7 @@
     flex-wrap: wrap;
     gap: 0.4rem;
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   .voice-meta span {
     border-radius: 999px;

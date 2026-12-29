@@ -146,7 +146,7 @@
           minlength="8"
           autocomplete="off"
           spellcheck="false"
-          class="field"
+          class="input mt-1.5 w-full"
         /></label
       >
       <label class="mt-4 block text-sm font-semibold"
@@ -155,7 +155,7 @@
           oninput={changed}
           type="password"
           autocomplete="new-password"
-          class="field"
+          class="input mt-1.5 w-full"
         /></label
       >
       <button
@@ -205,32 +205,32 @@
             bind:value={name}
             maxlength="160"
             autocomplete="off"
-            class="field"
+            class="input mt-1.5 w-full"
           /></label
         >
         <div class="mt-4 grid gap-4 sm:grid-cols-2">
           <label class="block text-sm font-semibold"
             >Model{#if found.models?.length}<select
                 bind:value={model}
-                class="field"
+                class="input mt-1.5 w-full"
                 >{#each found.models as item}<option value={item}>{item}</option
                   >{/each}</select
               >{:else}<input
                 bind:value={model}
                 autocomplete="off"
-                class="field"
+                class="input mt-1.5 w-full"
               />{/if}</label
           >
           <label class="block text-sm font-semibold"
             >Voice{#if found.voices?.length}<select
                 bind:value={voice}
-                class="field"
+                class="input mt-1.5 w-full"
                 >{#each found.voices as item}<option value={item}>{item}</option
                   >{/each}</select
               >{:else}<input
                 bind:value={voice}
                 autocomplete="off"
-                class="field"
+                class="input mt-1.5 w-full"
               />{/if}</label
           >
         </div>
@@ -238,7 +238,7 @@
           >Sample sentence<input
             bind:value={text}
             maxlength="300"
-            class="field"
+            class="input mt-1.5 w-full"
           /></label
         >
         <div class="mt-3 flex flex-wrap items-center gap-3">
@@ -311,16 +311,5 @@
   }
   .add-service::backdrop {
     background: rgb(0 0 0 / 45%);
-  }
-  .field {
-    margin-top: 0.4rem;
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.72rem;
-    background: var(--paper);
-    padding: 0.65rem 0.72rem;
-    font-weight: 400;
-    color: var(--ink);
   }
 </style>

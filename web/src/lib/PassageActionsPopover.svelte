@@ -189,7 +189,7 @@
   }
   .timing,
   .hint {
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--muted);
   }
@@ -213,7 +213,7 @@
     padding: 0.55rem 0.4rem;
     border: 1px solid var(--line);
     border-radius: 0.45rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 650;
     cursor: pointer;
   }

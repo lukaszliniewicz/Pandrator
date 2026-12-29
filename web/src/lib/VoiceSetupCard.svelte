@@ -315,12 +315,12 @@
     border: 1px solid var(--line);
     border-radius: 50%;
     color: var(--accent);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .steps p {
     color: var(--muted);
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     margin-top: 0.25rem;
   }

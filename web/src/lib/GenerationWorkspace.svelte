@@ -3098,12 +3098,12 @@
         >
           <span style={`width:${progressPercent(headerRun.progress)}%`}></span>
         </div>
-        <span class="muted text-[.65rem] tabular-nums"
+        <span class="muted text-xs tabular-nums"
           >{progressPercent(headerRun.progress)}%</span
         >
         {#if headerRun.progress_detail || ['queued', 'running'].includes(headerRun.status)}
           <span
-            class="activity-detail muted text-[.65rem]"
+            class="activity-detail muted text-xs"
             title={headerRun.progress_detail ?? ''}
             >{headerRun.progress_detail ??
               (headerRun.status === 'queued'
@@ -3124,12 +3124,12 @@
           <span style={`width:${progressPercent(headerAssembly.progress)}%`}
           ></span>
         </div>
-        <span class="muted text-[.65rem] tabular-nums"
+        <span class="muted text-xs tabular-nums"
           >{progressPercent(headerAssembly.progress)}%</span
         >
         {#if headerAssembly.progress_detail || headerAssembly.status === 'queued'}
           <span
-            class="activity-detail muted text-[.65rem]"
+            class="activity-detail muted text-xs"
             title={headerAssembly.progress_detail ?? ''}
             >{headerAssembly.progress_detail ??
               'Waiting for an available worker'}</span
@@ -3138,7 +3138,7 @@
       {/if}
       {#if !simpleMode && boundaryRiskCount > 0}
         <button
-          class="boundary-flags inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/25 bg-amber-500/12 px-2.5 py-1 text-[.62rem] font-semibold text-[var(--ink)] hover:bg-amber-500/20"
+          class="boundary-flags inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--warning-soft)]"
           aria-pressed={filter === 'boundary_flags'}
           aria-label={`Show ${boundaryRiskCount} flagged speech blocks`}
           onclick={() =>
@@ -3572,7 +3572,7 @@
             <select
               value={selectedRunId}
               onchange={changeSelectedRun}
-              class="mini max-w-[22rem]"
+              class="input input-sm max-w-[22rem]"
             >
               <option value="">Active mix · current selections</option>
               {#each runs as item}<option value={item.id}
@@ -3806,10 +3806,7 @@
             }))
           )}
         />
-        {#if searchQuery}<p
-            class="muted mt-1 px-1 text-[.65rem]"
-            aria-live="polite"
-          >
+        {#if searchQuery}<p class="muted mt-1 px-1 text-xs" aria-live="polite">
             {searchLoading
               ? 'Searching the complete plan…'
               : `${searchItems.length} matching segments across the complete plan · ${isVoiceover ? (searchField === 'spoken' ? 'TTS text' : 'Cue text') : searchField === 'spoken' ? 'spoken overrides' : 'script text'}`}
@@ -3847,14 +3844,14 @@
       </div>
     {:else if selectedAssembly?.status === 'stale'}
       <div
-        class="border-b border-amber-400/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700"
+        class="border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-2 text-xs text-[var(--warning)]"
       >
         The output is out of date because segment order, chapter boundaries,
         silence, or selected takes changed. Reassemble to apply the changes.
       </div>
     {:else if selectedAssembly?.status === 'failed'}
       <div
-        class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-[var(--danger)]"
+        class="border-b border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
       >
         <FailureText
           text={`Assembly failed: ${selectedAssembly.error_message}`}
@@ -3864,7 +3861,7 @@
 
     {#if run?.status === 'failed' || latestFailure}
       <div
-        class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-[var(--danger)]"
+        class="border-b border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
       >
         <FailureText
           text={`Generation failed: ${
@@ -4238,7 +4235,7 @@
       <div class="mt-5 grid gap-4 sm:grid-cols-2">
         <label class="text-sm font-semibold"
           >Model
-          <select bind:value={rvcModel} class="field mt-1 w-full"
+          <select bind:value={rvcModel} class="input mt-1 w-full"
             ><option value="">Choose a model</option
             >{#each rvcModels as item}<option value={item}>{item}</option
               >{/each}</select
@@ -4251,12 +4248,12 @@
             min="-24"
             max="24"
             bind:value={rvcPitch}
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
           /></label
         >
         <label class="text-sm font-semibold"
           >Pitch detector
-          <select bind:value={rvcF0} class="field mt-1 w-full"
+          <select bind:value={rvcF0} class="input mt-1 w-full"
             ><option value="rmvpe">RMVPE</option><option value="harvest"
               >Harvest</option
             ><option value="crepe">CREPE</option><option value="pm">PM</option
@@ -4271,7 +4268,7 @@
             max="1"
             step="0.05"
             bind:value={rvcIndexRate}
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
           /></label
         >
       </div>
@@ -4387,7 +4384,7 @@
       min-height: max(2.75rem, 44px);
       min-width: max(2.75rem, 44px);
     }
-    .run-picker .mini {
+    .run-picker select {
       max-width: calc(100vw - 8rem);
     }
   }
@@ -4441,7 +4438,7 @@
     border-radius: 999px;
     background: var(--accent-soft);
     padding: 0.28rem 0.55rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     color: var(--ink);
   }
@@ -4452,7 +4449,7 @@
     border: 1px solid var(--line);
     border-radius: 0.55rem;
     padding: 0.4rem 0.6rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .action.primary {
@@ -4508,7 +4505,7 @@
     gap: 0.5rem;
     padding: 0.4rem 0.6rem;
     border-radius: 0.45rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--ink);
     text-align: left;
@@ -4528,11 +4525,9 @@
   }
   .dropdown-section-title {
     padding: 0.25rem 0.5rem 0.15rem;
-    font-size: 0.6rem;
+    font-size: 0.8125rem;
     font-weight: 700;
-    text-transform: uppercase;
     color: var(--muted);
-    letter-spacing: 0.04em;
   }
   .dropdown-divider {
     height: 1px;
@@ -4544,7 +4539,7 @@
     border-radius: 0.45rem;
     background: var(--paper);
     padding: 0.3rem 0.45rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   @media (prefers-reduced-motion: reduce) {
     .generation-workspace {

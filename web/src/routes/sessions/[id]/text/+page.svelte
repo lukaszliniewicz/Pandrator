@@ -110,7 +110,7 @@
 <div class="space-y-5">
   {#if error}<p
       role="alert"
-      class="rounded-xl bg-red-500/10 p-4 text-sm text-[var(--danger)]"
+      class="rounded-xl bg-[var(--danger-soft)] p-4 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}
@@ -128,7 +128,7 @@
         !documents.some((item) =>
           ['transcription', 'correction', 'translation'].includes(item.stage)
         )}
-      class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
+      class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
       ><Columns3 size={16} />
       {openingReview ? 'Opening…' : 'Compare subtitles'}</button
     >
@@ -294,7 +294,7 @@
     gap: 0.4rem;
     border-radius: 0.6rem;
     padding: 0.5rem 0.75rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     color: var(--muted);
   }
@@ -306,7 +306,7 @@
     border-radius: 999px;
     background: var(--line);
     padding: 0.05rem 0.35rem;
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
   }
   .history-item {
     overflow: hidden;
@@ -330,7 +330,7 @@
   .history-item summary small {
     display: block;
     margin-top: 0.15rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     color: var(--muted);
   }
   .icon {
@@ -362,14 +362,13 @@
     border-radius: 999px;
     background: var(--accent-soft);
     padding: 0.15rem 0.4rem;
-    font-size: 0.58rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
     color: var(--accent);
   }
   .badge.reviewed {
-    background: #16a34a1a;
-    color: #15803d;
+    background: var(--success-soft);
+    color: var(--success);
   }
   .tool {
     display: grid;

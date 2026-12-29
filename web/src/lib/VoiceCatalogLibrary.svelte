@@ -670,7 +670,7 @@
   {/if}
   {#if error}<p
       role="alert"
-      class="mb-4 rounded-xl border border-red-400/40 bg-red-500/10 p-4 text-sm"
+      class="mb-4 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-4 text-sm"
     >
       {error}
     </p>{/if}
@@ -995,7 +995,7 @@
       </p>{/if}
     <div class="catalog-toolbar mb-4">
       <label
-        class="search-field flex min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-3"
+        class="search-field flex min-w-0 items-center gap-2 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-3"
         ><Search size={17} class="muted" /><input
           class="min-h-12 min-w-0 flex-1 bg-transparent text-sm outline-none"
           type="search"
@@ -1642,7 +1642,7 @@
   }
   .filter-label {
     display: block;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .catalog-chip {
@@ -1652,7 +1652,7 @@
     border-radius: 0.5rem;
     background: var(--accent-soft);
     color: var(--ink);
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     overflow-wrap: anywhere;
   }
   @media (max-width: 1023px) {

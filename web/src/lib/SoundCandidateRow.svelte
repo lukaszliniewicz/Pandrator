@@ -207,7 +207,7 @@
     background: var(--accent-soft);
     color: var(--ink);
     padding: 0.2rem 0.6rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     text-transform: capitalize;
   }
   .take-actions {

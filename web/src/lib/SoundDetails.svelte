@@ -86,7 +86,7 @@
     >
       <label class="block text-sm"
         >Name<input
-          class="sound-field mt-1"
+          class="input block w-full mt-1"
           bind:value={name}
           required
           maxlength="255"
@@ -94,7 +94,7 @@
       >
       <label class="block text-sm"
         >Tags <span class="muted">(comma separated)</span><input
-          class="sound-field mt-1"
+          class="input block w-full mt-1"
           bind:value={tags}
         /></label
       >
@@ -187,13 +187,3 @@
     </div>
   {/if}
 </section>
-
-<style>
-  .sound-field {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.55rem;
-    padding: 0.55rem 0.7rem;
-    background: var(--paper-strong);
-  }
-</style>

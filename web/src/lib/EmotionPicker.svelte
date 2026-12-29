@@ -93,22 +93,22 @@
   .custom-label {
     display: block;
     margin-top: 0.6rem;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
   }
   .emotion-options-note {
     margin-top: 0.35rem;
     color: var(--muted);
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   .emotion-support {
     margin-top: 0.5rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--muted);
   }
   .emotion-support[data-support='unsupported'],
   .emotion-support[data-support='unknown'] {
-    color: color-mix(in srgb, var(--ink) 65%, #b8842e);
+    color: color-mix(in srgb, var(--ink) 65%, var(--warning));
   }
   .delivery-off {
     display: block;
