@@ -312,7 +312,7 @@ def test_current_member_account_and_credential_authority_is_rechecked(case: Any,
 
 
 @pytest.mark.parametrize(
-    "problem", ["no_lease", "actor_mismatch", "owner", "generation", "expired", "record_missing"]
+    "problem", ["no_lease", "actor_mismatch", "owner", "generation", "taken_over", "record_missing"]
 )
 def test_actual_lease_and_captured_actor_are_required(case: Any, problem: str):
     actor = credential(case, "member").actor
@@ -326,13 +326,20 @@ def test_actual_lease_and_captured_actor_are_required(case: Any, problem: str):
         lease["owner_id"] = "different-owner"
     elif problem == "generation":
         lease["lease_generation"] = True
-    elif problem == "expired":
-        _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+    elif problem == "taken_over":
+        _change(case, Job, job.id, lease_owner="successor")
     else:
         with case.database.immediate_session() as session:
             session.execute(delete(JobActorRecord).where(JobActorRecord.job_id == job.id))
     with pytest.raises(AccessDenied):
         _call(case, actor, job, payload, lease=lease)
+
+
+def test_a_passed_lease_time_alone_does_not_stop_the_owner(case: Any):
+    actor = credential(case, "member").actor
+    _, job, payload = _job(case, actor)
+    _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(hours=1))
+    assert _call(case, actor, job, payload).job_id == job.id
 
 
 @pytest.mark.parametrize("drift", ["selected_run", "assembly_job", "hash", "expected_type"])
@@ -563,7 +570,7 @@ def test_malformed_assembly_payload_is_a_fixed_denial(case: Any, payload: Any):
         _call(case, None, None, payload)
 
 
-@pytest.mark.parametrize("denial", ["membership", "trash", "expired"])
+@pytest.mark.parametrize("denial", ["membership", "trash", "taken_over"])
 def test_initial_denial_has_no_protected_body_reads_or_autoflush(case: Any, denial: str):
     actor = credential(case, "member").actor
     _, job, payload = _job(case, actor, kind="export.variant")
@@ -578,7 +585,7 @@ def test_initial_denial_has_no_protected_body_reads_or_autoflush(case: Any, deni
     elif denial == "trash":
         _change(case, SessionRecord, case.a.id, trashed_at=utcnow())
     else:
-        _change(case, Job, job.id, lease_expires_at=utcnow() - timedelta(seconds=1))
+        _change(case, Job, job.id, lease_owner="successor")
     statements: list[str] = []
     with execution_actor_scope(actor), _lease_scope(_lease(job)):
         with case.database.snapshot_session() as session:

@@ -115,8 +115,8 @@ test('a pasted text becomes an audiobook that can be corrected, exported and hea
     await expect(editor).toBeFocused();
     await editor.fill(passages[2] + addition);
     await page.getByRole('button', { name: 'Done editing' }).click();
-    await expect(corrected).toContainText('stale', slow);
-    await expect(rows.filter({ hasText: 'stale' })).toHaveCount(1);
+    await expect(corrected).toContainText('Text changed', slow);
+    await expect(rows.filter({ hasText: 'Text changed' })).toHaveCount(1);
     await corrected
       .getByRole('button', { name: 'Regenerate segment 3' })
       .click();

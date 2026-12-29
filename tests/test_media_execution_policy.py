@@ -723,8 +723,8 @@ def test_unexpired_unauthored_worker_lease_is_legacy_compatible_but_attribution_
             )
 
 
-@pytest.mark.parametrize("lease_change", ("extra-key", "generation-bool", "expired"))
-def test_legacy_lease_shape_generation_and_expiry_are_strict(case: Any, lease_change: str):
+@pytest.mark.parametrize("lease_change", ("extra-key", "generation-bool", "taken-over"))
+def test_legacy_lease_shape_generation_and_owner_are_strict(case: Any, lease_change: str):
     source_id = _artifact(case)
     queued = _enqueue_job(
         case,
@@ -750,7 +750,7 @@ def test_legacy_lease_shape_generation_and_expiry_are_strict(case: Any, lease_ch
             session.execute(
                 update(Job)
                 .where(Job.id == claimed.id)
-                .values(lease_expires_at=utcnow() - timedelta(seconds=1))
+                .values(lease_owner="successor")
             )
             session.execute(
                 text("UPDATE jobs SET payload_json = :payload WHERE id = :job_id"),
