@@ -14,6 +14,9 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 AUDIO_LIMIT = 5 * 1024 * 1024
+# audio.cpp normalises linked references to mono 24 kHz PCM16.
+AUDIO_CPP_REFERENCE_SAMPLE_RATE = 24000
+AUDIO_CPP_MAX_REFERENCE_SECONDS = AUDIO_LIMIT / (AUDIO_CPP_REFERENCE_SAMPLE_RATE * 2)
 JSON_LIMIT = 256 * 1024
 TEXT_LIMIT = 64 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)

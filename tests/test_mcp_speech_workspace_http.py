@@ -168,6 +168,7 @@ def test_openapi_matches_registered_scoped_passive_reads_and_effects(case):
         assert "requestBody" not in operation
     for path, method in (
         ("/api/v1/services/tts/discover", "post"),
+        ("/api/v1/services/tts/discover/sample", "post"),
         ("/api/v1/services/tts/xtts/models", "get"),
         ("/api/v1/services/tts/xtts/models", "post"),
         ("/api/v1/services/tts/xtts/models/{modelId}", "delete"),

@@ -126,12 +126,13 @@ def test_default_lookup_keeps_full_metadata_and_cache_mutation_isolation():
     assert again is not first
     # The heavy fields are one shared, read-only value per build.
     assert again["model_catalog"] is first["model_catalog"]
+    before = deepcopy(first["model_catalog"][0]["supported_languages"])
     with pytest.raises(TypeError, match="read-only"):
-        first["model_catalog"][0]["nested"]["choices"].append("response")
+        first["model_catalog"][0]["supported_languages"].append("xx")
     owned_catalogue = deepcopy(first["model_catalog"])
     assert type(owned_catalogue) is list and type(owned_catalogue[0]) is dict
-    owned_catalogue[0]["nested"]["choices"].append("response")
-    assert owned_catalogue[0]["nested"]["choices"] == ["configured", "response"]
+    owned_catalogue[0]["supported_languages"].append("xx")
+    assert owned_catalogue[0]["supported_languages"] == [*before, "xx"]
     # Everything else is the caller's own copy.
     first["request_defaults"]["sampling"]["seed"].append(99)
 
@@ -156,9 +157,10 @@ def test_sparse_fields_copy_only_requested_nested_values_and_keep_aliases():
     # The requested model catalogue is the shared, read-only value: identical
     # to the record's own, and a write to it is refused.
     assert projected["model_catalog"] is cached_service["model_catalog"]
+    before = deepcopy(cached_service["model_catalog"][0]["supported_languages"])
     with pytest.raises(TypeError, match="read-only"):
-        projected["model_catalog"][0]["nested"]["choices"].append("response")
-    assert cached_service["model_catalog"][0]["nested"]["choices"] == ["configured"]
+        projected["model_catalog"][0]["supported_languages"].append("xx")
+    assert cached_service["model_catalog"][0]["supported_languages"] == before
     assert settings == source_before
 
     # A projection that omits the heavy field never copies it, even when the
@@ -209,8 +211,9 @@ def test_full_list_field_projection_keeps_order_and_owns_only_requested_fields()
     assert [row["id"] for row in projected] == [row["id"] for row in full]
     native = cast(dict[str, Any], next(row for row in projected if row["id"] == "audio_cpp"))
     native_catalog = cast(list[dict[str, Any]], native["model_catalog"])
-    native_catalog[0]["nested"]["choices"].append("caller mutation")
-    assert cached_native["model_catalog"][0]["nested"]["choices"] == ["configured"]
+    before = deepcopy(cached_native["model_catalog"][0]["supported_languages"])
+    native_catalog[0]["supported_languages"].append("caller mutation")
+    assert cached_native["model_catalog"][0]["supported_languages"] == before
 
     empty = catalogue.get_service_configs(settings, cache, _fields=frozenset())
     unknown = catalogue.get_service_configs(
@@ -248,11 +251,13 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
         model_catalog=records,
         model_voice_modes={"TARGET": "design", "target ": "prebuilt"},
     )
+    service_id = "fixture-audio-cpp"
+    settings["provider_configs"][0]["id"] = service_id
     cache = {}
-    full = cast(dict[str, Any] | None, catalogue.get_service_config(settings, "audio_cpp", cache))
+    full = cast(dict[str, Any] | None, catalogue.get_service_config(settings, service_id, cache))
     projected = cast(dict[str, Any] | None, catalogue.get_service_config(
         settings,
-        "audio_cpp",
+        service_id,
         cache,
         _fields=frozenset({"model_catalog", "model_voice_modes"}),
         _model_catalog_id=" TARGET ",
@@ -266,7 +271,7 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
     projected["model_catalog"][0]["label"] = "changed"
     fresh_projection = cast(dict[str, Any] | None, catalogue.get_service_config(
         settings,
-        "audio_cpp",
+        service_id,
         cache,
         _fields=frozenset({"model_catalog"}),
         _model_catalog_id="target",
@@ -276,7 +281,7 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
 
     no_match = cast(dict[str, Any] | None, catalogue.get_service_config(
         settings,
-        "audio_cpp",
+        service_id,
         cache,
         _fields=frozenset({"model_catalog"}),
         _model_catalog_id="absent",
@@ -285,11 +290,16 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
     assert no_match == {"model_catalog": []}
 
     missing_settings = native_settings()
+    missing_settings["provider_configs"][0]["id"] = service_id
     missing_cache = {}
-    cached_native_service(missing_settings, missing_cache).pop("model_catalog")
+    missing_row = next(
+        row for row in catalogue._shared_service_configs(missing_settings, missing_cache)
+        if row["id"] == service_id
+    )
+    missing_row.pop("model_catalog")
     missing = cast(dict[str, Any] | None, catalogue.get_service_config(
         missing_settings,
-        "audio_cpp",
+        service_id,
         missing_cache,
         _fields=frozenset({"model_catalog", "model_voice_modes"}),
         _model_catalog_id="fixture_breeze",
@@ -324,24 +334,14 @@ def test_adapt_runtime_settings_matches_full_lookup_with_sparse_service_fields(m
 def test_material_settings_matches_full_lookup_and_fetches_selected_audio_cpp_metadata(
     monkeypatch,
 ):
+    model = "qwen3_tts_1_7b_voicedesign_q8_0"
     settings = {
         "service": "audio_cpp",
         "voice": "Fixture",
+        "model": model,
         # Exercise the established default_model fallback.
-        "audio_cpp_model_settings": {"fixture_breeze": {"temperature": 0.7}},
-        **native_settings(
-            model_catalog=[{
-                "id": "fixture_breeze",
-                "family": "qwen3_tts",
-                "voice_mode": "cloning",
-                "nested": {"values": ["selected"]},
-            }, {
-                "id": "other_model",
-                "family": "breeze_tts",
-                "nested": {"values": ["not selected"]},
-            }],
-            model_voice_modes={"fixture_breeze": "design", "other_model": "prebuilt"},
-        ),
+        "audio_cpp_model_settings": {model: {"temperature": 0.7}},
+        **native_settings(),
     }
     snapshot = {"tts": settings, "audio": {}}
     source_before = deepcopy(snapshot)
@@ -378,13 +378,13 @@ def test_material_settings_matches_full_lookup_and_fetches_selected_audio_cpp_me
         "extra_body", "speech_path", "default_model",
     })
     assert actual_calls[2]["_fields"] == frozenset({"model_catalog", "model_voice_modes"})
-    assert actual_calls[2]["_model_catalog_id"] == "fixture_breeze"
+    assert actual_calls[2]["_model_catalog_id"] == model
     assert len(metadata_inputs) == 1
-    assert [row["id"] for row in metadata_inputs[0]["model_catalog"]] == ["fixture_breeze"]
+    assert [row["id"] for row in metadata_inputs[0]["model_catalog"]] == [model]
     assert metadata_results[0]["family"] == "qwen3_tts"
     assert metadata_results[0]["voice_mode"] == "design"
     assert actual["audio_cpp_model_settings"] == {
-        "fixture_breeze": {"temperature": 0.7},
+        model: {"temperature": 0.7},
     }
     assert "model_catalog" not in actual["provider"]
     assert "model_voice_modes" not in actual["provider"]
@@ -634,8 +634,9 @@ def test_cached_preflight_copies_only_the_selected_model_body(resolver):
 
 
 def test_cached_audio_cpp_capabilities_preserve_exact_row_precedence(monkeypatch):
+    service_id = "fixture-audio-cpp"
     settings = {
-        "service": "audio_cpp",
+        "service": service_id,
         "model": "fixture_breeze",
         **native_settings(
             model_catalog=[
@@ -655,6 +656,7 @@ def test_cached_audio_cpp_capabilities_preserve_exact_row_precedence(monkeypatch
             model_voice_modes={"fixture_breeze": "prebuilt"},
         ),
     }
+    settings["provider_configs"][0]["id"] = service_id
     source_before = deepcopy(settings)
     endpoint_captures = []
     original_builder = speech_performance.capabilities_for_endpoint_model
@@ -970,14 +972,14 @@ def test_cold_other_provider_lookup_does_not_copy_unselected_native_override_bod
     assert settings["provider_configs"][0]["model_catalog"][0]["payload"] is poison
 
 
-def test_native_model_catalogue_override_skips_discarded_static_body_and_is_owned(
+def test_stored_native_model_catalogue_is_ignored_and_static_body_kept_owned(
     monkeypatch,
 ):
     poison = DeepcopyBomb()
     monkeypatch.setattr(
         catalogue,
         "AUDIO_CPP_MODEL_CATALOG",
-        [{"id": "static-model", "payload": poison}],
+        [{"id": "static-model"}],
     )
     settings = {
         "service": "audio_cpp",
@@ -985,44 +987,32 @@ def test_native_model_catalogue_override_skips_discarded_static_body_and_is_owne
             model_catalog=[{
                 "id": "fixture_breeze",
                 "family": "qwen3_tts",
-                "nested": {"values": ["override"]},
+                "payload": poison,
             }],
         ),
     }
-    source_before = deepcopy(settings)
 
     selected = catalogue.get_service_config(settings, "audio_cpp")
 
     assert selected is not None
     selected_catalogue = cast(list[dict[str, Any]], selected["model_catalog"])
-    assert [{key: row[key] for key in ("id", "family", "nested")}
-        for row in selected_catalogue] == [{
-            "id": "fixture_breeze",
-            "family": "qwen3_tts",
-            "nested": {"values": ["override"]},
-        }]
+    assert [row["id"] for row in selected_catalogue] == ["static-model"]
     assert "expressive_capabilities" in selected_catalogue[0]
     assert selected["model_catalog"] is not settings["provider_configs"][0]["model_catalog"]
-    # The model catalogue is the shared, read-only value; an owned copy of it
-    # is plain at every level and independent.
-    with pytest.raises(TypeError, match="read-only"):
-        selected_catalogue[0]["nested"]["values"].append("caller mutation")
-    owned_catalogue = deepcopy(selected["model_catalog"])
-    assert type(owned_catalogue) is list and type(owned_catalogue[0]) is dict
-    owned_catalogue[0]["nested"]["values"].append("caller mutation")
-    assert owned_catalogue[0]["nested"]["values"] == ["override", "caller mutation"]
-    assert settings == source_before
-    assert catalogue.AUDIO_CPP_MODEL_CATALOG[0]["payload"] is poison
+    assert settings["provider_configs"][0]["model_catalog"][0]["payload"] is poison
 
 
 def test_a_stored_model_row_follows_this_versions_transcript_rule():
-    # The service editor stores the whole catalogue, old wording included.
+    # A custom audio.cpp connection keeps its stored catalogue; old wording
+    # still follows this version's transcript rule.
+    service_id = "fixture-audio-cpp"
     settings = native_settings(model_catalog=[
         {"id": "breeze_tts_2_q8_0", "label": "My Breeze", "reference_text": "required_for_cloning"},
         {"id": "cosyvoice3_q8_0", "reference_text": "required_for_cloning"},
         {"id": "fixture_breeze", "reference_text": "my own note"},
     ])
-    selected = catalogue.get_service_config(settings, "audio_cpp")
+    settings["provider_configs"][0]["id"] = service_id
+    selected = catalogue.get_service_config(settings, service_id)
     assert selected is not None
     full = {row["id"]: row for row in cast(list[dict[str, Any]], selected["model_catalog"])}
     slim = {row["id"]: row for row in _slim_model_catalog(selected)}

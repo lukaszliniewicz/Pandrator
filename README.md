@@ -261,7 +261,7 @@ These dedicated providers also remain available:
 | --- | --- | --- |
 | **Kokoro-82M v1.0** | The separate Kokoro engine, for projects that use it. For a new installation, choose the Kokoro package of audio.cpp. | Eight documented languages; see the quick guide above. |
 | **Silero** | CPU-friendly language-specific voice packs; licence terms differ by pack. | Choose a pack for the required language or accent. |
-| **XTTS v2** | Multilingual and cross-language voice cloning; optional fine-tuned model imports and training. | 17 languages, including English, Mandarin Chinese, Japanese, French, German, Spanish, Polish, and Dutch. |
+| **XTTS v2** | Multilingual and cross-language voice cloning; optional fine-tuned model imports. | 17 languages, including English, Mandarin Chinese, Japanese, French, German, Spanish, Polish, and Dutch. |
 | **Voxtral** | Preset voices; requires a supported GPU/WGPU backend. | Arabic, English, French, German, Hindi, Italian, Dutch, Portuguese, and Spanish. |
 
 Existing workspaces keep their saved defaults and provider selections.
@@ -274,7 +274,6 @@ intact. See [switching providers](https://github.com/lukaszliniewicz/Pandrator/b
 
 Optional **RVC** converts the voice of generated audio, keeping the original
 and converted takes available. It is a separate post-processing step.
-XTTS training benefits strongly from an NVIDIA GPU.
 
 ### Transcription and alignment
 

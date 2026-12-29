@@ -27,6 +27,7 @@ class SpeechCandidatePostOptions(TypedDict):
     timeout: float
     allow_redirects: NotRequired[bool]
     headers: NotRequired[dict[str, str]]
+    stream: NotRequired[bool]
 
 
 def require_prepared_model_response(response: requests.Response) -> None:

@@ -433,3 +433,87 @@ def test_credential_origin_uses_resolver_metadata_only(
     assert projected["credential_origin"] == origin
     assert "fixture-secret-value" not in origin
     assert "/fixture/private" not in origin
+
+
+def test_commercial_health_does_not_open_a_socket(monkeypatch):
+    from pandrator.web.tts_providers import LegacyTtsAdapter
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("commercial health must not probe a socket")
+
+    monkeypatch.setattr("pandrator.web.tts_providers.socket.create_connection", forbidden)
+    adapter = LegacyTtsAdapter("elevenlabs")
+    health = adapter.health(
+        {
+            "kind": "commercial",
+            "credential_configured": True,
+            "api_base": "https://api.elevenlabs.io",
+        }
+    )
+    assert health.online is None and health.available is True and health.reason == ""
+    missing = adapter.health(
+        {
+            "kind": "commercial",
+            "credential_configured": False,
+            "api_base": "https://api.elevenlabs.io",
+        }
+    )
+    assert missing.online is None and missing.available is False
+
+
+def test_commercial_discovery_answers_health_when_online_was_unknown(
+    catalogue_case, monkeypatch
+):
+    catalogue, _services = catalogue_case
+    health = Mock(return_value=TtsHealth(online=None, available=True))
+    enrich = Mock(
+        return_value={"models": ["model"], "model_catalog": [{"id": "model"}]}
+    )
+    monkeypatch.setattr(catalogue.providers, "health", health)
+    monkeypatch.setattr(catalogue.providers, "enrich_catalog", enrich)
+    service = {
+        "id": "elevenlabs",
+        "kind": "commercial",
+        "api_base": "https://api.elevenlabs.io",
+    }
+    catalogue._refresh([service], resolved_api_keys=["fixture-key"])
+    assert health.call_count == 1
+    assert enrich.call_count == 1
+    assert service["online"] is True
+
+    quiet = Mock(return_value={})
+    monkeypatch.setattr(catalogue.providers, "enrich_catalog", quiet)
+    unknown = {
+        "id": "openai",
+        "kind": "commercial",
+        "api_base": "https://api.openai.com",
+    }
+    catalogue._refresh([unknown], resolved_api_keys=["fixture-key"])
+    assert unknown["online"] is None
+
+
+def test_failed_commercial_discovery_marks_service_offline(catalogue_case, monkeypatch):
+    catalogue, _services = catalogue_case
+    monkeypatch.setattr(
+        catalogue.providers,
+        "health",
+        Mock(return_value=TtsHealth(online=None, available=True)),
+    )
+    monkeypatch.setattr(
+        catalogue.providers,
+        "enrich_catalog",
+        Mock(
+            side_effect=TtsProviderError(
+                "elevenlabs", "catalog", "The key was rejected.", retryable=False
+            )
+        ),
+    )
+    service = {
+        "id": "elevenlabs",
+        "kind": "commercial",
+        "api_base": "https://api.elevenlabs.io",
+    }
+    catalogue._refresh([service], resolved_api_keys=["fixture-key"])
+    assert service["online"] is False
+    assert "The key was rejected." in service["availability_reason"]
+    assert "The key was rejected." in service["catalogue"]["error"]

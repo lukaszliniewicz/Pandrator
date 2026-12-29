@@ -10,8 +10,12 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
-from pandrator.logic.xtts_model_paths import XTTS_MODEL_BUNDLE_FILENAMES
-
+XTTS_MODEL_BUNDLE_FILENAMES = (
+    "config.json",
+    "model.pth",
+    "speakers_xtts.pth",
+    "vocab.json",
+)
 _XTTS_MODEL_BUNDLE_FILENAME_SET = frozenset(XTTS_MODEL_BUNDLE_FILENAMES)
 
 _XTTS_MODEL_UPLOAD_CHUNK_BYTES = 1024 * 1024

@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 from contextvars import ContextVar
-from pathlib import Path
 from threading import get_ident
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -11,7 +10,7 @@ from typing import Any, Iterator
 import pytest
 from pydub import AudioSegment
 
-from pandrator.logic import kobold_qwen_http, xtts_trainer_handler
+from pandrator.logic import kobold_qwen_http
 from pandrator.logic.kobold_qwen_contracts import KoboldQwenBatchAudioEvent
 from pandrator.logic.kobold_qwen_stream import iter_read_ahead_batch
 from pandrator.logic.model_acquisition import (
@@ -323,85 +322,3 @@ def test_read_ahead_copies_actor_and_authorizer_and_propagates_retry_denial(
     assert callback_threads[0] != parent_thread
 
 
-def test_trainer_and_installation_default_deny_before_side_effects(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    calls: list[str] = []
-
-    def unexpected(*_args: Any, **_kwargs: Any) -> Any:
-        calls.append("side-effect")
-        raise AssertionError("denied operation reached a side effect")
-
-    monkeypatch.setattr(xtts_trainer_handler, "get_training_paths", unexpected)
-    monkeypatch.setattr(xtts_trainer_handler, "run_training_process", unexpected)
-    with model_acquisition_scope(None):
-        with pytest.raises(ModelAcquisitionDenied):
-            xtts_trainer_handler.start_training({})
-        with pytest.raises(ModelAcquisitionDenied):
-            xtts_trainer_handler._copy_trained_model(
-                "synthetic-model",
-                {"xtts_models_dir": str(tmp_path / "models")},
-            )
-
-    assert calls == []
-    assert not (tmp_path / "models").exists()
-
-
-def test_authorized_trainer_launch_and_bundle_install_use_existing_flow(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    model_name = "synthetic-model"
-    models_root = tmp_path / "models"
-    models_root.mkdir()
-    trainer_root = tmp_path / "trainer"
-    source_bundle = trainer_root / model_name / "models" / "xtts-synthetic"
-    source_bundle.mkdir(parents=True)
-    for filename in xtts_trainer_handler.XTTS_MODEL_BUNDLE_FILENAMES:
-        (source_bundle / filename).write_bytes(b"synthetic model artifact")
-    audio_path = tmp_path / "source.wav"
-    audio_path.write_bytes(b"synthetic audio")
-    paths = {
-        "pixi_executable": "synthetic-pixi",
-        "trainer_manifest": "synthetic-trainer.toml",
-        "trainer_dir": str(trainer_root),
-        "trainer_script": "synthetic-trainer.py",
-        "xtts_models_dir": str(models_root),
-        "whisperx_manifest": "synthetic-whisperx.toml",
-        "legacy_conda_executable": "",
-        "legacy_trainer_conda_env": "",
-        "legacy_whisperx_conda_env": "",
-    }
-    monkeypatch.setattr(xtts_trainer_handler, "get_training_paths", lambda: dict(paths))
-    monkeypatch.setattr(xtts_trainer_handler, "validate_training_environment", lambda: (True, ""))
-    monkeypatch.setattr(xtts_trainer_handler, "_build_trainer_subprocess_env", lambda _paths: {})
-    commands: list[list[str]] = []
-
-    def run_synthetic_process(command: list[str], **_kwargs: Any) -> int:
-        commands.append(command)
-        return 0
-
-    monkeypatch.setattr(xtts_trainer_handler, "run_training_process", run_synthetic_process)
-    authorizer_calls = 0
-
-    def authorize() -> None:
-        nonlocal authorizer_calls
-        authorizer_calls += 1
-
-    with model_acquisition_scope(authorize):
-        success, message = xtts_trainer_handler.start_training(
-            {"model_name": model_name, "source_audio_path": str(audio_path)},
-            model_root=models_root,
-        )
-
-    installed = models_root / model_name
-    assert success
-    assert "published" in message.lower() or "copied successfully" in message.lower()
-    assert len(commands) == 1
-    assert "synthetic-pixi" in commands[0]
-    assert authorizer_calls == 2
-    assert all(
-        (installed / filename).is_file()
-        for filename in xtts_trainer_handler.XTTS_MODEL_BUNDLE_FILENAMES
-    )

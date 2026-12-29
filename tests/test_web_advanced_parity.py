@@ -7,10 +7,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-import pytest
 from sqlalchemy import select
 
-from pandrator.logic import xtts_trainer_handler
 from pandrator.logic.source_cleaning.deterministic import (
     EpubExtractionError,
     EpubExtractionResult,
@@ -33,7 +31,6 @@ from pandrator.web.models import (
     ProviderModel,
     TrainingRun,
     UsageEvent,
-    WorkspaceSetting,
     utcnow,
 )
 from pandrator.web.outcome_plans import OutcomePlanService
@@ -97,26 +94,20 @@ class AdvancedApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         return response.get_json()["artifact_id"]
 
-    def test_training_creation_is_durable_and_cancelable(self):
+    def test_training_routes_are_gone(self):
         source_id = self.upload("training.wav")
         created = self.client.post(
             "/api/v1/training",
             json={"model_name": "narrator", "source_artifact_id": source_id, "settings": {"epochs": 2}},
             headers={"X-CSRF-Token": self.csrf},
         )
-        self.assertEqual(created.status_code, 202)
-        payload = created.get_json()
-        self.assertEqual(payload["kind"], "training.xtts")
-        canceled = self.client.post(
-            f"/api/v1/training/{payload['training_id']}/cancel",
-            headers={"X-CSRF-Token": self.csrf},
-        )
-        self.assertEqual(canceled.status_code, 202)
+        self.assertEqual(created.status_code, 405)
+        listed = self.client.get("/api/v1/training")
+        self.assertEqual(listed.status_code, 404)
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
-            record = session.get(TrainingRun, payload["training_id"])
-            self.assertEqual(record.status, "canceled")
-            self.assertEqual(session.get(Job, record.job_id).status, "canceled")
+            self.assertEqual(session.scalars(select(TrainingRun)).all(), [])
+            self.assertEqual(session.scalars(select(Job)).all(), [])
 
     def test_optimization_review_creates_a_new_immutable_artifact(self):
         database = self.app.extensions["pandrator"]["database"]
@@ -138,28 +129,13 @@ class AdvancedApiTests(unittest.TestCase):
         self.assertTrue(reviewed.metadata_json["reviewed"])
         self.assertEqual("Room one oh one", json.loads(reviewed_path.read_text(encoding="utf-8"))[0]["text"])
 
-    def test_interrupted_training_can_retry_with_the_same_sources_and_settings(self):
-        source_id = self.upload("training.wav")
-        text_id = self.upload("training.txt", b"Transcript")
-        created = self.client.post(
-            "/api/v1/training",
-            json={"model_name": "narrator", "source_artifact_id": source_id, "source_text_artifact_id": text_id, "settings": {"epochs": 3}},
-            headers={"X-CSRF-Token": self.csrf},
-        ).get_json()
-        database = self.app.extensions["pandrator"]["database"]
-        with database.session() as session:
-            previous = session.get(TrainingRun, created["training_id"])
-            previous.status = "interrupted"
-        retried = self.client.post(
-            f"/api/v1/training/{created['training_id']}/retry",
-            headers={"X-CSRF-Token": self.csrf},
-        )
-        self.assertEqual(202, retried.status_code)
-        with database.session() as session:
-            record = session.get(TrainingRun, retried.get_json()["training_id"])
-            self.assertEqual(source_id, record.source_artifact_id)
-            self.assertEqual(text_id, record.source_text_artifact_id)
-            self.assertEqual({"epochs": 3}, record.settings_json)
+    def test_training_retry_and_cancel_routes_are_gone(self):
+        for suffix in ("/synthetic/retry", "/synthetic/cancel"):
+            response = self.client.post(
+                f"/api/v1/training{suffix}",
+                headers={"X-CSRF-Token": self.csrf},
+            )
+            self.assertEqual(405, response.status_code)
 
     def test_rvc_upload_and_conversion_are_managed_jobs(self):
         weights = self.upload("voice.pth")
@@ -179,148 +155,6 @@ class AdvancedApiTests(unittest.TestCase):
         )
         self.assertEqual(converted.status_code, 202)
         self.assertEqual(converted.get_json()["kind"], "rvc.convert")
-
-
-@pytest.mark.usefixtures("host_execution_actor", "host_model_acquisition")
-class TrainingHandlerTests(unittest.TestCase):
-    @staticmethod
-    def publish_fixture(paths, callback):
-        trainer_root = paths.root / "fixture-trainer"
-        bundle = trainer_root / "narrator" / "models" / "xtts-final"
-        bundle.mkdir(parents=True)
-        for name in xtts_trainer_handler.XTTS_MODEL_BUNDLE_FILENAMES:
-            (bundle / name).write_bytes(b"tiny model fixture")
-        return xtts_trainer_handler._copy_trained_model(
-            "narrator",
-            {"trainer_dir": str(trainer_root), "xtts_models_dir": str(paths.models / "xtts")},
-            publish_callback=callback,
-        )
-
-    def test_training_requires_its_terminal_record(self):
-        # Synthetic disappearance checks the required-row invariant; the
-        # supported training API does not delete an active training record.
-        for canceled in (False, True):
-            with self.subTest(canceled=canceled), tempfile.TemporaryDirectory() as directory:
-                paths = prepare_web_test_data_root(directory)
-                database = Database(paths.database)
-                try:
-                    source_path = paths.uploads / "voice.wav"
-                    source_path.write_bytes(b"training source")
-                    source = ArtifactService(database, paths).register(source_path, kind="audio", role="upload")
-                    with database.session() as session:
-                        training = TrainingRun(workspace_id=source.workspace_id, source_artifact_id=source.id, model_name="narrator")
-                        session.add(training)
-                        session.flush()
-                        training_id = training.id
-                    cancel = threading.Event()
-
-                    def train(*_args, _database=database, _training_id=training_id,
-                              _canceled=canceled, _cancel=cancel, _paths=paths, **_kwargs):
-                        with _database.session() as session:
-                            session.delete(session.get(TrainingRun, _training_id))
-                        if _canceled:
-                            _cancel.set()
-                        return self.publish_fixture(_paths, _kwargs["publish_callback"])
-
-                    with mock.patch("pandrator.logic.xtts_trainer_handler.start_training", side_effect=train):
-                        with self.assertRaisesRegex(ValueError, "Training record not found"):
-                            WorkflowHandlers(database, paths).train_xtts(
-                                {"training_id": training_id, "source_artifact_id": source.id,
-                                 "model_name": "narrator"},
-                                lambda *_args: None, cancel,
-                            )
-                    with database.session() as session:
-                        self.assertIsNone(session.get(TrainingRun, training_id))
-                    self.assertEqual(b"training source", source_path.read_bytes())
-                finally:
-                    database.dispose()
-
-    def test_training_cancellation_and_failure_preserve_terminal_states(self):
-        for canceled in (False, True):
-            with self.subTest(canceled=canceled), tempfile.TemporaryDirectory() as directory:
-                paths = prepare_web_test_data_root(directory)
-                database = Database(paths.database)
-                try:
-                    source_path = paths.uploads / "voice.wav"
-                    source_path.write_bytes(b"training source")
-                    source = ArtifactService(database, paths).register(source_path, kind="audio", role="upload")
-                    with database.session() as session:
-                        training = TrainingRun(workspace_id=source.workspace_id, source_artifact_id=source.id, model_name="narrator")
-                        session.add(training)
-                        session.flush()
-                        training_id = training.id
-                    cancel = threading.Event()
-
-                    def train(*_args, _canceled=canceled, _cancel=cancel, **_kwargs):
-                        if _canceled:
-                            _cancel.set()
-                        return False, "trainer stopped"
-
-                    with mock.patch("pandrator.logic.xtts_trainer_handler.start_training", side_effect=train):
-                        handler = WorkflowHandlers(database, paths)
-                        payload = {"training_id": training_id, "source_artifact_id": source.id,
-                                   "model_name": "narrator"}
-                        if canceled:
-                            self.assertEqual({}, handler.train_xtts(payload, lambda *_args: None, cancel))
-                        else:
-                            with self.assertRaisesRegex(RuntimeError, "trainer stopped"):
-                                handler.train_xtts(payload, lambda *_args: None, cancel)
-                    with database.session() as session:
-                        record = session.get(TrainingRun, training_id)
-                        assert record is not None
-                        self.assertEqual("canceled" if canceled else "failed", record.status)
-                        self.assertIsNone(record.output_artifact_id)
-                        self.assertEqual(None if canceled else "trainer stopped", record.error_message)
-                    self.assertEqual(b"training source", source_path.read_bytes())
-                finally:
-                    database.dispose()
-
-    def test_successful_training_leaves_xtts_catalogue_to_wrapper_registry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            paths = prepare_web_test_data_root(directory)
-            database = Database(paths.database)
-            try:
-                source_path = paths.uploads / "voice.wav"
-                source_path.write_bytes(b"training source")
-                source = ArtifactService(database, paths).register(source_path, kind="audio", role="upload")
-                with database.session() as session:
-                    training = TrainingRun(workspace_id=source.workspace_id, source_artifact_id=source.id, model_name="narrator", settings_json={"epochs": 2})
-                    session.add(training)
-                    session.flush()
-                    training_id = training.id
-                def train(*_args, **kwargs):
-                    return self.publish_fixture(paths, kwargs["publish_callback"])
-
-                with mock.patch("pandrator.logic.xtts_trainer_handler.start_training", side_effect=train):
-                    result = WorkflowHandlers(database, paths).train_xtts(
-                        {
-                            "training_id": training_id,
-                            "source_artifact_id": source.id,
-                            "model_name": "narrator",
-                            "settings": {"epochs": 2},
-                        },
-                        lambda *_args: None,
-                        threading.Event(),
-                    )
-                with database.session() as session:
-                    record = session.get(TrainingRun, training_id)
-                    assert record is not None
-                    self.assertEqual("succeeded", record.status)
-                    self.assertEqual(result["artifact_id"], record.output_artifact_id)
-                    artifact = session.get(Artifact, record.output_artifact_id)
-                    assert artifact is not None
-                    self.assertEqual("xtts_model", artifact.role)
-                    workspace_id = initial_personal_workspace(session).id
-                    defaults = session.get(WorkspaceSetting, (workspace_id, "services.tts"))
-                    if defaults is not None:
-                        providers = defaults.value_json.get("provider_configs", [])
-                        xtts = next(
-                            (item for item in providers if item.get("id") == "xtts"),
-                            {"models": []},
-                        )
-                        self.assertNotIn("narrator", xtts.get("models", []))
-            finally:
-                database.dispose()
 
 
 class AgenticCleaningTests(unittest.TestCase):

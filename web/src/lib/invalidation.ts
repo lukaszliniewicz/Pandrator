@@ -6,7 +6,6 @@ export const INVALIDATION_RESOURCES = [
   'sources',
   'output',
   'voices',
-  'training',
   'capabilities'
 ] as const;
 

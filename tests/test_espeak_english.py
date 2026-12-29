@@ -36,10 +36,48 @@ from pandrator.logic.espeak_english import prepare_english_for_espeak
         ("He needed IV fluids in Chapter IV.", "He needed I V fluids in Chapter 4."),
         ("We turned onto Baker St. He followed.", "We turned onto Baker Street. He followed."),
         ("St. Louis and St. John", "Saint Louis and Saint John"),
+        # Malcolm X is a name, not a ruler.
+        ("Malcolm X spoke and Malcolm X’s book sold.", "Malcolm X spoke and Malcolm X’s book sold."),
     ],
 )
 def test_what_espeak_misreads_becomes_words(written, spoken):
     assert prepare_english_for_espeak(written) == spoken
+
+
+@pytest.mark.parametrize(
+    ("written", "spoken"),
+    [
+        ("Turn to no. 5.", "Turn to number 5."),
+        ("See no. 6 and no. 7.", "See number 6 and number 7."),
+        ("Paragraph no. 9 says so.", "Paragraph number 9 says so."),
+        ("On no. 2 of the list.", "On number 2 of the list."),
+        ("No. 5 and No. 6 are ready.", "number 5 and number 6 are ready."),
+        ("Read No. 10 first.", "Read number 10 first."),
+    ],
+)
+def test_number_abbreviation_before_a_digit(written, spoken):
+    assert prepare_english_for_espeak(written) == spoken
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The answer is no. 5 men stayed.",
+        "The answer was no. 5 men stayed.",
+        "He said no. 3 times.",
+        "She says no. 12 of them agreed.",
+        "He answered no. 4 letters arrived.",
+        "They replied no. 2 would come.",
+        "“no. 5 men stayed,” he wrote.",
+        '"no. 5 men stayed," she said.',
+        "‘no. 5 men stayed,’ they wrote.",
+        "The answer is ‘no. 6 is better’.",
+        "It was no. 8 in the table.",
+        "The notice said “no. 5” in red.",
+    ],
+)
+def test_lower_case_no_at_a_sentence_end_is_kept(text):
+    assert prepare_english_for_espeak(text) == text
 
 
 @pytest.mark.parametrize(

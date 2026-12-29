@@ -536,6 +536,53 @@ FIRST_CLASS_SERVICE_ORDER = [
 FIRST_CLASS_SERVICE_IDS = set(FIRST_CLASS_SERVICE_ORDER)
 
 
+# An explicit price override stored in settings carries this mark. A price
+# without it is a copy of a release's list price, unless it matches none.
+TTS_OWN_PRICE_FIELD = "own_price"
+
+
+# Catalogue-derived fields of a built-in service. They are rebuilt from this
+# version's facts; only people's own connection, defaults and overrides persist.
+TTS_CATALOGUE_FIELDS = frozenset(
+    {
+        "model_catalog",
+        "voice_metadata",
+        "voice_catalogues",
+        "model_voice_modes",
+        "expressive_capabilities",
+        "generation_prompt_models",
+    }
+)
+
+
+def strip_stored_tts_service_fields(record: dict[str, object]) -> None:
+    """Drop catalogue copies from a built-in service before it is stored."""
+
+    service_id = _normalize_service_id(
+        str(record.get("id") or record.get("name") or record.get("provider") or "")
+    )
+    if service_id not in FIRST_CLASS_SERVICE_IDS:
+        return
+    for field in TTS_CATALOGUE_FIELDS:
+        record.pop(field, None)
+    pricing = record.get("pricing")
+    if isinstance(pricing, dict):
+        provider = str(record.get("provider") or service_id)
+        own_pricing: dict[str, dict[str, object]] = {}
+        for model_id, entry in pricing.items():
+            if not isinstance(entry, dict):
+                continue
+            kept = _kept_tts_price_entry(provider, str(model_id), entry)
+            if kept is not None:
+                own_pricing[model_id] = kept
+        if own_pricing:
+            record["pricing"] = own_pricing
+        else:
+            record.pop("pricing", None)
+    elif "pricing" in record:
+        record.pop("pricing", None)
+
+
 FIRST_CLASS_SERVICE_NAMES = {
     "audio_cpp": "audio.cpp",
     "xtts": "XTTS",
@@ -978,19 +1025,54 @@ def get_first_class_service_name(raw_value: str | None) -> str:
     return FIRST_CLASS_SERVICE_NAMES.get(service_id, "")
 
 
+def _tts_release_pricing_snapshots(provider: str) -> list[dict[str, dict[str, float]]]:
+    dates = (
+        date(2026, 10, 12),
+        date(2026, 10, 13),
+        date(2026, 12, 31),
+        date(2027, 1, 1),
+        date.today(),
+    )
+    return [
+        _default_tts_pricing(provider, as_of=day)
+        for day in dict.fromkeys(dates)
+    ]
+
+
+def _tts_pricing_matches_release(
+    provider: str, model_id: str, entry: Mapping[str, object]
+) -> bool:
+    values = {key: value for key, value in entry.items() if key != TTS_OWN_PRICE_FIELD}
+    return any(
+        isinstance(known := snapshot.get(model_id), dict) and values == known
+        for snapshot in _tts_release_pricing_snapshots(provider)
+    )
+
+
+def _kept_tts_price_entry(
+    provider: str, model_id: str, entry: Mapping[str, object]
+) -> dict[str, object] | None:
+    declared_own = entry.get(TTS_OWN_PRICE_FIELD) is True
+    if not declared_own and _tts_pricing_matches_release(provider, model_id, entry):
+        return None
+    kept: dict[str, object] = copy.deepcopy(dict(entry))
+    kept[TTS_OWN_PRICE_FIELD] = True
+    return kept
+
+
 def _merge_service_config(
     base_record: dict[str, object],
     raw_record: dict,
 ) -> dict[str, object]:
-    if isinstance(raw_record.get("model_catalog"), (dict, list)):
-        # This field is independently cloned from raw_record below; do not
-        # copy the potentially large base catalogue only to discard it.
-        record = copy.deepcopy({
-            key: value for key, value in base_record.items() if key != "model_catalog"
-        })
-    else:
-        record = copy.deepcopy(base_record)
+    record = copy.deepcopy(base_record)
     service_id = str(record["id"])
+    first_class = service_id in FIRST_CLASS_SERVICE_IDS
+    custom_adapter_override = (
+        first_class
+        and bool(str(raw_record.get("adapter") or "").strip())
+        and _normalize_custom_adapter(raw_record.get("adapter"))
+        != _normalize_custom_adapter(record.get("adapter"))
+    )
     api_base = _normalize_base_url(
         raw_record.get("api_base") or raw_record.get("base_url") or "",
         "",
@@ -1038,13 +1120,12 @@ def _merge_service_config(
         builtin_defaults = record.get("default_voices")
         raw_catalogues = raw_record.get("voice_catalogues")
         raw_defaults = raw_record.get("default_voices")
-        merged_catalogues, merged_defaults = merge_audio_cpp_voice_catalogues(
+        _catalogues, merged_defaults = merge_audio_cpp_voice_catalogues(
             builtin_catalogues if isinstance(builtin_catalogues, dict) else {},
             builtin_defaults if isinstance(builtin_defaults, dict) else {},
             raw_catalogues if isinstance(raw_catalogues, dict) else {},
             raw_defaults if isinstance(raw_defaults, dict) else {},
         )
-        record["voice_catalogues"] = merged_catalogues
         record["default_voices"] = merged_defaults
     for key in (
         "settings",
@@ -1053,6 +1134,8 @@ def _merge_service_config(
         "default_voices",
         "default_voices_by_language",
     ):
+        if first_class and key in {"voice_catalogues", "voice_metadata"}:
+            continue
         if service_id == "audio_cpp" and key in {
             "voice_catalogues",
             "default_voices",
@@ -1063,7 +1146,30 @@ def _merge_service_config(
     raw_pricing = raw_record.get("pricing")
     if isinstance(raw_pricing, dict):
         current_pricing = record.get("pricing")
-        if isinstance(current_pricing, dict):
+        if first_class:
+            merged_pricing = (
+                copy.deepcopy(current_pricing)
+                if isinstance(current_pricing, dict)
+                else {}
+            )
+            provider = str(record.get("provider") or service_id)
+            for model_id, override in raw_pricing.items():
+                if not isinstance(override, dict):
+                    continue
+                entry = _kept_tts_price_entry(provider, str(model_id), override)
+                if entry is None:
+                    continue
+                current_model_pricing = merged_pricing.get(model_id)
+                if isinstance(current_model_pricing, dict):
+                    merged_pricing[model_id] = {
+                        **current_model_pricing,
+                        **entry,
+                    }
+                else:
+                    merged_pricing[model_id] = entry
+            if merged_pricing or isinstance(current_pricing, dict):
+                record["pricing"] = merged_pricing
+        elif isinstance(current_pricing, dict):
             merged_pricing = copy.deepcopy(current_pricing)
             for model_id, override in raw_pricing.items():
                 current_model_pricing = merged_pricing.get(model_id)
@@ -1085,6 +1191,8 @@ def _merge_service_config(
         "supports_voice_cloning",
         "supports_voice_deletion",
     ):
+        if first_class and key in TTS_CATALOGUE_FIELDS:
+            continue
         if key in raw_record:
             value = raw_record[key]
             if key in {"supports_voice_cloning", "supports_voice_deletion"}:
@@ -1096,7 +1204,7 @@ def _merge_service_config(
 
     models = _parse_model_list(raw_record.get("models", []), provider_key)
     if models:
-        if service_id in {GEMINI_PROVIDER, VERTEX_PROVIDER}:
+        if first_class and not custom_adapter_override:
             current_models = record.get("models")
             if isinstance(current_models, list):
                 models = _dedupe_ordered([*current_models, *models])

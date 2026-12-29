@@ -365,7 +365,6 @@ NOT_ABOUT_A_PROJECT = {
     "/settings/": "settings of the installation",
     "/sounds/": "sounds of a workspace",
     "/sources/": "the source library of a workspace",
-    "/training/": "only administrators",
     "/transcriptions/": "private to the account that made them",
     "/voice-collections/": "voices of a workspace",
     "/voices/": "voices of a workspace",

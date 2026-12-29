@@ -881,14 +881,16 @@
                         {binding.catalogue.error}{/if}
                     </p>{/if}
                 </div>
-                {#if ['needs_reference', 'needs_transcript', 'needs_link'].includes(binding.status)}<button
+                {#if ['needs_reference', 'needs_transcript', 'needs_link', 'too_long'].includes(binding.status)}<button
                     class="btn btn-sm"
                     onclick={() => (samplesOpen = true)}
                     >{binding.status === 'needs_reference'
                       ? 'Add a sample'
                       : binding.status === 'needs_transcript'
                         ? 'Review transcript'
-                        : 'Prepare reference'}</button
+                        : binding.status === 'too_long'
+                          ? 'Crop the sample'
+                          : 'Prepare reference'}</button
                   >
                 {:else if !binding.ready}<a
                     class="btn btn-sm"

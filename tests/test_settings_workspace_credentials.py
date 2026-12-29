@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import select, update
 
+from pandrator.logic import tts_service_catalogue
 from pandrator.runtime import DataPaths
 from pandrator.web import credentials
 from pandrator.web.accounts.identity import initial_personal_workspace
@@ -117,6 +119,167 @@ def test_tts_prepare_and_clear_are_isolated_for_same_credential_id(
             workspace_id=case.workspaces[owner],
         )
         assert resolved.value == expected
+
+
+def test_saving_a_built_in_speech_service_stores_only_person_fields(
+    settings_credential_case: SettingsCredentialCase,
+) -> None:
+    case = settings_credential_case
+    fresh = {
+        service["id"]: service
+        for service in tts_service_catalogue.get_service_configs({})
+    }
+    eleven = deepcopy(fresh["elevenlabs"])
+    eleven.update(
+        {
+            "api_key": "synthetic-eleven-key",
+            "models": ["eleven_v3", "eleven_hand_typed"],
+            "default_model": "eleven_hand_typed",
+            "default_voice": "own_voice",
+            "pricing": {
+                **deepcopy(eleven.get("pricing") or {}),
+                "eleven_v4": {"input_cost_per_million_characters": 22.0},
+                "eleven_hand_typed": {
+                    "input_cost_per_million_characters": 5.0,
+                    "own_price": True,
+                },
+            },
+            "model_catalog": [{"id": "old-row", "nested": {"saved": True}}],
+            "voice_catalogues": {"old": ["old-voice"]},
+            "voice_metadata": {"old:voice": {"id": "old"}},
+            "expressive_capabilities": {"old": {"instructions": "field"}},
+            "generation_prompt_models": ["old"],
+            "model_voice_modes": {"old": "prebuilt"},
+        }
+    )
+    gemini = deepcopy(fresh["gemini"])
+    gemini.update(
+        {
+            "api_key": "synthetic-gemini-key",
+            "models": ["gemini-saved-extra"],
+            "default_model": "gemini-3.8-flash-tts",
+            "pricing": {
+                **deepcopy(gemini.get("pricing") or {}),
+                "gemini-custom-priced": {
+                    "input_cost_per_million_tokens": 3.5,
+                    "own_price": True,
+                },
+            },
+            "model_catalog": [{"id": "gemini-old-row"}],
+            "voice_catalogues": {"old": ["old-voice"]},
+        }
+    )
+    audio = deepcopy(fresh["audio_cpp"])
+    audio.update(
+        {
+            "api_key": "synthetic-audio-key",
+            "models": ["hand_typed_model"],
+            "default_model": "hand_typed_model",
+            "model_catalog": [{"id": "hand_typed_model", "nested": {"saved": True}}],
+            "voice_catalogues": {"hand_typed_model": ["old-voice"]},
+            "voice_metadata": {"old:voice": {"id": "old"}},
+            "model_voice_modes": {"hand_typed_model": "prebuilt"},
+        }
+    )
+    custom = {
+        "id": "my-custom-tts",
+        "name": "My custom TTS",
+        "api_base": "https://custom.invalid/v1",
+        "api_key": "synthetic-custom-key",
+        "models": ["custom-model"],
+        "default_model": "custom-model",
+        "model_catalog": [{"id": "custom-model", "label": "Mine"}],
+        "voice_catalogues": {"custom-model": ["v1"]},
+        "pricing": {"custom-model": {"input_cost_per_million_tokens": 2.0}},
+    }
+    value = {"provider_configs": [eleven, gemini, audio, custom]}
+    with case.database.session() as session:
+        prepared = credentials.prepare_tts_settings_for_storage(
+            session,
+            case.database,
+            case.paths,
+            value,
+            {},
+            workspace_id=case.workspaces["personal"],
+        )
+    stored = {record["id"]: record for record in prepared["provider_configs"]}
+    for service_id in ("elevenlabs", "gemini", "audio_cpp"):
+        record = stored[service_id]
+        for field in (
+            "model_catalog",
+            "voice_metadata",
+            "voice_catalogues",
+            "expressive_capabilities",
+            "generation_prompt_models",
+            "model_voice_modes",
+        ):
+            assert field not in record, (service_id, field)
+        assert "api_key" not in record
+        assert record["secret_ref"].startswith("db:")
+    assert stored["elevenlabs"]["pricing"] == {
+        "eleven_hand_typed": {
+            "input_cost_per_million_characters": 5.0,
+            "own_price": True,
+        }
+    }
+    assert stored["gemini"]["pricing"] == {
+        "gemini-custom-priced": {
+            "input_cost_per_million_tokens": 3.5,
+            "own_price": True,
+        }
+    }
+    assert "pricing" not in stored["audio_cpp"]
+    assert stored["my-custom-tts"]["model_catalog"] == [
+        {"id": "custom-model", "label": "Mine"}
+    ]
+    assert stored["my-custom-tts"]["voice_catalogues"] == {
+        "custom-model": ["v1"]
+    }
+    assert stored["my-custom-tts"]["pricing"] == {
+        "custom-model": {"input_cost_per_million_tokens": 2.0}
+    }
+
+    read = {
+        service["id"]: service
+        for service in tts_service_catalogue.get_service_configs(prepared)
+    }
+    eleven_read = read["elevenlabs"]
+    assert all(model in eleven_read["models"] for model in fresh["elevenlabs"]["models"])
+    assert "eleven_hand_typed" in eleven_read["models"]
+    assert eleven_read["default_model"] == "eleven_hand_typed"
+    assert eleven_read["pricing"]["eleven_v4"] == {
+        "input_cost_per_million_characters": 80.0
+    }
+    assert eleven_read["pricing"]["eleven_hand_typed"] == {
+        "input_cost_per_million_characters": 5.0,
+        "own_price": True,
+    }
+    assert eleven_read.get("model_catalog") == fresh["elevenlabs"].get("model_catalog")
+    gemini_read = read["gemini"]
+    assert all(model in gemini_read["models"] for model in fresh["gemini"]["models"])
+    assert "gemini-saved-extra" in gemini_read["models"]
+    assert gemini_read["pricing"]["gemini-custom-priced"] == {
+        "input_cost_per_million_tokens": 3.5,
+        "own_price": True,
+    }
+    audio_read = read["audio_cpp"]
+    assert all(model in audio_read["models"] for model in fresh["audio_cpp"]["models"])
+    assert "hand_typed_model" in audio_read["models"]
+    assert audio_read["default_model"] == "hand_typed_model"
+    assert audio_read["model_catalog"] == fresh["audio_cpp"]["model_catalog"]
+    custom_rows = read["my-custom-tts"]["model_catalog"]
+    assert any(
+        row["id"] == "custom-model" and row["label"] == "Mine"
+        for row in custom_rows
+    )
+    with case.database.session() as session:
+        resolved = credentials.resolve_secret_reference(
+            case.database,
+            case.paths,
+            stored["elevenlabs"]["secret_ref"],
+            workspace_id=case.workspaces["personal"],
+        )
+    assert resolved.value == "synthetic-eleven-key"
 
 
 def test_stt_sibling_retention_is_local_to_the_owning_workspace(

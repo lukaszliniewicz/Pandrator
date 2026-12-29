@@ -2156,6 +2156,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/services/tts/discover/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Speak a trial sentence through a discovered custom speech service without saving it. */
+        post: operations["ttsServiceDiscoverSample"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/services/tts/refresh": {
         parameters: {
             query?: never;
@@ -4668,54 +4685,6 @@ export interface paths {
         get: operations["getSystemIdentity"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listTrainingRuns"];
-        put?: never;
-        post: operations["createTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training/{trainingId}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["cancelTrainingRun"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/training/{trainingId}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["retryTrainingRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11875,27 +11844,6 @@ export interface components {
             /** Scopes */
             scopes: ("app.read" | "app.write" | "app.run" | "app.cancel" | "app.workspaces.enroll" | "app.credentials.read" | "app.credentials.write" | "manager.read" | "manager.runtime" | "manager.mutate" | "app.admin")[];
         };
-        /** TrainingCreateRequest */
-        TrainingCreateRequest: {
-            /** Model Name */
-            model_name: string;
-            /** Settings */
-            settings?: {
-                [key: string]: unknown;
-            };
-            /** Source Artifact Id */
-            source_artifact_id: string;
-            /**
-             * Source Text Artifact Id
-             * @default null
-             */
-            source_text_artifact_id?: string | null;
-            /**
-             * Voice Id
-             * @default null
-             */
-            voice_id?: string | null;
-        };
         /** TraitEvidence */
         TraitEvidence: {
             /**
@@ -12185,6 +12133,45 @@ export interface components {
             expected_revision: number;
             /** Expected Source Revision */
             expected_source_revision: number;
+        };
+        /** TtsDiscoverSampleRequest */
+        TtsDiscoverSampleRequest: {
+            /**
+             * Adapter
+             * @enum {string}
+             */
+            adapter: "openai_compatible" | "generic_json";
+            /**
+             * Api Key
+             * @default null
+             */
+            api_key?: string | null;
+            /** Base Url */
+            base_url: string;
+            /**
+             * Model
+             * @default
+             */
+            model?: string;
+            /** Provider */
+            provider: string;
+            /** Request Defaults */
+            request_defaults?: {
+                [key: string]: unknown;
+            };
+            /** Request Fields */
+            request_fields?: {
+                [key: string]: string;
+            };
+            /** Speech Path */
+            speech_path: string;
+            /** Text */
+            text: string;
+            /**
+             * Voice
+             * @default
+             */
+            voice?: string;
         };
         /** TtsEndpointDiscoveryRequest */
         TtsEndpointDiscoveryRequest: {
@@ -12480,7 +12467,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "needs_reference" | "needs_link" | "needs_transcript" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
+            status: "needs_reference" | "needs_link" | "needs_transcript" | "too_long" | "scope_mismatch" | "unavailable" | "ready" | "unknown" | "model_unavailable";
             /** Supported Languages */
             supported_languages: string[];
             /**
@@ -19066,6 +19053,57 @@ export interface operations {
             };
             /** @description Current Administrator, workspace authority and all scopes required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ttsServiceDiscoverSample: {
+        parameters: {
+            query?: {
+                /** @description Workspace to read; omitted roots use the caller's personal workspace. */
+                workspace_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsDiscoverSampleRequest"];
+            };
+        };
+        responses: {
+            /** @description Speech sample audio */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/flac": string;
+                    "audio/mpeg": string;
+                    "audio/ogg": string;
+                    "audio/wav": string;
+                };
+            };
+            /** @description Current Administrator, workspace authority and all scopes required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid sample request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description speech_sample_failed: the service refused the sample or returned no audio */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26775,114 +26813,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApplicationIdentityDocument"];
                 };
-            };
-        };
-    };
-    listTrainingRuns: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Training runs */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and both delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    createTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TrainingCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Queued */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    cancelTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                trainingId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Cancellation requested */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    retryTrainingRun: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                trainingId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Retry queued */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current Administrator and delegated scopes required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

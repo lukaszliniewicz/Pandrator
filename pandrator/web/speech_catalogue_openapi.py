@@ -86,6 +86,8 @@ def extend_speech_catalogue_paths(paths: dict[str, Any]) -> None:
     for path, method, scopes, action in (
         ("/api/v1/services/tts/discover", "post",
          ["app.admin", "app.read", "app.write", "app.run", "app.credentials.write"], "manage"),
+        ("/api/v1/services/tts/discover/sample", "post",
+         ["app.admin", "app.read", "app.write", "app.run", "app.credentials.write"], "manage"),
         ("/api/v1/services/tts/xtts/models", "get", ["app.admin", "app.read"], "manage_read"),
         ("/api/v1/services/tts/xtts/models", "post", ["app.admin", "app.read", "app.write"], "manage"),
         ("/api/v1/services/tts/xtts/models/{modelId}", "delete",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import re
 import shutil
 import subprocess
@@ -40,16 +39,14 @@ from .job_execution import current_job_lease
 from .media_process import run_media_process
 from .models import Artifact, Voice, VoiceSample, new_id, utcnow
 from .settings_identity import workspace_setting_in_workspace
-from .training_publication import (
-    publish_training_bundle,
-    require_training_execution_access,
-    transition_training,
-)
 from .voice_library import (
+    audio_cpp_reference_too_long,
+    audio_cpp_reference_too_long_message,
     mark_provider_registrations_stale,
     remove_managed_files,
     retire_sample_artifact,
     sample_file_status,
+    voice_sample_duration_seconds,
 )
 from .voice_provider_effects import (
     VoiceProviderEffect,
@@ -830,6 +827,12 @@ def publish_voice(
                 "audio.cpp linked voices require the newest ready local reference. "
                 "Refresh voice samples and publish the current reference."
             )
+        if audio_cpp_reference_too_long(sample_path):
+            raise ValueError(
+                audio_cpp_reference_too_long_message(
+                    voice_sample_duration_seconds(sample_path)
+                )
+            )
         registration_service_id = str(
             service_config.get("id") or service_id
         ).strip()
@@ -1580,166 +1583,3 @@ def convert_with_rvc(
         "path": artifact_path,
         "model_name": settings["rvc_model"],
     }
-
-def train_xtts(
-    context: VoiceWorkflowContext,
-    payload: dict[str, Any],
-    progress: Callable[[float, str | None], None],
-    cancel_event: threading.Event,
-) -> dict[str, Any]:
-    with context.database.session() as session:
-        require_training_execution_access(session, payload)
-    from pandrator.logic import xtts_trainer_handler
-
-    publication_result: dict[str, Any] | None = None
-    total_epochs = 6
-    last_training_fraction = 0.0
-    zero_based_epochs: bool | None = None
-
-    def training_output(line: str) -> None:
-        nonlocal last_training_fraction, zero_based_epochs
-        detail = str(line)[-500:]
-        epoch_match = re.search(
-            r"\bepoch\s*[:#-]?\s*(\d+)(?:\s*(?:/|of)\s*(\d+))?",
-            detail,
-            re.IGNORECASE,
-        )
-        percent_match = re.search(r"(\d+(?:\.\d+)?)\s*%", detail)
-        if epoch_match:
-            raw_epoch = max(0, int(epoch_match.group(1)))
-            if raw_epoch == 0:
-                zero_based_epochs = True
-            reported_total = max(
-                1,
-                int(epoch_match.group(2) or total_epochs),
-            )
-            # Training logs vary between zero- and one-based epoch labels.
-            completed_before = (
-                raw_epoch if zero_based_epochs else max(0, raw_epoch - 1)
-            )
-            within_epoch = (
-                max(0.0, min(100.0, float(percent_match.group(1)))) / 100
-                if percent_match
-                else 0.0
-            )
-            last_training_fraction = max(
-                last_training_fraction,
-                min(1.0, (completed_before + within_epoch) / reported_total),
-            )
-            display_epoch = min(
-                reported_total,
-                raw_epoch + 1 if zero_based_epochs else max(1, raw_epoch),
-            )
-            detail = (
-                f"Training epoch {display_epoch} of {reported_total} — {detail}"
-            )
-        elif percent_match and total_epochs == 1:
-            last_training_fraction = max(
-                last_training_fraction,
-                min(1.0, float(percent_match.group(1)) / 100),
-            )
-        progress(0.1 + 0.8 * last_training_fraction, detail)
-
-    def training_status(line: str) -> None:
-        detail = str(line)[-500:]
-        normalized = detail.casefold()
-        if "building" in normalized:
-            value = 0.05
-        elif "in progress" in normalized:
-            value = 0.1
-        elif "copying model" in normalized or "training finished" in normalized:
-            value = 0.92
-        elif "completed" in normalized:
-            value = 0.98
-        else:
-            value = 0.1
-        progress(value, detail)
-
-    def publish(staging: Path, target: Path) -> None:
-        nonlocal publication_result
-        publication_result = publish_training_bundle(
-            context.database,
-            context.paths,
-            context.artifacts,
-            payload,
-            cancel_event,
-            staging,
-            target,
-        )
-
-    def completed_result() -> dict[str, Any]:
-        assert publication_result is not None
-        try:
-            progress(1.0, "XTTS model ready")
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "XTTS model was published, but final progress could not be reported.",
-                exc_info=True,
-            )
-        return publication_result
-
-    try:
-        from pandrator.logic.xtts_model_paths import validate_training_model_name
-
-        transition_training(context.database, payload, cancel_event, status="running")
-        settings = dict(payload.get("settings") or {})
-        try:
-            total_epochs = max(1, int(settings.get("epochs") or 6))
-        except (TypeError, ValueError):
-            total_epochs = 6
-        model_name = str(payload.get("model_name") or "")
-        validate_training_model_name(model_name)
-        _source_artifact, source_path = context._resolve_input(
-            str(payload.get("source_artifact_id") or "")
-        )
-        source_text_path = ""
-        source_text_id = str(payload.get("source_text_artifact_id") or "")
-        if source_text_id:
-            _text_artifact, text_path = context._resolve_input(source_text_id)
-            source_text_path = str(text_path)
-        progress(0.02, "Validating XTTS trainer")
-        with context.database.session() as session:
-            require_training_execution_access(session, payload)
-        success, message = xtts_trainer_handler.start_training(
-            {
-                **settings,
-                "model_name": model_name,
-                "source_audio_path": str(source_path),
-                "source_text_path": source_text_path,
-            },
-            output_callback=training_output,
-            status_callback=training_status,
-            stop_event=cancel_event,
-            model_root=context.paths.models / "xtts",
-            publish_callback=publish,
-        )
-        if publication_result is not None:
-            return completed_result()
-        if cancel_event.is_set():
-            transition_training(context.database, payload, cancel_event, status="canceled")
-            return {}
-        if not success:
-            raise RuntimeError(message)
-        raise RuntimeError("XTTS trainer succeeded without publishing a model bundle.")
-    except Exception as error:
-        if publication_result is not None:
-            logging.getLogger(__name__).warning(
-                "XTTS model was published before a subsequent trainer error.",
-                exc_info=True,
-            )
-            return completed_result()
-        try:
-            transition_training(
-                context.database,
-                payload,
-                cancel_event,
-                status=(
-                    "canceled"
-                    if cancel_event.is_set() or isinstance(error, InterruptedError)
-                    else "failed"
-                ),
-                error_message=str(error),
-            )
-        except (InterruptedError, ValueError):
-            pass
-        raise
