@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,10 @@ from .cancellable_process import ProcessCancelled, run_cancellable
 from .dubbing.text_units import subtitle_units
 from .dubbing.video_muxing import escape_ffmpeg_subtitles_filter_path
 from .media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+
+logger = logging.getLogger(__name__)
+
+FONT_SEARCH_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,18 +117,23 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
         code = _fontconfig_language(language)
         pattern = f":lang={code}" if code else "Noto Sans"
         # The Windows build of fc-match reads no options: "-f" would be a font's name.
-        result = subprocess.run(
-            [matcher, pattern, "family", "file", "index"],
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-        )
-        match = _parse_font_match(result.stdout)
-        if match is not None:
-            return match
+        # Its first call on a computer reads every font there and can take a minute.
+        try:
+            result = subprocess.run(
+                [matcher, pattern, "family", "file", "index"],
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=FONT_SEARCH_SECONDS,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning("Fontconfig named no font (%s); a common one is used.", type(error).__name__)
+        else:
+            match = _parse_font_match(result.stdout)
+            if match is not None:
+                return match
     candidates = (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
