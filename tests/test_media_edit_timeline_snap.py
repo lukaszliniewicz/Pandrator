@@ -14,6 +14,8 @@ from pandrator.logic.dubbing.video_muxing import build_removal_only_video_comman
 from pandrator.logic.media_edit import (
     KeepRange,
     MediaCue,
+    MediaWord,
+    parse_caption_text,
     retime_cues,
     snap_keep_ranges_to_frames,
 )
@@ -242,3 +244,23 @@ def test_a_caption_without_word_times_survives_the_move_to_whole_frames() -> Non
         ("Kept", 0, 870),
         ("Next", 880, 1_880),
     ]
+
+
+def test_what_the_whole_frames_cut_off_stays_inside_its_part() -> None:
+    ranges = [KeepRange("a", 1_000, 2_010, None)]
+    words = (MediaWord("Good", 1_000, 1_900), MediaWord("night", 2_001, 2_010))
+    (cue,) = retime_cues(
+        [MediaCue("all", 1_000, 2_010, "Good night", words=words, timing_source="words")],
+        ranges, frame_rate=25,
+    )
+    assert (cue.start_ms, cue.end_ms, cue.text) == (0, 1_000, "Good night")
+    assert [(word.start_ms, word.end_ms) for word in cue.words] == [(0, 900), (999, 1_000)]
+    (tail,) = retime_cues([MediaCue("tail", 2_001, 2_010, "Tail")], ranges, frame_rate=25)
+    assert (tail.start_ms, tail.end_ms) == (999, 1_000)
+
+
+def test_style_marks_with_a_class_or_capitals_are_not_words() -> None:
+    (cue,) = parse_caption_text(
+        "WEBVTT\n\n00:00.000 --> 00:01.000\n<i.foreign>Hello</i> <B>you</B> &lt;b&gt;\n"
+    )
+    assert cue.text == "Hello you <b>"

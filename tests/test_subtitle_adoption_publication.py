@@ -257,6 +257,27 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
             _write_new_file(self.destination, "another writer's")
         self.assertIn("Hello, world.", self.destination.read_text(encoding="utf-8"))
 
+    def test_a_disk_that_is_still_full_when_the_file_is_closed_leaves_no_half(self):
+        target = self.destination.with_name("half.srt")
+        real_open = Path.open
+
+        def open_on_a_full_disk(path, *args, **kwargs):
+            handle = real_open(path, *args, **kwargs)
+            close = handle.close
+
+            def refuse():
+                close()
+                raise OSError("No space left on device")
+
+            handle.flush = refuse
+            handle.close = refuse
+            return handle
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with patch.object(Path, "open", open_on_a_full_disk), self.assertRaises(OSError):
+            _write_new_file(target, "complete")
+        self.assertFalse(target.exists())
+
     def test_matching_preexisting_derivative_survives_failed_registration(self):
         # Retain a complete candidate from an earlier failed database attempt.
         artifacts = self.services["artifacts"]

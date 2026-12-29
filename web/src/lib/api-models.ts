@@ -1039,6 +1039,18 @@ export type WorkflowStage = {
   } | null;
 };
 
+/**
+ * The answer to choosing a version of a stage. Earlier stages follow to the version
+ * it was made from, and later ones that were made from another one are cleared.
+ */
+export type StageSelectionReceipt = {
+  stage_key: string;
+  artifact_id: string | null;
+  revision: number;
+  restored?: Record<string, string>;
+  cleared: string[] | boolean;
+};
+
 export type WorkflowSnapshot = {
   subtitle_source?: { subtitle_artifact_id?: string | null } | null;
   session_id: string;

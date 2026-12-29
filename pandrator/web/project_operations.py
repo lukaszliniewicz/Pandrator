@@ -1528,27 +1528,23 @@ class TranslationProjectOperationService:
             if not operation.cancel_requested:
                 operation.status = "running"
         for child in children:
-            if child["state"] == "existing" and self._recording_is_missing(
-                captures.get(child["branch_id"]) or {}, principal
-            ):
-                self._link_child(
-                    operation_id,
-                    child["branch_id"],
-                    {
-                        "state": "blocked",
-                        "reason": "A recording was removed after this was looked at. Look again.",
-                    },
-                    principal,
-                    target_identity,
-                )
-                continue
-            if child["state"] != "pending":
+            if child["state"] not in {"existing", "pending"}:
                 continue
             try:
-                outcome = self._start_child(
-                    operation_id, child, principal, target_identity, accepted_confirmations
-                )
-                outcome["state"] = "queued"
+                if child["state"] == "existing":
+                    if not self._recording_is_missing(
+                        captures.get(child["branch_id"]) or {}, principal
+                    ):
+                        continue
+                    outcome = {
+                        "state": "blocked",
+                        "reason": "A recording was removed after this was looked at. Look again.",
+                    }
+                else:
+                    outcome = self._start_child(
+                        operation_id, child, principal, target_identity, accepted_confirmations
+                    )
+                    outcome["state"] = "queued"
             except OperationCancelled as error:
                 outcome = {"state": "canceled", "reason": str(error)}
             except (PermissionError, ProjectNotFound):

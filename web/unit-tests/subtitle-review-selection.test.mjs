@@ -14,7 +14,8 @@ const {
   selectedDisplayArtifact,
   editableSubtitleColumn,
   subtitleWorkflowStageKey,
-  carryActiveRevisionIds
+  carryActiveRevisionIds,
+  withSelection
 } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
@@ -263,5 +264,35 @@ test('deleted selected artifacts are excluded and an adopted subtitle source can
       subtitle_source: { subtitle_artifact_id: 'imported' }
     }),
     'imported'
+  );
+});
+
+test('a saved choice moves the stages it was made from and clears those made from another one', () => {
+  const stage = (key, selected_artifact_id) => ({
+    key,
+    selected_artifact_id,
+    selection_revision: 1
+  });
+  const stages = [
+    stage('transcribe', 'text-2'),
+    stage('translate', 'translation-2'),
+    stage('generate_audio', 'speech-2'),
+    stage('export', null)
+  ];
+  const chosen = withSelection(stages, {
+    stage_key: 'translate',
+    artifact_id: 'translation-1',
+    revision: 2,
+    restored: { translate: 'translation-1', transcribe: 'text-1' },
+    cleared: ['generate_audio']
+  });
+  assert.deepEqual(
+    chosen.map((item) => [item.selected_artifact_id, item.selection_revision]),
+    [
+      ['text-1', 1],
+      ['translation-1', 2],
+      [null, 1],
+      [null, 1]
+    ]
   );
 });

@@ -410,7 +410,7 @@ def download_source_url(
     destination_dir = context._session_dir(session_id) / "sources" / new_id()
     _check_source_ingress(context, session_id, "source.download_url")
     destination_dir.mkdir(parents=True, exist_ok=True)
-    published = False
+    publishing = published = False
     try:
         _forward_source_progress(
             context,
@@ -545,6 +545,7 @@ def download_source_url(
             "source_url": url,
             "downloader": "yt-dlp",
         }
+        publishing = True
         result = _publish_ingressed_source(
             context,
             session_id,
@@ -559,7 +560,9 @@ def download_source_url(
         progress(1.0, "Source download ready")
         return result
     finally:
-        if not published:
+        if not publishing:
+            shutil.rmtree(destination_dir, ignore_errors=True)
+        elif not published:
             # A publication can commit and then fail before returning; never
             # delete a file that a source artifact already owns.
             try:

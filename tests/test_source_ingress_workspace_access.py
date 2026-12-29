@@ -604,6 +604,33 @@ def test_url_hook_preserves_typed_denial_when_downloader_wraps_callback_error(li
     assert _row_counts(f) == before
 
 
+def test_a_failed_download_leaves_nothing_when_the_database_does_not_answer(library, monkeypatch):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    context = _workflow_context(f, target)
+    _install_fake_ytdlp(monkeypatch)
+
+    def lose_everything(*_args, **_kwargs):
+        monkeypatch.setattr(
+            context.database, "snapshot_session", Mock(side_effect=RuntimeError("database is locked"))
+        )
+        raise RuntimeError("the connection was lost")
+
+    monkeypatch.setattr(cast(Any, sys.modules["yt_dlp"]).YoutubeDL, "extract_info", lose_everything)
+    folder = context._session_dir(target["id"]) / "sources"
+    before = set(folder.glob("*")) if folder.exists() else set()
+    with execution_actor_scope(actor), pytest.raises(RuntimeError, match="the connection was lost"):
+        download_source_url(
+            context,
+            {"session_id": target["id"], "url": "https://example.invalid/synthetic"},
+            Mock(),
+            threading.Event(),
+        )
+    assert set(folder.glob("*")) == before
+
+
 def test_publication_failure_rolls_back_artifact_record_asset_and_attachment(library, monkeypatch):
     f, u = library, library.u
     target = project(u.bob, u.bh)

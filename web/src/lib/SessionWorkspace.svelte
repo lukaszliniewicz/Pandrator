@@ -162,11 +162,13 @@
     }
   }
 
+  let planActions = 0;
   async function planAction(
     action: 'prepare' | 'select' | 'review',
     revisionId = ''
   ) {
     if (!speechPlan || planBusy) return;
+    const turn = ++planActions;
     planBusy = true;
     error = '';
     try {
@@ -202,7 +204,7 @@
       error = reason;
       // A refusal often means that the plan shown here is out of date.
       void loadSpeechPlan().then(() => {
-        if (active) error = reason;
+        if (active && turn === planActions) error = reason;
       });
     } finally {
       planBusy = false;
@@ -212,6 +214,7 @@
   async function generateSelectedPlan(staleOnly = false) {
     if (planBusy) return;
     const chosen = speechPlan?.selected_revision_id;
+    planActions += 1;
     planBusy = true;
     error = '';
     try {
@@ -584,7 +587,8 @@
     if (!artifactId || artifactId === stage.selected_artifact_id) return;
     error = '';
     try {
-      workflowStore.adopt(
+      planActions += 1;
+      workflowStore.chosen(
         await sessionApi.selectStageArtifact(
           session.id,
           stage.key,

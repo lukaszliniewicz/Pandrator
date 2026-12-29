@@ -68,3 +68,19 @@ test('lines of Japanese are joined without a space, as the export joins them', (
   const captions = [{ start_ms: 0, end_ms: 5000, text: `${ten}\n${ten}` }];
   assert.equal(findCaptionProblems(captions, limits).size, 0);
 });
+
+test('an ideographic space at a line break counts, as in the export', () => {
+  const limits = {
+    max_chars_per_second: 2.5,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: true
+  };
+  const text = '船\u3000\n船';
+  const problem = findCaptionProblems(
+    [{ start_ms: 0, end_ms: 1000, text }],
+    limits
+  ).get(0);
+  assert.equal(problem?.speed, 3);
+});

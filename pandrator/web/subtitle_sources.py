@@ -50,15 +50,16 @@ def labels_left_in_text(artifact: Artifact) -> bool:
 
 def _write_new_file(destination: Path, content: str) -> None:
     """Write a file that must not exist yet, and leave no half of it behind."""
-    with destination.open("x", encoding="utf-8") as handle:
-        try:
+    handle = destination.open("x", encoding="utf-8")
+    try:
+        # Closing writes what is left, and can fail once more on a full disk.
+        with handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        except BaseException:
-            handle.close()
-            destination.unlink(missing_ok=True)
-            raise
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
 
 
 def _publish_subtitle_derivative(destination: Path, content: str) -> None:

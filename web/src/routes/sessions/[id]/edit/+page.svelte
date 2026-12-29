@@ -561,15 +561,17 @@
     action?.();
   }
 
-  async function load() {
+  async function load(signal?: AbortSignal) {
     error = '';
     try {
-      receive(await mediaEditApi.state(sessionId));
+      const state = await mediaEditApi.state(sessionId, signal);
+      if (signal?.aborted) return false;
+      receive(state);
       if (recordingId() && peaksOf !== recordingId()) void loadWaveform();
       void loadLatestPassiveRun();
       return true;
     } catch (caught) {
-      error = errorMessage(caught);
+      if (!signal?.aborted) error = errorMessage(caught);
       return false;
     }
   }

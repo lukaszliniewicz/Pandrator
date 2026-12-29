@@ -141,28 +141,55 @@ export function reviewChanges(
 type Span = Pick<Values, 'start_ms' | 'end_ms'>;
 const shared = (one: Span, other: Span) =>
   Math.min(one.end_ms, other.end_ms) - Math.max(one.start_ms, other.start_ms);
-/** Whether both stand at the same place: they share half of the longer one. */
+/** Whether both stand at the same place: they share more than half of the longer one. */
 const samePlace = (one: Span, other: Span) =>
-  shared(one, other) * 2 >=
+  shared(one, other) * 2 >
   Math.max(1, one.end_ms - one.start_ms, other.end_ms - other.start_ms);
+
+/** The records of the version that a draft started from. */
+export function savedRecords(
+  payload: SubtitleReviewPayload,
+  baseline: ReviewContent,
+  artifactId: string
+): ReviewRecord[] {
+  const saved = baseline.find((item) => item.artifact === artifactId);
+  const texts =
+    payload.edit_mode === 'passages' ? saved?.passages : saved?.segments;
+  return (texts ?? []).map((content) => JSON.parse(content) as ReviewRecord);
+}
 
 /**
  * Changes kept from before, with those made since: one entry for each record.
  * A field changed twice keeps its latest wording, the others keep theirs.
+ * `records` are those of the version in which the new changes were made. Captions
+ * can overlap, so a place in time alone does not say that two are the same one.
  */
 export function mergeChanges(
   kept: readonly ReviewChange[],
-  made: readonly ReviewChange[]
+  made: readonly ReviewChange[],
+  records: readonly ReviewRecord[]
 ): ReviewChange[] {
   const left = [...kept];
+  const recordOf = new Map(
+    kept.map((old) => [old, matchingRecord(old, records)])
+  );
+  const sameAddition = (old: ReviewChange, change: ReviewChange) =>
+    !old.before &&
+    !change.before &&
+    old.after!.start_ms === change.after!.start_ms &&
+    old.after!.end_ms === change.after!.end_ms;
   const merged = made.map((change) => {
-    const place = change.before ?? change.after!;
-    const index = left.findIndex(
-      (old) =>
-        old.unit === change.unit &&
-        (old.document ?? change.document) === change.document &&
-        samePlace(old.after ?? old.before!, place)
-    );
+    const index = left.findIndex((old) => {
+      if (
+        old.unit !== change.unit ||
+        (old.document ?? change.document) !== change.document
+      )
+        return false;
+      const record = recordOf.get(old);
+      return record
+        ? recordKey(record) === change.id
+        : sameAddition(old, change);
+    });
     if (index < 0) return change;
     const [old] = left.splice(index, 1);
     if (!old.before || !old.after || !change.before || !change.after)

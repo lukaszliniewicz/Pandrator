@@ -40,10 +40,12 @@ function saveAttempt(storageKey: string, value: SavedAttempt) {
 }
 /** Forget one attempt; another tab may have started its own since. */
 function clearAttempt(storageKey: string, key: string) {
-  if (loadAttempt(storageKey)?.key !== key) return;
-  attempts.delete(storageKey);
+  // Both places are looked at on their own: the other tab's attempt stands in
+  // the storage while this tab still remembers the finished one.
+  if (attempts.get(storageKey)?.key === key) attempts.delete(storageKey);
   try {
-    localStorage.removeItem(storageKey);
+    const stored = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    if (stored?.key === key) localStorage.removeItem(storageKey);
   } catch {
     /* Storage is optional. */
   }

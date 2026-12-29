@@ -178,7 +178,11 @@ test('changes made in turn become one, field by field', () => {
   const first = change(1000, { text: 'A' }, { text: 'B', speaker: 'Ann' });
   const second = change(1000, { text: 'B' }, { text: 'C' });
   const elsewhere = change(9000, {}, { text: 'Z' });
-  const merged = review.mergeChanges([first, elsewhere], [second]);
+  const records = [
+    { ...cue(second.id, 1000, 'B'), end_ms: second.before.end_ms },
+    cue('far', 9000, 'Y')
+  ];
+  const merged = review.mergeChanges([first, elsewhere], [second], records);
   assert.equal(merged.length, 2);
   assert.equal(merged[0], elsewhere);
   assert.deepEqual(
@@ -189,8 +193,43 @@ test('changes made in turn become one, field by field', () => {
   assert.equal(
     review.mergeChanges(
       [{ ...first, document: 'source' }],
-      [{ ...second, document: 'translation' }]
+      [{ ...second, document: 'translation' }],
+      records
     ).length,
     2
+  );
+});
+
+test('changes of two captions that overlap both stay', () => {
+  const span = (id, start_ms, text) => ({
+    ...cue(id, start_ms, text),
+    end_ms: start_ms + 2000
+  });
+  const version = (one, two, id) =>
+    payload([span(`${id}-a`, 1000, one), span(`${id}-b`, 2000, two)]);
+  const draftOf = (saved, draft) => [
+    review.reviewChanges(draft, review.reviewContent(saved), 'v1'),
+    review.savedRecords(draft, review.reviewContent(saved), 'v1')
+  ];
+  const [first] = draftOf(
+    version('A', 'B', 'old'),
+    version('A, mine', 'B', 'old')
+  );
+  const [second, records] = draftOf(
+    version('A', 'B', 'new'),
+    version('A', 'B, mine', 'new')
+  );
+  const both = review.mergeChanges(first, second, records);
+  assert.deepEqual(
+    both.map((change) => change.after.text),
+    ['A, mine', 'B, mine']
+  );
+  const [again] = draftOf(
+    version('A', 'B', 'new'),
+    version('A, better', 'B', 'new')
+  );
+  assert.deepEqual(
+    review.mergeChanges(first, again, records).map((item) => item.after.text),
+    ['A, better']
   );
 });

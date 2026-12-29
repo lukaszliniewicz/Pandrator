@@ -1271,7 +1271,9 @@ def _merge_chunk_transcripts(
     language_durations: dict[str, int] = {}
     for transcript in transcripts:
         for segment in transcript.segments:
-            spoken_in = _base_locale(segment.metadata.get("locale")) or transcript.language
+            spoken_in = _base_locale(
+                segment.metadata.get("locale") or transcript.language
+            )
             if spoken_in:
                 language_durations[spoken_in] = language_durations.get(
                     spoken_in, 0

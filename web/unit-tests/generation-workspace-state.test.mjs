@@ -29,7 +29,8 @@ const bundle = await build({
           namespace: 'fixture'
         }));
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-          contents: 'export const generationApi = {};'
+          contents:
+            'export const generationApi = { segments: (...asked) => globalThis.nextPage(...asked) };'
         }));
         builder.onLoad({ filter: /\.svelte\.ts$/ }, async ({ path }) => {
           const code = await transform(await readFile(path, 'utf8'), {
@@ -120,4 +121,36 @@ test('what is read goes on after a jump, and playing from the list plays the lis
   // A list that was not moved is left as it is, and so is what is read.
   state.playFromList();
   assert.equal(state.playback.activePlayingId, 'ninety-one');
+});
+
+test('a page that the old place asked for does not come into the list played now', async (t) => {
+  const previous = globalThis.Audio;
+  globalThis.Audio = class {
+    play() {
+      return Promise.resolve();
+    }
+    pause() {}
+  };
+  let answer;
+  globalThis.nextPage = () => new Promise((resolve) => (answer = resolve));
+  const state = new GenerationWorkspaceState('project');
+  t.after(() => {
+    state.playback.stop();
+    globalThis.Audio = previous;
+    delete globalThis.nextPage;
+  });
+  const show = (page) => state.sync(page, new URLSearchParams(), taken);
+  show({ ...rows('one'), next_cursor: 1 });
+  void state.playback.playFrom('one');
+  await settled();
+  show(rows('ninety'));
+  void state.loadMore();
+  await settled();
+  state.playFromList();
+  answer(rows('two'));
+  await settled();
+  assert.deepEqual(
+    state.items.map((item) => item.id),
+    ['ninety']
+  );
 });

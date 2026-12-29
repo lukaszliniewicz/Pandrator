@@ -230,7 +230,15 @@ class KnowledgeLedgerStore:
         origin: str,
         locked: bool = False,
         replace_origin: str | None = None,
+        given: Iterable[Mapping[str, Any]] = (),
     ) -> dict[str, Any]:
+        """Write what a run found, or a person's own list, into the glossary.
+
+        ``given`` are the terms the run was started with. One that it only gives back
+        says nothing new, and one that was changed, switched off or removed while it
+        worked stays as the person left it.
+        """
+        known = {_normalized(item.get("source")): _normalized(item.get("target")) for item in given}
         current = self.get(
             session_id,
             "glossary",
@@ -262,11 +270,19 @@ class KnowledgeLedgerStore:
                 "status": str(raw.get("status") or "active"),
             }
             position = positions.get(key)
+            if key in known:
+                now = records[position] if position is not None else {}
+                if known[key] == _normalized(target) or known[key] != _normalized(
+                    now.get("target")
+                ):
+                    continue
             if position is None:
                 positions[key] = len(records)
                 records.append(proposed)
                 continue
             current_entry = records[position]
+            if current_entry.get("status") == "disabled" and not proposed["locked"]:
+                continue
             if current_entry.get("locked") and not proposed["locked"]:
                 if _normalized(current_entry.get("target")) != _normalized(target):
                     payload.setdefault("conflicts", []).append(

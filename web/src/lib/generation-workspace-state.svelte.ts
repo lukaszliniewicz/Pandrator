@@ -118,6 +118,8 @@ export class GenerationWorkspaceState {
   playFromList() {
     if (!this.detached || !this.shown) return;
     this.playback.stop();
+    // The old place may still be asking for its next page.
+    this.controller?.abort();
     this.sync(...this.shown);
   }
 

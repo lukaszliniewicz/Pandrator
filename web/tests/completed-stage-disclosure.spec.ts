@@ -2,6 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 
 type StageJson = Record<string, unknown>;
 
+/** What the server answers when a version is chosen; it is not the workflow. */
+const receipt = (stageKey: string, artifactId: string, revision: number) => ({
+  stage_key: stageKey,
+  artifact_id: artifactId,
+  revision,
+  restored: { [stageKey]: artifactId },
+  cleared: []
+});
+
 async function login(page: Page) {
   page.on('pageerror', () => {});
   await page.goto('/');
@@ -398,16 +407,7 @@ test('expanded stage survives version selection refresh', async ({ page }) => {
     (route) => {
       // Before the answer: the page reads the workflow again as soon as it has it.
       selected = 'art-t1';
-      return route.fulfill({
-        json: {
-          session_id: id,
-          workflow_kind: 'audiobook',
-          workflow_preset: 'default',
-          revision: 2,
-          sources: [],
-          stages: [completedTranscribe(selected)]
-        }
-      });
+      return route.fulfill({ json: receipt('transcribe', selected, 2) });
     }
   );
   await page.goto(`/sessions/${id}`);
@@ -701,14 +701,6 @@ test('folded stage forced open by a run latches open when it completes', async (
   let phase: Phase = 'done';
   let selected = 'art-t2';
   let revision = 1;
-  const snapshot = (stages: StageJson[], revision: number) => ({
-    session_id: id,
-    workflow_kind: 'audiobook',
-    workflow_preset: 'default',
-    revision,
-    sources: [],
-    stages
-  });
   const runningTranscribe = () =>
     stage('transcribe', 'Transcribe media', 1, 'running', {
       artifacts: [artifact('art-t2', 2), artifact('art-t1', 1)],
@@ -734,16 +726,12 @@ test('folded stage forced open by a run latches open when it completes', async (
         selected = 'art-t1';
         phase = 'running';
         revision = 2;
-        return route.fulfill({
-          json: snapshot([runningTranscribe()], 2)
-        });
+        return route.fulfill({ json: receipt('transcribe', selected, 2) });
       }
       selected = 'art-t2';
       phase = 'done';
       revision = 3;
-      return route.fulfill({
-        json: snapshot([completedTranscribe(selected)], 3)
-      });
+      return route.fulfill({ json: receipt('transcribe', selected, 2) });
     }
   );
   await page.goto(`/sessions/${id}`);

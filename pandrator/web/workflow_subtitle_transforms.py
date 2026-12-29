@@ -361,6 +361,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     glossary_enabled = False
     glossary_languages: dict[str, str] = {}
     manual_glossary: dict[str, str] = {}
+    learned_glossary: list[dict[str, str]] = []
     glossary_store = None
     base_instructions = str(payload.get("instructions") or settings.get("instructions") or "")
     translation_backend = str(
@@ -467,8 +468,12 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             manual_glossary = normalize_glossary(settings.get("glossary"))
             # What earlier runs learned, then the person's own list as it is now: a term
             # taken off that list must not come back from the store.
+            if glossary_enabled:
+                learned_glossary = glossary_store.learned_glossary(
+                    session_id, **glossary_languages
+                )
             glossary_seed = [
-                *glossary_store.learned_glossary(session_id, **glossary_languages),
+                *learned_glossary,
                 *(
                     {"source": source, "target": target}
                     for source, target in manual_glossary.items()
@@ -625,6 +630,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
                         for source, target in result.glossary.items()
                     ],
                     origin="translation",
+                    given=learned_glossary,
                 )
         if run_store is not None and agent_run is not None:
             run_store.finish(agent_run.id, artifact_id=artifact.id)

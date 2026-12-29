@@ -613,7 +613,9 @@ def export_soundtrack_file(
         speech = session.get(Artifact, speech_id) if speech_id else None
         spoken = (speech.metadata_json or {}).get("speech_language") if speech else None
     audio_language = str(spoken or metadata.get("language") or "")
-    audio_language_origin = "soundtrack_master" if audio_language else "none"
+    audio_language_origin = (
+        "generated_text" if spoken else "soundtrack_master" if audio_language else "none"
+    )
     if not audio_language and (metadata.get("soundtrack") or {}).get("audio_mode") in {"dubbed", "mixed"}:
         # A translation branch keeps the speech language on the session record,
         # so the master's settings-derived tag is often empty there.

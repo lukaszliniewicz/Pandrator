@@ -151,3 +151,40 @@ test('terminal preparation conflicts retain their code and details, and permit a
   }
   assert.notEqual(keys[0], keys[1]);
 });
+
+test('a finished attempt is forgotten also when another tab began its own meanwhile', async (t) => {
+  storage(t);
+  const posts = [];
+  const settled = new Map();
+  const jobOf = (init) => `job-${init.headers.get('Idempotency-Key')}`;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'POST') {
+      posts.push(jobOf(init));
+      return Response.json({ job_id: jobOf(init) }, { status: 202 });
+    }
+    if (url.includes('/jobs/')) {
+      await settled.get(posts.indexOf(url.split('/').at(-1)));
+      return Response.json({
+        status: 'succeeded',
+        result_json: { generation_run_id: `run-${posts.length}` }
+      });
+    }
+    return Response.json({ id: url.split('/').at(-1), job_id: 'generation' });
+  });
+  let release;
+  settled.set(0, new Promise((resolve) => (release = resolve)));
+  const [here, there] = [await client(), await client()];
+  const mine = here.admitGeneration('session', { settings: { voice: 'a' } });
+  while (!posts.length) await new Promise((resolve) => setTimeout(resolve, 1));
+  let releaseOther;
+  settled.set(1, new Promise((resolve) => (releaseOther = resolve)));
+  const other = there.admitGeneration('session', { settings: { voice: 'b' } });
+  while (posts.length < 2)
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  release();
+  await mine;
+  releaseOther();
+  await other;
+  await here.admitGeneration('session', { settings: { voice: 'a' } });
+  assert.equal(posts.length, 3);
+});

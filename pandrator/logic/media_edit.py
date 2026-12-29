@@ -120,7 +120,7 @@ _TIMESTAMP_HMS_RE = re.compile(
     r"^(?P<hours>\d+):(?P<minutes>\d{2}):(?P<seconds>\d{2})"
     r"(?:[.,](?P<millis>\d{1,3}))?$"
 )
-_STYLE_TAG_RE = re.compile(r"</?[biu]>")
+_STYLE_TAG_RE = re.compile(r"</?[biu](?:\.[^<>\s]*)?(?:\s[^<>]*)?>", re.IGNORECASE)
 
 
 def _parse_timestamp(value: str) -> int:
@@ -820,6 +820,14 @@ def _placed(cut_start: int, length: float, base: float) -> Callable[[int], int]:
     return lambda moment: round(base + min(max(moment - cut_start, 0), length))
 
 
+def _at_least_a_moment(start: int, end: int, low: int, high: int) -> tuple[int, int]:
+    """The span with a length of its own, inside ``low`` to ``high`` where that has room."""
+    if end > start:
+        return start, end
+    start = max(low, min(start, high - 1))
+    return start, start + 1
+
+
 def retime_cues(
     cues: Sequence[MediaCue],
     keep_ranges: Sequence[KeepRange],
@@ -839,40 +847,56 @@ def retime_cues(
         return ()
     frame_ms = 1000.0 / frame_rate if frame_rate else 0.0
     cuts = snap_keep_ranges_to_frames(ranges, frame_rate) if frame_rate else ranges
-    output_bases: list[tuple[KeepRange, Callable[[int], int]]] = []
+    output_bases: list[tuple[KeepRange, Callable[[int], int], int, int]] = []
     output_cursor = 0.0
     for item, cut in zip(ranges, cuts, strict=True):
         length: float = cut.end_ms - cut.start_ms
         if frame_ms:
             length = round(length / frame_ms) * frame_ms
-        output_bases.append((item, _placed(cut.start_ms, length, output_cursor)))
+        output_bases.append(
+            (
+                item,
+                _placed(cut.start_ms, length, output_cursor),
+                round(output_cursor),
+                round(output_cursor + length),
+            )
+        )
         output_cursor += length
 
     result: list[MediaCue] = []
     for cue in cues:
         complete = media_cue_word_coverage(cue)["status"] == "complete"
-        intersections: list[tuple[Callable[[int], int], int, int]] = []
-        for item, placed in output_bases:
+        intersections: list[tuple[Callable[[int], int], int, int, int, int]] = []
+        for item, placed, low, high in output_bases:
             start_ms = max(cue.start_ms, item.start_ms)
             end_ms = min(cue.end_ms, item.end_ms)
             if end_ms > start_ms:
-                intersections.append((placed, start_ms, end_ms))
+                intersections.append((placed, low, high, start_ms, end_ms))
         if not intersections:
             continue
         multi_part = len(intersections) > 1
-        for part_index, (placed, part_start, part_end) in enumerate(
+        for part_index, (placed, low, high, part_start, part_end) in enumerate(
             intersections, start=1
         ):
-            new_start = placed(part_start)
-            new_end = max(placed(part_end), new_start + 1)
-            selected_words = tuple(
-                replace(
+            new_start, new_end = _at_least_a_moment(
+                placed(part_start), placed(part_end), low, high
+            )
+            spans = (
+                (
                     word,
-                    start_ms=(word_start := placed(max(word.start_ms, part_start))),
-                    end_ms=max(placed(min(word.end_ms, part_end)), word_start + 1),
+                    _at_least_a_moment(
+                        placed(max(word.start_ms, part_start)),
+                        placed(min(word.end_ms, part_end)),
+                        new_start,
+                        new_end,
+                    ),
                 )
                 for word in (cue.words if complete else ())
                 if word.end_ms > part_start and word.start_ms < part_end
+            )
+            selected_words = tuple(
+                replace(word, start_ms=start_ms, end_ms=end_ms)
+                for word, (start_ms, end_ms) in spans
             )
             if complete and not selected_words:
                 continue

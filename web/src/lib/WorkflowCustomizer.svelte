@@ -213,6 +213,16 @@
       before,
       mine
     ) as typeof payload.value;
+    // One choice in two switches: two people can have turned on one each.
+    const merged = payload.value.transformations;
+    if (merged?.llm_tts_document_optimization && merged.llm_tts_optimization) {
+      const document = Boolean(
+        (mine as typeof payload.value).transformations
+          ?.llm_tts_document_optimization
+      );
+      merged.llm_tts_document_optimization = document;
+      merged.llm_tts_optimization = !document;
+    }
     if (mySource !== beforeSource) sourceLanguage = mySource;
     if (myTarget !== beforeTarget) targetLanguage = myTarget;
     error =
@@ -244,7 +254,7 @@
     aria-modal="true"
     aria-labelledby="workflow-customizer-title"
   >
-    <div class="min-h-0 flex-1 overflow-y-auto p-7">
+    <div class="min-h-0 flex-1 overflow-y-auto p-7" inert={saving}>
       <header class="flex justify-between">
         <div>
           <h2

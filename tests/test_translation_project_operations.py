@@ -930,7 +930,9 @@ def test_translation_operation_refuses_a_target_equal_to_the_source(case):
     assert jobs(case) == []
 
 
-def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_language(case):
+def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_language(
+    case, monkeypatch
+):
     _add_project_branches(case, ["es", "it"])
     assert len(case.branches) == 5
     started = execute(case, preview(case))
@@ -972,6 +974,25 @@ def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_lan
         "existing",
         "existing",
     ]
+    # Somebody else changes one of the finished languages before the others are started.
+    looked = []
+
+    def first_one_conflicts(capture, _principal):
+        looked.append(capture)
+        if len(looked) == 1:
+            raise RevisionConflict("The speech plan changed.")
+        return False
+
+    monkeypatch.setattr(case.operations, "_recording_is_missing", first_one_conflicts)
+    executed = execute(case, retried, key="execute-retry-after-edits")
+    assert [child["state"] for child in executed["children"]] == [
+        "blocked",
+        "existing",
+        "queued",
+        "existing",
+        "existing",
+    ]
+    assert executed["children"][0]["reason"] == "The speech plan changed."
 
 
 def test_superseded_agent_run_does_not_block_the_next_translation(case):

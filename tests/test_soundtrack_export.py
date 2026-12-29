@@ -540,6 +540,7 @@ class SoundtrackExportTests(unittest.TestCase):
             cancel_event=threading.Event(),
         )
         self.assertEqual("pl", result.metadata_json["audio_language"])
+        self.assertEqual("generated_text", result.metadata_json["audio_language_origin"])
 
     def test_cancellation_does_not_publish_partial_soundtrack(self):
         event = threading.Event()

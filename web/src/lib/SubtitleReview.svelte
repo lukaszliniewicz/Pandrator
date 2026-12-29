@@ -43,7 +43,8 @@
   import {
     carryActiveRevisionIds,
     editableSubtitleColumn,
-    subtitleWorkflowStageKey
+    subtitleWorkflowStageKey,
+    withSelection
   } from './subtitle-review-selection';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
@@ -68,6 +69,7 @@
     recordKey,
     recordProblem,
     reviewChanges,
+    savedRecords,
     untouched,
     type ReviewChange
   } from './subtitle-review-changes';
@@ -748,6 +750,11 @@
               remembered.payload,
               remembered.baseline,
               remembered.editableArtifactId
+            ),
+            savedRecords(
+              remembered.payload,
+              remembered.baseline,
+              remembered.editableArtifactId
             )
           );
         edits.payload = cloneReview(nextPayload);
@@ -786,7 +793,8 @@
     loading = true;
     const own = mergeChanges(
       aside,
-      reviewChanges(payload, edits.baseline, editArtifactId)
+      reviewChanges(payload, edits.baseline, editArtifactId),
+      savedRecords(payload, edits.baseline, editArtifactId)
     );
     const key = draftKey;
     const mode = editMode;
@@ -854,6 +862,14 @@
       (change) => mayPutBack(change) && untouched(change, asideTarget(change)!)
     )
   );
+
+  /** Only those of the text on the screen: the other one's are not shown here. */
+  function dropAside() {
+    const document = editColumn?.document_id;
+    aside = aside.filter(
+      (change) => change.document && change.document !== document
+    );
+  }
 
   function putChangesBack(changes: readonly ReviewChange[]) {
     checkpoint();
@@ -1001,13 +1017,13 @@
         return;
       }
       if (!stage) return;
-      const snapshot = await sessionApi.selectStageArtifact(
+      const receipt = await sessionApi.selectStageArtifact(
         sessionId,
         stage.key,
         stage.selection_revision ?? 0,
         column.artifact_id
       );
-      if (snapshot?.stages) workflowStages = snapshot.stages;
+      workflowStages = withSelection(workflowStages, receipt);
       if (await load(selectedArtifactIds, true)) onsaved();
       else selectionReloadPending = true;
     } catch (caught) {
@@ -2059,7 +2075,7 @@
           const target = asideTarget(change);
           if (target) void goToRecord(target);
         }}
-        ondiscard={() => (aside = [])}
+        ondiscard={dropAside}
       />{/if}
     {#if error || refused.length}<div
         role="alert"

@@ -1,5 +1,6 @@
 import type {
   DocumentRecord,
+  StageSelectionReceipt,
   SubtitleReviewCatalogItem,
   SubtitleReviewColumn,
   WorkflowSnapshot,
@@ -55,6 +56,27 @@ export function editableSubtitleColumn(
   return Boolean(
     selectedArtifactId && selectedArtifactId === column.artifact_id
   );
+}
+
+/** The stages with a choice that the server has saved, until they are read again. */
+export function withSelection(
+  stages: readonly WorkflowStage[],
+  receipt: StageSelectionReceipt
+): WorkflowStage[] {
+  const cleared = Array.isArray(receipt.cleared) ? receipt.cleared : [];
+  return stages.map((stage) => {
+    if (stage.key === receipt.stage_key)
+      return {
+        ...stage,
+        selected_artifact_id: receipt.artifact_id,
+        selection_revision: receipt.revision
+      };
+    const restored = receipt.restored?.[stage.key];
+    if (restored) return { ...stage, selected_artifact_id: restored };
+    return cleared.includes(stage.key)
+      ? { ...stage, selected_artifact_id: null }
+      : stage;
+  });
 }
 
 /**
