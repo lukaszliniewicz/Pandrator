@@ -240,6 +240,8 @@ def _iter_item_files(
             if is_link_or_junction(path):
                 if links is not None:
                     links.append(str(path))
+                if is_item_root and name in excluded:
+                    continue
                 link_target = path.resolve(strict=False)
                 if (
                     not followable(link_target, root)
@@ -292,6 +294,10 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
                 continue
             resolved = source.resolve(strict=False)
             linked = is_link_or_junction(source)
+            if not linked and not layout.contains(layout.root, resolved):
+                # The folder it lies in is a link that leads out of here.
+                links.append(str(source_root))
+                continue
             if not linked and resolved in seen_sources:
                 continue
             if (
@@ -384,6 +390,20 @@ def _same_size(first: Path, second: Path) -> bool:
         return False
 
 
+def _back_up_sqlite(source_uri: str, destination: Path) -> None:
+    # sqlite3.Connection's context manager commits or rolls back but does
+    # not close the handle.  Explicit closing is required before the
+    # atomic replace on Windows.
+    with (
+        closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source_db,
+        closing(sqlite3.connect(destination)) as destination_db,
+    ):
+        source_db.backup(destination_db)
+        check = destination_db.execute("PRAGMA quick_check").fetchone()
+        if check is None or str(check[0]) != "ok":
+            raise sqlite3.DatabaseError("copied database failed PRAGMA quick_check")
+
+
 def _copy_sqlite(source: Path, destination: Path) -> None:
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.",
@@ -394,22 +414,24 @@ def _copy_sqlite(source: Path, destination: Path) -> None:
     temporary = Path(temporary_name)
     try:
         temporary.unlink()
-        source_uri = source.resolve(strict=True).as_uri() + "?mode=ro"
-        # sqlite3.Connection's context manager commits or rolls back but does
-        # not close the handle.  Explicit closing is required before the
-        # atomic replace on Windows.
-        with (
-            closing(
-                sqlite3.connect(source_uri, uri=True, timeout=30)
-            ) as source_db,
-            closing(sqlite3.connect(temporary)) as destination_db,
-        ):
-            source_db.backup(destination_db)
-            check = destination_db.execute("PRAGMA quick_check").fetchone()
-            if check is None or str(check[0]) != "ok":
-                raise sqlite3.DatabaseError(
-                    "copied database failed PRAGMA quick_check"
-                )
+        resolved = source.resolve(strict=True)
+        try:
+            _back_up_sqlite(resolved.as_uri() + "?mode=ro", temporary)
+        except sqlite3.OperationalError:
+            # A program that ended in the middle of a change left its journal.
+            # SQLite undoes the change when it opens the database for writing:
+            # that happens in a copy, the original stays as it is.
+            journal = Path(f"{resolved}-journal")
+            if not journal.is_file():
+                raise
+            with tempfile.TemporaryDirectory(
+                prefix=f".{destination.name}.", dir=destination.parent
+            ) as folder:
+                copy = Path(folder) / resolved.name
+                shutil.copyfile(resolved, copy)
+                shutil.copyfile(journal, Path(f"{copy}-journal"))
+                temporary.unlink(missing_ok=True)
+                _back_up_sqlite(copy.as_uri(), temporary)
         os.replace(temporary, destination)
     finally:
         try:

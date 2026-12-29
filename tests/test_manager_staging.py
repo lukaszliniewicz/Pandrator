@@ -575,6 +575,30 @@ class ReleasedSourceTests(unittest.TestCase):
             ],
             plan.additional_downloads,
         )
+        # A client of 0.9.41 refuses a plan with any other field.
+        self.assertLessEqual(
+            set(plan.model_dump(mode="json")),
+            {
+                "id",
+                "api_version",
+                "schema_version",
+                "kind",
+                "workspace",
+                "expected_revision",
+                "desired",
+                "inspections",
+                "tasks",
+                "preflight",
+                "confirmations",
+                "warnings",
+                "impacts",
+                "estimated_download_bytes",
+                "estimated_disk_bytes",
+                "created_at",
+                "expires_at",
+                "digest",
+            },
+        )
         task = next(
             task for task in plan.tasks if task.kind == "download_sentence_model"
         )

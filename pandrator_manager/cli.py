@@ -26,6 +26,7 @@ from .client import (
     ManagerClient,
     ManagerUnavailable,
     ProductUninstalled,
+    read_answer,
 )
 from .components import builtin_registry
 from .components.audiocpp import MODEL_PACKAGES, SUPPORTED_MODEL_IDS
@@ -626,11 +627,12 @@ def _wait_for_operation(
                     continue
         time.sleep(0.5)
         try:
-            operation = OperationRecord.model_validate(
+            operation = read_answer(
+                OperationRecord,
                 client.request(
                     "GET",
                     f"/v1/operations/{operation.id}",
-                ).json()
+                ).json(),
             )
         except (ManagerApiError, ManagerUnavailable, requests.RequestException):
             if operation.kind == OperationKind.UNINSTALL:

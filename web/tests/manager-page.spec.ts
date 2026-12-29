@@ -365,11 +365,15 @@ test('the library is read through on request, with its progress and result', asy
     result: null
   };
   let slow: Promise<void> | null = null;
+  let held = () => {};
   await page.route('**/v1/doctor/library', async (route) => {
     if (route.request().method() === 'POST')
       check = { ...check, running: true, estimated_percent: 40 };
     const answer = { ...check };
-    if (route.request().method() === 'GET' && slow) await slow;
+    if (route.request().method() === 'GET' && slow) {
+      held();
+      await slow;
+    }
     return fulfillJson(route, answer);
   });
   await page.goto('/recovery');
@@ -412,13 +416,22 @@ test('the library is read through on request, with its progress and result', asy
   await expect(status).toContainText(/Damage found on .*Tree 7 page 12/);
   let answer = () => {};
   slow = new Promise((resolve) => (answer = resolve));
+  const askedFirst = new Promise<void>((resolve) => (held = resolve));
   await page.reload();
+  await askedFirst;
   await page.getByRole('tab', { name: 'Maintenance' }).click();
   await page.getByRole('button', { name: 'Check the library' }).click();
   await expect(status).toHaveText('Reading the whole library…');
   slow = null;
+  const late = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/v1/doctor/library') &&
+      response.request().method() === 'GET'
+  );
   answer();
-  await page.waitForTimeout(300);
+  await (await late).finished();
+  // The page has read it once a task queued after it has run.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
   await expect(status).toHaveText('Reading the whole library…');
   await expect(progress).toBeVisible();
 });

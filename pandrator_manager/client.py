@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import hmac
 import ipaddress
 import subprocess
@@ -11,10 +12,12 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import requests
 from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, ValidationError
 
 from .auth import read_client_secret
 from .context import WorkspaceLayout
@@ -61,6 +64,32 @@ from .uninstall import (
     uninstall_helper_running,
     uninstall_statuses,
 )
+
+_Answer = TypeVar("_Answer", bound=BaseModel)
+
+
+def read_answer(model: type[_Answer], payload: Any) -> _Answer:
+    """Read what the Manager answered, without what only a newer one says.
+
+    The Manager updates itself; a client that came with an assistant or that
+    is still open stays older until it is updated or started again.
+    """
+
+    try:
+        return model.model_validate(payload)
+    except ValidationError as error:
+        unknown = [
+            item["loc"] for item in error.errors() if item["type"] == "extra_forbidden"
+        ]
+        if not unknown:
+            raise
+    known = copy.deepcopy(payload)
+    for *parents, name in unknown:
+        holder = known
+        for step in parents:
+            holder = holder[step]
+        del holder[name]
+    return model.model_validate(known)
 
 
 def _is_newer(version: str | None, than: str | None) -> bool:
@@ -622,8 +651,8 @@ class ManagerClient:
         return self.request("GET", "/v1/releases").json()
 
     def doctor(self) -> DoctorReport:
-        return DoctorReport.model_validate(
-            self.request("GET", "/v1/doctor", timeout=120).json()
+        return read_answer(
+            DoctorReport, self.request("GET", "/v1/doctor", timeout=120).json()
         )
 
     def legacy_report(self) -> dict:
@@ -667,7 +696,7 @@ class ManagerClient:
             json_payload=payload,
             idempotency_key=idempotency_key or str(uuid.uuid4()),
         )
-        return OperationPlan.model_validate(response.json())
+        return read_answer(OperationPlan, response.json())
 
     def create_release_plan(
         self,
@@ -689,7 +718,7 @@ class ManagerClient:
             },
             idempotency_key=idempotency_key or str(uuid.uuid4()),
         )
-        return OperationPlan.model_validate(response.json())
+        return read_answer(OperationPlan, response.json())
 
     def create_uninstall_plan(
         self,
@@ -709,7 +738,7 @@ class ManagerClient:
             },
             idempotency_key=idempotency_key or str(uuid.uuid4()),
         )
-        return OperationPlan.model_validate(response.json())
+        return read_answer(OperationPlan, response.json())
 
     def submit_operation(
         self,
@@ -728,7 +757,7 @@ class ManagerClient:
             },
             idempotency_key=idempotency_key or str(uuid.uuid4()),
         )
-        return OperationRecord.model_validate(response.json())
+        return read_answer(OperationRecord, response.json())
 
     def runtime(
         self,

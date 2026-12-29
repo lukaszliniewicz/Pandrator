@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -8,10 +10,12 @@ import time
 import unittest
 import zipfile
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 import pandrator_manager.control_files as control_files_module
+import pandrator_manager.legacy_data as legacy_data_module
 import pandrator_manager.lifecycle as lifecycle_module
 import pandrator_manager.operations.uninstall_tasks as uninstall_tasks_module
 import pandrator_manager.uninstall as uninstall_module
@@ -662,6 +666,71 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertFalse((self.layout.data / "models" / "model.bin").exists())
         self.assertEqual((elsewhere / "model.bin").read_bytes(), b"models")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_data_under_a_folder_that_leads_out_stays_there_and_is_listed(self):
+        elsewhere = Path(self.temporary.name) / "other-installation"
+        (elsewhere / "models").mkdir(parents=True)
+        (elsewhere / "models" / "model.bin").write_bytes(b"models")
+        link = self.layout.root / "Pandrator"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertEqual(inventory.as_dict()["links"], [str(link)])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertFalse((self.layout.data / "models" / "model.bin").exists())
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_the_stock_model_is_left_out_behind_a_link_too(self):
+        stock = "tts_models--multilingual--multi-dataset--xtts_v2"
+        cache = self.layout.root / "cache-of-models" / "stock"
+        cache.mkdir(parents=True)
+        (cache / "model.pth").write_bytes(b"the downloaded model")
+        models = self.layout.root / "xtts2_api" / "xtts_models"
+        (models / "MyVoice").mkdir(parents=True)
+        (models / "MyVoice" / "model.pth").write_bytes(b"trained")
+        (models / stock).symlink_to(cache, target_is_directory=True)
+
+        reconcile_legacy_data(
+            self.layout, inventory=legacy_data_inventory(self.layout)
+        )
+        copied = self.layout.data / "models" / "xtts"
+        self.assertTrue((copied / "MyVoice" / "model.pth").is_file())
+        self.assertFalse((copied / stock).exists())
+
+    def test_a_library_left_in_the_middle_of_a_change_is_copied_without_it(self):
+        folder = Path(self.temporary.name) / "interrupted"
+        folder.mkdir()
+        library = folder / "pandrator.sqlite3"
+        with closing(sqlite3.connect(library)) as database:
+            database.execute("PRAGMA journal_mode=DELETE")
+            database.execute("CREATE TABLE kept (value TEXT)")
+            database.executemany(
+                "INSERT INTO kept VALUES (?)", [("before",)] * 2_000
+            )
+            database.commit()
+            # A small cache makes SQLite write the change before its commit.
+            database.execute("PRAGMA cache_size=1")
+            database.execute("UPDATE kept SET value = 'half done'")
+            left = Path(self.temporary.name) / "left"
+            left.mkdir()
+            for path in (library, Path(f"{library}-journal")):
+                shutil.copyfile(path, left / path.name)
+            database.rollback()
+        source = left / library.name
+        before = source.read_bytes()
+
+        destination = Path(self.temporary.name) / "copy" / library.name
+        legacy_data_module._copy_file(source, destination)
+
+        with closing(sqlite3.connect(destination)) as database:
+            values = database.execute("SELECT DISTINCT value FROM kept").fetchall()
+        self.assertEqual(values, [("before",)])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(
+            [path.name for path in destination.parent.iterdir()], [library.name]
+        )
 
     @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
     def test_a_link_inside_the_workspace_is_followed(self):

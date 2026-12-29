@@ -705,7 +705,7 @@ class Planner:
             preflight=preflight,
             confirmations=tuple(confirmations),
             warnings=tuple(warnings),
-            additional_downloads=additional_downloads,
+            impacts={"downloads": additional_downloads} if additional_downloads else {},
             estimated_download_bytes=sum(
                 task.estimated_download_bytes for task in tasks
             )

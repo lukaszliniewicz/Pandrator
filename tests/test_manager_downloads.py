@@ -1221,6 +1221,8 @@ def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
         mock.patch.object(
             psutil.Process, "io_counters", lambda _process: counters, create=True
         ),
+        # On Windows Python can be a process that starts another one.
+        mock.patch.object(psutil.Process, "children", lambda _process, **_k: []),
         mock.patch.object(os, "scandir", side_effect=walked),
         mock.patch.object(os, "walk", side_effect=walked),
     ):
@@ -1233,5 +1235,5 @@ def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
         r"\(([\d,]+) MB written so far\)",
         details[-1],
     )
-    # Each process counts as 345 MB, and on Windows Python can be several.
-    assert written and int(written[1].replace(",", "")) % 345 == 0
+    # Looked at several times, counted once.
+    assert written and written[1] == "345"

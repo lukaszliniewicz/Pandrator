@@ -336,13 +336,15 @@ test('a first installation says which extra it went on without', async ({
       tasks: [],
       warnings: [],
       confirmations: [],
-      additional_downloads: [
-        {
-          id: 'sentence-model',
-          label: 'Finding sentences in 85 languages',
-          bytes: 565_385_439
-        }
-      ],
+      impacts: {
+        downloads: [
+          {
+            id: 'sentence-model',
+            label: 'Finding sentences in 85 languages',
+            bytes: 565_385_439
+          }
+        ]
+      },
       estimated_download_bytes: 565_385_439,
       estimated_disk_bytes: 565_385_439
     });

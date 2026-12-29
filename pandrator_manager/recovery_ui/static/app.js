@@ -2624,7 +2624,7 @@ function renderPlanItems(plan) {
       }
     }
     if (id === "pandrator")
-      for (const extra of plan.additional_downloads || [])
+      for (const extra of plan.impacts?.downloads || [])
         item.append(
           text(
             "p",

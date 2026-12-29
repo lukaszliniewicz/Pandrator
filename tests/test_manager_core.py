@@ -1928,7 +1928,7 @@ class LegacyImporterTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
-            context = ManagerContext(layout=layout)
+            context = ManagerContext(layout=layout, environment={})
             hub = layout.cache / "huggingface" / "hub"
             pinned = {
                 (repository, filename): revision
