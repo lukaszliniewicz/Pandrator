@@ -230,9 +230,13 @@ test('batch copies with mixed or missing pins are rejected', () => {
       previous_segment_id: 'seg-b'
     }
   ];
-  expect(() => adoptUpdatedSegments(page(), mixed)).toThrow(/inconsistent/i);
+  expect(() => adoptUpdatedSegments(page(), mixed)).toThrow(
+    /Something went wrong/
+  );
   const missing = [{ ...row('copy-seg-a', 0), previous_segment_id: 'seg-a' }];
-  expect(() => adoptUpdatedSegments(page(), missing)).toThrow(/inconsistent/i);
+  expect(() => adoptUpdatedSegments(page(), missing)).toThrow(
+    /Something went wrong/
+  );
 });
 
 test('a delayed older load response is discarded after adoption', () => {

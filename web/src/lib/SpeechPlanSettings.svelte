@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedSettings } from './settings-changes';
   import { LoaderCircle, Save, X } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
   import { sessionApi } from './domain-api';
@@ -222,17 +223,26 @@
     saving = true;
     error = '';
     try {
-      const saved = await sessionApi.saveSettings(
+      const saved = await sessionApi.patchSettings(
         sessionId,
         'tts',
         stored.revision,
-        {
-          ...stored.override,
-          ...values,
-          speech_block_early_repair_enabled: earlyRepairEnabled,
-          speech_block_generation_mode: generationMode,
-          speech_block_regroup_enabled: regroupEnabled
-        }
+        changedSettings(
+          {
+            ...values,
+            speech_block_early_repair_enabled: earlyRepairEnabled,
+            speech_block_generation_mode: generationMode,
+            speech_block_regroup_enabled: regroupEnabled
+          },
+          {
+            ...Object.fromEntries(
+              allNumericControls.map(({ key, fallback }) => [key, fallback])
+            ),
+            speech_block_early_repair_enabled: false,
+            speech_block_regroup_enabled: false,
+            ...stored.effective
+          }
+        )
       );
       stored = {
         ...stored,

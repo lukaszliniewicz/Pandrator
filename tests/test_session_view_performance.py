@@ -791,7 +791,15 @@ class SessionViewPerformanceTests(unittest.TestCase):
                     chosen = {item["id"] for item in roots[:limit]}
                     expected = [item for item in all_items if root_id(item) in chosen]
                     self.assertEqual(
-                        expected,
+                        [item["id"] for item in expected],
+                        [item["id"] for item in reader.list_runs(
+                            session_id, include_repairs=include_repairs, limit=limit,
+                            view="compact",
+                        )],
+                    )
+                    # A full run can be large, so there the limit counts runs.
+                    self.assertEqual(
+                        all_items[:limit],
                         reader.list_runs(session_id, include_repairs=include_repairs, limit=limit),
                     )
                     self.assertEqual(min(limit, len(roots)), sum(
@@ -986,18 +994,19 @@ class SessionViewPerformanceTests(unittest.TestCase):
         reader = GenerationHistoryReader(self.database)
         for include_repairs in (True, False):
             for limit in (None, 2, 25):
-                expected = [
-                    project_generation_run(item, view="compact")
-                    for item in reader.list_runs(
-                        session_id, include_repairs=include_repairs, limit=limit
-                    )
-                ]
                 actual = [
                     project_generation_run(item, view="compact")
                     for item in reader.list_runs(
                         session_id, include_repairs=include_repairs, limit=limit,
                         view="compact",
                     )
+                ]
+                # The limit counts something else in the full view.
+                listed = {item["id"] for item in actual}
+                expected = [
+                    project_generation_run(item, view="compact")
+                    for item in reader.list_runs(session_id, include_repairs=include_repairs)
+                    if item["id"] in listed
                 ]
                 yield include_repairs, limit, expected, actual
 

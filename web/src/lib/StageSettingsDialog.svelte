@@ -9,12 +9,13 @@
   import TranscriptionStageSettings from './TranscriptionStageSettings.svelte';
   import SourcePassageSettings from './SourcePassageSettings.svelte';
   import GenerationStageSettings from './GenerationStageSettings.svelte';
-  import SubtitleLimitsSummary from './SubtitleLimitsSummary.svelte';
   import {
     TtsSettingsSelection,
     GenerationSettingsActivity
   } from './tts-settings-selection.svelte';
   import { StageSettingsDraft } from './stage-settings-draft.svelte';
+  import { changedSettings, SETTINGS_TOGETHER } from './settings-changes';
+  import UnsavedChangesDialog from './UnsavedChangesDialog.svelte';
   import {
     sttLanguageProblem,
     qwenTimedLanguageProblem
@@ -135,6 +136,7 @@
   let narrationSettings = $state<{
     persist: () => Promise<void>;
     validate: () => void;
+    changed: () => boolean;
   }>();
 
   let settingsLoading = $state(false);
@@ -148,6 +150,9 @@
 
   let savedVadModel = $state('silero');
   let settingsBases: Record<string, SettingsPayload> = {};
+  let settingsUnread = $state(false);
+  let openedWith = '';
+  let confirmClose = $state(false);
 
   let stageMessage = $state('');
 
@@ -299,8 +304,7 @@
       optimize_tts: 'text',
       clean_source: 'source_cleaning',
       prepare_text: 'text',
-      generate_audio: 'tts',
-      export: 'output'
+      generate_audio: 'tts'
     })[key] ?? 'text';
 
   export async function openSettings(stage: Stage) {
@@ -308,12 +312,14 @@
     error = '';
     settingsMutation++;
     settingsSaving = false;
+    settingsUnread = false;
+    openedWith = '';
     settingsBases = {};
     invalidateSpeechRequests();
     const isCurrent = () => !disposed && opening === settingsOpening;
     ttsSelection.ttsSwitchSource = null;
     ttsSelection.ttsSwitchReviewed = false;
-    if (stage.key === 'export' && session.workflow_kind === 'audiobook') {
+    if (stage.key === 'export') {
       await openFullSettings('output');
       return;
     }
@@ -339,13 +345,11 @@
       await Promise.all(dependencies);
       if (!isCurrent()) return;
     } catch (caught) {
-      if (!isCurrent()) return;
-      settingsLoading = false;
-      error = errorMessage(caught);
+      if (isCurrent()) failOpening(caught);
       return;
     }
-    let saved: Record<string, unknown> = {};
-    let storedSettings: SettingsPayload | null = null;
+    let saved: Record<string, unknown>;
+    let storedSettings: SettingsPayload;
     try {
       const stored = await sessionApi.settings(
         session.id,
@@ -357,10 +361,10 @@
       settingsBases[stageSection(stage.key)] = stored;
       if (stage.key === 'transcribe')
         savedVadModel = String(saved.crispasr_vad_model ?? 'silero');
-    } catch {
-      /* Saving is refused until they could be loaded. */
+    } catch (caught) {
+      if (isCurrent()) failOpening(caught);
+      return;
     }
-    if (!isCurrent()) return;
     draft.targetLanguage = String(
       (stage.key === 'generate_audio'
         ? saved.language
@@ -378,8 +382,9 @@
     );
     draft.model =
       String(
-        saved.model_name ??
-          saved.tts_optimization_model ??
+        (stage.key === 'optimize_tts'
+          ? saved.tts_optimization_model
+          : saved.model_name) ??
           saved[`${stage.key}_model`] ??
           ''
       ).trim() || 'default';
@@ -395,8 +400,8 @@
     );
     draft.backend = String(saved.backend ?? saved.translation_backend ?? 'llm');
     const hasSavedSttModel = Boolean(
-      storedSettings?.override?.stt_engine ||
-      storedSettings?.global?.stt_engine ||
+      storedSettings.override?.stt_engine ||
+      storedSettings.global?.stt_engine ||
       saved.stt_engine
     );
     const preferredSttEngine = String(
@@ -448,6 +453,7 @@
     draft.sttChunkSeconds = Number(saved.stt_chunk_seconds ?? 0);
     draft.sttChunkOverlap = Number(saved.stt_chunk_overlap_seconds ?? 3);
     draft.sttHotwords = String(saved.stt_hotwords ?? '');
+    draft.tellSpeakersApart = saved.diarization_enabled === true;
     draft.sttTranscribeStyle =
       saved.stt_transcribe_style === 'verbatim' ? 'verbatim' : 'readability';
     draft.sttLidBackend = String(saved.stt_lid_backend ?? 'whisper');
@@ -479,8 +485,10 @@
       subtitleSettingsPayload = subtitlePayload;
       settingsBases.subtitles = subtitlePayload;
       subtitleSettings = subtitleSettingsPayload.effective;
-    } catch {
-      /* Stage snapshots still work when the settings request fails. */
+    } catch (caught) {
+      if (!isCurrent()) return;
+      if (stage.key === 'transcribe') return failOpening(caught);
+      /* The other stages do not store these limits. */
     }
     if (!isCurrent()) return;
     const legacyCustomSubtitleLimits =
@@ -614,8 +622,8 @@
     draft.removeDiacritics = Boolean(saved.remove_diacritics ?? false);
     draft.removeQuotationMarks = Boolean(saved.remove_quotation_marks ?? false);
     const explicitlySelectedServiceId = String(
-      storedSettings?.override?.tts_service ??
-        storedSettings?.override?.service ??
+      storedSettings.override?.tts_service ??
+        storedSettings.override?.service ??
         ''
     ).trim();
     const configuredServiceId = String(
@@ -672,22 +680,6 @@
     draft.ttsConcurrentRequests = Number(saved.tts_concurrent_requests ?? 1);
     draft.ttsMaxAttempts = Number(saved.max_attempts ?? 10);
     draft.ttsRetryTimeoutSeconds = Number(saved.retry_timeout_seconds ?? 900);
-    draft.subtitleMode = String(saved.subtitle_mode ?? 'soft');
-    draft.subtitleSelection = String(saved.subtitle_selection ?? 'dual');
-    draft.audioMode = String(
-      saved.audio_mode ??
-        (session.workflow_kind === 'voiceover' ? 'mixed' : 'preserve')
-    );
-    draft.exportMode = String(
-      saved.export_mode ??
-        (session.workflow_kind === 'subtitles' ? 'subtitles' : 'media')
-    );
-    if (
-      session.workflow_kind === 'subtitles' &&
-      !['subtitles', 'text'].includes(draft.exportMode)
-    )
-      draft.exportMode = 'subtitles';
-    draft.subtitleFormat = String(saved.subtitle_format ?? 'srt');
     if (!isCurrent()) return;
     if (stage.key === 'generate_audio' && ttsSelection.selectedTtsService) {
       draft.ttsService = String(
@@ -737,27 +729,38 @@
         }
       }
     }
+    openedWith = contents(stage);
     settingsLoading = false;
+  }
+
+  function failOpening(caught: unknown) {
+    settingsLoading = false;
+    settingsUnread = true;
+    error = `The saved settings could not be read. ${errorMessage(caught)}`;
+  }
+
+  function changedIn(
+    section: string,
+    value: Record<string, unknown>,
+    stored: SettingsPayload
+  ) {
+    return changedSettings(value, stored.effective, SETTINGS_TOGETHER[section]);
   }
 
   async function persistSection(
     section: string,
     value: Record<string, unknown>,
-    base?: SettingsPayload
+    stored: SettingsPayload
   ) {
-    const stored = base ?? (await sessionApi.settings(session.id, section));
-    if (section === 'stt') {
-      return sessionApi.patchSettings(
-        session.id,
-        section,
-        stored.revision,
-        value
-      );
-    }
-    return sessionApi.saveSettings(session.id, section, stored.revision, {
-      ...stored.override,
-      ...value
-    });
+    const changed = changedIn(section, value, stored);
+    // Saving the speech settings also keeps a copy of the chosen voice.
+    if (section !== 'tts' && !Object.keys(changed).length) return stored;
+    return sessionApi.patchSettings(
+      session.id,
+      section,
+      stored.revision,
+      changed
+    );
   }
 
   async function persistDefaultSection(
@@ -825,8 +828,25 @@
     activity.refreshingTtsServices = false;
   }
 
+  /** What the window would store now, to tell whether anything was changed. */
+  const contents = (stage: Stage) =>
+    JSON.stringify([stageSectionUpdates(stage), draft.instructions]);
+
+  /** Escape and a click beside the window: nothing typed is lost by accident. */
+  function leaveStageSettings() {
+    if (settingsSaving) return;
+    if (
+      settingsStage &&
+      openedWith &&
+      (contents(settingsStage) !== openedWith || narrationSettings?.changed())
+    )
+      confirmClose = true;
+    else closeStageSettings();
+  }
+
   function closeStageSettings() {
     confirmRevert = false;
+    confirmClose = false;
     settingsOpening++;
     settingsMutation++;
     settingsSaving = false;
@@ -988,6 +1008,8 @@
       activity.xttsModelUploadMessage = '';
       return;
     }
+    const opening = settingsOpening;
+    const isCurrent = () => !disposed && opening === settingsOpening;
     activity.uploadingXttsModel = true;
     activity.xttsModelUploadProgress = 0;
     activity.xttsModelUploadPhase = 'transferring';
@@ -1008,8 +1030,10 @@
         },
         speechCatalogues.catalogue.workspace_id
       );
+      if (!isCurrent()) return;
       await loadSpeechCatalogues(true, true);
       await loadXttsModels();
+      if (!isCurrent()) return;
       const xttsService = speechCatalogues.catalogue.services.find(
         (service) => String(service.id).toLowerCase() === 'xtts'
       );
@@ -1265,16 +1289,29 @@
     voiceLibraryOpen = true;
   }
 
-  async function usePublishedVoice(providerVoiceId: string) {
-    draft.voiceName = providerVoiceId;
+  async function usePublishedVoice(
+    providerVoiceId: string,
+    from?: { service_id: string; model?: string | null }
+  ) {
     voiceLibraryOpen = false;
+    if (from && from.service_id !== ttsSelection.selectedTtsServiceId) {
+      const name =
+        speechCatalogues.catalogue.services.find(
+          (service) => service.id === from.service_id
+        )?.name ?? from.service_id;
+      error = `This voice belongs to ${name}. Choose that service first, then the voice.`;
+      return;
+    }
+    if (from?.model && ttsSelection.ttsModels.includes(from.model))
+      draft.ttsModel = from.model;
+    draft.voiceName = providerVoiceId;
     const isCurrent = captureTtsSelection();
     await loadSpeechCatalogues(true, true);
     if (isCurrent()) draft.voiceName = providerVoiceId;
   }
 
   async function waitForVoiceJob(id: string) {
-    for (let attempt = 0; attempt < 240; attempt += 1) {
+    for (let attempt = 0; attempt < 240 && !disposed; attempt += 1) {
       const job = await jobApi.get(id);
       if (job.status === 'succeeded') return job;
       if (['failed', 'canceled', 'interrupted'].includes(job.status))
@@ -1641,6 +1678,7 @@
           draft.sttEngine === 'moss' ? 0 : draft.sttChunkSeconds,
         stt_chunk_overlap_seconds: draft.sttChunkOverlap,
         stt_hotwords: draft.sttHotwords,
+        diarization_enabled: draft.tellSpeakersApart,
         stt_transcribe_style: draft.sttTranscribeStyle,
         stt_lid_backend: draft.sttLidBackend,
         stt_beam_size: draft.sttBeamSize,
@@ -1789,25 +1827,6 @@
         language: draft.targetLanguage,
         target_language: draft.targetLanguage
       };
-    if (key === 'export')
-      return {
-        export_mode: draft.exportMode,
-        subtitle_format: draft.subtitleFormat,
-        subtitle_mode: draft.subtitleMode,
-        subtitle_selection: draft.subtitleSelection,
-        audio_mode: draft.audioMode,
-        subtitle_language_defaults: draft.subtitleLanguageDefaults,
-        subtitle_max_chars_per_line: draft.subtitleChars,
-        subtitle_max_lines: draft.subtitleLines,
-        subtitle_min_duration_ms: draft.subtitleMinDuration,
-        subtitle_max_duration_ms: draft.subtitleMaxDuration,
-        subtitle_max_cps: draft.subtitleCps,
-        subtitle_min_gap_ms: draft.subtitleMinGap,
-        subtitle_phrase_gap_ms: draft.subtitlePhraseGap,
-        subtitle_hard_gap_ms: draft.subtitleHardGap,
-        subtitle_sentence_boundary_threshold:
-          draft.subtitleSentenceBoundaryThreshold
-      };
     return common;
   }
 
@@ -1815,14 +1834,21 @@
     if (!settingsStage) return;
     const stage = settingsStage;
     const section = stageSection(stage.key);
-    const draft = stageSectionUpdates(stage).find(
-      (update) => update.section === section
-    )?.value;
-    await openFullSettings(section, draft ?? shownValues(stage));
+    const shown =
+      stageSectionUpdates(stage).find((update) => update.section === section)
+        ?.value ?? shownValues(stage);
+    const stored = settingsBases[section];
+    await openFullSettings(
+      section,
+      stored ? changedIn(section, shown, stored) : shown
+    );
   }
 
   async function syncStageAfterFullSettings() {
-    if (settingsStage) await openSettings(settingsStage);
+    if (settingsStage) return openSettings(settingsStage);
+    // The export settings have no dialog of their own to come back to.
+    notifySessionFlowChange(session.id);
+    await load();
   }
 
   function closeFullSettings() {
@@ -1977,8 +2003,10 @@
           completed.push(`${sectionDisplay(update.section)} project settings`);
           if (isCurrent()) settingsBases[update.section] = saved;
         }
-        if (isCurrent())
+        if (isCurrent()) {
+          openedWith = contents(stage);
           stageMessage = 'Saved as workspace defaults for future projects.';
+        }
       } else {
         for (const update of submitted) {
           const saved = await persistSection(
@@ -2022,10 +2050,10 @@
     class="fixed inset-0 z-[60] grid place-items-center bg-black/35 p-5 backdrop-blur-sm"
     role="presentation"
     onclick={(event) =>
-      event.target === event.currentTarget && closeStageSettings()}
+      event.target === event.currentTarget && leaveStageSettings()}
   >
     <div
-      use:modalFocus={{ onclose: () => closeStageSettings() }}
+      use:modalFocus={{ onclose: () => leaveStageSettings() }}
       class="surface flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-[1.7rem]"
       role="dialog"
       aria-modal="true"
@@ -2040,7 +2068,7 @@
             </h2>
           </div>
           <button
-            onclick={() => closeStageSettings()}
+            onclick={() => leaveStageSettings()}
             aria-label="Close stage settings"
             class="rounded-lg p-2"><X size={19} /></button
           >
@@ -2673,251 +2701,42 @@
               />
             {/if}
           {/if}
-          {#if settingsStage.key === 'export'}
-            <label class="text-sm font-semibold"
-              ><ParameterLabel
-                section="output"
-                name="export_mode"
-                label="Export target"
-              /><select bind:value={draft.exportMode} class="input mt-2 w-full"
-                >{#if session.workflow_kind !== 'subtitles'}<option
-                    value="media">Rendered video / media</option
-                  >{/if}<option value="subtitles">Subtitle file</option><option
-                  value="text">Concatenated plain text</option
-                ></select
-              ></label
-            >
-            {#if draft.exportMode === 'media'}
-              <label class="text-sm font-semibold"
-                ><ParameterLabel
-                  section="output"
-                  name="audio_mode"
-                  label="Audio"
-                /><select bind:value={draft.audioMode} class="input mt-2 w-full"
-                  ><option value="mixed"
-                    >Mix source and dubbing (recommended)</option
-                  ><option value="preserve">Preserve source audio</option
-                  ><option value="dubbing_only">Dubbing only</option></select
-                ></label
-              ><label class="text-sm font-semibold"
-                ><ParameterLabel
-                  section="output"
-                  name="subtitle_mode"
-                  label="Subtitles"
-                /><select
-                  bind:value={draft.subtitleMode}
-                  class="input mt-2 w-full"
-                  ><option value="none">None</option><option value="soft"
-                    >Injected soft tracks</option
-                  ><option value="burned">Burned subtitles</option></select
-                ></label
-              >
-            {:else if draft.exportMode === 'subtitles'}
-              <label class="text-sm font-semibold"
-                ><ParameterLabel
-                  section="output"
-                  name="subtitle_format"
-                  label="Subtitle format"
-                /><select
-                  bind:value={draft.subtitleFormat}
-                  class="input mt-2 w-full"
-                  ><option value="srt">SubRip (.srt)</option><option value="vtt"
-                    >WebVTT (.vtt)</option
-                  ></select
-                ></label
-              >
-            {:else}<p
-                class="muted rounded-xl bg-[var(--accent-soft)] p-3 text-xs"
-              >
-                Cue timestamps and numbering are removed and the selected
-                subtitle text is joined into one plain-text document.
-              </p>{/if}
-            {#if draft.exportMode !== 'media' || draft.subtitleMode !== 'none'}<label
-                class="text-sm font-semibold"
-                ><ParameterLabel
-                  section="output"
-                  name="subtitle_selection"
-                  label="Subtitle tracks"
-                /><select
-                  bind:value={draft.subtitleSelection}
-                  class="input mt-2 w-full"
-                  ><option value="source">Source / corrected</option><option
-                    value="translation">Translation</option
-                  ><option value="dual">Source and translation</option></select
-                ></label
-              >{/if}
-            <div class="rounded-xl border border-[var(--line)] p-4">
-              <div class="text-sm font-semibold">Final subtitle layout</div>
-              <p class="muted mt-1 text-xs">
-                Applied only to derived export subtitles; source and reviewed
-                revisions remain unchanged.
-              </p>
-              <label class="mt-3 flex items-center gap-2 text-xs font-semibold">
-                <input
-                  type="checkbox"
-                  bind:checked={draft.subtitleLanguageDefaults}
-                />
-                Automatic language limits
-              </label>
-              <SubtitleLimitsSummary
-                automatic={draft.subtitleLanguageDefaults}
-                profiles={subtitleSettingsPayload?.subtitle_automatic_profiles}
-                chars={draft.subtitleChars}
-                cps={draft.subtitleCps}
-                lines={draft.subtitleLines}
-              />
-              <div class="mt-3 grid grid-cols-2 gap-3">
-                {#if !draft.subtitleLanguageDefaults}<label
-                    class="text-xs font-semibold"
-                    ><ParameterLabel
-                      section="subtitles"
-                      name="max_chars_per_line"
-                      label="Display units / line"
-                      compact
-                    /><input
-                      type="number"
-                      min="8"
-                      max="100"
-                      bind:value={draft.subtitleChars}
-                      class="input mt-1 w-full"
-                    /></label
-                  >{/if}<label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="max_lines"
-                    label="Lines"
-                    compact
-                  /><input
-                    type="number"
-                    min="1"
-                    max="3"
-                    bind:value={draft.subtitleLines}
-                    class="input mt-1 w-full"
-                  /></label
-                ><label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="min_duration_ms"
-                    label="Minimum duration (ms)"
-                    compact
-                  /><input
-                    type="number"
-                    min="250"
-                    bind:value={draft.subtitleMinDuration}
-                    class="input mt-1 w-full"
-                  /></label
-                ><label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="max_duration_ms"
-                    label="Maximum duration (ms)"
-                    compact
-                  /><input
-                    type="number"
-                    min="1000"
-                    bind:value={draft.subtitleMaxDuration}
-                    class="input mt-1 w-full"
-                  /></label
-                >{#if !draft.subtitleLanguageDefaults}<label
-                    class="text-xs font-semibold"
-                    ><ParameterLabel
-                      section="subtitles"
-                      name="max_cps"
-                      label="Reading-speed target (units/second)"
-                      compact
-                    /><input
-                      type="number"
-                      min="1"
-                      max="40"
-                      step="0.5"
-                      bind:value={draft.subtitleCps}
-                      class="input mt-1 w-full"
-                    /></label
-                  >{/if}<label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="min_gap_ms"
-                    label="Minimum cue gap (ms)"
-                    compact
-                  /><input
-                    type="number"
-                    min="0"
-                    max="500"
-                    bind:value={draft.subtitleMinGap}
-                    class="input mt-1 w-full"
-                  /></label
-                ><label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="phrase_gap_ms"
-                    label="Subtitle grouping gap (ms)"
-                    compact
-                  /><input
-                    type="number"
-                    min="100"
-                    max="3000"
-                    bind:value={draft.subtitlePhraseGap}
-                    class="input mt-1 w-full"
-                  /></label
-                ><label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="hard_gap_ms"
-                    label="Hard silence boundary (ms)"
-                    compact
-                  /><input
-                    type="number"
-                    min="250"
-                    max="5000"
-                    bind:value={draft.subtitleHardGap}
-                    class="input mt-1 w-full"
-                  /></label
-                ><label class="text-xs font-semibold"
-                  ><ParameterLabel
-                    section="subtitles"
-                    name="sentence_boundary_threshold"
-                    label="Sentence boundary threshold"
-                    compact
-                  /><input
-                    type="number"
-                    min="0.01"
-                    max="0.99"
-                    step="0.01"
-                    bind:value={draft.subtitleSentenceBoundaryThreshold}
-                    class="input mt-1 w-full"
-                  /></label
-                >
-              </div>
-            </div>
-          {/if}
         </fieldset>
+      </div>
+      <footer class="shrink-0 border-t border-[var(--line)] px-7 py-4">
         {#if stageMessage}<p
             role="status"
-            class="mt-5 rounded-xl bg-[var(--accent-soft)] p-3 text-xs"
+            class="mb-3 rounded-xl bg-[var(--accent-soft)] p-3 text-sm"
           >
             {stageMessage}
           </p>{/if}
-        {#if error}<p
+        {#if error}<div
             role="alert"
-            class="mt-5 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-xs"
+            class="mb-3 flex max-h-32 flex-wrap items-center gap-3 overflow-y-auto rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm"
           >
-            {error}
-          </p>{/if}
-        <div class="mt-7 flex flex-wrap justify-end gap-3">
+            <span class="min-w-0 flex-1 basis-60">{error}</span>
+            {#if settingsUnread}<button
+                class="btn btn-sm btn-secondary"
+                onclick={() => settingsStage && openSettings(settingsStage)}
+                >Try again</button
+              >{/if}
+          </div>{/if}
+        <div class="flex flex-wrap justify-end gap-2">
           <button
             onclick={openFullSettingsFromStage}
-            disabled={settingsLoading || settingsSaving}
+            disabled={settingsLoading || settingsSaving || settingsUnread}
             class="mr-auto rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
             >All {sectionDisplay(stageSection(settingsStage.key))} settings</button
           ><button
             onclick={() => (confirmRevert = true)}
-            disabled={settingsLoading || settingsSaving}
+            disabled={settingsLoading || settingsSaving || settingsUnread}
             class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
             ><RotateCcw size={15} /> Revert to defaults</button
           ><button
             onclick={() => saveSettings('defaults')}
             disabled={!canManageDefaults ||
               settingsLoading ||
+              settingsUnread ||
               settingsSaving ||
               Boolean(activity.publishingLibraryVoiceId) ||
               (settingsStage.key === 'prepare_text' &&
@@ -2952,6 +2771,7 @@
               )}
             disabled={settingsLoading ||
               settingsSaving ||
+              settingsUnread ||
               Boolean(activity.publishingLibraryVoiceId) ||
               (settingsStage.key === 'prepare_text' &&
                 !narrationPackingValid) ||
@@ -2979,10 +2799,21 @@
               : 'Save settings'}</button
           >
         </div>
-      </div>
+      </footer>
     </div>
   </div>
 {/if}
+
+{#if confirmClose}<UnsavedChangesDialog
+    description="The settings in this window have not been saved."
+    saveLabel="Save settings"
+    oncancel={() => (confirmClose = false)}
+    ondiscard={closeStageSettings}
+    onsave={() => {
+      confirmClose = false;
+      void saveSettings();
+    }}
+  />{/if}
 
 {#if confirmRevert}<ChoiceDialog
     title="Go back to the default settings?"
@@ -2999,8 +2830,8 @@
 {#if fullSettingsSection && SettingsModalComponent}<SettingsModalComponent
     sessionId={session.id}
     section={fullSettingsSection}
-    title={`${sectionDisplay(fullSettingsSection)} settings`}
-    description="These settings are saved as project overrides and inherited by future runs."
+    title={`${sectionDisplay(fullSettingsSection).replace(/^[a-z]/, (letter) => letter.toUpperCase())} settings`}
+    description="Saved for this project and used by its next runs."
     initialOverride={fullSettingsDraft ?? {}}
     onpersisted={syncStageAfterFullSettings}
     onclose={closeFullSettings}
@@ -3016,6 +2847,7 @@
     sessionId={session.id}
     initialView={voiceLibraryView}
     initialService={voiceLibraryService}
+    initialModel={voiceLibraryView === 'prebuilt' ? draft.ttsModel : ''}
     initialVoice={voiceLibraryInitialVoice}
     onvoicepublished={usePublishedVoice}
     onclose={async () => {

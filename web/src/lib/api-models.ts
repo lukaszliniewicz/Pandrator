@@ -433,6 +433,8 @@ export type GpuDevice = {
 };
 
 export type RuntimeCapabilities = {
+  /** What an engine calls a language that others name differently. */
+  stt_language_aliases?: Record<string, Record<string, string>>;
   ffmpeg?: {
     available?: boolean;
     burn_video_encoders?: {
@@ -1850,7 +1852,10 @@ export type GenerationRun = {
   pause_requested?: boolean;
   cancel_requested?: boolean;
   settings_hash?: string;
+  /** Only on a run that was read in full. */
   settings_snapshot?: Record<string, unknown>;
+  /** What a compact run says about its speech instead. */
+  speech_settings?: { service?: string; model?: string; voice?: string };
   error_message?: string | null;
   take_count?: number;
   usage?: UsageSummary;

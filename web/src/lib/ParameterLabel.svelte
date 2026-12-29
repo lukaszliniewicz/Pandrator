@@ -1,7 +1,7 @@
 <script lang="ts">
   import { CircleHelp } from '@lucide/svelte';
   import { helpPopover } from './help-popover';
-  import { onMount, onDestroy } from 'svelte';
+  import { onDestroy } from 'svelte';
   import {
     parameterDefinition,
     type ParameterDefinition
@@ -50,9 +50,14 @@
     return parts.join(' · ');
   });
 
-  onMount(() => {
-    if (!description)
-      parameterDefinition(section, name).then((value) => (definition = value));
+  // A list of settings reuses this label for another one when it changes.
+  $effect(() => {
+    const wanted = `${section}/${name}`;
+    definition = null;
+    if (description) return;
+    void parameterDefinition(section, name).then((value) => {
+      if (wanted === `${section}/${name}`) definition = value;
+    });
   });
 </script>
 

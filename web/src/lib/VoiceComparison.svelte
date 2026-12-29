@@ -8,7 +8,7 @@
   import { voiceLibraryApi, type CatalogVoice } from './voice-library-api';
   import { readinessLabel, setupHref } from './voice-presentation';
   import { LANGUAGE_OPTIONS } from './settings-fields';
-  import { errorMessage } from './errors';
+  import { errorMessage, impossibleAnswer } from './errors';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
   let toolsOpen = $state(false);
   import AudioPlayer from './AudioPlayer.svelte';
@@ -199,9 +199,7 @@
           snapshot.workspace
         );
         if (queued.workspace_id !== snapshot.workspace)
-          throw new Error(
-            'The audition returned a different workspace. Check Activity & logs before trying again.'
-          );
+          throw impossibleAnswer('the voice sample is of another workspace');
         directionNotice = queued.preview
           ? queued.preview.directions.present
             ? 'Saved directions are included in this audition.'

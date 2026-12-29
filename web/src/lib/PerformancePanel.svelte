@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedSettings } from './settings-changes';
   import { onDestroy, onMount, untrack, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { apiJson } from './api';
@@ -243,21 +244,32 @@
     return `${count} block${count === 1 ? '' : 's'}`;
   }
 
-  function changedLine(plan: Plan): string {
-    const changed = `${blockCount(plan.changed_segment_count ?? 0)} changed since adoption.`;
-    return (plan.review_segment_count ?? 0) > 0
-      ? `${changed} ${reviewLine(plan)}`
-      : changed;
-  }
-
-  function reviewLine(plan: Plan): string {
-    const count = plan.review_segment_count ?? 0;
-    const listed = (plan.review_segments ?? []).map(
-      (segment) => `#${segment.ordinal + 1}`
-    );
-    const more =
-      count > listed.length ? ` and ${count - listed.length} more` : '';
-    return `${count} ${count === 1 ? 'needs' : 'need'} a new speaker plan review before generation: ${count === 1 ? 'block' : 'blocks'} ${listed.join(', ')}${more}.`;
+  let wantedBlock = $state<number | null>(null);
+  /**
+   * Show a block by its number. Removed blocks have a number and no entry here,
+   * so a block stands at the place of its number or some places before it.
+   */
+  async function goToBlock(number: number) {
+    const ordinal = Math.max(0, Math.trunc(number) - 1);
+    filter = 'all';
+    let place = Math.min(ordinal, Math.max(0, (selected?.total ?? 1) - 1));
+    for (let tries = 0; tries < 20; tries += 1) {
+      await load(selected?.id, Math.floor(place / 20) * 20, false);
+      const first = selected?.items?.[0]?.ordinal;
+      const last = selected?.items?.at(-1)?.ordinal;
+      if (error || first === undefined || last === undefined) return;
+      if (first > ordinal && offset > 0)
+        place = Math.max(0, offset - Math.max(1, first - ordinal));
+      else if (last < ordinal && offset + 20 < (selected?.total ?? 0))
+        place = offset + 20;
+      else break;
+    }
+    const unit =
+      selected?.items?.find((item) => item.ordinal >= ordinal) ??
+      selected?.items?.at(-1);
+    if (!unit) return;
+    selectUnit(unit.id);
+    wantedBlock = unit.ordinal + 1;
   }
   const blocked = $derived(pending || busy);
   const settingsKey = $derived(
@@ -428,6 +440,7 @@
     if (editorDirty) navigation = next;
     else void next();
   }
+  let settingsInForce: Record<string, unknown> = {};
   function applySettings(settings: SettingsPayload) {
     general = String(settings.effective.generation_prompt ?? '');
     contextMode = String(settings.effective.tts_context_mode ?? 'off');
@@ -443,6 +456,18 @@
       speakers: { ...analysisDefaults(), ...saved?.speakers },
       delivery: { ...analysisDefaults(), ...saved?.delivery },
       combined: { ...analysisDefaults(), ...saved?.combined }
+    };
+    // What is shown for a setting that nobody has set counts as set that way.
+    settingsInForce = {
+      tts_context_mode: contextMode,
+      performance_context_before: before,
+      performance_context_after: after,
+      performance_context_max_chars: maxChars,
+      performance_enabled: enabled,
+      casting_enabled: casting,
+      performance_allow_vocalizations: vocalizations,
+      ...settings.effective,
+      speech_analysis_preferences: $state.snapshot(analysisPreferences)
     };
     settingsBaseline = JSON.stringify({
       general,
@@ -535,22 +560,24 @@
     pending = true;
     error = '';
     try {
-      const result = await sessionApi.saveSettings(
+      const result = await sessionApi.patchSettings(
         sessionId,
         'tts',
         stored.revision,
-        {
-          ...stored.override,
-          generation_prompt: general,
-          tts_context_mode: contextMode,
-          performance_context_before: before,
-          performance_context_after: after,
-          performance_context_max_chars: maxChars,
-          performance_enabled: enabled,
-          casting_enabled: casting,
-          performance_allow_vocalizations: vocalizations,
-          speech_analysis_preferences: $state.snapshot(analysisPreferences)
-        }
+        changedSettings(
+          {
+            generation_prompt: general,
+            tts_context_mode: contextMode,
+            performance_context_before: before,
+            performance_context_after: after,
+            performance_context_max_chars: maxChars,
+            performance_enabled: enabled,
+            casting_enabled: casting,
+            performance_allow_vocalizations: vocalizations,
+            speech_analysis_preferences: $state.snapshot(analysisPreferences)
+          },
+          settingsInForce
+        )
       );
       stored = result;
       applySettings(result);
@@ -1187,6 +1214,8 @@
           value={selected?.id ?? ''}
           onchange={(event) => {
             const id = event.currentTarget.value;
+            // Until the question about unsaved changes is answered.
+            event.currentTarget.value = selected?.id ?? '';
             navigate(() => load(id, 0, false));
           }}
           >{#each history as plan}<option value={plan.id}
@@ -1215,10 +1244,29 @@
         >
           {#if selected.status === 'adopted' && (selected.changed_segment_count ?? 0) > 0}<p
             >
-              {changedLine(selected)} Every other block keeps its entry. A neighbour
-              of an edited block may still deserve a look: copy the plan to review
-              it again, since a copy keeps only blocks whose text and neighbours are
-              unchanged.
+              {blockCount(selected.changed_segment_count ?? 0)} changed since adoption.
+              {#if selected.review_segment_count}{@const listed =
+                  selected.review_segments ?? []}
+                {selected.review_segment_count}
+                {selected.review_segment_count === 1 ? 'needs' : 'need'} a new speaker
+                plan review before generation: {selected.review_segment_count ===
+                1
+                  ? 'block'
+                  : 'blocks'}
+                {#each listed as segment, index (segment.ordinal)}{index
+                    ? ', '
+                    : ''}<button
+                    type="button"
+                    class="font-semibold underline"
+                    disabled={blocked}
+                    onclick={() =>
+                      navigate(() => goToBlock(segment.ordinal + 1))}
+                    >#{segment.ordinal + 1}</button
+                  >{/each}{selected.review_segment_count > listed.length
+                  ? ` and ${selected.review_segment_count - listed.length} more`
+                  : ''}.{/if} Every other block keeps its entry. A neighbour of an
+              edited block may still deserve a look: copy the plan to review it again,
+              since a copy keeps only blocks whose text and neighbours are unchanged.
             </p>{:else if selected.status === 'adopted' && selected.changed_segment_count === 0}<p
             >
               Block settings such as voice or pauses changed since adoption.
@@ -1264,6 +1312,7 @@
             value={filter}
             onchange={(event) => {
               const value = event.currentTarget.value;
+              event.currentTarget.value = filter;
               navigate(() => {
                 filter = value;
                 return load(selected?.id, 0, false);
@@ -1318,6 +1367,24 @@
               navigate(() => load(selected?.id, offset + 20, false))}
             >Next blocks</button
           >
+          <form
+            class="flex items-center gap-2"
+            onsubmit={(event) => {
+              event.preventDefault();
+              const number = wantedBlock;
+              if (number) void navigate(() => goToBlock(number));
+            }}
+          >
+            <label class="flex items-center gap-2"
+              >Go to block <input
+                type="number"
+                min="1"
+                bind:value={wantedBlock}
+                disabled={blocked}
+                class="input input-sm w-24"
+              /></label
+            >
+          </form>
         </div>
       {/snippet}
       {#snippet blockEditor()}
@@ -1352,8 +1419,7 @@
                 aria-label="Annotated text preview"
               >
                 <h5 class="muted mb-3 text-xs font-semibold">
-                  ANNOTATION PREVIEW · select a marked phrase to locate its
-                  words
+                  Annotated text. Select a marked phrase to find its words
                 </h5>
                 <p class="whitespace-pre-wrap text-base leading-loose">
                   {#each textRuns as run}{#if run.dialogue || run.speaker || run.direction}<button

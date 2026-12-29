@@ -4,7 +4,7 @@
     hasPrebuiltVoices,
     selectableTtsServices
   } from './tts-provider-policy';
-  import { errorMessage } from './errors';
+  import { errorMessage, impossibleAnswer } from './errors';
   import {
     Check,
     CircleAlert,
@@ -248,9 +248,7 @@
     );
     if (!alive || workspaceId !== workspace) return;
     if (next.workspace_id !== workspace)
-      throw new Error(
-        'The voice catalogue returned a different workspace. Refresh this view.'
-      );
+      throw impossibleAnswer('the voice catalogue is of another workspace');
     payload = next;
     restorePreviews(payload.previews ?? []);
     if (initialService && services.some((item) => item.id === initialService))
@@ -440,9 +438,7 @@
         workspace
       );
       if (queued.workspace_id !== workspace)
-        throw new Error(
-          'The audition returned a different workspace. Check Activity & logs before trying again.'
-        );
+        throw impossibleAnswer('the voice sample is of another workspace');
       if (!current()) {
         void jobApi.cancel(queued.id).catch(() => null);
         return false;

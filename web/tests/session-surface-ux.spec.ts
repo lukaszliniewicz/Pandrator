@@ -144,7 +144,7 @@ test('plan summary avoids false audio counts and keeps warnings visible', async 
     '2 included blocks'
   );
   await expect(card.getByTestId('speech-plan-next-action')).toContainText(
-    'Open Generation'
+    'then choose Mark reviewed'
   );
   const details = card.getByTestId('speech-plan-details');
   await expect(details).not.toHaveAttribute('open');

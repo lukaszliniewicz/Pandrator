@@ -66,6 +66,7 @@ def test_a_failing_run_fails_the_command(monkeypatch, tmp_path):
     assert test_shards.main(["run", "1", "8", "--junitxml", str(report)]) == 3
     assert report.parent.is_dir()
     assert "--dist=loadfile" in commands[0] and commands[0][-1] in FILES
+    assert "--no-loadscope-reorder" in commands[0]
 
 
 def test_times_are_added_up_per_file_and_system(tmp_path):

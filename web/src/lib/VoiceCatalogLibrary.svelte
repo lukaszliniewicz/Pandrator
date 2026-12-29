@@ -66,7 +66,10 @@
     workspaceId?: string;
     sessionId?: string;
     onselect?: (voice: CatalogVoice) => void;
-    onvoicepublished?: (providerVoiceId: string) => void;
+    onvoicepublished?: (
+      providerVoiceId: string,
+      from?: { service_id: string; model?: string | null }
+    ) => void;
   } = $props();
   let query = $state('');
   let language = $state('');
@@ -572,7 +575,8 @@
         (!model || c.model === model) &&
         (c.prepared ?? c.ready)
     );
-    if (registration?.voice) onvoicepublished?.(registration.voice);
+    if (registration?.voice)
+      onvoicepublished?.(registration.voice, registration);
     else
       error =
         'Choose a compatible renderer and prepare this voice before assigning it.';
@@ -927,8 +931,8 @@
           detailOnly
           profileManaged
           referencesOnly
-          onvoicepublished={async (id) => {
-            onvoicepublished?.(id);
+          onvoicepublished={async (id, from) => {
+            onvoicepublished?.(id, from);
             await refreshDetail();
           }}
         />

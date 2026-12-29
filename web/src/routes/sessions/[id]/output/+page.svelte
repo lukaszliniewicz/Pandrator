@@ -78,6 +78,11 @@
   let outputProfile = $state<SettingsPayload | null>(null);
   let liveExportProfile = $state<ExportProfile | null>(null);
   let selectedRunId = $state('');
+  let runChosen = false;
+  let listCut = $state(false);
+  let settingsFailure = $state<{ reason: string; again: () => void } | null>(
+    null
+  );
   let selectedRunVersionId = $state('');
   let audioVersionSide = $state<'before' | 'after'>('after');
   const historyRuns = $derived(visibleGenerationRuns(runs));
@@ -338,17 +343,21 @@
       ...newerJobs,
       ...snapshotJobs.filter((job) => !newerJobIds.has(job.id))
     ].slice(0, 8);
+    listCut = artifactPayload.items.length >= 300;
     session = sessionPayload;
     outputProfile = settingsPayload;
+    // Chosen once, and again only if the chosen one is gone: "none" is a choice.
     if (
-      !selectedRunId ||
-      !historyRuns.some((item) => item.id === selectedRunId)
+      selectedRunId
+        ? !historyRuns.some((item) => item.id === selectedRunId)
+        : !runChosen
     ) {
       selectedRunId =
         historyRuns.find(
           (item) => item.status === 'completed' || item.audio_version
         )?.id ?? '';
       selectedRunVersionId = '';
+      runChosen = Boolean(selectedRunId);
     }
   }
   async function assemble() {
@@ -520,7 +529,7 @@
   }
   async function removeExport(artifact: ArtifactRecord) {
     const assembly = isAssemblyArtifact(artifact);
-    const filename = artifact.relative_path.split('/').at(-1) ?? 'this output';
+    const filename = outputName(artifact);
     if (
       deleting[artifact.id] ||
       !window.confirm(
@@ -730,7 +739,13 @@
     }, 5000);
     const changed = (batch: InvalidationBatch) => {
       patchExportProgress(batch);
-      if (invalidates(batch, 'output', sessionId)) refresh();
+      // "sessions" comes with the end of a job: a run has finished.
+      if (
+        invalidates(batch, 'output', sessionId) ||
+        (invalidates(batch, 'generation', sessionId) &&
+          invalidates(batch, 'sessions', sessionId))
+      )
+        refresh();
     };
     const unsubscribe = invalidationBus.subscribe(changed);
     return () => {
@@ -774,6 +789,7 @@
             bind:value={selectedRunId}
             disabled={busy}
             onchange={() => {
+              runChosen = true;
               selectedRunVersionId = '';
               audioVersionSide = 'after';
             }}
@@ -825,6 +841,18 @@
       >
     </div>
   </div>
+  {#if settingsFailure}<div
+      role="alert"
+      class="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-4 text-sm"
+    >
+      <span class="min-w-0 flex-1 basis-60"
+        >The export settings could not be read. {settingsFailure.reason}</span
+      >
+      <button
+        class="btn btn-sm btn-secondary"
+        onclick={() => settingsFailure?.again()}>Try again</button
+      >
+    </div>{/if}
   {#if subtitleChoiceIssue}<p
       role="alert"
       class="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4 text-sm"
@@ -1128,12 +1156,18 @@
         {audioVersionSide}
         onSaveForExportReady={(save) => {
           saveOutputProfile = save;
+          settingsFailure = null;
         }}
+        onloadfailed={(reason, again) => (settingsFailure = { reason, again })}
       />
     </div>
   </details>
   <section class="surface rounded-2xl p-5">
     <div class="section-label">Completed outputs</div>
+    {#if listCut}<p class="muted mt-1 text-sm">
+        The newest 300 exports are listed. Older ones are in the project's
+        output folder.
+      </p>{/if}
     {#if artifacts.length}<div class="mt-4 space-y-5">
         {#each outputGroups as group}
           {#if group.items.length}<div>

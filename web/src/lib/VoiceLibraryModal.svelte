@@ -26,7 +26,10 @@
     sessionId?: string;
     castingLabel?: string;
     onselect?: (voice: CatalogVoice) => void;
-    onvoicepublished?: (providerVoiceId: string) => void;
+    onvoicepublished?: (
+      providerVoiceId: string,
+      from?: { service_id: string; model?: string | null }
+    ) => void;
   } = $props();
   let library = $state<VoiceCatalogLibrary>();
   const selectedWorkspaceId = $derived(

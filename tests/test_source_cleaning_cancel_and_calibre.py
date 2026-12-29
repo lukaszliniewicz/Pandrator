@@ -68,8 +68,6 @@ def test_docx_converted_by_calibre_with_an_error_keeps_only_its_message(library,
 
 
 def _alive(pid: int) -> bool:
-    if os.name == "nt":
-        return False
     try:
         state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
     except (OSError, IndexError):
@@ -77,6 +75,10 @@ def _alive(pid: int) -> bool:
     return state not in {"Z", "X"}
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows starts only a real ebook-convert.exe, not a script in its place",
+)
 def test_docx_cancel_stops_calibre_and_its_child(library, monkeypatch, tmp_path):
     f, u = library, library.u
     target = _project(u.alice, u.ah, u.workspace_id)

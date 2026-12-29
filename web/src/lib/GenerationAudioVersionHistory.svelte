@@ -25,8 +25,10 @@
   let error = $state('');
   const attempt = new ApiMutationAttempt();
   const version = $derived(run.audio_version);
+  // By its value: a renewed copy of the same run does not take back a question.
+  const runId = $derived(run.id);
   $effect(() => {
-    void run.id;
+    void runId;
     undoPreview = null;
     error = '';
   });

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import wave
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,6 +23,14 @@ from pandrator.web.waveform import generate_waveform_peaks
 
 ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 ffprobe = pytest.mark.skipif(not shutil.which("ffprobe"), reason="FFprobe required")
+
+
+@cache
+def _encoders() -> set[str]:
+    listing = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-encoders"], check=True, capture_output=True, text=True
+    )
+    return {line.split()[1] for line in listing.stdout.splitlines() if len(line.split()) > 1}
 
 
 def _run(command: list[str]) -> None:
@@ -58,6 +67,9 @@ def _make_recording(path: Path, kind: str) -> None:
         "mpg": ["-c:v", "mpeg2video", "-c:a", "mp2"],
         "ogv": ["-c:v", "libtheora", "-c:a", "libvorbis"],
     }.get(extension, ["-c:v", "libx264", "-c:a", "aac"])
+    if missing := {codecs[1], codecs[3]} - _encoders():
+        # The FFmpeg installed on Windows reads these files and cannot make them.
+        pytest.skip(f"This FFmpeg has no {' and no '.join(sorted(missing))}")
     fmt = (
         ["-f", "mpegts"] if extension in {"ts", "mts"}
         else ["-f", "mpeg"] if extension == "mpg" else []

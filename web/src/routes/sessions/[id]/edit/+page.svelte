@@ -1646,6 +1646,7 @@
                     <label
                       >Start
                       <input
+                        class="input input-sm w-full"
                         type="number"
                         min="0"
                         max={plan.duration_ms}
@@ -1663,6 +1664,7 @@
                     ><label
                       >End
                       <input
+                        class="input input-sm w-full"
                         type="number"
                         min="0"
                         max={plan.duration_ms}
@@ -2226,16 +2228,6 @@
     color: var(--muted);
     font-size: 0.8125rem;
     font-weight: 700;
-  }
-  .cut-card input {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.55rem;
-    background: var(--paper-strong);
-    padding: 0.45rem 0.55rem;
-    color: var(--ink);
-    font-size: 0.8125rem;
-    text-transform: none;
   }
   .cut-card label small {
     display: block;

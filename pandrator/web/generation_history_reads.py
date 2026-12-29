@@ -766,7 +766,11 @@ class GenerationHistoryReader:
                     run for run in selected
                     if not histories[run.id].is_repair_child(run.id)
                 ]
-            if limit is not None:
+            if limit is not None and not narrow:
+                # A full run can hold a large snapshot, so the limit is exact:
+                # an assistant's answer has a size it may not exceed.
+                selected = selected[:limit]
+            elif limit is not None:
                 by_id = {run.id: run for run in index_runs}
 
                 def parent_of(run: _RunHistoryIndex) -> str | None:
@@ -1544,6 +1548,9 @@ class GenerationHistoryReader:
 
         Compact payloads carry narrowed snapshots and assembly settings, so
         only project them with ``project_generation_run(..., "compact")``.
+        In the compact view the limit counts whole voiceovers, and the runs that
+        recorded a part of one again or repaired it come with it; in the full
+        view it counts runs.
         The narrowing never changes stored rows, in either branch.
         """
         if view not in ("full", "compact"):

@@ -324,8 +324,7 @@
         >{#if usageSummary.total_tokens}<small
             >{usageSummary.input_tokens?.toLocaleString() ?? 0} in ·
             {usageSummary.output_tokens?.toLocaleString() ?? 0} out</small
-          >{/if}
-        >{#if usageSummary.has_unpriced_usage}<small>partial</small>{/if}
+          >{/if}{#if usageSummary.has_unpriced_usage}<small>partial</small>{/if}
       </div>{/if}
     {#if isText && comparisonCandidates.length}<div
         class="mt-5 flex flex-col gap-3"

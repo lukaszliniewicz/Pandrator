@@ -101,6 +101,7 @@ class ErrorWordingTests(unittest.TestCase):
                 testing=False,
                 background_maintenance=False,
             )
+            database = app.extensions["pandrator"]["database"]
             issued = app.extensions["pandrator"]["auth"].create_api_token(
                 "tester", scopes=["app.read"]
             )
@@ -138,6 +139,8 @@ class ErrorWordingTests(unittest.TestCase):
             ]
             self.assertTrue(technical)
             self.assertEqual(logging.ERROR, technical[0].levelno)
+            # Windows removes no file that is still open.
+            database.dispose()
 
 
 if __name__ == "__main__":

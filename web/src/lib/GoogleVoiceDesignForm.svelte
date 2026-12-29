@@ -4,7 +4,7 @@
   import { voiceApi } from './admin-api';
   import { jobApi } from './domain-api';
   import type { GoogleVoiceDesignReceipt, TtsService } from './api-models';
-  import { errorMessage } from './errors';
+  import { errorMessage, impossibleAnswer } from './errors';
   import { ApiError, createId } from './api';
   import LanguageSelect from './LanguageSelect.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
@@ -92,9 +92,7 @@
         );
         if (!current()) return;
         if (queued.workspace_id !== workspace)
-          throw new Error(
-            'The saved request returned a different workspace. Check Activity & logs before trying again.'
-          );
+          throw impossibleAnswer('the voice design is of another workspace');
         jobId = queued.id;
         onqueued(queued.voice_id);
       }

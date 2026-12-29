@@ -47,6 +47,7 @@ export class GenerationWorkspaceState {
   items: QueuedAudio[] = [];
   loadFromView: (() => Promise<void>) | null = null;
   private query: URLSearchParams | null = null;
+  private detached = false;
   private scope = '';
   private selection: TakeSelection = {
     historical: false,
@@ -85,10 +86,19 @@ export class GenerationWorkspaceState {
     scopeQuery.delete('cursor');
     const scope = scopeQuery.toString();
     if (this.scope && this.scope !== scope) this.playback.stop();
+    // The list was moved to another place while something is played. What is
+    // played goes on from where it is, page by page, without the list.
+    const playing = this.playback.activePlayingId;
+    this.detached =
+      Boolean(playing) &&
+      this.items.some((item) => item.id === playing) &&
+      !page.items.some((item) => item.id === playing);
+    if (this.detached) return;
     this.scope = scope;
     this.selection = selection;
     this.items = page.items.map((item) => ({
       id: item.id,
+      ordinal: item.ordinal,
       removed: item.removed,
       silence_after_ms: item.silence_after_ms,
       assembly_silence_after_ms: item.assembly_silence_after_ms,
@@ -101,7 +111,7 @@ export class GenerationWorkspaceState {
   }
 
   private async loadMore() {
-    if (this.loadFromView) return this.loadFromView();
+    if (this.loadFromView && !this.detached) return this.loadFromView();
     if (!this.query) return;
     const query = new URLSearchParams(this.query);
     query.set(
@@ -125,6 +135,7 @@ export class GenerationWorkspaceState {
           .filter((item) => !known.has(item.id))
           .map((item) => ({
             id: item.id,
+            ordinal: item.ordinal,
             removed: item.removed,
             silence_after_ms: item.silence_after_ms,
             assembly_silence_after_ms: item.assembly_silence_after_ms,

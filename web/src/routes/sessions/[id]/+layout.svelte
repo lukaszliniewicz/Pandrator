@@ -294,6 +294,11 @@
       ? page.url.searchParams.get('language')!
       : routeSessionId
   );
+  const sourceLanguage = $derived(
+    workspace.source.languages.value?.project?.source_language ||
+      sourceContext?.session?.source_language ||
+      'auto'
+  );
   const languageContext = $derived(
     languageVersions.find((version) => version.id === languageContextId) ??
       sourceSession
@@ -550,7 +555,7 @@
 
 {#if sourceContext.loading && !sourceContext.session}
   <div class="surface grid min-h-64 place-items-center rounded-3xl">
-    <div class="section-label animate-pulse">Loading project…</div>
+    <div class="section-label">Loading project…</div>
   </div>
 {:else if sourceContext.session && readOnlyProject}
   <p class="muted text-sm" role="status">
@@ -662,10 +667,9 @@
               : `${sourceContext.outcome?.value?.focus ?? 'custom'} plan`}</span
           ><span
             class="rounded-full bg-[var(--accent-soft)] px-2 py-1 font-semibold text-[var(--accent)]"
-            >{languageLabel(
-              workspace.source.languages.value?.project?.source_language ||
-                sourceContext.session.source_language
-            )} source</span
+            >{sourceLanguage === 'auto'
+              ? 'Source language detected'
+              : `${languageLabel(sourceLanguage)} source`}</span
           >
         </div>
       </div>

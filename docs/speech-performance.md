@@ -14,8 +14,8 @@ sentences; it is separate from wtpsplit sentence detection. Short-dialogue
 recognition defaults to on for new projects, uses punctuation/language rules
 without an LLM, and preserves explicit Off overrides.
 
-Open **Annotate & review**, or the **Speakers & delivery** project section, for
-the annotation workspace. It is available for audiobooks and timed voiceovers.
+Open the project's **Speakers & delivery** tab to say who speaks and how. It is
+available for audiobooks and timed voiceovers.
 The block navigator sits beside the editing view on wider screens. Select words
 in the accepted spoken text, choose a character, unnamed dialogue or narrator,
 and use **Mark selected text**. Select a complete marked turn to reassign it.

@@ -169,9 +169,7 @@
         {#if appState.snapshotLoading && !appState.sessions.length}<div
             class="grid min-h-28 place-items-center"
           >
-            <span class="section-label animate-pulse"
-              >Loading recent projects…</span
-            >
+            <span class="section-label">Loading recent projects…</span>
           </div>{:else if projectsFailed}<div class="p-9 text-center text-sm">
             <p role="alert">
               Your projects could not be loaded. {appState.error}

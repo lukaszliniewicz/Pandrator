@@ -333,7 +333,7 @@ def probe_media_timeline(
         timeout_seconds=MEDIA_PROBE_TIMEOUT_SECONDS,
     )
     try:
-        payload = json.loads(result.stdout)
+        payload = read_ffprobe_json(result.stdout)
         streams = payload.get("streams") if isinstance(payload, dict) else None
         stream = streams[0] if isinstance(streams, list) and streams else {}
         format_payload = payload.get("format") if isinstance(payload, dict) else {}

@@ -276,8 +276,8 @@
   {:else if !error}<p class="muted mt-4 text-sm" role="status">
       Loading voice setup…
     </p>{:else}<p class="muted mt-4 text-xs">
-      Voice assignment in Editing follows this choice. Narration length and
-      delivery are prepared in Speech plan below.
+      This also decides which voice controls Generation shows. Narration length
+      and delivery are prepared in Speech plan below.
     </p>{/if}
   {#if kind === 'voiceover'}<p class="muted mt-4 text-xs">
       Speaker turns keep their original timing windows. Speech optimization and

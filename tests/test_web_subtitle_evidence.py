@@ -19,6 +19,7 @@ from pandrator.logic.dubbing.transcription import (
     ExternalToolError,
     extract_audio_excerpt,
 )
+from pandrator.logic.timeline_audio import timeline_audio_filter
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.models import (
@@ -1521,7 +1522,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
         )
         self.assertIn("-acodec", command)
         self.assertIn("pcm_s16le", command)
-        self.assertIn("aresample,loudnorm", command)
+        self.assertIn(timeline_audio_filter("loudnorm"), command)
         self.assertNotIn("shell", calls[0][1])
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "needs FFmpeg")

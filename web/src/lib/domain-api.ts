@@ -3,7 +3,6 @@ import {
   ApiError,
   apiJson,
   apiJsonUpload,
-  createId,
   typedApiJson,
   type ApiSchema,
   type UploadProgressCallback,
@@ -16,7 +15,10 @@ import {
   type SpeechCatalogueScope
 } from './speech-catalogue-api';
 import type { GenerationControls } from './generation-controls';
-import { admitGeneration } from './generation-admission';
+import {
+  admitGeneration,
+  type AdmissionProgress
+} from './generation-admission';
 import type {
   AgentRun,
   AgentStep,
@@ -134,10 +136,7 @@ export const mediaEditApi = {
       `/media-edit-dispatch-runs/${runId}/terminate`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Idempotency-Key': createId()
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: '{}'
       }
     ),
@@ -1464,7 +1463,8 @@ export const generationApi = {
     speechPlanRevisionId: string | null = null,
     staleOnly = false,
     settingsSourceRunId: string | null = null,
-    attempt?: ApiMutationAttempt
+    attempt?: ApiMutationAttempt,
+    progress?: (value: AdmissionProgress) => void
   ) => {
     const body = {
       operation,
@@ -1476,7 +1476,7 @@ export const generationApi = {
       stale_only: staleOnly,
       settings_source_run_id: settingsSourceRunId
     };
-    return admitGeneration(sessionId, body, { attempt });
+    return admitGeneration(sessionId, body, { attempt, progress });
   },
   rvcModels: () =>
     typedApiJson<'/api/v1/rvc/models', 'get', RvcModelCatalogue>(

@@ -33,7 +33,9 @@ _NO_ANSWER = re.compile(
 )
 _NO_AUDIO_STREAM = re.compile(
     r"Output file (?:#\d+ )?does not contain any stream"
-    r"|Stream map '[^']*:a[^']*' matches no streams",
+    r"|Stream map '[^']*:a[^']*' matches no streams"
+    # FFmpeg 8.1 names the map only here.
+    r"|Failed to set value '[^']*:a[^']*' for option 'map'",
     re.IGNORECASE,
 )
 _FFMPEG_BANNER = re.compile(

@@ -179,6 +179,9 @@
       if (request === serial) loading = false;
     }
   }
+  export function changed() {
+    return dirty;
+  }
   export function validate() {
     if (dirty && !valid)
       throw new Error(
@@ -381,18 +384,6 @@
     min-width: 10rem;
     font-size: 0.8125rem;
     font-weight: 600;
-  }
-  .input {
-    padding: 0.5rem 0.65rem;
-    border: 1px solid var(--line);
-    border-radius: 0.45rem;
-    background: var(--paper);
-    color: var(--ink);
-    font-size: 0.8rem;
-    font-weight: 400;
-  }
-  input:disabled {
-    opacity: 0.8;
   }
   p {
     margin-top: 0.55rem;

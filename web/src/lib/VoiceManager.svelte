@@ -86,7 +86,10 @@
     workspaceId?: string;
     sessionId?: string;
     canEdit?: boolean;
-    onvoicepublished?: (providerVoiceId: string) => void;
+    onvoicepublished?: (
+      providerVoiceId: string,
+      from?: { service_id: string; model?: string | null }
+    ) => void;
   } = $props();
   let activeView = $state<'references' | 'prebuilt'>('references');
   const scope: SpeechCatalogueScope = $derived({ workspaceId, sessionId });
@@ -504,7 +507,7 @@
       notice = `${savedNotice} The library could not refresh automatically: ${errorMessage(caught)}`;
     }
     if (providerVoiceId && serviceId === 'audio_cpp')
-      onvoicepublished?.(providerVoiceId);
+      onvoicepublished?.(providerVoiceId, { service_id: serviceId });
   }
 
   async function saveVoice() {
@@ -1296,7 +1299,7 @@
       notice = linked
         ? `${voice.name} is linked to its newest local sample for ${provider.name}.`
         : `${voice.name} is ready in ${provider.name} as “${providerVoiceId}”.`;
-      onvoicepublished?.(providerVoiceId);
+      onvoicepublished?.(providerVoiceId, { service_id: provider.id });
     } catch (caught) {
       if (current())
         report(
@@ -1675,12 +1678,12 @@
             <div class="flex flex-wrap items-center justify-end gap-2">
               {#if !selected.bundled}{#if !profileManaged}<button
                     onclick={() => (editingVoice = !editingVoice)}
-                    class="stt-control font-semibold"
+                    class="btn btn-sm btn-secondary"
                     disabled={!canEdit}><Pencil size={15} /> Edit voice</button
                   >{/if}<button
                   onclick={requestDeleteVoice}
                   disabled={deletingVoice || !canEdit}
-                  class="stt-control font-semibold text-[var(--danger)] disabled:opacity-40"
+                  class="btn btn-sm btn-secondary text-[var(--danger)]"
                   ><Trash2 size={15} />
                   {deletingVoice ? 'Deleting…' : 'Delete voice'}</button
                 >{/if}
@@ -1843,6 +1846,7 @@
             <div class="mb-5 flex flex-wrap items-center justify-end gap-3">
               <div class="stt-toolbar">
                 <select
+                  class="input input-sm"
                   bind:value={enginePreference}
                   disabled={!canTranscribe || transcribingCount > 0}
                   aria-label="Transcription model"
@@ -1875,6 +1879,7 @@
                     )}>{sttModelLabel('moss', 'MOSS Diarize 0.9B')}</option
                   ></select
                 ><select
+                  class="input input-sm"
                   bind:value={modelQuantization}
                   disabled={!canTranscribe || transcribingCount > 0}
                   aria-label="Transcription model precision"
@@ -1887,6 +1892,7 @@
                     >{:else}<option value="q8_0">Q8_0 · recommended</option
                     ><option value="q4_k">Q4_K</option>{/if}</select
                 ><select
+                  class="input input-sm"
                   bind:value={computeBackend}
                   disabled={!canTranscribe || transcribingCount > 0}
                   aria-label="Transcription compute backend"
@@ -2515,7 +2521,6 @@
     justify-content: flex-end;
     gap: 0.5rem;
   }
-  .stt-toolbar select,
   .stt-control {
     display: inline-flex;
     min-height: 2.75rem;

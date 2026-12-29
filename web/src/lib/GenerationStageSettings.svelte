@@ -471,7 +471,11 @@
           ><Library size={14} /> Manage Voice Library</button
         >{:else}<button
           type="button"
-          onclick={() => actions.openVoiceLibrary('prebuilt')}
+          onclick={() =>
+            actions.openVoiceLibrary(
+              'prebuilt',
+              ttsSelection.selectedTtsServiceId
+            )}
           class="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]"
           ><Library size={14} /> Browse pre-built voices</button
         >{/if}

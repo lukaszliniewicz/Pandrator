@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { choose } from './stored-choice';
   import {
     Pencil,
     Bell,
@@ -1024,6 +1025,7 @@
                   ></span
                 >
                 <textarea
+                  class="input input-sm"
                   rows="1"
                   readonly
                   value={instruction}
@@ -1295,7 +1297,11 @@
                   onfocus={() => ontakehistory?.(item)}
                   onpointerdown={() => ontakehistory?.(item)}
                   onchange={(event) =>
-                    onselecttake(item, event.currentTarget.value)}
+                    choose(
+                      event.currentTarget,
+                      (id) => onselecttake(item, id),
+                      () => onactivetake(item)?.id
+                    )}
                   class="input input-sm mt-1 w-full"
                 >
                   {#each item.takes as take}
@@ -1403,19 +1409,8 @@
   }
   .block-instruction-field textarea {
     width: 100%;
-    min-height: 2rem;
-    padding: 0.45rem 0.6rem;
-    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-    border-radius: 0.5rem;
-    background: color-mix(in srgb, var(--paper-strong) 85%, var(--accent-soft));
-    color: var(--ink);
-    font-size: 0.8rem;
     field-sizing: content;
     resize: vertical;
-  }
-  .block-instruction-field textarea:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
   }
   table {
     min-width: 680px;

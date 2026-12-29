@@ -23,6 +23,7 @@ export class StageSettingsDraft {
   sttChunkSeconds = $state(0);
   sttChunkOverlap = $state(3);
   sttHotwords = $state('');
+  tellSpeakersApart = $state(false);
   sttTranscribeStyle = $state('readability');
   sttLidBackend = $state('whisper');
   sttBeamSize = $state(1);
@@ -94,11 +95,6 @@ export class StageSettingsDraft {
   ttsConcurrentRequests = $state(1);
   ttsMaxAttempts = $state(10);
   ttsRetryTimeoutSeconds = $state(900);
-  subtitleMode = $state('soft');
-  subtitleSelection = $state('dual');
-  audioMode = $state('mixed');
-  exportMode = $state('media');
-  subtitleFormat = $state('srt');
   webResearchEnabled = $state(false);
   webResearchModel = $state('');
   webResearchMode = $state<'global' | 'per_chunk'>('global');
