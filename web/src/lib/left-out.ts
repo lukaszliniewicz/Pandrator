@@ -23,7 +23,7 @@ export type LeftOutPassage = {
   part?: boolean;
 };
 
-export type LeftOutChoice = {
+type LeftOutChoice = {
   key: string;
   first_words: string;
   place: string;
