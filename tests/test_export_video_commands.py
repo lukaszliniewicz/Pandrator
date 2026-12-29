@@ -163,7 +163,9 @@ class VideoProcessCancellationTests(unittest.TestCase):
 
             def start_process(*args, **kwargs):
                 process = original_popen(*args, **kwargs)
-                processes.append(process)
+                # On Windows another program, taskkill, stops the child's whole tree.
+                if args[0] == command:
+                    processes.append(process)
                 return process
 
             command = [

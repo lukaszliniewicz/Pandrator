@@ -285,7 +285,7 @@ class SessionOutputStorageTests(unittest.TestCase):
             session.add(SessionStageSelection(
                 session_id=other.id, stage_key="audio", artifact_id=artifact.id,
             ))
-        with self.assertRaisesRegex(ValueError, "another session"):
+        with self.assertRaisesRegex(ValueError, "another project"):
             self.artifacts.remove_output(self.record.id, artifact.id)
         self.assertTrue(path.exists())
 
@@ -307,7 +307,7 @@ class SessionOutputStorageTests(unittest.TestCase):
             artifact_row = session.get(Artifact, artifact.id)
             assert artifact_row is not None
             artifact_row.relative_path = path.relative_to(self.paths.root).as_posix()
-        with self.assertRaisesRegex(ValueError, "own session storage"):
+        with self.assertRaisesRegex(ValueError, "own project storage"):
             self.artifacts.remove_output(self.record.id, artifact.id)
         self.assertTrue(path.exists())
         self.assertTrue(original.exists())
@@ -328,7 +328,7 @@ class SessionOutputStorageTests(unittest.TestCase):
                     child_artifact_id=child.id,
                 )
             )
-        with self.assertRaisesRegex(ValueError, "another session"):
+        with self.assertRaisesRegex(ValueError, "another project"):
             self.artifacts.remove_output(self.record.id, artifact.id)
         self.assertTrue(path.exists())
 
@@ -359,7 +359,7 @@ class SessionOutputStorageTests(unittest.TestCase):
                     status="completed",
                 )
             )
-        with self.assertRaisesRegex(ValueError, "another session"):
+        with self.assertRaisesRegex(ValueError, "another project"):
             self.artifacts.remove_output(self.record.id, artifact.id)
         self.assertTrue(path.exists())
 
@@ -398,7 +398,7 @@ class SessionOutputStorageTests(unittest.TestCase):
             artifact_row = session.get(Artifact, artifact.id)
             assert artifact_row is not None
             artifact_row.relative_path = foreign.relative_to(self.paths.root).as_posix()
-        with self.assertRaisesRegex(ValueError, "own session storage"):
+        with self.assertRaisesRegex(ValueError, "own project storage"):
             self.artifacts.remove_output(self.record.id, artifact.id)
         self.assertTrue(foreign.exists())
         self.assertTrue(original.exists())

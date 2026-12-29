@@ -68,12 +68,12 @@ selected STT engine. Engine-specific JSON is adapted to
 | `stt_threads` | `0` | Worker-thread override; zero lets the runtime decide. |
 | `stt_chunk_seconds` | `0` | General chunk duration; zero uses the engine policy. |
 | `stt_chunk_overlap_seconds` | `3.0` | Re-decoded overlap for non-MOSS chunk stitching. More overlap protects seams but costs time and can duplicate text. |
-| `stt_hotwords` | empty | Terms to bias when the engine supports them. |
+| `stt_hotwords` | empty | **Names and terms**: words to spell right. MOSS ignores them. |
 | `stt_lid_backend` | `whisper` | Language-identification backend. |
 | `stt_beam_size` | `1` | Search breadth. Larger beams cost more and are not automatically better for every engine. |
 | `whisper_prompt` | empty | Whisper-specific vocabulary/context hint. |
 | `parakeet_decoder` | `tdt` | Parakeet decoder selection. |
-| `diarization_enabled` | `false` | Adds speaker labels for supported non-MOSS engines. MOSS supplies native turns. |
+| `diarization_enabled` | `false` | **Tell speakers apart**: numbers the speakers for Whisper, Parakeet and Qwen3 ASR, with a 24 MB model that is downloaded once. MOSS supplies native turns. |
 | `moss_max_chunk_seconds` | `120` | MOSS context window when the general chunk size is automatic. |
 | `moss_chunk_overlap_seconds` | `0` | MOSS overlap is separate and off by default because native speaker turns make duplicated overlap especially harmful. |
 | `moss_vad_enabled` | `false` | Enables VAD before MOSS decoding. |

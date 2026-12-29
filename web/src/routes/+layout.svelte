@@ -236,7 +236,7 @@
   {@render children()}
 {:else if appState.loading}
   <main class="grid min-h-screen place-items-center">
-    <div class="section-label animate-pulse">Preparing Pandrator…</div>
+    <div class="section-label">Preparing Pandrator…</div>
   </main>
 {:else if appState.unreachable}
   <main class="grid min-h-screen place-items-center p-6">

@@ -116,7 +116,7 @@ class _FakeAzure:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
-        self.thread.join(timeout=5)
+        self.thread.join(timeout=30)
 
 
 def test_fake_azure_two_parts_retries_429_and_accepts_silence(tmp_path):

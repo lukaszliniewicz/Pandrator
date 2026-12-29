@@ -92,7 +92,10 @@ def downloader(monkeypatch):
         def __exit__(self, *_args):
             return False
 
-        def extract_info(self, url, download):
+        def extract_info(self, url, download, process=True):
+            if not process:
+                # The look at the link before anything is fetched.
+                return {"id": "synthetic", "title": "shared-source"}
             calls.append((url, download))
             self.destination = Path(self.options["outtmpl"]).parent / "shared-source.txt"
             self.destination.write_bytes(DATA)

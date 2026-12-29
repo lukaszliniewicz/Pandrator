@@ -5,6 +5,17 @@ export function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
+/**
+ * For an answer the server should never give. The person reads one sentence,
+ * the console keeps what was wrong.
+ */
+export function impossibleAnswer(detail: string): Error {
+  console.error(`Pandrator: ${detail}`);
+  return new Error(
+    'Something went wrong. Reload the page; details are in Activity & logs.'
+  );
+}
+
 /** What fetch says in Chromium, Firefox and Safari when nothing answers. */
 const NO_ANSWER =
   /^(Failed to fetch|NetworkError when attempting to fetch|Load failed|The network connection was lost)/;

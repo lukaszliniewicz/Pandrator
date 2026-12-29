@@ -295,8 +295,12 @@
         </form>{:else}<p
           class="mt-4 rounded-xl border border-[var(--line)] p-3 text-sm"
         >
-          New links are disabled in General settings. Existing submissions
-          remain reviewable.
+          New links are off. {#if appState.isAdministrator}Turn them on in <a
+              class="font-semibold underline"
+              href="/settings">Application settings</a
+            >, under Web hosting and public sharing.{:else}An administrator can
+            turn them on in Application settings.{/if} What was sent in before can
+          still be reviewed.
         </p>{/if}
       {#if url}<div class="mt-4 rounded-xl bg-[var(--accent-soft)] p-4">
           <label class="block text-sm font-semibold"

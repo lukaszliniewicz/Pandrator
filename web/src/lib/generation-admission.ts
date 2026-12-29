@@ -1,3 +1,4 @@
+import { impossibleAnswer } from './errors';
 import { ApiError, ApiMutationAttempt, apiJson, wasAnswered } from './api';
 import { sha256Hex } from './sha256';
 import { browserStorageKey, onBrowserIdentityReset } from './browser-identity';
@@ -101,7 +102,7 @@ export async function admitGeneration(
       throw caught;
     });
     if (!receipt.job_id)
-      throw new Error('Generation admission returned no work handle.');
+      throw impossibleAnswer('the start of a generation named no job');
     saved.jobId = receipt.job_id;
     saveAttempt(storageKey, saved);
   }
@@ -143,9 +144,7 @@ export async function admitGeneration(
     }
     if (Date.now() >= deadline)
       throw new Error(
-        'Preparation is continuing. Work ' +
-          jobId +
-          ' can be resumed with the same selection.'
+        'Preparing takes longer than usual and goes on in the background. Press the button again to follow it.'
       );
     await pause(options.signal);
   }

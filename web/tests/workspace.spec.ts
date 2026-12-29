@@ -268,7 +268,7 @@ test('correction and translation cards expose independent reasoning levels', asy
     .fill('Keep the acronym IARF unchanged.');
   await dialog.getByRole('button', { name: 'All correction settings' }).click();
   dialog = page.getByRole('dialog', {
-    name: 'correction settings',
+    name: 'Correction settings',
     exact: true
   });
   await expect(dialog).toBeVisible();
@@ -1459,7 +1459,7 @@ test('generation segments support Ctrl and Shift multi-selection in both review 
   await page.getByRole('button', { name: 'Display options' }).click();
   await page.getByRole('button', { name: 'Reading view', exact: true }).click();
   const sentences = page.locator('.reading-sentence');
-  const heading = page.locator('.reading-heading button');
+  const heading = page.locator('.reading-title');
   await heading.click();
   await sentences.nth(0).dispatchEvent('click', { ctrlKey: true });
   await expect(page.locator('.reading-heading.selected-heading')).toHaveCount(

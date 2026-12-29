@@ -6,6 +6,7 @@
   import { errorMessage } from './errors';
   import { ExternalLink, RotateCcw, Save } from '@lucide/svelte';
   import { sessionApi } from './domain-api';
+  import { changedSettings } from './settings-changes';
   import type { GlobalDefaultsPayload } from './api-models';
   import SettingField from './SettingField.svelte';
   import ChoiceDialog from './ChoiceDialog.svelte';
@@ -85,6 +86,15 @@
     ));
   const FORMAT_UNSET = 'M4B for audiobooks, WAV for the rest';
   const bookFormat = (key: string) => section === 'output' && key === 'format';
+
+  /** Whether something was changed here and not saved. */
+  export function changed() {
+    const saved = payload?.value ?? {};
+    return (
+      Object.keys(changedSettings(value, saved)).length > 0 ||
+      Object.keys(saved).some((key) => !(key in value))
+    );
+  }
 
   async function load() {
     message = '';
@@ -207,7 +217,7 @@
         Defaults for {workspaceName}. Workspace managers can change them.
       </p>
       <dl class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {#each entries as [key, fallback]}
+        {#each entries as [key, fallback] (key)}
           <div class="min-w-0 rounded-lg border border-[var(--line)] p-3">
             <dt class="text-xs font-semibold">{settingLabel(key)}</dt>
             <dd class="muted mt-1 break-words text-sm">
@@ -220,7 +230,7 @@
       </dl>
     {:else}
       <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {#each entries as [key, fallback]}
+        {#each entries as [key, fallback] (key)}
           {#if section === 'tts' && key === 'service'}<TtsServiceSelect
               {workspaceId}
               value={String(current(key, fallback) ?? '')}

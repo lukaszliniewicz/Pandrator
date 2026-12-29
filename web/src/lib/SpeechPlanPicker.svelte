@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { choose } from './stored-choice';
   import type { SpeechPlanState } from './session-flow';
   let {
     plan,
@@ -19,7 +20,8 @@
     class="input mt-2 w-full font-medium"
     value={plan?.selected_revision_id ?? ''}
     disabled={disabled || !plan?.items.length}
-    onchange={(event) => void onselect(event.currentTarget.value)}
+    onchange={(event) =>
+      choose(event.currentTarget, onselect, () => plan?.selected_revision_id)}
   >
     {#if !plan?.items.length}<option value=""
         >Prepare a speech plan first</option

@@ -90,10 +90,14 @@ export function sttLanguageProblem(
     zhcn: 'zh'
   };
   const base = aliases[normalized] || normalized;
+  // What this engine itself calls the language, as the server translates it.
+  const named =
+    capabilities?.stt_language_aliases?.[selected.split('_')[0]]?.[base];
   if (
     supported.includes(code) ||
     supported.includes(normalized) ||
     supported.includes(base) ||
+    (named !== undefined && supported.includes(named)) ||
     supported.includes(canonicalLanguageTag(normalized))
   )
     return '';

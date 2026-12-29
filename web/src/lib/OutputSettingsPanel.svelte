@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedSettings } from './settings-changes';
   import { projectLinkUrl } from './project-link-context';
   import { errorMessage } from './errors';
   import {
@@ -11,7 +12,7 @@
     Trash2
   } from '@lucide/svelte';
   import { appApi, artifactApi, jobApi, sessionApi } from './domain-api';
-  import type { ApiSchema } from './api';
+  import { ApiError, type ApiSchema } from './api';
   import type {
     ArtifactRecord,
     RuntimeCapabilities,
@@ -33,6 +34,9 @@
     generationRunId?: string;
     audioVersionSide?: 'before' | 'after';
     onSaveForExportReady?: (save: () => Promise<SavedOutputProfile>) => void;
+    /** The settings could not be read; `again` tries once more. */
+    onloadfailed?: (reason: string, again: () => void) => void;
+    onpersisted?: (payload: SettingsPayload) => void | Promise<void>;
     onExportProfileChanged?: (profile: ExportProfile) => void;
   };
   let {
@@ -40,6 +44,8 @@
     generationRunId = '',
     audioVersionSide = 'after',
     onSaveForExportReady,
+    onloadfailed,
+    onpersisted,
     onExportProfileChanged
   }: Props = $props();
   let settings = $state<SettingsPayload | null>(null);
@@ -270,6 +276,13 @@
     return covers.items.filter((item) => item.state === 'current');
   }
 
+  let opened = '';
+  const contents = () => JSON.stringify([draft, audioDraft]);
+  /** Whether something was changed here and not saved. */
+  export function changed() {
+    return Boolean(opened) && contents() !== opened;
+  }
+
   async function load() {
     [session, settings, audioSettings, images, capabilities] =
       await Promise.all([
@@ -286,7 +299,34 @@
       !['subtitles', 'text'].includes(String(value('export_mode', 'subtitles')))
     )
       draft = { ...draft, export_mode: 'subtitles' };
+    opened = contents();
     onSaveForExportReady?.(saveForExport);
+  }
+
+  /**
+   * Another tab or an assistant saved these settings. What was changed here is
+   * put on top of the new values, so that the next press saves both.
+   */
+  async function reloadUnderDraft(
+    nextDraft: Record<string, unknown>,
+    nextAudioDraft: Record<string, unknown>,
+    caught: unknown
+  ) {
+    const mine = changedSettings(nextDraft, settings?.override ?? {});
+    const mineAudio = changedSettings(
+      nextAudioDraft,
+      audioSettings?.override ?? {}
+    );
+    try {
+      await load();
+    } catch {
+      return caught;
+    }
+    draft = { ...draft, ...mine };
+    audioDraft = { ...audioDraft, ...mineAudio };
+    return new Error(
+      'These settings were changed elsewhere in the meantime. The new values are shown with your changes. Look at them and try again.'
+    );
   }
 
   async function save(
@@ -316,7 +356,9 @@
       }
       draft = sanitizeOutput({ ...settings.override });
       audioDraft = sanitizeAudio({ ...audioSettings!.override });
+      opened = contents();
       message = 'Output settings saved for this project.';
+      await onpersisted?.(settings);
       return {
         // Some API responses omit freshly saved overrides from `effective`.
         // The export decision must still use the values the user just submitted.
@@ -324,8 +366,12 @@
         audio: { ...(audioSettings!.effective ?? {}), ...cleanedAudio }
       };
     } catch (caught) {
-      error = errorMessage(caught);
-      if (rethrow) throw caught;
+      const reason =
+        caught instanceof ApiError && caught.code === 'revision_conflict'
+          ? await reloadUnderDraft(nextDraft, nextAudioDraft, caught)
+          : caught;
+      error = errorMessage(reason);
+      if (rethrow) throw reason;
       return null;
     } finally {
       busy = false;
@@ -354,7 +400,9 @@
         );
         audioDraft = sanitizeAudio({ ...audioSettings.override });
       }
+      opened = contents();
       message = 'Reverted to the default output settings.';
+      await onpersisted?.(settings);
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -604,7 +652,14 @@
             : 'No current source is attached; generated audio and document exports remain available.'
   );
 
-  load().catch((caught) => (error = errorMessage(caught)));
+  function open() {
+    error = '';
+    load().catch((caught) => {
+      error = errorMessage(caught);
+      onloadfailed?.(error, open);
+    });
+  }
+  open();
 </script>
 
 {#if confirmRevert}<ChoiceDialog
@@ -657,7 +712,7 @@
         disabled={busy}
         class="tool primary"
         title="Save these output settings for this project. Create export then renders the selected audio version."
-        ><Save size={15} /> {busy ? 'Saving…' : 'Save output profile'}</button
+        ><Save size={15} /> {busy ? 'Saving…' : 'Save settings'}</button
       >
     </div>
   </div>
@@ -695,6 +750,13 @@
           file, including display-only labels. Historical text uses the wording
           saved with the selected Audio version. Recorded speech stays
           unchanged.
+        </p>
+        <p class="muted mt-2 text-sm">
+          Characters per line, lines and times of a subtitle are set under
+          <a
+            class="font-semibold text-[var(--accent)]"
+            href={`/sessions/${sessionId}/text`}>Subtitle composition</a
+          >.
         </p>
       </div>
     {/if}

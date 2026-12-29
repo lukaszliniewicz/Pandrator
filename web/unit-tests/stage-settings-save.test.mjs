@@ -4,6 +4,10 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { URL } from 'node:url';
 import ts from 'typescript';
+import {
+  changedSettings,
+  SETTINGS_TOGETHER
+} from '../src/lib/settings-changes.ts';
 
 // Execute the actual editor functions with controlled API acknowledgments.
 const source = readFileSync(
@@ -24,6 +28,7 @@ const ast = ts.createSourceFile(
 const names = new Set([
   'saveSettings',
   'persistSection',
+  'changedIn',
   'persistDefaultSection',
   'closeStageSettings',
   'shownValues',
@@ -63,6 +68,8 @@ function fixture(key = 'translate') {
     loads = 0;
   const env = {
     structuredClone,
+    changedSettings,
+    SETTINGS_TOGETHER,
     $state: { snapshot: (value) => value },
     session: { id: 'fixture', workspace_id: 'fixture-workspace' },
     canManageDefaults: true,
@@ -81,9 +88,16 @@ function fixture(key = 'translate') {
         revision: 4,
         global_revision: 3,
         global: {},
-        override: { unrelated: 'retained' }
+        override: { unrelated: 'retained' },
+        effective: { enabled: true, char_limit: 6000, instructions: 'before' }
       },
-      text: { revision: 4, global_revision: 3, global: {}, override: {} }
+      text: {
+        revision: 4,
+        global_revision: 3,
+        global: {},
+        override: {},
+        effective: {}
+      }
     },
     stageMessage: '',
     error: '',
@@ -147,6 +161,7 @@ function fixture(key = 'translate') {
       }
     }
   };
+  env.sessionApi.patchSettings = env.sessionApi.saveSettings;
   env.draft = env;
   env.ttsSelection = env;
   env.activity = env;
@@ -197,7 +212,9 @@ for (const fail of [false, true]) {
   const save = f.env.saveSettings();
   await f.started.promise;
   assert.equal(f.writes[0][2], 4, 'use revision from dialog opening');
-  assert.equal(f.writes[0][3].unrelated, 'retained');
+  assert.equal(f.writes[0][3].instructions, 'submitted');
+  for (const untouched of ['unrelated', 'enabled', 'char_limit'])
+    assert.equal(untouched in f.writes[0][3], false, 'only what changed');
   f.pending.reject(
     new Error('Settings changed elsewhere. Reload before saving.')
   );

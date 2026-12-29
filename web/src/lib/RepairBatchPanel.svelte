@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { errorMessage } from './errors';
   import {
     loadRepairBatch,
@@ -55,8 +56,11 @@
       generation_failed: 'Generation or validation failed'
     })[value ?? ''] ?? '';
 
+  // By their values: a renewed copy of the same batch keeps the details open.
+  const batchId = $derived(batch.id);
+  const unchecked = $derived(batch.undo_checked === false);
   $effect(() => {
-    void batch.id;
+    void batchId;
     request += 1;
     expanded = false;
     error = '';
@@ -67,7 +71,7 @@
     // Summary lists leave undo eligibility unchecked (can_undo null). Fetch the
     // authoritative batch detail without expanding, so undo stays disabled
     // until the server has actually evaluated its guards.
-    if (batch.undo_checked === false) void refreshEligibility();
+    if (unchecked) void untrack(refreshEligibility);
   });
 
   async function refreshEligibility() {

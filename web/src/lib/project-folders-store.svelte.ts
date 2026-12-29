@@ -1,3 +1,4 @@
+import { impossibleAnswer } from './errors';
 import { createId, apiJson } from './api';
 import { ResourceState } from './resource-state.svelte';
 import { folderMembershipSourceId } from './project-library';
@@ -23,7 +24,7 @@ export class ProjectFoldersStore {
 
   private scoped<T extends ProjectFolderSnapshot>(snapshot: T): T {
     if (this.workspaceId && snapshot.workspace_id !== this.workspaceId)
-      throw new Error('The folder response belongs to a different workspace.');
+      throw impossibleAnswer('the folders are of another workspace');
     return snapshot;
   }
 

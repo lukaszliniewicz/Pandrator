@@ -963,7 +963,7 @@ test('a video source can export an audio-only mix and retain its audio settings 
   await expect(match).toBeChecked();
   await match.uncheck();
   await page
-    .getByRole('button', { name: 'Save output profile', exact: true })
+    .getByRole('button', { name: 'Save settings', exact: true })
     .click();
   await expect
     .poll(async () => {

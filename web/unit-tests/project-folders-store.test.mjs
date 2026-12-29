@@ -164,9 +164,9 @@ test('a scoped store rejects foreign or unscoped responses before replacing cont
         memberships: []
       };
     };
-    await assert.rejects(store.load(true), /different workspace/);
+    await assert.rejects(store.load(true), /Something went wrong/);
     assert.deepEqual(store.value.items, []);
-    await assert.rejects(store.create('new', null), /different workspace/);
+    await assert.rejects(store.create('new', null), /Something went wrong/);
     assert.equal(writes, 1);
     assert.deepEqual(store.value.items, []);
   }

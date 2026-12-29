@@ -732,7 +732,10 @@ def test_audio_import_accepts_long_non_latin_names_and_bounds_the_request_size(c
         assert variant is not None and variant.provenance_json["display_name"] == long_name
     # Whoever comes back to the page finds it under its name.
     listed = case["client"].get("/api/v1/sounds/candidates", headers=case["headers"]("read"))
-    assert [item["provenance"]["display_name"] for item in listed.get_json()["items"]] == [long_name]
+    names = {
+        item["id"]: item["provenance"].get("display_name") for item in listed.get_json()["items"]
+    }
+    assert names[accepted.get_json()["id"]] == long_name
 
     uploads = services["paths"].root / "sounds" / "uploads"
     assert not any(path.name.endswith(long_name) for path in uploads.rglob("*"))

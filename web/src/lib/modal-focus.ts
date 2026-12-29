@@ -33,6 +33,8 @@ function focusableChildren(node: HTMLElement) {
   );
 }
 
+const openModals: HTMLElement[] = [];
+
 /**
  * Supplies the keyboard behavior expected of an ARIA modal dialog:
  * initial focus, Tab containment, Escape-to-close, and focus restoration.
@@ -91,7 +93,20 @@ export const modalFocus: Action<HTMLElement, ModalFocusOptions | undefined> = (
     }
   }
 
+  // A press beside the window leaves the focus nowhere. The keys are still
+  // meant for the window on top.
+  function handleUnfocusedKeydown(event: KeyboardEvent) {
+    if (
+      event.target === document.body &&
+      openModals.at(-1) === node &&
+      !document.querySelector('dialog:modal')
+    )
+      handleKeydown(event);
+  }
+
+  openModals.push(node);
   node.addEventListener('keydown', handleKeydown);
+  document.addEventListener('keydown', handleUnfocusedKeydown);
   queueMicrotask(focusInitial);
 
   return {
@@ -99,7 +114,9 @@ export const modalFocus: Action<HTMLElement, ModalFocusOptions | undefined> = (
       options = nextOptions ?? {};
     },
     destroy() {
+      openModals.splice(openModals.indexOf(node), 1);
       node.removeEventListener('keydown', handleKeydown);
+      document.removeEventListener('keydown', handleUnfocusedKeydown);
       if (!hadTabIndex) node.removeAttribute('tabindex');
       queueMicrotask(() => {
         if (

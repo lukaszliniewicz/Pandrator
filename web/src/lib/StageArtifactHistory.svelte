@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { choose } from './stored-choice';
   import {
     Check,
     ChevronDown,
@@ -43,7 +44,7 @@
     loadingMore?: boolean;
     selectedArtifactId?: string | null;
     canPreview: boolean;
-    onselect: (artifactId: string) => void;
+    onselect: (artifactId: string) => unknown;
     onpreview: () => void;
     onclear: () => void;
     onfork?: () => void;
@@ -70,7 +71,8 @@
         Selected version
         <select
           value={selectedArtifactId ?? ''}
-          onchange={(event) => onselect(event.currentTarget.value)}
+          onchange={(event) =>
+            choose(event.currentTarget, onselect, () => selectedArtifactId)}
           title={selectedArtifact ? artifactOptionLabel(selectedArtifact) : ''}
           class="input input-sm version-select ml-1 max-w-full"
         >

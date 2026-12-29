@@ -190,8 +190,8 @@ def _video_transcode_arguments(
                 str(normalized_quality),
             ]
         )
-        if normalized_encoder == "h264_amf":
-            arguments.extend(["-pix_fmt", "yuv420p"])
+        # HEVC could keep 10 bits, but older AMD cards and drivers refuse that.
+        arguments.extend(["-pix_fmt", "yuv420p"])
     elif normalized_encoder.endswith("_qsv"):
         arguments.extend(
             [

@@ -31,6 +31,8 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
             background_maintenance=False,
         )
         self.services = self.app.extensions["pandrator"]
+        # Windows removes no file that is still open.
+        self.addCleanup(self.services["database"].dispose)
         self.session_id = self.services["sessions"].create("Fault project").id
         issued = self.services["auth"].create_api_token(
             "tester", scopes=["app.read", "app.write", "app.run"]

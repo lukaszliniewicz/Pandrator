@@ -63,8 +63,13 @@ def short_files(files: Iterable[str], seconds: Mapping[str, float]) -> list[str]
 
 
 def pytest_command(files: Sequence[str], junitxml: Path | None = None) -> list[str]:
-    # Tests of one file share fixtures, so a file stays with one worker.
-    command = [sys.executable, "-m", "pytest", "-q", "-n", str(WORKERS), "--dist=loadfile"]
+    # Tests of one file share fixtures, so a file stays with one worker. The files come
+    # longest first; pytest-xdist would sort them by their number of tests, and a long
+    # file with few tests would keep one worker busy after the others have finished.
+    command = [
+        sys.executable, "-m", "pytest", "-q", "-n", str(WORKERS),
+        "--dist=loadfile", "--no-loadscope-reorder",
+    ]
     if junitxml is not None:
         command.extend(("--junitxml", str(junitxml)))
     return [*command, *files]

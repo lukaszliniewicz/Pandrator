@@ -287,19 +287,20 @@
           placeholder="Search written or phonetic form"
         /></label
       >
-      <select bind:value={status} aria-label="Status filter"
+      <select class="input" bind:value={status} aria-label="Status filter"
         ><option value="">All statuses</option><option value="proposed"
           >Needs review</option
         ><option value="reviewed">Reviewed</option><option value="disabled"
           >Disabled</option
         ></select
       >
-      <select bind:value={scope} aria-label="Scope filter"
+      <select class="input" bind:value={scope} aria-label="Scope filter"
         ><option value="">All scopes</option><option value="global"
           >Global</option
         ><option value="session">Project</option></select
       >
       <input
+        class="input"
         bind:value={language}
         placeholder="Language, e.g. en"
         aria-label="Language filter"
@@ -317,7 +318,7 @@
 
     {#if loading}
       <div class="grid min-h-64 place-items-center">
-        <span class="section-label animate-pulse">Loading pronunciations…</span>
+        <span class="section-label">Loading pronunciations…</span>
       </div>
     {:else if !items.length}
       <div class="grid min-h-72 place-items-center px-6 text-center">
@@ -456,6 +457,7 @@
         <div class="modal-scroll grid gap-5 p-6 sm:grid-cols-2">
           <label class="field sm:col-span-2"
             ><span>Written form</span><input
+              class="input"
               bind:value={form.source_form}
               required
               placeholder="Imaoka"
@@ -463,6 +465,7 @@
           >
           <label class="field sm:col-span-2"
             ><span>Structured pronunciation</span><input
+              class="input"
               bind:value={form.phonetic}
               required
               placeholder="ee-mah-oh-kah or łys-kon-syn"
@@ -479,25 +482,30 @@
           </div>
           <label class="field"
             ><span>Language</span><input
+              class="input"
               bind:value={form.language}
               placeholder="und"
             /></label
           >
           <label class="field"
             ><span>TTS backend</span><input
+              class="input"
               bind:value={form.backend}
               placeholder="*"
             /><small>Use * for every backend.</small></label
           >
           <label class="field"
-            ><span>Scope</span><select bind:value={form.scope}
+            ><span>Scope</span><select class="input" bind:value={form.scope}
               ><option value="global">Global</option><option value="session"
                 >One project</option
               ></select
             ></label
           >
           {#if form.scope === 'session'}<label class="field"
-              ><span>Project</span><select bind:value={form.session_id} required
+              ><span>Project</span><select
+                class="input"
+                bind:value={form.session_id}
+                required
                 ><option value="">Choose a project</option
                 >{#each sessions as session}<option value={session.id}
                     >{session.name}</option
@@ -505,7 +513,7 @@
               ></label
             >{/if}
           <label class="field"
-            ><span>Status</span><select bind:value={form.status}
+            ><span>Status</span><select class="input" bind:value={form.status}
               ><option value="reviewed">Reviewed</option><option
                 value="proposed">Needs review</option
               ><option value="disabled">Disabled</option></select
@@ -513,6 +521,7 @@
           >
           <label class="field sm:col-span-2"
             ><span>Notes</span><textarea
+              class="input"
               bind:value={form.notes}
               rows="3"
               placeholder="Language, source, or voice-specific guidance"
@@ -572,29 +581,26 @@
     font-size: 0.8125rem;
     color: var(--muted);
   }
-  input,
-  select,
-  textarea {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
-    padding: 0.68rem 0.8rem;
-    font-size: 0.82rem;
-  }
   .search-field {
     display: flex;
     align-items: center;
     gap: 0.55rem;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
+    border: 1px solid var(--field-line);
+    border-radius: 0.5rem;
+    background: var(--paper-strong);
     padding: 0 0.75rem;
   }
+  .search-field:focus-within {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   .search-field input {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.6rem;
     border: 0;
     background: transparent;
-    padding-left: 0;
     outline: 0;
   }
   .entry-row.inactive {

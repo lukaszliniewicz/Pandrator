@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import socket
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -174,6 +175,27 @@ def _boot_id() -> str | None:
         return None
 
 
+def _has_ended(pid: int) -> bool:
+    """Whether a process that Windows still lists is over: it can stay there for a moment."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    synchronize = 0x00100000
+    handle = kernel32.OpenProcess(synchronize, False, pid)
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
     """Whether a liveness record still names the same running process.
 
@@ -196,7 +218,7 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
         if pid <= 0 or not psutil.pid_exists(pid):
             return False
         process = psutil.Process(pid)
-        if process.status() == psutil.STATUS_ZOMBIE:
+        if process.status() == psutil.STATUS_ZOMBIE or _has_ended(pid):
             return False
         created = process.create_time()
         boot_id = _boot_id()

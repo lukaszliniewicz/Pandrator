@@ -2193,7 +2193,7 @@
       class="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-1"
     >
       <div
-        class="flex gap-1 rounded-lg border border-[var(--line)] p-1"
+        class="flex gap-1 rounded-lg border border-[var(--line)] p-0.5"
         aria-label="Subtitle edit view"
       >
         <button
@@ -2248,9 +2248,7 @@
     class="min-h-0 flex-1 overflow-auto"
   >
     {#if loading && !payload}<div class="grid h-full place-items-center">
-        <div class="section-label animate-pulse">
-          Aligning subtitle lineage…
-        </div>
+        <div class="section-label">Aligning subtitle lineage…</div>
       </div>
     {:else if editMode === 'passages'}
       <div class="grid gap-3 p-5 sm:p-7">

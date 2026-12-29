@@ -57,6 +57,7 @@
       asr: 'Recognition model',
       vad: 'Speech detector',
       aligner: 'Word aligner',
+      diarization: 'Speaker recognition',
       language_detector: 'Language detector',
       lid: 'Language detector'
     })[kind] || kind.replaceAll('_', ' ');
@@ -116,8 +117,8 @@
       </ul>
       {#if report.status === 'will_download'}
         <p class="mt-2">
-          A missing speech-detector model is downloaded automatically the first
-          time transcription runs, so the first run takes a little longer.
+          What is missing is downloaded the first time transcription runs, so
+          the first run takes a little longer.
         </p>
       {:else if report.status === 'missing'}
         <p class="mt-2">

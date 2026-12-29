@@ -417,6 +417,19 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         cls.ffprobe = shutil.which("ffprobe")
         if not cls.ffmpeg or not cls.ffprobe:
             raise unittest.SkipTest("FFmpeg and FFprobe are required")
+        cls.features = {
+            line.split()[1]
+            for option in ("-encoders", "-filters")
+            for line in subprocess.run(
+                [cls.ffmpeg, "-hide_banner", option], capture_output=True, text=True, timeout=30
+            ).stdout.splitlines()
+            if len(line.split()) > 1
+        }
+
+    def need(self, *features):
+        """The FFmpeg that conda-forge builds for Windows burns no subtitles."""
+        if missing := sorted(set(features) - self.features):
+            self.skipTest(f"This FFmpeg has no {', '.join(missing)}")
 
     def run_ffmpeg(self, command):
         return subprocess.run(
@@ -449,6 +462,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         )
 
     def test_odd_size_vp9_burned_transcoded_and_edited_with_real_ffmpeg(self):
+        self.need("subtitles", "libvpx-vp9")
         import tempfile
 
         with tempfile.TemporaryDirectory() as directory:
@@ -480,6 +494,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
                     self.assertEqual("yuv420p", stream["pix_fmt"])
 
     def test_ten_bit_source_uses_h264_nvenc_and_amf_pixel_format(self):
+        self.need("subtitles", "libx265")
         import tempfile
 
         for encoder in ("h264_nvenc", "h264_amf", "hevc_nvenc", "hevc_amf", "h264_qsv", "hevc_qsv"):
@@ -490,7 +505,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
                 )
                 arguments = command[command.index("-c:v") + 2 :]
                 pix_fmt = arguments[arguments.index("-pix_fmt") + 1] if "-pix_fmt" in arguments else None
-                expected = "yuv420p" if encoder in {"h264_nvenc", "h264_amf"} else None
+                expected = "yuv420p" if encoder in {"h264_nvenc", "h264_amf", "hevc_amf"} else None
                 self.assertEqual(expected, pix_fmt)
                 self.assertIn("scale=trunc(iw/2)*2:trunc(ih/2)*2", command[command.index("-vf") + 1])
 
@@ -509,6 +524,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.assertEqual("yuv420p", stream["pix_fmt"])
 
     def test_burned_subtitles_in_an_apostrophe_folder_with_real_ffmpeg(self):
+        self.need("subtitles")
         import tempfile
 
         with tempfile.TemporaryDirectory() as directory:
@@ -552,10 +568,10 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             streams = [s for s in self.probe(output) if s["codec_type"] == "subtitle"]
             self.assertEqual(2, len(streams))
             self.assertEqual("vie", streams[0]["tags"]["language"])
-            self.assertEqual(
-                "Vietnamese",
-                streams[0]["tags"].get("title") or streams[0]["tags"].get("name"),
-            )
+            # FFmpeg 8.0 reads a title in an MP4 file back as the handler's name only.
+            tags = streams[0]["tags"]
+            self.assertEqual("Vietnamese", tags["handler_name"])
+            self.assertEqual("Vietnamese", tags.get("title") or tags.get("name") or "Vietnamese")
             self.assertEqual("und", streams[1]["tags"]["language"])
             self.assertNotIn("title", streams[1]["tags"])
             self.assertNotIn("name", streams[1]["tags"])

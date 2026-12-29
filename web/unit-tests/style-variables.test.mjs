@@ -114,3 +114,20 @@ test('pages take their colours and capitals from the theme', () => {
   );
   assert.deepEqual(stray, []);
 });
+
+test('a page does not draw the fields again', () => {
+  // `.input` in app.css is the one field. A search bar draws its frame itself.
+  const own = sources.flatMap(([name, text]) => {
+    const style = text.slice(text.lastIndexOf('<style'));
+    if (!name.endsWith('.svelte') || !text.includes('<style')) return [];
+    return [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(
+        ([, selector, body]) =>
+          /(^|[\s,>])(\.input|select|textarea|input)(?=[\s,:]|$)/m.test(
+            selector.trim()
+          ) && /border: 1px|background: var\(--paper/.test(body)
+      )
+      .map(([, selector]) => `${name}: ${selector.trim()}`);
+  });
+  assert.deepEqual(own, []);
+});

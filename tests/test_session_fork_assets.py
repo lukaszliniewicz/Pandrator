@@ -8,6 +8,7 @@ from sqlalchemy import event, func, select
 from pandrator.web.jobs import JobQueue
 from pandrator.web.logical_passages import attach_passages, stored_passages
 from pandrator.web.media_edit import MediaEditService
+from pandrator.web.media_edit_renders import settle_renders
 from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
@@ -404,6 +405,23 @@ def test_explicit_opt_out_preserves_text_only_fork(fork_case):
         } == {"transcription", "correction", "translation"}
 
 
+def _cut_shorter(session, session_id):
+    """Another cut in this project: what was made from the earlier one goes out of date."""
+    plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
+    former = session.get(MediaEditPlanRevision, plan.active_revision_id)
+    kept = ("source_media_artifact_id", "editorial_transcript_artifact_id", "duration_ms",
+            "cues_json", "content_hash")
+    shorter = MediaEditPlanRevision(
+        plan_id=plan.id,
+        revision_number=former.revision_number + 1,
+        keep_ranges_json=[{"id": "keep-1", "start_ms": 0, "end_ms": 500}],
+        **{name: getattr(former, name) for name in kept},
+    )
+    session.add(shorter)
+    session.flush()
+    settle_renders(session, session_id, shorter)
+
+
 def test_media_edit_invalidation_stays_inside_each_fork(fork_case):
     case = fork_case
     _, _, render_ids, _ = _edited_fixture(case, with_evidence=False)
@@ -413,14 +431,14 @@ def test_media_edit_invalidation_stays_inside_each_fork(fork_case):
     child_translation_id = result.artifact_id_map[case.translation.id]
     with case.database.session() as session:
         assert session.get(ArtifactEdge, (render_ids[0], child_text_id)) is None
-        MediaEditService._invalidate_rendered_outputs(session, case.record["id"])
+        _cut_shorter(session, case.record["id"])
     with case.database.session() as session:
         assert session.get(Artifact, render_ids[0]).state == "stale"
         assert session.get(Artifact, case.correction.id).state == "stale"
         assert session.get(Artifact, child_render_id).state == "current"
         assert session.get(Artifact, child_text_id).state == "current"
         assert session.get(Artifact, child_translation_id).state == "current"
-        MediaEditService._invalidate_rendered_outputs(session, result.record.id)
+        _cut_shorter(session, result.record.id)
     with case.database.session() as session:
         assert session.get(Artifact, child_render_id).state == "stale"
         assert session.get(Artifact, child_text_id).state == "stale"

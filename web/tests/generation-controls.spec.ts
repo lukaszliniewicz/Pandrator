@@ -173,7 +173,8 @@ async function setup(page: Page, annotationWorkspace = false) {
   });
   if (annotationWorkspace) {
     await page
-      .getByRole('link', { name: 'Annotate & review', exact: true })
+      .getByRole('region', { name: 'Speech plan', exact: true })
+      .getByRole('link', { name: 'Speakers & delivery', exact: true })
       .click();
     await panel
       .getByRole('button', { name: 'Create manual draft', exact: true })

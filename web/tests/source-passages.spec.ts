@@ -285,7 +285,7 @@ test('passages that were read at the second attempt can be changed and saved', a
   await expect.poll(() => saved?.value?.preferred_chars).toBe(200);
 });
 
-test('passage save sends exactly five keys and surfaces revision conflicts', async ({
+test('a passage save sends what was changed and shows a conflict', async ({
   page
 }) => {
   await signIn(page);
@@ -326,13 +326,8 @@ test('passage save sends exactly five keys and surfaces revision conflicts', asy
   expect(putBody).not.toBeNull();
   const value = (putBody as unknown as { value: Record<string, unknown> })
     .value;
-  expect(Object.keys(value).sort()).toEqual([
-    'cue_join_gap_ms',
-    'diagnostic_span_ms',
-    'min_chars',
-    'preferred_chars',
-    'sentence_lookahead_chars'
-  ]);
+  // The shortest and the preferred length limit each other, so both are sent.
+  expect(Object.keys(value).sort()).toEqual(['min_chars', 'preferred_chars']);
   expect(value.min_chars).toBe(70);
 });
 

@@ -1276,7 +1276,11 @@ for (const view of ['segments', 'reading'] as const)
       await expect(marked).toBeInViewport();
     }
     await root.hover();
-    await page.mouse.wheel(0, 3000);
+    // Firefox scrolls at most one screen for a turn of the wheel, and gradually.
+    for (let turn = 0; turn < 3; turn++) {
+      await page.mouse.wheel(0, 1000);
+      await page.waitForTimeout(400);
+    }
     await expect(marked).not.toBeInViewport();
     const position = await root.evaluate((node) => node.scrollTop);
     await next(13);

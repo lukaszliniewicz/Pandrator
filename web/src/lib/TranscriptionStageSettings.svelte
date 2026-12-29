@@ -68,6 +68,8 @@
     crispasr_vad_model: draft.vadModel,
     moss_vad_enabled: draft.mossVadEnabled,
     moss_ctc_alignment_enabled: draft.mossCtcAlignmentEnabled,
+    moss_ctc_aligner_model: draft.mossCtcAlignerModel,
+    diarization_enabled: draft.tellSpeakersApart,
     qwen_asr_model: draft.qwenAsrModel,
     qwen_asr_chunk_mode: draft.qwenChunkMode
   });
@@ -394,6 +396,25 @@
       {sttLanguageIssue}
     </p>{/if}
 
+  {#if !isCloudStt(draft.sttEngine) && draft.sttEngine !== 'moss' && !hasAttachedCaptions}
+    <label class="flex items-start gap-3 text-sm font-semibold"
+      ><input
+        type="checkbox"
+        bind:checked={draft.tellSpeakersApart}
+        class="mt-0.5 size-4 accent-[var(--accent)]"
+      /><span
+        ><ParameterLabel
+          section="stt"
+          name="diarization_enabled"
+          label="Tell speakers apart"
+        /><span class="muted mt-1 block text-xs font-normal"
+          >Numbers the speakers in the order they are first heard. Give them
+          their names in the transcript.</span
+        ></span
+      ></label
+    >
+  {/if}
+
   {#if isCloudStt(draft.sttEngine)}
     <div
       class="rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] p-4"
@@ -438,15 +459,14 @@
       ><ParameterLabel
         section="stt"
         name="stt_hotwords"
-        label="Phrase hints"
+        label="Names and terms"
       /><textarea
         rows="2"
         bind:value={draft.sttHotwords}
-        placeholder="Names and terminology, comma-separated"
+        placeholder="Separated by commas"
         class="input mt-2 w-full"></textarea><span
         class="muted mt-1 block text-xs font-normal"
-        >Sent as the provider's phrase list; useful for names and specialist
-        terms.</span
+        >Sent to the service, so that it spells them right.</span
       ></label
     >
   {:else if draft.sttEngine === 'qwen3'}
@@ -834,12 +854,12 @@
           ><ParameterLabel
             section="stt"
             name="stt_hotwords"
-            label="Hotwords"
+            label="Names and terms"
             compact
           /><textarea
             rows="2"
             bind:value={draft.sttHotwords}
-            placeholder="Names and terminology, comma-separated"
+            placeholder="Separated by commas"
             class="input mt-1 w-full"></textarea></label
         >
       </div>

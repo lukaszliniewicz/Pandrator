@@ -115,6 +115,16 @@ several plan revisions share has one take selection, so an older revision
 shows the block's current take. The help button
 explains blocks, phrases, XML and keyboard controls without a permanent help bar.
 
+In a plan of more than twenty blocks, **Go to segment** shows a block by its
+number, and the address of the page then leads back to it (`?segment=819`). The
+list keeps its place when you choose another recording, split or merge blocks,
+open the search or change the text layer. While a playlist plays, the page goes
+along with it until you scroll away; **Back to the voice** returns to what is
+being read. **Speakers & delivery** has **Go to block** beside its list, and the
+numbers in the notice about blocks that need a review lead to those blocks.
+The page opens with the newest 25 runs; **Older runs** beside **Audio view**
+adds the others.
+
 Use a block number or its delivery button for whole-block actions. Select words
 for phrase actions, or place the caret between words for a vocal cue. The compact
 toolbar offers **Instruction**, **Emotion**, **Vocal cue** and further delivery

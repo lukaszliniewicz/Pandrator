@@ -407,6 +407,8 @@ class MediaEditProposalRouteTests(unittest.TestCase):
 
         fixture = _media_edit_fixture.MediaEditServiceTests()
         fixture.setUp()
+        # The application opens the same file. Windows removes none that is open.
+        fixture.database.dispose()
         bootstrap = BootstrapTokenStore()
         app = create_app(
             data_root=str(fixture.paths.root),

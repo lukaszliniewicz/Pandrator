@@ -59,7 +59,7 @@
     WandSparkles
   } from '@lucide/svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { beforeNavigate, goto } from '$app/navigation';
+  import { beforeNavigate, goto, replaceState } from '$app/navigation';
   import { page } from '$app/state';
   import { appState } from './app-state.svelte';
   import {
@@ -75,8 +75,10 @@
   } from './api-models';
   import {
     GenerationStore,
+    NEWEST_RUNS,
     SEGMENT_FILTER_OPTIONS,
     type GenerationLoadResult,
+    type GenerationPlace,
     type SegmentFilter
   } from './generation-store.svelte';
   import TtsServicesModal from './TtsServicesModal.svelte';
@@ -165,6 +167,9 @@
     payload.plan_revision_id ?? summary?.plan_revision_id
   );
   const runs = $derived(visibleGenerationRuns(generationStore.runs));
+  const olderRuns = $derived(
+    !generationStore.historyComplete && runs.length >= NEWEST_RUNS
+  );
   const takeNumbers = $derived.by(() => {
     const numbers = new Map<string, number>();
     for (const item of payload.items) {
@@ -467,7 +472,15 @@
   async function speechChanged() {
     speechPreviews = {};
     soundControls?.refresh();
-    await load(true, false);
+    // A direction can change other passages too: they are read when they are
+    // scrolled to, and the edited one now, wherever it is.
+    generationStore.reconcileActivity();
+    await load();
+    const edited = inspectorTarget?.item;
+    if (edited && !visibleRows().some((item) => item.id === edited.id))
+      await generationStore
+        .refreshSegment(edited, loadOptions())
+        .catch(() => undefined);
     if (inspectorTarget) {
       const updated = payload.items.find(
         (item) => item.id === inspectorTarget?.item.id
@@ -571,7 +584,7 @@
       )
     )
       return 'The text or passage mapping changed. Close this preview and inspect it again.';
-    return error || '';
+    return '';
   }
   const passageDisabledReason = $derived(
     passageTargetDisabledReason(passagePreview)
@@ -1324,55 +1337,75 @@
             visibleOrdinals: {
               start: rows[0].ordinal,
               end: rows.at(-1)!.ordinal
-            }
+            },
+            place: { ordinal: rows[0].ordinal, top: topOf(rows[0].id) ?? 0 }
           }
         : {}),
-      ...(generationStore.status === 'idle' && preferences
-        ? { startOrdinal: preferences.startOrdinal }
+      ...(generationStore.status === 'idle' && firstOrdinal
+        ? { startOrdinal: firstOrdinal }
         : {})
     };
   }
 
-  async function load(reset = true, preserveLoaded = reset) {
+  function topOf(id: string) {
+    const row = segmentScrollRoot?.querySelector<HTMLElement>(
+      `[data-segment-id="${CSS.escape(id)}"]`
+    );
+    if (!row || !segmentScrollRoot) return undefined;
+    return (
+      row.getBoundingClientRect().top -
+      segmentScrollRoot.getBoundingClientRect().top
+    );
+  }
+
+  /** Show a passage as far below the edge of the list as it was before. */
+  async function showPlace(place: GenerationPlace) {
+    const row =
+      payload.items.find((item) => item.ordinal >= place.ordinal) ??
+      payload.items.at(-1);
+    if (!row || !segmentScrollRoot) return;
+    await revealSegment(row.id, 'start');
+    const now = topOf(row.id);
+    if (now !== undefined) segmentScrollRoot.scrollTop += now - place.top;
+  }
+
+  /** The next page below. An error stays in the store until the next try. */
+  async function loadNext() {
+    await generationStore
+      .loadNext(loadOptions())
+      .then(applyLoadResult)
+      .catch(() => undefined);
+  }
+
+  /**
+   * Read what is chosen: view, filter, search. The place in the list is kept.
+   * An error stays in the store until the next try.
+   */
+  async function load() {
     try {
-      applyLoadResult(
-        await generationStore.load({ ...loadOptions(), reset, preserveLoaded })
-      );
-      if (!restoredPosition && preferences && payload.items.length) {
+      await applyLoadResult(await generationStore.load(loadOptions()));
+      if (!restoredPosition && payload.items.length) {
         restoredPosition = true;
         await tick();
-        if (preferences.anchorId)
+        if (preferences?.anchorId)
           await revealSegment(preferences.anchorId, 'start');
+        else if (addressOrdinal) await readFrom(addressOrdinal);
       }
-    } catch (caught) {
-      error = errorMessage(caught);
+    } catch {
+      /* The list shows it, with a button to try again. */
     }
   }
 
   async function loadPrevious() {
-    const rows = visibleRows();
-    const anchor = rows[0]?.id;
-    const element = anchor
-      ? segmentScrollRoot?.querySelector<HTMLElement>(
-          `[data-segment-id="${CSS.escape(anchor)}"]`
-        )
-      : null;
-    const before = element?.getBoundingClientRect().top;
+    const first = visibleRows()[0];
+    const before = first && topOf(first.id);
     try {
       await generationStore.loadPrevious(loadOptions());
-      await tick();
-      if (anchor && before != null && segmentScrollRoot) {
-        await revealSegment(anchor);
-        const after = segmentScrollRoot
-          .querySelector<HTMLElement>(
-            `[data-segment-id="${CSS.escape(anchor)}"]`
-          )
-          ?.getBoundingClientRect().top;
-        if (after != null) segmentScrollRoot.scrollTop += after - before;
-      }
-    } catch (caught) {
-      error = errorMessage(caught);
+    } catch {
+      return;
     }
+    if (first && before !== undefined)
+      await showPlace({ ordinal: first.ordinal, top: before });
   }
 
   function onSegmentScroll() {
@@ -1386,7 +1419,7 @@
         ) &&
         !generationStore.paging
       )
-        void load(true, true);
+        void load();
     }, 200);
   }
 
@@ -1398,9 +1431,21 @@
     }
   }
 
-  function applyLoadResult(result: GenerationLoadResult) {
+  /** A segment named in the address, counted from 0. */
+  const addressOrdinal = untrack(() => {
+    const number = Number(page.url.searchParams.get('segment'));
+    return Number.isInteger(number) && number > 1 ? number - 1 : 0;
+  });
+  const firstOrdinal = preferences
+    ? preferences.startOrdinal
+    : Math.max(0, addressOrdinal - 10);
+
+  async function applyLoadResult(result: GenerationLoadResult) {
     if (result.discarded) return;
     selectedRunId = result.selectedRunId;
+    if (!result.place) return;
+    await tick();
+    await showPlace(result.place);
   }
 
   async function patchSegment(
@@ -1491,7 +1536,7 @@
         );
         if (fresh) savedEditRows.set(id, fresh);
       } catch {
-        await load(true, true);
+        await load();
       }
       await patchSegment(edit.item, edit.changes, account);
     } finally {
@@ -1547,14 +1592,14 @@
           await generationStore.refreshSegment(updated, loadOptions());
         } catch {
           // The edit is saved either way; a full reload settles the row.
-          await load(true, true);
+          await load();
         }
       } else if (updated.id !== item.id) {
         selectedRunId = '';
         selectedRow = '';
         selectedRows = [];
         filter = 'all';
-        await load(true, true);
+        await load();
         const byOrdinal = new Map(
           payload.items.map((row) => [row.ordinal, row])
         );
@@ -1640,12 +1685,12 @@
       selectedRows = [];
       selectionAnchor = '';
       notifySessionFlowChange(sessionId);
-      await load(true, false);
+      await load();
       await refreshAssembly();
       return true;
     } catch (caught) {
       error = errorMessage(caught);
-      await load(true, true);
+      await load();
     } finally {
       topologyBusy = false;
     }
@@ -1692,11 +1737,19 @@
   }
 
   async function selectTake(item: GenerationSegment, takeId: string) {
-    await generationStore.selectTake(item, takeId);
+    error = '';
+    try {
+      await generationStore.selectTake(item, takeId);
+    } catch (caught) {
+      error = `The recording of segment ${item.ordinal + 1} was not changed. ${errorMessage(caught)}`;
+      await load();
+      return false;
+    }
     // Take selection is a current mix edit, never a request to preview the
     // run that originally produced the selected take.
     selectedRunId = '';
-    await load(true, false);
+    await load();
+    return true;
   }
 
   function waitForStartedRunReconciliation(
@@ -1729,7 +1782,7 @@
       // A terminal event can arrive immediately after the first running
       // snapshot. Do one prompt authoritative refresh so status-filtered rows
       // return without waiting for the long-lived SSE safety interval.
-      await load(true, true);
+      await load();
     } finally {
       if (startedRunReconciliation === controller)
         startedRunReconciliation = undefined;
@@ -1839,10 +1892,14 @@
         selectedRunId && ids.length ? null : payload.plan_revision_id || null,
         staleOnly,
         settingsSourceRunId || null,
-        attempt
+        attempt,
+        ({ detail }) => (regenerationNotice = detail)
       );
       // Acceptance survives a later refresh error; retrying would create another take.
       accepted = true;
+      // The page was left meanwhile: the run is shown when it is opened again.
+      if (disposed) return accepted;
+      regenerationNotice = '';
       generationStore.upsertRun(started);
       if (operation === 'regenerate') {
         regenerationNotice = started.resume_source_on_completion
@@ -1856,6 +1913,7 @@
       await load();
       void reconcileStartedRun();
     } catch (caught) {
+      regenerationNotice = '';
       error = errorMessage(caught);
     } finally {
       loading = false;
@@ -1896,7 +1954,7 @@
       (summary?.plan_revision_id &&
         summary.plan_revision_id !== payload.plan_revision_id)
     ) {
-      await load(true, false);
+      await load();
       if (generationStore.error) return;
     }
     if (selectedRun) settingsSourceRunId = selectedRun.id;
@@ -1981,10 +2039,21 @@
     ]);
   }
 
+  let disposed = false;
+  let runActionBusy = $state(false);
   async function action(name: 'pause' | 'resume' | 'cancel') {
-    if (!run) return;
-    generationStore.upsertRun(await generationApi.runAction(run.id, name));
-    await load();
+    if (!run || runActionBusy) return;
+    runActionBusy = true;
+    error = '';
+    try {
+      await generationApi.runAction(run.id, name);
+      generationStore.reconcileActivity();
+      await load();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      runActionBusy = false;
+    }
   }
 
   async function continueTimingRepair() {
@@ -2103,6 +2172,54 @@
       for (const sign of signs) root.removeEventListener(sign, byHand);
     };
   });
+  /** Read the list from a passage on and show that passage, or the next one. */
+  async function readFrom(ordinal: number) {
+    if (!payload.items.some((item) => item.ordinal === ordinal)) {
+      const result = await generationStore
+        .load({
+          ...loadOptions(),
+          startOrdinal: Math.max(0, ordinal - 10)
+        })
+        .catch(() => undefined);
+      if (!result || result.discarded) return;
+      await applyLoadResult(result);
+    }
+    const row =
+      payload.items.find((item) => item.ordinal >= ordinal) ??
+      payload.items.at(-1);
+    if (row) await revealSegment(row.id, 'center');
+    return row;
+  }
+
+  async function backToVoice() {
+    followPlayback = true;
+    const playing = workspaceState.items.find(
+      (item) => item.id === playback.activePlayingId
+    );
+    if (playing?.ordinal !== undefined) await readFrom(playing.ordinal);
+  }
+
+  let wantedNumber = $state<number | null>(null);
+  function goToSegment(event: SubmitEvent) {
+    event.preventDefault();
+    if (!wantedNumber) return;
+    const wanted = Math.max(1, Math.trunc(wantedNumber));
+    const number =
+      filter === 'all' && !searchQuery
+        ? Math.min(wanted, payload.total)
+        : wanted;
+    afterDraft(() => {
+      followPlayback = false;
+      void readFrom(number - 1).then((row) => {
+        if (!row) return;
+        selectedRow = row.id;
+        wantedNumber = row.ordinal + 1;
+        const address = new URL(page.url);
+        address.searchParams.set('segment', String(row.ordinal + 1));
+        replaceState(address, page.state);
+      });
+    });
+  }
   const playlistActive = $derived(playback.active);
   const playlistPaused = $derived(playback.paused);
   const activePlayingId = $derived(playback.activePlayingId);
@@ -2113,7 +2230,7 @@
 
   async function togglePlaylistPlayback() {
     if (generationStore.status === 'idle') {
-      await load(true, false);
+      await load();
       if (generationStore.error) return;
     }
     // Starting the playlist takes over audibility: drop any mounted row
@@ -2156,7 +2273,7 @@
     const task = generationStore.runs.find(
       (item) => item.id === take.generation_task_run_id
     );
-    const tts = task?.settings_snapshot?.tts as
+    const tts = (task?.settings_snapshot?.tts ?? task?.speech_settings) as
       Record<string, unknown> | undefined;
     const alternate = tts
       ? [...new Set([tts.service, tts.model, tts.voice].filter(Boolean))].join(
@@ -2239,7 +2356,7 @@
       generationStore.removeRun(selectedHistoryRun.id);
       settingsSourceRunId = '';
       selectedRunId = '';
-      await load(true, false);
+      await load();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -2272,16 +2389,12 @@
 
   async function searchAllMatches(controller: AbortController) {
     searchItems = [];
-    if (!searchQuery) {
-      searchLoading = false;
-      await load(true, false);
-      return;
-    }
     // The full-plan scan below only runs for a live query. A hidden panel
     // always clears its query on close, so it never triggers this path.
-    if (!searchOpen) {
+    // Opening the panel or showing the other text changes no rows.
+    if (!searchQuery || !searchOpen) {
       searchLoading = false;
-      await load(true, false);
+      if (!generationStore.shows(loadOptions())) await load();
       return;
     }
     searchLoading = true;
@@ -2321,7 +2434,7 @@
         if (page.next_cursor == null) break;
         query.set('cursor', String(page.next_cursor));
       } while (!controller.signal.aborted);
-      await load(true, false);
+      await load();
       if (!controller.signal.aborted) searchItems = items;
     } catch (caught) {
       if (!controller.signal.aborted) error = errorMessage(caught);
@@ -2352,7 +2465,7 @@
     selectedRows = [];
     selectionAnchor = '';
     stopPlayback();
-    await load(true, false);
+    await load();
     if (selectedRun) settingsSourceRunId = selectedRun.id;
   }
 
@@ -2374,7 +2487,7 @@
     selectedRows = [];
     selectionAnchor = '';
     stopPlayback();
-    await load(true, false);
+    await load();
   }
 
   // Adopt an edit-copy (R1 -> R2) returned by a bulk save: remap
@@ -2412,9 +2525,9 @@
           ? { ...item, ...fresh, id: idMap.get(item.id) ?? item.id }
           : item;
       });
-      await load(true, true);
+      await load();
       if (copiedRevision && payload.plan_revision_id !== copiedRevision) {
-        await load(true, true);
+        await load();
       }
       if (copiedRevision && payload.plan_revision_id !== copiedRevision) {
         throw new Error(
@@ -2492,15 +2605,9 @@
     const item = searchItems[match.itemIndex];
     if (!item) return;
     if (!payload.items.some((row) => row.id === item.id)) {
-      applyLoadResult(
+      await applyLoadResult(
         await generationStore.load({
-          filter,
-          selectedRunId,
-          selectedRunVersionId,
-          search: searchParams,
-          audioVersionSide,
-          reset: true,
-          preserveLoaded: false,
+          ...loadOptions(),
           startOrdinal: item.ordinal
         })
       );
@@ -2808,7 +2915,7 @@
 
   onMount(() => {
     workspaceState.loadFromView = async () => {
-      await Promise.all([load(false), speechOptions.refreshSettings()]);
+      await Promise.all([loadNext(), speechOptions.refreshSettings()]);
       await tick();
     };
     if (settingsSourceRunId)
@@ -2832,7 +2939,7 @@
     const visible = () => {
       if (document.visibilityState === 'visible') {
         generationStore.reconcileActivity();
-        void load(true, true);
+        void load();
         void speechOptions.refreshSettings();
       }
     };
@@ -2855,6 +2962,7 @@
       () => document.visibilityState !== 'hidden'
     );
     return () => {
+      disposed = true;
       rememberView();
       workspaceState.loadFromView = null;
       // The project retains only the compact audio queue while it is playing.
@@ -2887,7 +2995,7 @@
           entries.some((entry) => entry.isIntersecting) &&
           !generationStore.paging
         )
-          void load(false);
+          void loadNext();
       },
       { root: segmentScrollRoot, rootMargin: '0px 0px 400px 0px' }
     );
@@ -2986,7 +3094,7 @@
         () => {
           if (document.visibilityState !== 'hidden') {
             generationStore.reconcileActivity();
-            void load(true, true);
+            void load();
           }
         },
         appState.eventsHealthy ? 10_000 : 2_500
@@ -3068,7 +3176,7 @@
       <a
         class="btn btn-sm btn-secondary"
         href={`/sessions/${encodeURIComponent(sessionId)}/speech`}
-        >Annotate &amp; review</a
+        >Speakers &amp; delivery</a
       >
       <span
         class="drawer-summary muted min-w-0 whitespace-nowrap text-xs"
@@ -3079,6 +3187,16 @@
             'Active mix'}{#if headerAssembly}
             · output {headerAssembly.status}{/if}{/if}</span
       >
+      {#if headerTotal > 20}<form onsubmit={goToSegment}>
+          <label class="muted flex items-center gap-2 text-xs whitespace-nowrap"
+            >Go to segment <input
+              type="number"
+              min="1"
+              bind:value={wantedNumber}
+              class="input input-sm w-20"
+            /></label
+          >
+        </form>{/if}
       {#if selectedRunUsage?.commercial}<span class="cost-pill"
           >{selectedRunUsage.estimated ? 'Est.' : ''}
           {selectedRunCost}{selectedRunUsage.has_unpriced_usage
@@ -3191,6 +3309,12 @@
             title="Stop playlist"
             aria-label="Stop playlist"><Square size={14} /></button
           >
+          {#if !followPlayback || !playingHere}<button
+              onclick={() => void backToVoice()}
+              class="action"
+              title="Show what is being read and go along with it"
+              >Back to the voice</button
+            >{/if}
         {/if}
       </div>
       <ProjectSoundControls
@@ -3422,7 +3546,7 @@
                         'cancel_requested'
                       ].includes(run?.status ?? '')}
                     beforeReview={settlePlanReviewEdits}
-                    onrefresh={() => load(true, false)}
+                    onrefresh={() => load()}
                   />{/key}{/if}
               <button
                 type="button"
@@ -3464,7 +3588,7 @@
             });
             selectedRunId = '';
             settingsSourceRunId = '';
-            await load(true, false);
+            await load();
           }}
           onrestore={(revisionId) =>
             reviseSpeechBlocks({
@@ -3509,6 +3633,7 @@
         {#if run?.status === 'paused'}
           <button
             onclick={() => action('resume')}
+            disabled={runActionBusy}
             class="action"
             title="Continue the paused run with its saved voice and settings"
             ><Play size={14} /> Resume previous run</button
@@ -3516,6 +3641,7 @@
         {:else if run && ['queued', 'running'].includes(run.status)}
           <button
             onclick={() => action('pause')}
+            disabled={runActionBusy}
             class="action icon-action"
             title="Stop safely after the current segment"
             aria-label="Stop safely after the current segment"
@@ -3523,6 +3649,7 @@
           >
           <button
             onclick={() => action('cancel')}
+            disabled={runActionBusy}
             class="action icon-action text-[var(--danger)]"
             title="Cancel generation run immediately"
             aria-label="Cancel generation run immediately"
@@ -3582,6 +3709,14 @@
                 >{/each}
             </select>
           </label>
+          {#if olderRuns}<button
+              class="action"
+              disabled={generationStore.historyLoading}
+              onclick={() => void generationStore.loadHistory()}
+              >{generationStore.historyLoading
+                ? 'Reading older runs…'
+                : 'Older runs'}</button
+            >{/if}
           <button
             onclick={deleteSelectedRun}
             disabled={loading ||
@@ -3761,14 +3896,14 @@
             onchoose={(side) => {
               audioVersionSide = side;
               stopPlayback();
-              void load(true, false);
+              void load();
             }}
             onundone={(updated) => {
               generationStore.upsertRun(updated);
               selectedRunId = '';
               selectedRunVersionId = '';
               audioVersionSide = 'after';
-              void load(true, false);
+              void load();
             }}
           />
         </div>
@@ -3919,12 +4054,40 @@
         >
       </div>
     {/each}
-    {#if error && !failedEdits.some((edit) => edit.message === error)}<p
-        class="p-3 text-sm text-[var(--danger)]"
+    {#if error && !failedEdits.some((edit) => edit.message === error)}<div
+        class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
         role="alert"
       >
-        {error}
-      </p>{/if}
+        <p class="min-w-0 flex-1">{error}</p>
+        <button type="button" class="action" onclick={() => (error = '')}
+          >Dismiss</button
+        >
+      </div>{/if}
+    {#if workspaceState.error}<div
+        class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
+        role="alert"
+      >
+        <p class="min-w-0 flex-1">{workspaceState.error}</p>
+        <button
+          type="button"
+          class="action"
+          onclick={() => (workspaceState.error = '')}>Dismiss</button
+        >
+      </div>{/if}
+    {#if generationStore.error}<div
+        class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
+        role="alert"
+      >
+        <p class="min-w-0 flex-1">
+          The passages could not be read. {generationStore.error}
+        </p>
+        <button
+          type="button"
+          class="action"
+          disabled={generationStore.loading || generationStore.paging}
+          onclick={() => load()}>Try again</button
+        >
+      </div>{/if}
     {#if speechOptions.error || speakerNamesError}
       <div
         class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
@@ -4129,13 +4292,9 @@
             <button
               class="btn btn-secondary"
               disabled={generationStore.paging}
-              onclick={() => load(false)}
+              onclick={() => loadNext()}
             >
-              {generationStore.paging
-                ? 'Loading segments…'
-                : generationStore.error
-                  ? 'Retry loading segments'
-                  : 'Load more'}
+              {generationStore.paging ? 'Loading segments…' : 'Load more'}
             </button>
           </div>
         {/if}

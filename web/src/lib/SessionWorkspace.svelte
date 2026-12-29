@@ -198,6 +198,8 @@
         typeof result.job_id === 'string' ? result.job_id : '';
       await loadSpeechPlan();
     } catch (caught) {
+      // A refusal often means that the plan shown here is out of date.
+      await loadSpeechPlan();
       error = errorMessage(caught);
     } finally {
       planBusy = false;
@@ -960,7 +962,7 @@
         const names = mismatches
           .map((item) => item.stage.replaceAll('_', ' '))
           .join(' and ');
-        sourceMessage = `Generating with the selected text. Keeping the selected ${names} results; their settings or source history differ from the current setup. Use Review mode to inspect the differences or refresh the text first.`;
+        sourceMessage = `Generating with the selected text. The ${names} in use ${mismatches.length === 1 ? 'was' : 'were'} made with other settings or from another source; to redo ${mismatches.length === 1 ? 'it' : 'them'} first, choose Review each stage.`;
         await run(
           stage,
           true,

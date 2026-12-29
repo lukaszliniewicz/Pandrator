@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedSettings } from './settings-changes';
   import ProviderModelLifecycleNotice from './ProviderModelLifecycleNotice.svelte';
   import { errorMessage } from './errors';
   import {
@@ -79,6 +80,7 @@
   let narrationSettings = $state<{
     persist: () => Promise<void>;
     validate: () => void;
+    changed: () => boolean;
   }>();
   const common: Record<string, string[]> = {
     text: [
@@ -684,6 +686,9 @@
       ([key]) => advanced || (common[section] ?? []).includes(key)
     )
   );
+  const hasMore = $derived(
+    applicable.some(([key]) => !(common[section] ?? []).includes(key))
+  );
   const stageResearchSection = $derived(
     section === 'correction' || section === 'translation'
   );
@@ -793,6 +798,18 @@
         return true;
       })
   );
+  /** Whether something was changed here and not saved. */
+  export function changed() {
+    return (
+      Boolean(payload) &&
+      (Object.keys(changedSettings(override, payload?.override ?? {})).length >
+        0 ||
+        Object.keys(payload?.override ?? {}).some(
+          (key) => !(key in override)
+        ) ||
+        Boolean(narrationSettings?.changed()))
+    );
+  }
   async function load() {
     loadError = '';
     try {
@@ -1045,7 +1062,7 @@
             <ChevronDown class="settings-chevron muted mt-0.5" size={16} />
           </summary>
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
-            {#each deterministicText as [key, fallback]}<div>
+            {#each deterministicText as [key, fallback] (key)}<div>
                 <SettingField
                   {section}
                   keyName={key}
@@ -1085,7 +1102,7 @@
             <ChevronDown class="settings-chevron muted mt-0.5" size={16} />
           </summary>
           <div class="mt-4 grid gap-4">
-            {#each llmText as [key, fallback]}<div>
+            {#each llmText as [key, fallback] (key)}<div>
                 <SettingField
                   {section}
                   keyName={key}
@@ -1119,7 +1136,7 @@
       >
     {:else if stageResearchSection}
       <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {#each standardVisible as [key, fallback]}
+        {#each standardVisible as [key, fallback] (key)}
           <div>
             <SettingField
               {section}
@@ -1186,7 +1203,7 @@
           <div
             class="mt-5 grid gap-4 border-t border-[var(--line)] pt-5 sm:grid-cols-2 xl:grid-cols-3"
           >
-            {#each researchVisible as [key, fallback]}
+            {#each researchVisible as [key, fallback] (key)}
               <div>
                 <SettingField
                   {section}
@@ -1246,7 +1263,7 @@
             href={`/sessions/${sessionId}`}>speech plan</a
           >.
         </p>{/if}
-      {#if applicable.length > (common[section]?.length ?? 0)}<button
+      {#if hasMore}<button
           onclick={() => (advanced = !advanced)}
           class="muted mt-5 flex items-center gap-1 text-xs font-semibold"
           ><ChevronDown
@@ -1256,7 +1273,7 @@
         >{/if}
     {:else}
       <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {#each visible as [key, fallback]}
+        {#each visible as [key, fallback] (key)}
           <div>
             {#if section === 'tts' && key === 'service'}<TtsServiceSelect
                 {sessionId}
@@ -1405,7 +1422,7 @@
             href={`/sessions/${sessionId}`}>speech plan</a
           >.
         </p>{/if}
-      {#if applicable.length > (common[section]?.length ?? 0)}<button
+      {#if hasMore}<button
           onclick={() => (advanced = !advanced)}
           class="muted mt-5 flex items-center gap-1 text-xs font-semibold"
           ><ChevronDown

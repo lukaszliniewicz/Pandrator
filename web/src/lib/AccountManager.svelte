@@ -18,7 +18,7 @@
   } from './account-api';
   import { ApiError, ApiMutationAttempt } from './api';
   import { appState } from './app-state.svelte';
-  import { errorMessage } from './errors';
+  import { errorMessage, impossibleAnswer } from './errors';
   import { modalFocus } from './modal-focus';
   import type WorkspaceManagerRecovery from './WorkspaceManagerRecovery.svelte';
 
@@ -184,7 +184,7 @@
           result.reset_path
         )
       )
-        throw new Error('The server returned an invalid password setup link.');
+        throw impossibleAnswer('the password link has another form');
       resetLink = result;
       resetName = account.display_name;
       resetUrl = new URL(result.reset_path, window.location.origin).href;
