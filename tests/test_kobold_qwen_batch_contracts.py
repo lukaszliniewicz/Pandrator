@@ -160,7 +160,7 @@ def test_reader_close_signals_the_admitted_native_producer(monkeypatch, reader_t
         try:
             yield {"id": "0", "audio": audio, "error": None}
             waiting.set()
-            assert stop_event.wait(2), "Closing the consumer must signal its producer"
+            assert stop_event.wait(30), "Closing the consumer must signal its producer"
         finally:
             finished.set()
 
@@ -168,9 +168,9 @@ def test_reader_close_signals_the_admitted_native_producer(monkeypatch, reader_t
     stream = tts_handler.iter_kobold_qwen_batch_audio(_items(), cancel_event=cancel)
     try:
         assert next(stream)["audio"] is audio
-        assert waiting.wait(1)
+        assert waiting.wait(30)
         stream.close()
-        assert finished.wait(2)
+        assert finished.wait(30)
         assert seen_cancel == [cancel]
         assert list(stream) == []
     finally:

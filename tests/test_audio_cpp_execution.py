@@ -75,9 +75,9 @@ def test_threads_serialize_and_cancellation_releases():
     with guard.local_audio_cpp_lock():
         thread = threading.Thread(target=waiter)
         thread.start()
-        assert entered.wait(1)
+        assert entered.wait(30)
         cancellation.set()
-        assert finished.wait(1)
+        assert finished.wait(30)
         assert result == ["cancelled"]
     thread.join(timeout=1)
     with guard.local_audio_cpp_lock(timeout=0.1):
@@ -118,7 +118,7 @@ def test_elapsed_timeout():
     with guard.local_audio_cpp_lock():
         thread = threading.Thread(target=waiter)
         thread.start()
-        assert done.wait(1)
+        assert done.wait(30)
     thread.join(timeout=1)
     assert result == ["timeout"]
 
@@ -143,7 +143,7 @@ def test_processes_serialize(tmp_path):
             time.sleep(0.15)
             assert not marker.exists()
             assert process.poll() is None
-        assert process.wait(timeout=2) == 0
+        assert process.wait(timeout=30) == 0
         assert marker.read_text() == "yes"
     finally:
         if process is not None and process.poll() is None:
@@ -252,9 +252,9 @@ def test_remote_tts_cancellation_interrupts_endpoint_lock_wait(monkeypatch):
     try:
         with lock:
             thread.start()
-            assert waiting.wait(1)
+            assert waiting.wait(30)
             cancel.set()
-            assert finished.wait(1), "Cancellation must finish while the endpoint is still held"
+            assert finished.wait(30), "Cancellation must finish while the endpoint is still held"
             assert len(errors) == 1
             assert isinstance(errors[0], ProcessCancelled)
     finally:

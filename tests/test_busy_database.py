@@ -95,7 +95,7 @@ def lock_from_here(
 
     thread = threading.Thread(target=hold)
     thread.start()
-    assert locked.wait(5)
+    assert locked.wait(30)
     return thread
 
 

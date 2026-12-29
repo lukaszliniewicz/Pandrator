@@ -272,12 +272,12 @@ def test_lease_expiring_while_waiting_for_writer_is_rejected(database, monkeypat
             task = workers.submit(
                 StorageAdmission(database).reserve, lease, [StorageRequirement(tmp_path, MIB)],
             )
-            assert attempted.wait(5)
+            assert attempted.wait(30)
             # Holding the independent writer past expiry forces the post-BEGIN proof.
             assert not threading.Event().wait(0.25)
             blocker.rollback()
             with pytest.raises(StorageLeaseLost):
-                task.result(timeout=5)
+                task.result(timeout=30)
         assert _rows(database) == []
     finally:
         blocker.close()

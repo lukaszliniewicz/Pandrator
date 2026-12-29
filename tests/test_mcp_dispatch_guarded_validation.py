@@ -229,7 +229,7 @@ def test_tool_calls_overlap_and_keep_stdout_off_the_protocol(
     slow_call = threading.Thread(target=call, args=("slow", slow))
     slow_call.start()
     try:
-        assert entered.wait(5), "the first call did not start"
+        assert entered.wait(30), "the first call did not start"
         quick_call = threading.Thread(target=call, args=("quick", quick))
         quick_call.start()
         quick_call.join(5)

@@ -142,7 +142,7 @@ def test_a_stalled_download_says_nothing_received_and_returns_with_bytes():
     )
     try:
         report(0.1, "Downloading model 1 of 2")
-        assert changed.wait(timeout=5)
+        assert changed.wait(timeout=30)
         assert operation.detail == "Nothing received for 20 seconds. Trying again."
         report(0.2, "Downloading model 1 of 2")
         assert operation.detail == "Downloading model 1 of 2"

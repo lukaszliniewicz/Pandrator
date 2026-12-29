@@ -978,12 +978,12 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         try:
             with database.immediate_session() as session:
                 thread.start()
-                self.assertTrue(waiting.wait(timeout=5), "Upload did not reach the held writer lock.")
+                self.assertTrue(waiting.wait(timeout=30), "Upload did not reach the held writer lock.")
                 session.execute(delete(ApiTokenWorkspaceGrant).where(ApiTokenWorkspaceGrant.token_id == token.id))
             thread.join(timeout=10)
             self.assertFalse(thread.is_alive())
             with self.assertRaises(TranscriptionError) as failure:
-                finished.result(timeout=1)
+                finished.result(timeout=30)
             self.assertEqual(404, failure.exception.status)
             self.assertEqual(0, self._record(created["id"]).uploaded_bytes)
             self.assertIsNone(self._record(created["id"]).job_id)

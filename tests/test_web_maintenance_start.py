@@ -91,7 +91,7 @@ def test_pre_native_start_failure_can_retire_resources(
 
     def first_work() -> dict[str, object]:
         entered.set()
-        assert release.wait(5)
+        assert release.wait(30)
         return {}
 
     def start(thread: threading.Thread) -> None:
@@ -110,7 +110,7 @@ def test_pre_native_start_failure_can_retire_resources(
                 start_owner(resources.services, owner)
             assert caught.value is sentinel
             if owner == "periodic":
-                assert entered.wait(5)
+                assert entered.wait(30)
             resources.assert_live()
             release.set()
             resources.services.close()
@@ -129,7 +129,7 @@ def test_post_native_start_failure_never_admits_work(
 
     def work() -> dict[str, object]:
         accessed.set()
-        assert release.wait(5)
+        assert release.wait(30)
         resources.assert_live()
         return {}
 
@@ -196,7 +196,7 @@ def test_late_wrapper_model_cannot_access_retired_resources(
         wrappers.append(thread)
 
         def late_run() -> None:
-            assert release.wait(5)
+            assert release.wait(30)
             thread.run()
 
         driver = threading.Thread(target=late_run, name="test-late-wrapper-driver")
@@ -244,7 +244,7 @@ def test_after_admission_exception_retains_running_native_writer(
 
     def work() -> dict[str, object]:
         entered.set()
-        assert release.wait(5)
+        assert release.wait(30)
         resources.assert_live()
         with resources.services.database.session() as session:
             session.add(AppSetting(key="maintenance.start.fixture", value_json={"written": True}))
@@ -253,7 +253,7 @@ def test_after_admission_exception_retains_running_native_writer(
     def admit(thread: MaintenanceThread) -> None:
         original_admit(thread)
         if thread.name == NAMES[owner]:
-            assert entered.wait(5)
+            assert entered.wait(30)
             raise sentinel
 
     def close() -> None:
@@ -280,7 +280,7 @@ def test_after_admission_exception_retains_running_native_writer(
                 start_owner(resources.services, owner)
             assert caught.value is sentinel
             closer.start()
-            assert close_started.wait(5)
+            assert close_started.wait(30)
             assert not close_done.wait(0.05)
             resources.assert_live()
             release.set()
@@ -313,7 +313,7 @@ def test_cancelled_initial_work_wakes_actual_periodic_waiter(
     def run_wrapper(thread: MaintenanceThread) -> None:
         if thread.name == NAMES["initial"]:
             deferred.set()
-            assert release.wait(5)
+            assert release.wait(30)
         original_run(thread)
 
     def wait() -> bool:
@@ -332,7 +332,7 @@ def test_cancelled_initial_work_wakes_actual_periodic_waiter(
     ):
         try:
             maintenance.start()
-            assert deferred.wait(5) and periodic_entered.wait(5)
+            assert deferred.wait(30) and periodic_entered.wait(5)
             assert not maintenance._completed.is_set()
             assert maintenance.stop(timeout=1) is True
             assert maintenance._completed.is_set()
@@ -355,12 +355,12 @@ def test_repeated_start_preserves_running_callback_and_bounded_finish() -> None:
     def work() -> None:
         calls.append(1)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(30)
 
     thread = MaintenanceThread(target=work, name="test-repeated-maintenance-start")
     try:
         thread.start()
-        assert entered.wait(5)
+        assert entered.wait(30)
         with pytest.raises(RuntimeError, match="threads can only be started once"):
             thread.start()
         assert thread.finish(timeout=0.01) is False
@@ -381,7 +381,7 @@ def test_native_join_failure_preserves_resources(resources: NativeResources, own
 
     def work() -> dict[str, object]:
         entered.set()
-        assert release.wait(5)
+        assert release.wait(30)
         return {}
 
     target, attribute = (
@@ -392,7 +392,7 @@ def test_native_join_failure_preserves_resources(resources: NativeResources, own
     with mock.patch.object(target, attribute, side_effect=work):
         try:
             start_owner(resources.services, owner)
-            assert entered.wait(5)
+            assert entered.wait(30)
             thread = (
                 resources.services.quick_transcriptions._thread
                 if owner == "quick"

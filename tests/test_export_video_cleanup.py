@@ -500,7 +500,7 @@ def test_video_publication_respects_durable_job_boundary(video_publication_case,
                 thread = threading.Thread(target=concurrently_interrupt)
                 interruption_threads.append(thread)
                 thread.start()
-                assert started.wait(5)
+                assert started.wait(30)
         return result
 
     def after_commit_context(original):

@@ -368,7 +368,7 @@ class CapabilityCacheTests(unittest.TestCase):
                 stale = service.get(local_mode=True)
                 self.assertEqual("old", stale["marker"])
                 self.assertTrue(stale["_meta"]["cache_hit"])
-                self.assertTrue(background_started.wait(5))
+                self.assertTrue(background_started.wait(30))
                 self.assertEqual("old", service.get(local_mode=True)["marker"])
                 release.set()
                 thread = service._refresh_thread

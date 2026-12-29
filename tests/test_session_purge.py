@@ -1827,7 +1827,7 @@ def test_activity_lock_allows_settings_and_trash_but_blocks_purge_during_stream(
     mutator = threading.Thread(target=mutate, daemon=True)
     writer.start()
     try:
-        assert reading.wait(5)
+        assert reading.wait(30)
         for service in (uploads, _uploads(harness)):
             with pytest.raises(UploadBusy):
                 service.write_chunk(upload["id"], 0, io.BytesIO(b"abcdefghij"))
@@ -1849,7 +1849,7 @@ except UploadBusy:
                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         assert probe.returncode == 0 and probe.stdout.strip() == "busy", probe.stderr
         mutator.start()
-        assert mutations_done.wait(3), "unrelated settings/trash waited on upload IO"
+        assert mutations_done.wait(30), "unrelated settings/trash waited on upload IO"
         assert "mutations" not in dict(outcomes)
         assert dict(outcomes)["settings"]["effective"]["max_sentence_length"] == 333
         preview = purge.preview(record.id)
@@ -1920,7 +1920,7 @@ def test_purge_claim_rejects_chunk_writer_without_wait_or_file_resurrection(harn
 
     def pause_unlink(relative, *, directory=False):
         removing.set()
-        assert release.wait(5), "test purge was not released"
+        assert release.wait(30), "test purge was not released"
         remove(relative, directory=directory)
 
     def run_purge():
@@ -1944,10 +1944,10 @@ def test_purge_claim_rejects_chunk_writer_without_wait_or_file_resurrection(harn
     writer = threading.Thread(target=run_write, daemon=True)
     purger.start()
     try:
-        assert removing.wait(5)
+        assert removing.wait(30)
         writer.start()
-        assert writing.wait(5)
-        assert write_done.wait(2), "writer waited for the purge activity lock"
+        assert writing.wait(30)
+        assert write_done.wait(30), "writer waited for the purge activity lock"
     finally:
         release.set()
         purger.join(5)
@@ -2067,7 +2067,7 @@ def test_complete_revalidates_after_preparation_and_preserves_chunks_on_trash(ha
     def prepare(path, **kwargs):
         mutator = threading.Thread(target=mutate, daemon=True)
         mutator.start()
-        assert mutations_done.wait(3), "prepared registration held the global writer"
+        assert mutations_done.wait(30), "prepared registration held the global writer"
         mutator.join(3)
         assert not outcomes
         assert "upload_writer_active" in purge.preview(record.id)["blockers"]

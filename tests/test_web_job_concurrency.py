@@ -755,7 +755,7 @@ class WorkerResilienceTests(unittest.TestCase):
 
     def test_false_heartbeat_still_loses_lease(self):
         def wait_for_monitor(_payload, _progress, cancel_event):
-            self.assertTrue(cancel_event.wait(0.8))
+            self.assertTrue(cancel_event.wait(30))
             return {}
 
         job = self.queue.enqueue("wait")

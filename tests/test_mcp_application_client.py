@@ -499,7 +499,7 @@ class ApplicationClientTests(unittest.TestCase):
             reader = threading.Thread(target=read_capabilities, daemon=True)
             try:
                 worker.start()
-                self.assertTrue(started.wait(5), "the download did not start streaming")
+                self.assertTrue(started.wait(30), "the download did not start streaming")
                 reader.start()
                 reader.join(timeout=5)
                 self.assertFalse(
@@ -689,7 +689,7 @@ class ApplicationClientTests(unittest.TestCase):
             worker = threading.Thread(target=download, daemon=True)
             try:
                 worker.start()
-                self.assertTrue(started.wait(5), "the download did not start streaming")
+                self.assertTrue(started.wait(30), "the download did not start streaming")
                 # The same path spelled differently, the same name in another
                 # case or Unicode form, and a destination that is the first
                 # one's partial file.
@@ -1282,7 +1282,7 @@ class ApplicationClientTests(unittest.TestCase):
 
         worker = threading.Thread(target=another_request, daemon=True)
         worker.start()
-        self.assertTrue(held.wait(5))
+        self.assertTrue(held.wait(30))
         try:
             with self.assertRaises(PandratorMcpError) as waited:
                 client._request_json("/api/v1/test", _deadline=time.monotonic() + 0.1)

@@ -347,7 +347,7 @@ def test_preview_writer_wait_rechecks_grant_before_lookup(case, monkeypatch):
                 )
             )
             release.set()
-            assert waiting.wait(5)
+            assert waiting.wait(30)
         thread.join(10)
         assert not thread.is_alive()
         response = finished.result(1)

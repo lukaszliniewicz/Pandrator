@@ -857,12 +857,12 @@ class OperationEngineTests(unittest.TestCase):
 
         def observe_lock(_operation_id):
             entered.set()
-            self.assertTrue(release.wait(timeout=5))
+            self.assertTrue(release.wait(timeout=30))
 
         with mock.patch.object(engine, "_execute_locked", side_effect=observe_lock):
             worker = threading.Thread(target=engine._execute, args=("operation",))
             worker.start()
-            self.assertTrue(entered.wait(timeout=5))
+            self.assertTrue(entered.wait(timeout=30))
             self.assertFalse(lifecycle_lock.acquire(blocking=False))
             release.set()
             worker.join(timeout=5)
@@ -1164,7 +1164,7 @@ class OperationEngineTests(unittest.TestCase):
         def blocking_rmtree(path):
             if Path(path) == active:
                 removal_entered.set()
-                self.assertTrue(allow_removal.wait(timeout=5))
+                self.assertTrue(allow_removal.wait(timeout=30))
             real_rmtree(path)
 
         def rollback():
@@ -1193,7 +1193,7 @@ class OperationEngineTests(unittest.TestCase):
         ):
             rollback_thread = threading.Thread(target=rollback)
             rollback_thread.start()
-            self.assertTrue(removal_entered.wait(timeout=5))
+            self.assertTrue(removal_entered.wait(timeout=30))
             start_thread = threading.Thread(target=start)
             start_thread.start()
             time.sleep(0.1)

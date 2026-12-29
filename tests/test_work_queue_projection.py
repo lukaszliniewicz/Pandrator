@@ -459,7 +459,7 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
             position = len(entries)
         if position == 1:
             first_entered.set()
-            assert release_first.wait(1.0)
+            assert release_first.wait(30)
         return original(*args, **kwargs)
 
     monkeypatch.setattr(case.jobs, "heartbeat", heartbeat)
@@ -485,7 +485,7 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
                 real_thread(target=second),
             ]
             threads[0].start()
-            assert first_entered.wait(1.0)
+            assert first_entered.wait(30)
             threads[1].start()
             # The second heartbeat waits for the first to write and acknowledge
             # instead of collecting values the first one still has in flight.

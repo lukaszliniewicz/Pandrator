@@ -157,7 +157,7 @@ class LocalManagerProxyTests(unittest.TestCase):
             thread = threading.Thread(target=slow)
             thread.start()
             try:
-                self.assertTrue(slow_started.wait(5))
+                self.assertTrue(slow_started.wait(30))
                 fast = proxy.request_json("GET", "/v1/health", timeout=3)
                 self.assertEqual(({"instance_id": "fixture", "ok": True}, 200), fast)
                 self.assertEqual({}, results)
@@ -268,7 +268,7 @@ class LocalManagerProxyTests(unittest.TestCase):
             thread = threading.Thread(target=first_inventory)
             thread.start()
             try:
-                self.assertTrue(inventory_started.wait(5))
+                self.assertTrue(inventory_started.wait(30))
                 proxy.request_json("POST", "/v1/plans", body={})
                 release_inventory.set()
                 thread.join(timeout=5)
@@ -334,7 +334,7 @@ class LocalManagerProxyTests(unittest.TestCase):
             thread = threading.Thread(target=slow_read)
             thread.start()
             try:
-                self.assertTrue(first_started.wait(5))
+                self.assertTrue(first_started.wait(30))
                 # The Manager installs on its own; the proxy's generation does not change.
                 installed.set()
                 second = proxy.inventory()

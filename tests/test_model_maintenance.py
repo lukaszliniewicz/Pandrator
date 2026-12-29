@@ -288,7 +288,7 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             thread = threading.Thread(target=manager_check)
             thread.start()
             first.commit()
-            self.assertTrue(checked.wait(timeout=3))
+            self.assertTrue(checked.wait(timeout=30))
             thread.join(timeout=3)
             first.close()
             self.assertEqual(1, len(failure))

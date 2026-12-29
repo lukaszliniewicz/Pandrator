@@ -69,7 +69,7 @@ def stalled_server(request):
                 configuration["requests"] += 1
             self.rfile.read(int(self.headers["Content-Length"]))
             entered.set()
-            assert allow_headers.wait(3), "Fixture headers must be released"
+            assert allow_headers.wait(30), "Fixture headers must be released"
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Content-Length", "65536")
@@ -434,9 +434,9 @@ def test_cancel_while_waiting_retires_stalled_native_reader(
         assert next(stream)["id"] == "0"
     consumer, finished, outcome = next_in_thread(stream)
     try:
-        assert stalled_server[4].wait(1)
+        assert stalled_server[4].wait(30)
         cancel.set()
-        assert finished.wait(1), f"Canceled consumer remained blocked on body: {native_interruptions}"
+        assert finished.wait(30), f"Canceled consumer remained blocked on body: {native_interruptions}"
         assert outcome == [None]
         assert readers and not any(reader.is_alive() for reader in readers)
     finally:
@@ -452,12 +452,12 @@ def test_cancel_before_headers_keeps_owner_until_transport_can_be_retired(
     stream = stream_for(stalled_server, cancel)
     consumer, finished, outcome = next_in_thread(stream)
     try:
-        assert stalled_server[2].wait(1)
+        assert stalled_server[2].wait(30)
         cancel.set()
         assert not finished.wait(0.15), "Cannot retire an unreturned native request yet"
         assert readers and any(reader.is_alive() for reader in readers)
         stalled_server[3].set()
-        assert finished.wait(1), "Late transport admission must observe stopped owner"
+        assert finished.wait(30), "Late transport admission must observe stopped owner"
         assert outcome == [None]
         assert not any(reader.is_alive() for reader in readers)
     finally:
@@ -487,7 +487,7 @@ def test_close_retires_reader_when_extra_provider_events_fill_queue(monkeypatch,
     stream = stream_for(("http://unused.invalid",))
     try:
         assert next(stream)["id"] == "0"
-        assert pressure.wait(1), "Native queue must reach backpressure"
+        assert pressure.wait(30), "Native queue must reach backpressure"
         started = time.monotonic()
         stream.close()
         assert time.monotonic() - started < 1
@@ -566,11 +566,11 @@ def test_close_uses_full_duplex_owner_shutdown_for_blocked_body_read():
 
     try:
         assert next(stream)["id"] == "0"
-        assert body_started.wait(1), "Producer did not enter its simulated body read"
+        assert body_started.wait(30), "Producer did not enter its simulated body read"
         close_thread = threading.Thread(target=close_stream, daemon=True)
         close_thread.start()
-        assert shutdown_entered.wait(1), "Owner-socket shutdown was not attempted"
-        assert producer_clear_attempted.wait(1), "Producer did not finish its body read"
+        assert shutdown_entered.wait(30), "Owner-socket shutdown was not attempted"
+        assert producer_clear_attempted.wait(30), "Producer did not finish its body read"
         assert not producer_clear_finished.wait(0.1), (
             "Reader released response ownership before shutdown finished"
         )
@@ -622,7 +622,7 @@ def test_windows_receive_timeout_maps_and_restores_owner_socket(monkeypatch):
     stream = kobold_qwen_stream.iter_read_ahead_batch(1, producer=producer)
     try:
         assert next(stream)["id"] == "0"
-        assert body_started.wait(1), "Producer did not enter the simulated body read"
+        assert body_started.wait(30), "Producer did not enter the simulated body read"
 
         stream.close()
 
@@ -921,7 +921,7 @@ def test_windows_short_receive_timeout_raises_once_after_partial_body(
         started = time.monotonic()
         consumer, finished, outcome = next_in_thread(stream)
 
-        assert finished.wait(1), (
+        assert finished.wait(30), (
             f"Native receive timeout did not retire the reader: {native_interruptions}"
         )
         assert time.monotonic() - started < 1

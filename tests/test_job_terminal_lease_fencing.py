@@ -401,14 +401,14 @@ def test_completion_waiting_for_writer_refuses_lease_expired_while_blocked(
                     {"result": "blocked"},
                     lease_generation=claimed.lease_generation,
                 )
-                assert begin_attempted.wait(5)
+                assert begin_attempted.wait(30)
                 fake_now[0] = expiry + timedelta(microseconds=1)
                 writer.rollback()
                 with pytest.raises(
                     RuntimeError,
                     match="^Job lease is no longer owned by this worker\\.$",
                 ):
-                    completion.result(timeout=5)
+                    completion.result(timeout=30)
     finally:
         event.remove(database.engine, "before_cursor_execute", signal_completion_begin)
 

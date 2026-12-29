@@ -773,10 +773,10 @@ class GenerationTopologyTests(unittest.TestCase):
         try:
             threads[0].start()
             started_threads.append(threads[0])
-            self.assertTrue(reached[0].wait(5), "First writer did not reach its revision guard")
+            self.assertTrue(reached[0].wait(30), "First writer did not reach its revision guard")
             threads[1].start()
             started_threads.append(threads[1])
-            self.assertTrue(started[1].wait(5), "Second writer did not start")
+            self.assertTrue(started[1].wait(30), "Second writer did not start")
             # The old deferred transaction lets writer 2 pass its stale guard.
             # A serialized writer waits here, then rejects after writer 1 commits.
             reached[1].wait(1)

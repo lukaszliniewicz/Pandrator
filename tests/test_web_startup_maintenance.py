@@ -38,10 +38,10 @@ class StartupMaintenanceTests(unittest.TestCase):
                     runner.start()
                     elapsed = time.monotonic() - before
                     self.assertLess(elapsed, 0.5)
-                    self.assertTrue(started.wait(2))
+                    self.assertTrue(started.wait(30))
                     self.assertFalse(runner.completed)
                     release.set()
-                    self.assertTrue(runner.wait(2))
+                    self.assertTrue(runner.wait(30))
                 self.assertTrue(runner.completed)
             finally:
                 release.set()

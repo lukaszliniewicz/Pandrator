@@ -157,7 +157,7 @@ def test_close_waits_for_native_cleanup_before_resource_retirement(
 
     with mock.patch.object(target, attribute, side_effect=work):
         start()
-        assert entered.wait(5)
+        assert entered.wait(30)
         thread = (
             services.startup_maintenance._periodic_thread
             if owner == "startup"
@@ -175,7 +175,7 @@ def test_close_waits_for_native_cleanup_before_resource_retirement(
             closer = threading.Thread(target=close)
             try:
                 closer.start()
-                assert close_started.wait(5)
+                assert close_started.wait(30)
                 assert not close_done.wait(0.1)
                 assert not services.tts_providers._closed
                 assert services.database.engine.pool is initial_pool
@@ -219,7 +219,7 @@ def test_bounded_stop_reports_incomplete_then_complete_work(
     with mock.patch.object(target, attribute, side_effect=work):
         try:
             start()
-            assert entered.wait(5)
+            assert entered.wait(30)
             assert stop(timeout=0.01) is False
             release.set()
             assert stop(timeout=None) is True

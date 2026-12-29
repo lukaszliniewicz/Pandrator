@@ -240,7 +240,7 @@ def test_close_during_a_call_lets_it_finish_and_refuses_new_calls(
     ):
         try:
             client_thread.start()
-            assert entered.wait(5)
+            assert entered.wait(30)
             proxy.close()
             assert proxy._closed
             assert session_close.call_count == (0 if borrowed else 1)

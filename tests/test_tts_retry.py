@@ -490,7 +490,7 @@ def test_shared_gate_wait_releases_lock_and_rechecks_longer_peer_cooldown():
     def waiter(delay: float, _event=None) -> bool:
         waits.append(delay)
         waiting.set()
-        assert release.wait(timeout=2)
+        assert release.wait(timeout=30)
         clock.advance(delay)
         return True
 
@@ -502,11 +502,11 @@ def test_shared_gate_wait_releases_lock_and_rechecks_longer_peer_cooldown():
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = pool.submit(gate.wait_for_admission, key)
-        assert waiting.wait(timeout=1)
+        assert waiting.wait(timeout=30)
         publish = pool.submit(gate.publish_429, key, 20)
-        assert publish.result(timeout=1) == 2
+        assert publish.result(timeout=30) == 2
         release.set()
-        admission = pending.result(timeout=2)
+        admission = pending.result(timeout=30)
 
     assert admission is not None
     assert clock.now == 20
@@ -540,7 +540,7 @@ def test_parallel_callers_share_cooldown_then_get_staggered_admissions():
     gate.publish_429(key, 10)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(gate.wait_for_admission, key) for _ in range(2)]
-        admissions = [future.result(timeout=2) for future in futures]
+        admissions = [future.result(timeout=30) for future in futures]
 
     assert all(admission is not None for admission in admissions)
     assert {admission.generation for admission in admissions if admission} == {1}

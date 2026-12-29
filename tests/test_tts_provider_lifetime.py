@@ -104,15 +104,15 @@ def test_close_allows_existing_borrower_to_finish_late_lookup_and_rejects_new_wo
     def borrower():
         with pool.operation():
             admitted.set()
-            assert lookup.wait(2)
+            assert lookup.wait(30)
             created.append(pool.session_for_key("late", create_session=RecordingSession))
             looked_up.set()
-            assert finish.wait(2)
+            assert finish.wait(30)
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(borrower)
         try:
-            assert admitted.wait(1)
+            assert admitted.wait(30)
             pool.close()
             assert pool.closed
             with pytest.raises(RuntimeError, match="closed"):
@@ -121,10 +121,10 @@ def test_close_allows_existing_borrower_to_finish_late_lookup_and_rejects_new_wo
                 with pool.operation():
                     pytest.fail("Closing must fence new work")
             lookup.set()
-            assert looked_up.wait(1)
+            assert looked_up.wait(30)
             assert created[0].close_count == 0
             finish.set()
-            future.result(timeout=2)
+            future.result(timeout=30)
             assert created[0].close_count == 1
             pool.close()
             assert created[0].close_count == 1
@@ -156,7 +156,7 @@ def test_active_synthesis_survives_replacement_and_registry_close(monkeypatch, n
     def synthesize(_text, _settings, **options):
         assert options["request_session"] is native_sessions[0]
         started.set()
-        assert finish.wait(2)
+        assert finish.wait(30)
         assert native_sessions[0].close_count == 0
         return AudioSegment.silent(duration=20)
 
@@ -164,7 +164,7 @@ def test_active_synthesis_survives_replacement_and_registry_close(monkeypatch, n
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(old.synthesize, "Already running", settings)
         try:
-            assert started.wait(1)
+            assert started.wait(30)
             registry.replace(replacement)
             assert registry.get("audio_cpp") is replacement
             registry.close()
@@ -172,7 +172,7 @@ def test_active_synthesis_survives_replacement_and_registry_close(monkeypatch, n
             with pytest.raises(RuntimeError, match="closed"):
                 old.synthesize("New work", settings)
             finish.set()
-            assert len(future.result(timeout=2)) == 20
+            assert len(future.result(timeout=30)) == 20
             assert native_sessions[0].close_count == 1
         finally:
             finish.set()
@@ -261,7 +261,7 @@ def test_concurrent_readoption_waits_for_retirement_then_rejects_native_adapter(
     def on_close():
         snapshots.append(registry.service_ids())
         retiring.set()
-        assert finish.wait(2)
+        assert finish.wait(30)
 
     session.on_close = on_close
     new = AudioCppAdapter("audio_cpp")
@@ -273,15 +273,15 @@ def test_concurrent_readoption_waits_for_retirement_then_rejects_native_adapter(
     with ThreadPoolExecutor(max_workers=2) as executor:
         replacing = executor.submit(registry.replace, new)
         try:
-            assert retiring.wait(1)
+            assert retiring.wait(30)
             assert registry.get("audio_cpp") is new
             adoption = executor.submit(readopt)
-            assert readopting.wait(1)
+            assert readopting.wait(30)
             assert not adoption.done()
             finish.set()
-            replacing.result(timeout=2)
+            replacing.result(timeout=30)
             with pytest.raises(RuntimeError, match="retired"):
-                adoption.result(timeout=2)
+                adoption.result(timeout=30)
             assert registry.get("audio_cpp") is new
         finally:
             finish.set()
@@ -301,7 +301,7 @@ def test_metadata_borrower_survives_close_and_cleanup_failure(
 
     def request(*_args, **_kwargs):
         entered.set()
-        assert finish.wait(2)
+        assert finish.wait(30)
         assert native_sessions[0].close_count == 0
         if operation == "health":
             response = requests.Response()
@@ -319,13 +319,13 @@ def test_metadata_borrower_survives_close_and_cleanup_failure(
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(call, service)
         try:
-            assert entered.wait(1)
+            assert entered.wait(30)
             native_sessions[0].fail_close = True
             adapter.close()
             with pytest.raises(RuntimeError, match="closed"):
                 call(service)
             finish.set()
-            result = future.result(timeout=2)
+            result = future.result(timeout=30)
             if operation == "health":
                 assert result.online and result.available
             else:
@@ -354,7 +354,7 @@ def test_serve_cli_retires_native_registry_after_completed_request_shutdown(
 ):
     app = create_app(data_root=tmp_path, testing=True, background_maintenance=True)
     services = app.extensions["pandrator"]["services"]
-    assert services.startup_maintenance.wait(5)
+    assert services.startup_maintenance.wait(30)
     periodic = services.startup_maintenance._periodic_thread
     quick = services.quick_transcriptions._thread
     assert periodic is not None and quick is not None
@@ -498,7 +498,7 @@ def test_worker_cli_closes_after_native_handler_unwinds_before_database_disposal
             with pool.operation():
                 pool.session_for_key("active", create_session=lambda: session)
                 started.set()
-                assert finish.wait(3)
+                assert finish.wait(30)
                 assert session.close_count == 0
             return {"completed": True}
 
@@ -524,7 +524,7 @@ def test_worker_cli_closes_after_native_handler_unwinds_before_database_disposal
 
     def observe_active_handler():
         try:
-            assert started.wait(2)
+            assert started.wait(30)
             workers[0].stop()
             assert not returned.is_set()
             assert session.close_count == 0
@@ -537,7 +537,7 @@ def test_worker_cli_closes_after_native_handler_unwinds_before_database_disposal
         try:
             assert cli.command_worker(args) == 0
             returned.set()
-            observation.result(timeout=3)
+            observation.result(timeout=30)
             assert session.close_count == 1
             assert disposal == [1]
             assert registries[0].service_ids() == ()

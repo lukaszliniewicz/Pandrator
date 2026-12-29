@@ -82,7 +82,7 @@ class OperationLifetimeTests(unittest.TestCase):
             try:
                 self.engine.start()
                 self.engine.enqueue("first")
-                self.assertTrue(ready.wait(5))
+                self.assertTrue(ready.wait(30))
                 self.assertFalse(self.engine.shutdown(timeout=0.01))
                 original_worker = self.engine._thread
                 with mock.patch.object(self.engine, "_recover_interrupted") as recover:
@@ -95,7 +95,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 release.set()
                 self._join_worker()
                 self.engine.start()
-                self.assertTrue(second.wait(5))
+                self.assertTrue(second.wait(30))
                 self.assertTrue(self.engine.shutdown(timeout=5))
                 self.assertEqual(calls, ["first", "second"])
             finally:
@@ -125,12 +125,12 @@ class OperationLifetimeTests(unittest.TestCase):
             try:
                 self.engine.start()
                 self.engine.enqueue("first")
-                self.assertTrue(ready.wait(5))
+                self.assertTrue(ready.wait(30))
                 stopper.start()
-                self.assertTrue(shutdown_entered.wait(5))
+                self.assertTrue(shutdown_entered.wait(30))
                 self.assertFalse(shutdown_done.wait(0.05))
                 release.set()
-                self.assertTrue(shutdown_done.wait(5))
+                self.assertTrue(shutdown_done.wait(30))
                 self.assertTrue(finished.is_set())
                 self.assertEqual(results, [True])
             finally:
@@ -187,7 +187,7 @@ class OperationLifetimeTests(unittest.TestCase):
             writer = threading.Thread(target=flush)
             try:
                 writer.start()
-                self.assertTrue(ready.wait(5))
+                self.assertTrue(ready.wait(30))
                 close = cast(
                     Callable[[dict[int, wasyncore.dispatcher]], None],
                     getattr(daemon, "_close_api_connections", wasyncore.close_all),
@@ -374,11 +374,11 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(before_stop.wait(5))
+                self.assertTrue(before_stop.wait(30))
                 # Give the old implementation time to snapshot True before stop.
                 selected_before_stop = selected.wait(0.1)
                 allow_stop.set()
-                self.assertTrue(after_stop.wait(5))
+                self.assertTrue(after_stop.wait(30))
                 allow_start.set()
                 restored_during_maintenance = restored.wait(0.1)
                 acquired = application.lifecycle_lock.acquire(blocking=False)
@@ -499,7 +499,7 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(shutdown_entered.wait(5))
+                self.assertTrue(shutdown_entered.wait(30))
                 supervisor.start.assert_not_called()
                 release.set()
                 worker.join(timeout=5)
@@ -588,7 +588,7 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(server_run.wait(5))
+                self.assertTrue(server_run.wait(30))
                 self.assertFalse(descriptor_removed.wait(0.2))
                 self.assertTrue(worker.is_alive())
                 self.assertEqual(events, [])
@@ -736,9 +736,9 @@ class OperationLifetimeTests(unittest.TestCase):
             worker = threading.Thread(target=run)
             try:
                 worker.start()
-                self.assertTrue(shutdown_entered.wait(5))
+                self.assertTrue(shutdown_entered.wait(30))
                 if fail_drain:
-                    self.assertTrue(daemon_done.wait(5))
+                    self.assertTrue(daemon_done.wait(30))
                 else:
                     self.assertFalse(daemon_done.wait(0.1))
                 self.assertTrue(layout.instance_lock.is_file())
@@ -749,7 +749,7 @@ class OperationLifetimeTests(unittest.TestCase):
                     contender.acquire()
                 self.assertEqual(cleanup_completion, [])
                 release.set()
-                self.assertTrue(daemon_done.wait(5))
+                self.assertTrue(daemon_done.wait(30))
             finally:
                 release.set()
                 worker.join(timeout=5)

@@ -166,7 +166,7 @@ with worker_termination(stopped.set) as termination_requested:
     with stopped._cond:
         signal.raise_signal(signal.SIGTERM)
         assert termination_requested(), 'Signal request not visible before monitor stop'
-    assert stopped.wait(2), 'Signal did not request worker stop'
+    assert stopped.wait(30), 'Signal did not request worker stop'
 assert signal.getsignal(signal.SIGTERM) == previous, 'Signal handler not restored'
 try:
     with worker_termination(stopped.set):

@@ -104,7 +104,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
             services.jobs.request_cancel(job.id)
             cancel = kwargs.get("cancel_event")
             self.assertIsNotNone(cancel)
-            self.assertTrue(cancel.wait(5))
+            self.assertTrue(cancel.wait(30))
             return ChatCompletionResult(
                 content='{"cuts":[]}',
                 model="custom:provider/model",

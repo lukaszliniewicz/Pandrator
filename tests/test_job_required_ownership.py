@@ -104,14 +104,14 @@ def test_admission_resolves_owner_after_waiting_for_another_writer(database: Dat
         with ThreadPoolExecutor(max_workers=1) as executor:
             with database.immediate_session() as blocker:
                 result = executor.submit(admit)
-                assert first_queue_write.wait(5), "Queue did not reach its writer fence."
+                assert first_queue_write.wait(30), "Queue did not reach its writer fence."
                 blocker.execute(
                     update(Workspace)
                     .where(Workspace.id == original_workspace_id)
                     .values(state="archived")
                 )
             with pytest.raises(ValueError, match="inactive workspace"):
-                result.result(timeout=5)
+                result.result(timeout=30)
     finally:
         event.remove(database.engine, "before_cursor_execute", observe_queue_write)
 

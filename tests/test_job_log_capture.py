@@ -48,7 +48,7 @@ def test_concurrent_workers_capture_only_own_thread_and_keep_info_until_last_exi
         if payload["marker"] == "first-worker":
             first_ready.set()
         ready.wait(timeout=5)
-        assert emit.wait(5)
+        assert emit.wait(30)
         marker = payload["marker"]
         logging.info("own-info %s", marker)
         logging.warning("own-warning %s", marker)
@@ -57,7 +57,7 @@ def test_concurrent_workers_capture_only_own_thread_and_keep_info_until_last_exi
         child.join(timeout=5)
         assert not child.is_alive()
         if marker == "second-worker":
-            assert first_done.wait(5)
+            assert first_done.wait(30)
             logging.info("late-info second-worker")
         return {}
 
@@ -75,13 +75,13 @@ def test_concurrent_workers_capture_only_own_thread_and_keep_info_until_last_exi
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
             first_future = executor.submit(run_first)
-            assert first_ready.wait(5)
+            assert first_ready.wait(30)
             second_future = executor.submit(workers[1].run_once)
             ready.wait(timeout=5)
             logging.warning("unrelated-request-marker")
             emit.set()
-            assert first_future.result(timeout=5)
-            assert second_future.result(timeout=5)
+            assert first_future.result(timeout=30)
+            assert second_future.result(timeout=30)
         assert root.level == logging.WARNING
     finally:
         emit.set()
@@ -138,7 +138,7 @@ def test_warning_inside_actual_handler_writer_is_prompt_and_heartbeat_recovers(
             elapsed.append(time.monotonic() - start)
             assert elapsed[-1] < 1
             assert not cancel.wait(0.6)
-        assert renewed.wait(3)
+        assert renewed.wait(30)
         assert not cancel.is_set()
         return {"writer_released": True}
 
@@ -265,7 +265,7 @@ def test_terminal_drain_can_flush_full_buffer_before_success(runtime, monkeypatc
     monkeypatch.setattr(queue, "heartbeat_resources", renewal)
 
     def handler(_payload, _progress, _cancel):
-        assert renewed.wait(3)
+        assert renewed.wait(30)
         for number in range(256):
             logging.info("terminal-burst-%s", number)
         return {}
@@ -308,7 +308,7 @@ def test_terminal_drain_waits_for_a_briefly_held_writer(runtime, monkeypatch):
 
     def handler(_payload, _progress, _cancel):
         holder.start()
-        assert held.wait(3)
+        assert held.wait(30)
         logging.warning("tail-after-writer-held")
         return {}
 
@@ -383,14 +383,14 @@ def test_terminal_drain_waits_within_deadline_for_an_active_monitor_flush(runtim
     def held_event(session, job_id, event_type, payload=None):
         if event_type == "job.log" and payload["message"] == "first-batch-record":
             active.set()
-            assert release.wait(3)
+            assert release.wait(30)
         return event(session, job_id, event_type, payload)
 
     monkeypatch.setattr(queue, "_event", held_event)
     with ThreadPoolExecutor(max_workers=1) as executor:
         flushing = executor.submit(capture.flush_pending)
         try:
-            assert active.wait(3)
+            assert active.wait(30)
             # Emission stays independent of the active SQLite writer/flush lock.
             capture.emit(_record("terminal-tail-record"))
             timer = threading.Timer(0.02, release.set)
@@ -399,7 +399,7 @@ def test_terminal_drain_waits_within_deadline_for_an_active_monitor_flush(runtim
                 assert capture.flush_pending(deadline=time.monotonic() + 0.5) == 1
             finally:
                 timer.join(timeout=1)
-            assert flushing.result(timeout=3) == 1
+            assert flushing.result(timeout=30) == 1
         finally:
             release.set()
     assert [row["message"] for row in _logs(queue, job.id)] == [

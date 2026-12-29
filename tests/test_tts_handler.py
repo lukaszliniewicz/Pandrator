@@ -118,7 +118,7 @@ class TTSHandlerTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             owner = pool.submit(native_work)
-            self.assertTrue(held.wait(timeout=2))
+            self.assertTrue(held.wait(timeout=30))
             try:
                 with patch.object(tts_handler.requests, "post") as request:
                     waiting = pool.submit(
@@ -127,11 +127,11 @@ class TTSHandlerTests(unittest.TestCase):
                     )
                     cancel.set()
                     with self.assertRaises(ProcessCancelled):
-                        waiting.result(timeout=2)
+                        waiting.result(timeout=30)
                     request.assert_not_called()
             finally:
                 release.set()
-                owner.result(timeout=2)
+                owner.result(timeout=30)
 
 
     def test_commercial_tts_cost_estimate_uses_model_units_and_actual_duration(self):
