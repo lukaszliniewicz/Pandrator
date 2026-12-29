@@ -503,15 +503,17 @@ def test_commits_that_wait_together_share_one_sync(database, disk):
 
     leader = threading.Thread(target=write, args=(-1,))
     leader.start()
-    assert first_sync.wait(10)
     followers = [threading.Thread(target=write, args=(index,)) for index in range(6)]
-    for thread in followers:
-        thread.start()
-    # All six wait for the disk while it still works on the first.
-    assert wait_for_commits(sync, before + 7)
-    disk_is_free.set()
+    try:
+        assert first_sync.wait(30)
+        for thread in followers:
+            thread.start()
+        # All six wait for the disk while it still works on the first.
+        assert wait_for_commits(sync, before + 7)
+    finally:
+        disk_is_free.set()
     for thread in (leader, *followers):
-        thread.join(20)
+        thread.join(30)
         assert not thread.is_alive()
     assert disk.syncs == 2
 

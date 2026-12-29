@@ -854,6 +854,7 @@ class OperationEngineTests(unittest.TestCase):
         )
         entered = threading.Event()
         release = threading.Event()
+        self.addCleanup(release.set)
 
         def observe_lock(_operation_id):
             entered.set()
@@ -1157,6 +1158,7 @@ class OperationEngineTests(unittest.TestCase):
         handler = FilesystemTaskHandler()
         removal_entered = threading.Event()
         allow_removal = threading.Event()
+        self.addCleanup(allow_removal.set)
         rollback_errors = []
         start_errors = []
         real_rmtree = shutil.rmtree

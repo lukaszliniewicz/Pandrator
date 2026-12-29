@@ -485,13 +485,15 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
                 real_thread(target=second),
             ]
             threads[0].start()
-            assert first_entered.wait(30)
-            threads[1].start()
-            # The second heartbeat waits for the first to write and acknowledge
-            # instead of collecting values the first one still has in flight.
-            assert not second_done.wait(0.2)
-            assert len(entries) == 1
-            release_first.set()
+            try:
+                assert first_entered.wait(30)
+                threads[1].start()
+                # The second heartbeat waits for the first to write and acknowledge
+                # instead of collecting values the first one still has in flight.
+                assert not second_done.wait(0.2)
+                assert len(entries) == 1
+            finally:
+                release_first.set()
             for thread in threads:
                 thread.join(30)
             assert first_done.is_set() and second_done.is_set()

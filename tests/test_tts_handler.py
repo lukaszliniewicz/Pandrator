@@ -118,8 +118,8 @@ class TTSHandlerTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             owner = pool.submit(native_work)
-            self.assertTrue(held.wait(timeout=30))
             try:
+                self.assertTrue(held.wait(timeout=30))
                 with patch.object(tts_handler.requests, "post") as request:
                     waiting = pool.submit(
                         tts_handler.text_to_audio, "Test.", {"service": "audio_cpp"},

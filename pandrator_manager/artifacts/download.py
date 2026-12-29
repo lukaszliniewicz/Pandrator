@@ -376,10 +376,8 @@ class ArtifactDownloader:
             self._fetch_part(spec, destination, part, resume=locked)
         finally:
             if not locked:
-                try:
-                    part.unlink()
-                except FileNotFoundError:
-                    pass
+                with contextlib.suppress(PermissionError):
+                    self._when_free(lambda: part.unlink(missing_ok=True))
             else:
                 lock.release()
 

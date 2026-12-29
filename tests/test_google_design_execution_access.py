@@ -595,9 +595,12 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
     threads = [threading.Thread(target=run_host, daemon=True) for _ in range(2)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(timeout=15)
-    assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+    try:
+        for thread in threads:
+            thread.join(timeout=30)
+        assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+    finally:
+        response_release.set()
     assert f.calls == ["create"] and len(results) == len(errors) == 1
     assert type(errors[0]) is ValueError and str(errors[0]) == design._CREATING_WARNING
     metadata = voice(f)

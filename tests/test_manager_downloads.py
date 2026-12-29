@@ -575,6 +575,44 @@ def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monk
     assert _part_for(tmp_path / "third", spec).read_bytes() == server.payload
 
 
+def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(https, tmp_path, monkeypatch):
+    """Two downloads of one file at once: the second writes a part with a name of its own."""
+    server, environment = https
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    destination = tmp_path / "program"
+    part = _part_for(destination, spec)
+    other_download = FileLock(part.with_name(part.name + ".lock"))
+    assert other_download.acquire()
+    unlink = Path.unlink
+    held = []
+
+    def taken(_source, target):
+        destination.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def refuse(path, missing_ok=False):
+        if path.suffix == ".part":
+            held.append(path)
+            raise PermissionError(13, "Access is denied", str(path))
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(download_module, "_BUSY_FILE_DELAYS", (0, 0))
+    monkeypatch.setattr(download_module.os, "replace", taken)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    try:
+        downloader = ArtifactDownloader(environment=environment, retry_delays=())
+        assert downloader.download(spec, destination).read_bytes() == server.payload
+        assert held and part not in held
+    finally:
+        monkeypatch.undo()
+        other_download.release()
+
+
 def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(
     https, tmp_path
 ):

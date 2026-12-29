@@ -270,6 +270,7 @@ class ManagerDoctorTests(unittest.TestCase):
 
     def test_a_request_during_an_inspection_shares_it(self):
         started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
         inspected = []
         inspect = ManagerDoctor.inspect
 
@@ -464,6 +465,7 @@ class ManagerDoctorTests(unittest.TestCase):
     def test_two_callers_share_one_full_library_check_with_progress_and_date(self):
         self.write_application_database()
         started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
         calls = []
 
         def held(path, *, progress=None, stop=None):

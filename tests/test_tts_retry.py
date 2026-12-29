@@ -502,10 +502,12 @@ def test_shared_gate_wait_releases_lock_and_rechecks_longer_peer_cooldown():
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = pool.submit(gate.wait_for_admission, key)
-        assert waiting.wait(timeout=30)
-        publish = pool.submit(gate.publish_429, key, 20)
-        assert publish.result(timeout=30) == 2
-        release.set()
+        try:
+            assert waiting.wait(timeout=30)
+            publish = pool.submit(gate.publish_429, key, 20)
+            assert publish.result(timeout=30) == 2
+        finally:
+            release.set()
         admission = pending.result(timeout=30)
 
     assert admission is not None
