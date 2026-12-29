@@ -103,7 +103,7 @@ def _running_runtime() -> Iterator[tuple[McpRuntime, Any, Any]]:
         if server is not None:
             server.shutdown()
         if thread is not None:
-            thread.join(timeout=5)
+            thread.join(timeout=30)
         if app is not None:
             app.extensions["pandrator"]["database"].dispose()
         temporary.cleanup()

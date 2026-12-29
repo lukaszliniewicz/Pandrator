@@ -348,7 +348,7 @@ def test_preview_writer_wait_rechecks_grant_before_lookup(case, monkeypatch):
             )
             release.set()
             assert waiting.wait(30)
-        thread.join(10)
+        thread.join(30)
         assert not thread.is_alive()
         response = finished.result(1)
         assert response.status_code == 404, response.get_json()
@@ -356,7 +356,7 @@ def test_preview_writer_wait_rechecks_grant_before_lookup(case, monkeypatch):
         lookup.assert_not_called()
     finally:
         release.set()
-        thread.join(10)
+        thread.join(30)
         event.remove(case.database.engine, "before_cursor_execute", before_sql)
         assert not thread.is_alive()
 

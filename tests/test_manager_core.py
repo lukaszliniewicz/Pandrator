@@ -2267,7 +2267,7 @@ class LegacyImporterTests(unittest.TestCase):
                     )
             finally:
                 release.set()
-                holder.join(10)
+                holder.join(30)
             self.assertEqual(raised.exception.code, "maintenance_in_progress")
             self.assertEqual(raised.exception.http_status, 409)
             imported = application.import_legacy(

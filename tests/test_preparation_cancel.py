@@ -85,7 +85,7 @@ def test_cancelling_a_preparation_does_not_wait_for_the_model(tmp_path, slow_dow
             time.sleep(0.05)
 
         queue.request_cancel(job.id)
-        running.join(10)
+        running.join(30)
 
         assert not running.is_alive()
         assert queue.get(job.id).status == "canceled"

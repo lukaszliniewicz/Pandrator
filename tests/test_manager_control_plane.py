@@ -994,7 +994,7 @@ class ApiContractTests(unittest.TestCase):
             )
             elapsed = time.monotonic() - began
             release.set()
-            starting.join(10)
+            starting.join(30)
         self.assertEqual(201, plan.status_code)
         self.assertEqual(200, recovery.status_code)
         self.assertEqual(404, revoke.status_code)
@@ -1036,8 +1036,8 @@ class ApiContractTests(unittest.TestCase):
             self.addCleanup(second.join, 10)
             time.sleep(0.2)
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
 
         self.assertEqual(len(calls), 1)
         self.assertEqual([201, 201], sorted(code for code, _ in answers))
@@ -1093,8 +1093,8 @@ class ApiContractTests(unittest.TestCase):
             self.addCleanup(second.join, 10)
             time.sleep(0.2)
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
 
         self.assertEqual(start_calls, [])
         refused = next(item for item in answers if item[0] == "/v1/application/start")

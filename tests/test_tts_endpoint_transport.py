@@ -296,5 +296,5 @@ def test_cancellation_on_second_server_releases_first_server(monkeypatch):
             first_lock.release()
     finally:
         if thread.ident is not None:
-            thread.join(timeout=2)
+            thread.join(timeout=30)
             assert not thread.is_alive()

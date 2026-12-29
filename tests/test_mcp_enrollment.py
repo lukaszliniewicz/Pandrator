@@ -202,7 +202,7 @@ class McpEnrollmentTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
                 app.extensions["pandrator"]["database"].dispose()
 
 
@@ -475,7 +475,7 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         app.extensions["pandrator"]["database"].dispose()
 
 

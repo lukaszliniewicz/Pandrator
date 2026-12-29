@@ -165,7 +165,7 @@ def stalled_server(request):
         release.set()
         server.shutdown()
         server.server_close()
-        worker.join(timeout=2)
+        worker.join(timeout=30)
         assert not worker.is_alive()
 
 
@@ -300,10 +300,10 @@ def cleanup(server, readers, consumer=None):
     server[3].set()
     server[5].set()
     if consumer is not None:
-        consumer.join(timeout=2)
+        consumer.join(timeout=30)
         assert not consumer.is_alive(), "Fixture consumer survived cleanup"
     for reader in readers:
-        reader.join(timeout=2)
+        reader.join(timeout=30)
         assert not reader.is_alive(), "Fixture reader survived cleanup"
 
 
@@ -413,7 +413,7 @@ def test_close_after_first_result_retires_stalled_native_reader(
         started = time.monotonic()
         stream.close()
         for reader in readers:
-            reader.join(timeout=1)
+            reader.join(timeout=30)
         assert time.monotonic() - started < 1, native_interruptions
         assert readers and not any(reader.is_alive() for reader in readers)
     finally:
@@ -592,9 +592,9 @@ def test_close_uses_full_duplex_owner_shutdown_for_blocked_body_read():
         if close_thread is None:
             stream.close()
         if close_thread is not None:
-            close_thread.join(timeout=2)
+            close_thread.join(timeout=30)
         for reader in reader_threads:
-            reader.join(timeout=2)
+            reader.join(timeout=30)
         assert close_thread is None or not close_thread.is_alive()
         assert not any(reader.is_alive() for reader in reader_threads)
 

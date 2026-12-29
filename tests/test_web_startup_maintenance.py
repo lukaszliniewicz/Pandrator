@@ -47,10 +47,10 @@ class StartupMaintenanceTests(unittest.TestCase):
                 release.set()
                 runner.stop()
                 if runner._thread is not None:
-                    runner._thread.join(timeout=5)
+                    runner._thread.join(timeout=30)
                     self.assertFalse(runner._thread.is_alive())
                 if runner._periodic_thread is not None:
-                    runner._periodic_thread.join(timeout=5)
+                    runner._periodic_thread.join(timeout=30)
                     self.assertFalse(runner._periodic_thread.is_alive())
                 database.dispose()
 

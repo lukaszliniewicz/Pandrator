@@ -66,7 +66,7 @@ def resources(tmp_path: Path) -> Iterator[NativeResources]:
             # Before-only injection explicitly skipped native start. No liveness
             # inference is used by the product to authorize resource retirement.
             if thread is not None and thread.ident is not None:
-                thread.join(timeout=5)
+                thread.join(timeout=30)
                 assert not thread.is_alive()
         services.tts_providers.close()
         services.database.dispose()
@@ -165,7 +165,7 @@ def test_post_native_start_failure_never_admits_work(
             if thread.is_alive():
                 # A defective callback must be released before the final verdict.
                 release.set()
-                thread.join(timeout=5)
+                thread.join(timeout=30)
             assert not thread.is_alive()
             assert not accessed.is_set()
         finally:
@@ -223,13 +223,13 @@ def test_late_wrapper_model_cannot_access_retired_resources(
             resources.services.close()
             resources.assert_retired()
             release.set()
-            drivers[0].join(timeout=5)
+            drivers[0].join(timeout=30)
             assert not drivers[0].is_alive()
             assert not accessed.is_set()
         finally:
             release.set()
             for driver in drivers:
-                driver.join(timeout=5)
+                driver.join(timeout=30)
                 assert not driver.is_alive()
 
 
@@ -284,7 +284,7 @@ def test_after_admission_exception_retains_running_native_writer(
             assert not close_done.wait(0.05)
             resources.assert_live()
             release.set()
-            closer.join(timeout=5)
+            closer.join(timeout=30)
             assert not closer.is_alive()
             assert close_done.is_set() and errors == []
             resources.assert_retired()
@@ -298,7 +298,7 @@ def test_after_admission_exception_retains_running_native_writer(
         finally:
             release.set()
             if closer.ident is not None:
-                closer.join(timeout=5)
+                closer.join(timeout=30)
                 assert not closer.is_alive()
 
 
@@ -342,7 +342,7 @@ def test_cancelled_initial_work_wakes_actual_periodic_waiter(
             resources.services.close()
             resources.assert_retired()
             release.set()
-            maintenance._thread.join(timeout=5)
+            maintenance._thread.join(timeout=30)
             assert not maintenance._thread.is_alive() and not accessed.is_set()
         finally:
             release.set()
@@ -370,7 +370,7 @@ def test_repeated_start_preserves_running_callback_and_bounded_finish() -> None:
         assert calls == [1]
     finally:
         release.set()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive()
 
 

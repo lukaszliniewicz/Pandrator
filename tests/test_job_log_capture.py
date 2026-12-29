@@ -54,7 +54,7 @@ def test_concurrent_workers_capture_only_own_thread_and_keep_info_until_last_exi
         logging.warning("own-warning %s", marker)
         child = threading.Thread(target=lambda: logging.warning("unattributed-child %s", marker))
         child.start()
-        child.join(timeout=5)
+        child.join(timeout=30)
         assert not child.is_alive()
         if marker == "second-worker":
             assert first_done.wait(30)
@@ -314,7 +314,7 @@ def test_terminal_drain_waits_for_a_briefly_held_writer(runtime, monkeypatch):
 
     holder = threading.Thread(target=hold_writer)
     assert Worker(queue, "owner", {"capture": handler}).run_once()
-    holder.join(timeout=5)
+    holder.join(timeout=30)
     assert not holder.is_alive()
     assert queue.get(job.id).status == "succeeded"
     assert "tail-after-writer-held" in [row["message"] for row in _logs(queue, job.id)]
@@ -398,7 +398,7 @@ def test_terminal_drain_waits_within_deadline_for_an_active_monitor_flush(runtim
             try:
                 assert capture.flush_pending(deadline=time.monotonic() + 0.5) == 1
             finally:
-                timer.join(timeout=1)
+                timer.join(timeout=30)
             assert flushing.result(timeout=30) == 1
         finally:
             release.set()

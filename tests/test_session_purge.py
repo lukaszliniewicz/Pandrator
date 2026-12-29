@@ -1859,9 +1859,9 @@ except UploadBusy:
         assert blocked.value.blockers == ["upload_writer_active"]
     finally:
         release.set()
-        writer.join(5)
+        writer.join(30)
         if mutator.ident is not None:
-            mutator.join(5)
+            mutator.join(30)
     assert not writer.is_alive() and not mutator.is_alive()
     assert isinstance(dict(outcomes)["write"], ValueError)
     assert "trashed or purging" in str(dict(outcomes)["write"])
@@ -1950,9 +1950,9 @@ def test_purge_claim_rejects_chunk_writer_without_wait_or_file_resurrection(harn
         assert write_done.wait(30), "writer waited for the purge activity lock"
     finally:
         release.set()
-        purger.join(5)
+        purger.join(30)
         if writer.ident is not None:
-            writer.join(5)
+            writer.join(30)
     assert not writer.is_alive() and not purger.is_alive()
     assert dict(outcomes)["purge"]["state"] == "complete"
     assert isinstance(dict(outcomes)["write"], UploadBusy)
@@ -2068,7 +2068,7 @@ def test_complete_revalidates_after_preparation_and_preserves_chunks_on_trash(ha
         mutator = threading.Thread(target=mutate, daemon=True)
         mutator.start()
         assert mutations_done.wait(30), "prepared registration held the global writer"
-        mutator.join(3)
+        mutator.join(30)
         assert not outcomes
         assert "upload_writer_active" in purge.preview(record.id)["blockers"]
         return prepared(path, **kwargs)

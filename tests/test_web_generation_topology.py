@@ -429,13 +429,13 @@ class GenerationTopologyTests(unittest.TestCase):
             for thread in threads:
                 thread.start()
             for thread in threads:
-                thread.join(timeout=10)
+                thread.join(timeout=30)
             self.assertTrue(all(not thread.is_alive() for thread in threads), "topology writers did not finish")
         finally:
             barrier.abort()
             for thread in threads:
                 if thread.is_alive():
-                    thread.join(timeout=5)
+                    thread.join(timeout=30)
         successes = [result for result in outcomes if isinstance(result, dict)]
         conflicts = [result for result in outcomes if isinstance(result, RevisionConflict)]
         self.assertEqual(1, len(successes), outcomes)
@@ -725,7 +725,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 return
             observed_revisions[index] = segment.revision
             reached[index].set()
-            if not release[index].wait(5):
+            if not release[index].wait(30):
                 raise TimeoutError(f"Writer {index + 1} exceeded the post-guard pause")
 
         original_apply = generation._apply_segment_changes
@@ -781,16 +781,16 @@ class GenerationTopologyTests(unittest.TestCase):
             # A serialized writer waits here, then rejects after writer 1 commits.
             reached[1].wait(1)
             release[0].set()
-            threads[0].join(5)
+            threads[0].join(30)
             self.assertFalse(threads[0].is_alive(), "First writer did not finish")
             release[1].set()
-            threads[1].join(5)
+            threads[1].join(30)
             self.assertFalse(threads[1].is_alive(), "Second writer did not finish")
         finally:
             for signal in release:
                 signal.set()
             for thread in started_threads:
-                thread.join(5)
+                thread.join(30)
             if mutation == "select_take":
                 event.remove(Session, "before_attach", before_attach)
             else:

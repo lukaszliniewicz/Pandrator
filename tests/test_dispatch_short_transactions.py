@@ -58,7 +58,7 @@ class DispatchShortTransactionTests(unittest.TestCase):
 
         def held(snapshot):
             entered.set()
-            if not release.wait(10):
+            if not release.wait(30):
                 raise RuntimeError("Test preparation barrier timed out")
             return prepare(snapshot)
 

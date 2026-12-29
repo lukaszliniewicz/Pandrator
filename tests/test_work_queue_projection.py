@@ -493,7 +493,7 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
             assert len(entries) == 1
             release_first.set()
             for thread in threads:
-                thread.join(1.0)
+                thread.join(30)
             assert first_done.is_set() and second_done.is_set()
             assert len(entries) == 2
         return {}

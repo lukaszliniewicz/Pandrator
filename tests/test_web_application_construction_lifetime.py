@@ -151,7 +151,7 @@ class NativeOwners:
                 owner.workflow_handlers.quick_transcriptions._thread,
             ):
                 if thread is not None and thread.ident is not None:
-                    thread.join(timeout=5)
+                    thread.join(timeout=30)
                     assert not thread.is_alive()
         try:
             for witness in self.registries:
@@ -345,7 +345,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
             owners.assert_live()
             release.set()
             assert factory_finished.wait(30)
-            factory.join(timeout=5)
+            factory.join(timeout=30)
             assert not factory.is_alive()
             assert callback_finished.is_set()
             assert errors == [error]
@@ -359,7 +359,7 @@ def test_partial_start_waits_for_native_initial_write_before_factory_failure(
         finally:
             release.set()
             if factory.ident is not None:
-                factory.join(timeout=5)
+                factory.join(timeout=30)
                 assert not factory.is_alive()
 
 

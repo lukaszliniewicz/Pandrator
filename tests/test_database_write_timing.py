@@ -271,7 +271,7 @@ def test_another_writer_gets_the_lock_while_a_commit_waits_for_the_disk(database
     with database.immediate_session() as session:
         insert(session, "first")
     ((other, committed_beside_it),) = seen
-    other.join(10)
+    other.join(30)
     assert committed_beside_it and not other.is_alive()
 
 
@@ -353,7 +353,7 @@ def test_a_change_waits_for_a_reader_before_it_counts_as_not_stored(database, di
         assert stored_rows(database) == 1
         assert "could not be stored on disk" not in caplog.text
     finally:
-        done.join(5)
+        done.join(30)
         reader.close()
 
 

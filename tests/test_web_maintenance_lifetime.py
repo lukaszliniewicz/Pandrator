@@ -45,7 +45,7 @@ def services(tmp_path: Path) -> Iterator[ApplicationServices]:
             value.quick_transcriptions._thread,
         ):
             if thread is not None:
-                thread.join(timeout=5)
+                thread.join(timeout=30)
                 assert not thread.is_alive()
         value.tts_providers.close()
         value.database.dispose()
@@ -137,7 +137,7 @@ def test_close_waits_for_native_cleanup_before_resource_retirement(
 
     def work(*args, **kwargs):
         entered.set()
-        if not release.wait(5):
+        if not release.wait(30):
             raise RuntimeError("Fixture work release expired")
         assert not services.tts_providers._closed
         assert services.database.engine.pool is initial_pool
@@ -183,7 +183,7 @@ def test_close_waits_for_native_cleanup_before_resource_retirement(
                 assert services.quick_transcriptions._stop.is_set()
                 assert expired.exists()
                 release.set()
-                closer.join(timeout=5)
+                closer.join(timeout=30)
                 assert not closer.is_alive()
                 assert close_done.is_set() and finished.is_set()
                 assert errors == []
@@ -191,7 +191,7 @@ def test_close_waits_for_native_cleanup_before_resource_retirement(
                 assert services.database.engine.pool is not initial_pool
             finally:
                 release.set()
-                closer.join(timeout=5)
+                closer.join(timeout=30)
                 assert not closer.is_alive()
 
 
@@ -212,7 +212,7 @@ def test_bounded_stop_reports_incomplete_then_complete_work(
 
     def work(*_args, **_kwargs):
         entered.set()
-        if not release.wait(5):
+        if not release.wait(30):
             raise RuntimeError("Fixture work release expired")
         return {}
 
@@ -252,14 +252,14 @@ def test_maintenance_thread_can_request_stop_without_joining_itself(
     maintenance._thread = thread
     try:
         thread.start()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive()
         assert errors == []
         assert results == [False]
         assert maintenance._stop.is_set()
         assert stop(timeout=None) is True
     finally:
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive()
 
 

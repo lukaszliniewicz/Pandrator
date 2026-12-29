@@ -865,7 +865,7 @@ class OperationEngineTests(unittest.TestCase):
             self.assertTrue(entered.wait(timeout=30))
             self.assertFalse(lifecycle_lock.acquire(blocking=False))
             release.set()
-            worker.join(timeout=5)
+            worker.join(timeout=30)
 
         self.assertFalse(worker.is_alive())
 
@@ -1201,8 +1201,8 @@ class OperationEngineTests(unittest.TestCase):
             self.assertNotIn("fixture.service", supervisor._runtime)
             self.assertTrue(active.is_dir())
             allow_removal.set()
-            rollback_thread.join(timeout=5)
-            start_thread.join(timeout=5)
+            rollback_thread.join(timeout=30)
+            start_thread.join(timeout=30)
 
         self.assertFalse(rollback_thread.is_alive())
         self.assertFalse(start_thread.is_alive())

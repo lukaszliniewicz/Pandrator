@@ -289,7 +289,7 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             thread.start()
             first.commit()
             self.assertTrue(checked.wait(timeout=30))
-            thread.join(timeout=3)
+            thread.join(timeout=30)
             first.close()
             self.assertEqual(1, len(failure))
             self.assertIsInstance(failure[0], ManagerError)

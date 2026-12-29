@@ -37,7 +37,7 @@ class _Server:
     def __exit__(self, *exc):
         self.httpd.shutdown()
         self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.thread.join(timeout=30)
 
 
 def _healthy(handler):

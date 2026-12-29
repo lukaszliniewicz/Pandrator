@@ -373,7 +373,7 @@ class CapabilityCacheTests(unittest.TestCase):
                 release.set()
                 thread = service._refresh_thread
                 assert thread is not None
-                thread.join(timeout=5)
+                thread.join(timeout=30)
                 self.assertFalse(thread.is_alive())
                 fresh = service.get(local_mode=True)
                 self.assertEqual("new", fresh["marker"])

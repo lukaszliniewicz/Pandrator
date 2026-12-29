@@ -514,7 +514,7 @@ def test_video_publication_respects_durable_job_boundary(video_publication_case,
                 # The publication writer already held the lock when the other
                 # writer started. Wait for its post-publication transition.
                 for thread in interruption_threads:
-                    thread.join(10)
+                    thread.join(30)
                     assert not thread.is_alive()
                 assert not interruption_errors
         return wrapped

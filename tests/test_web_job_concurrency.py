@@ -195,7 +195,7 @@ class AtomicJobQueueTests(unittest.TestCase):
             for process in processes:
                 if process.is_alive():
                     process.terminate()
-                process.join(timeout=5)
+                process.join(timeout=30)
             ready_queue.close()
             result_queue.close()
 

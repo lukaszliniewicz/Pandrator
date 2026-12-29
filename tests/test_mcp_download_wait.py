@@ -131,7 +131,7 @@ def _finish_uncollected(runtime, application):
     assert _download(runtime)["state"] == "downloading"
     application.release.set()
     (transfer,) = e2e._transfers._by_destination.values()
-    transfer.thread.join(10)
+    transfer.thread.join(30)
     return Path(transfer.destination)
 
 

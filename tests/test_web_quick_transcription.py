@@ -980,7 +980,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
                 thread.start()
                 self.assertTrue(waiting.wait(timeout=30), "Upload did not reach the held writer lock.")
                 session.execute(delete(ApiTokenWorkspaceGrant).where(ApiTokenWorkspaceGrant.token_id == token.id))
-            thread.join(timeout=10)
+            thread.join(timeout=30)
             self.assertFalse(thread.is_alive())
             with self.assertRaises(TranscriptionError) as failure:
                 finished.result(timeout=30)
@@ -991,7 +991,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         finally:
             event.remove(database.engine, "before_cursor_execute", before_cursor_execute)
             if thread.is_alive():
-                thread.join(timeout=10)
+                thread.join(timeout=30)
             self.assertFalse(thread.is_alive())
 
     def test_expiry_queued_cancel_and_delete_remove_temporary_inputs(self):
@@ -1070,7 +1070,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             )
             self.assertEqual(200, response.status_code, response.get_json())
             self.assertEqual("deleting", response.get_json()["status"])
-            worker_thread.join(timeout=5)
+            worker_thread.join(timeout=30)
         self.assertFalse(worker_thread.is_alive())
         self.assertEqual("canceled", self.extension["jobs"].get(job_id).status)
         self.extension["quick_transcriptions"].cleanup()

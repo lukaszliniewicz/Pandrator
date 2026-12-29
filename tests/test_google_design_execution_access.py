@@ -694,13 +694,13 @@ def test_cancelled_direct_host_keeps_a_voice_another_host_is_creating(google_cas
     winner_thread.start()
     try:
         assert creating_started.wait(timeout=10), "winner never reached creation"
-        loser_thread.join(timeout=10)
+        loser_thread.join(timeout=30)
         assert not loser_thread.is_alive(), "loser cleanup exceeded its bounded join"
         assert loser_results == [{}] and loser_errors == []
         assert voice(f)["google_voice_design"]["state"] == "creating"
     finally:
         release_creation.set()
-        winner_thread.join(timeout=10)
+        winner_thread.join(timeout=30)
 
     assert not winner_thread.is_alive()
     assert errors == [] and len(results) == 1

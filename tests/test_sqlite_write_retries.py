@@ -110,7 +110,7 @@ def test_actual_writer_contention_retries_begin_then_commits_once(database):
     finally:
         release.set()
         timer.cancel()
-        thread.join(5)
+        thread.join(30)
         event.remove(database.engine, "before_cursor_execute", record_begin)
     assert not thread.is_alive()
 

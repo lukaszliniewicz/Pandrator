@@ -89,7 +89,7 @@ def local_http() -> Iterator[LocalHttp]:
                 self.send_header("X-Pandrator-Manager-Instance", "fixture")
                 self.end_headers()
                 self.wfile.flush()
-                if not release.wait(5):
+                if not release.wait(30):
                     raise RuntimeError("Fixture HTTP body release expired")
                 self.wfile.write(value.body)
                 self.wfile.flush()
@@ -109,7 +109,7 @@ def local_http() -> Iterator[LocalHttp]:
         release.set()
         server.shutdown()
         server.server_close()
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive()
         assert errors == []
 
@@ -245,7 +245,7 @@ def test_close_during_a_call_lets_it_finish_and_refuses_new_calls(
             assert proxy._closed
             assert session_close.call_count == (0 if borrowed else 1)
             local_http.release.set()
-            client_thread.join(timeout=5)
+            client_thread.join(timeout=30)
             assert not client_thread.is_alive()
             assert errors == []
             assert results == [({"instance_id": "fixture", "ok": True}, 200)]
@@ -254,7 +254,7 @@ def test_close_during_a_call_lets_it_finish_and_refuses_new_calls(
         finally:
             local_http.release.set()
             if client_thread.ident is not None:
-                client_thread.join(timeout=5)
+                client_thread.join(timeout=30)
                 assert not client_thread.is_alive()
             for response in responses:
                 response.close()

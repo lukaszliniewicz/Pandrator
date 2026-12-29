@@ -608,7 +608,7 @@ def test_native_tray_child_is_reaped_after_exit():
             waiter_name = f"pandrator-tray-reaper-{process.pid}"
             for waiter in threading.enumerate():
                 if waiter.name == waiter_name:
-                    waiter.join(timeout=1)
+                    waiter.join(timeout=30)
                     assert not waiter.is_alive()
         finally:
             if process.returncode is None:

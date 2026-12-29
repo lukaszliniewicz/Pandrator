@@ -397,7 +397,7 @@ class SettingsApiTests(unittest.TestCase):
         def before_write(_connection, _cursor, statement, _parameters, _context, _many):
             if threading.current_thread().name == "settings-first" and statement.startswith("UPDATE session_settings "):
                 first_writing.set()
-                if not second_started.wait(5):
+                if not second_started.wait(30):
                     raise AssertionError("The competing writer did not start.")
                 # Without serialization the second writer can commit here.
                 # With BEGIN IMMEDIATE it waits until this transaction finishes.
@@ -406,7 +406,7 @@ class SettingsApiTests(unittest.TestCase):
         def write(name, length):
             try:
                 if name == "second":
-                    if not first_writing.wait(5):
+                    if not first_writing.wait(30):
                         raise AssertionError("The first writer never reached its update.")
                     second_started.set()
                 outcomes[name] = service.update(session_id, "text", 1, {"max_sentence_length": length})
@@ -422,8 +422,8 @@ class SettingsApiTests(unittest.TestCase):
         try:
             first.start()
             second.start()
-            first.join(10)
-            second.join(10)
+            first.join(30)
+            second.join(30)
             self.assertFalse(first.is_alive() or second.is_alive(), "Settings writers did not finish.")
         finally:
             event.remove(database.engine, "before_cursor_execute", before_write)

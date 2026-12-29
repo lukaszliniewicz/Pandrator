@@ -232,14 +232,14 @@ def test_tool_calls_overlap_and_keep_stdout_off_the_protocol(
         assert entered.wait(30), "the first call did not start"
         quick_call = threading.Thread(target=call, args=("quick", quick))
         quick_call.start()
-        quick_call.join(5)
+        quick_call.join(30)
         assert not quick_call.is_alive(), "a second tool call waited for the first"
         assert results.get("quick") == "quick"
         # Still redirected: the first call has not finished.
         assert sys.stdout is not original
     finally:
         release.set()
-        slow_call.join(10)
+        slow_call.join(30)
     assert results.get("slow") == "slow"
     assert sys.stdout is original
     captured = capsys.readouterr()

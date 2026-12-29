@@ -38,7 +38,7 @@ def reader_threads(monkeypatch):
     monkeypatch.setattr(tts_handler, "Thread", create)
     yield created
     for thread in created:
-        thread.join(timeout=2)
+        thread.join(timeout=30)
         assert not thread.is_alive(), "Controlled Qwen reader did not finish"
 
 

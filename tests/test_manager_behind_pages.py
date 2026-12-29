@@ -514,7 +514,7 @@ def test_a_source_that_hangs_is_asked_once_and_holds_nothing_up(application):
     ]
     assert thread.daemon
     release.set()
-    thread.join(10)
+    thread.join(30)
     assert check.read()["manager"]["available"] == "99.0.0"
 
 

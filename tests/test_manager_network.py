@@ -874,7 +874,7 @@ class ManagerBehindLoopbackProxyTests(unittest.TestCase):
 
         def stop():
             server.close()
-            thread.join(timeout=5)
+            thread.join(timeout=30)
 
         self.addCleanup(stop)
         return free_port

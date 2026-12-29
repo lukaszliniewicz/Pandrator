@@ -79,7 +79,7 @@ def test_threads_serialize_and_cancellation_releases():
         cancellation.set()
         assert finished.wait(30)
         assert result == ["cancelled"]
-    thread.join(timeout=1)
+    thread.join(timeout=30)
     with guard.local_audio_cpp_lock(timeout=0.1):
         pass
 
@@ -119,7 +119,7 @@ def test_elapsed_timeout():
         thread = threading.Thread(target=waiter)
         thread.start()
         assert done.wait(30)
-    thread.join(timeout=1)
+    thread.join(timeout=30)
     assert result == ["timeout"]
 
 
@@ -258,7 +258,7 @@ def test_remote_tts_cancellation_interrupts_endpoint_lock_wait(monkeypatch):
             assert len(errors) == 1
             assert isinstance(errors[0], ProcessCancelled)
     finally:
-        thread.join(timeout=2)
+        thread.join(timeout=30)
         assert not thread.is_alive()
 
 

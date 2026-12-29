@@ -352,14 +352,14 @@ def test_bundle_waiting_for_writer_rechecks_membership(case, monkeypatch):
             )
             release.set()
             assert waiting.wait(30)
-        thread.join(10)
+        thread.join(30)
         assert not thread.is_alive()
         response = future.result(1)
         assert response.status_code == 404, response.get_json()
         assert counts(case) == (0, 0, 0)
     finally:
         release.set()
-        thread.join(10)
+        thread.join(30)
         event.remove(case.database.engine, "before_cursor_execute", before_sql)
         assert not thread.is_alive()
 

@@ -180,7 +180,7 @@ def test_a_stop_ends_a_start_but_not_a_change_of_access(managed_client):
             "/v1/application/start", headers={**headers, "Idempotency-Key": "start"}, json={}
         )
         for stop in stops:
-            stop.join(10)
+            stop.join(30)
         assert ended and ended[0]
 
         ended.clear()
@@ -202,7 +202,7 @@ def test_a_stop_ends_a_start_but_not_a_change_of_access(managed_client):
             },
         )
         for stop in stops:
-            stop.join(10)
+            stop.join(30)
     assert changed.status_code == 200, changed.json
     assert ended and not any(ended)
 

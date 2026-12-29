@@ -435,7 +435,7 @@ class _FakeSpeechServer:
     def __exit__(self, *_args):
         self.httpd.shutdown()
         self.httpd.server_close()
-        self.thread.join(timeout=2)
+        self.thread.join(timeout=30)
 
 
 def _wav_audio() -> bytes:

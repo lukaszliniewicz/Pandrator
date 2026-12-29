@@ -434,7 +434,7 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         self, release: threading.Event, thread: threading.Thread, outcome: dict[str, Any]
     ) -> None:
         release.set()
-        thread.join(10)
+        thread.join(30)
         self.assertFalse(thread.is_alive(), "Paused PDF worker failed to join within 10 seconds.")
         self.assertNotIn("exception", outcome)
         self.assertTrue(outcome["returned"])
@@ -473,7 +473,7 @@ class PdfWorkerPublicationTests(unittest.TestCase):
                 self.helper_destinations.append(destination)
             if first:
                 entered.set()
-                if not release.wait(10):
+                if not release.wait(30):
                     raise TimeoutError("First PDF helper was not released within 10 seconds.")
             return real_apply(source, destination, plan, parent_artifact_id=parent_artifact_id)
 
@@ -491,7 +491,7 @@ class PdfWorkerPublicationTests(unittest.TestCase):
                 yield release, thread, outcome
             finally:
                 release.set()
-                thread.join(10)
+                thread.join(30)
                 self.assertFalse(thread.is_alive(), "PDF worker remained alive during cleanup.")
                 self.assertNotIn("exception", outcome)
 

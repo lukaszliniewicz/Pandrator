@@ -314,7 +314,7 @@ def _start_health_server(responder):
 def _stop_health_server(server, thread):
     server.shutdown()
     server.server_close()
-    thread.join(timeout=5)
+    thread.join(timeout=30)
 
 
 class ReleaseTrustTests(unittest.TestCase):
@@ -3679,10 +3679,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             child.wait(timeout=5)
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            thread.join(timeout=30)
             proxy.shutdown()
             proxy.server_close()
-            proxy_thread.join(timeout=5)
+            proxy_thread.join(timeout=30)
 
 
 if __name__ == "__main__":

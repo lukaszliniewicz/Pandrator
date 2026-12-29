@@ -85,7 +85,7 @@ def engine():
     yield Engine
     server.shutdown()
     server.server_close()
-    thread.join(timeout=5)
+    thread.join(timeout=30)
 
 
 class Studio:

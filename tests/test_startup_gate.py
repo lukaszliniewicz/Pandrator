@@ -483,7 +483,7 @@ def test_g5_a_worker_waits_while_the_server_prepares(tmp_path: Path) -> None:
             assert returned.wait(30)
         finally:
             returned.set()
-            waiter.join(timeout=5)
+            waiter.join(timeout=30)
     finally:
         startup_status._reset()
 

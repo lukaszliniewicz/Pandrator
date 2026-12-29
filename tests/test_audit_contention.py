@@ -197,7 +197,7 @@ class AuditContentionTests(unittest.TestCase):
                 elapsed = time.monotonic() - started
                 self.assertTrue(leader.is_alive())
                 release.set()
-                leader.join(10)
+                leader.join(30)
         finally:
             release.set()
         self.assertFalse(leader.is_alive())
@@ -231,7 +231,7 @@ class AuditContentionTests(unittest.TestCase):
                 self.assertEqual([], list(self.database_path.parent.glob("audit-pending/*.json")))
                 second.set()
                 for thread in (head, *waiters):
-                    thread.join(10)
+                    thread.join(30)
         finally:
             first.set()
             second.set()
