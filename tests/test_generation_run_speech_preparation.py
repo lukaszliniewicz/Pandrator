@@ -635,6 +635,38 @@ def test_binder_replacement_and_ineligibility_clear_source_compatibility(run_pro
     assert PROJECT_SPEECH_INPUT_KEY not in snapshot["tts"]
 
 
+def test_a_step_by_step_run_speaks_with_the_voice_kept_in_the_project(run_project, monkeypatch):
+    """Such a run names the service as people read it, and a guest cannot open the library."""
+    from pandrator.web.project_speech_references import speech_reference_selector_hash
+    from pandrator.web.project_tts_settings import bind_project_tts_reference
+    from pandrator.web.settings_policy import adapt_runtime_settings
+    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SELECTOR_KEY
+
+    p = run_project.p
+    body(save(p))
+    stored = reference(p)
+    settings, _digest = run_project.service.settings.resolve(p.source["id"])
+    with p.r.f.case.database.snapshot_session() as session:
+        selector = session.scalar(select(m.ProjectSpeechReference.selector_json).where(
+            m.ProjectSpeechReference.slot_key == "tts"))
+    runtime = adapt_runtime_settings("tts", settings["tts"])
+    assert runtime["service"] != settings["tts"]["service"]
+    monkeypatch.setattr(
+        "pandrator.web.project_tts_settings.require_current_voice_library_read",
+        lambda *_a, **_k: pytest.fail("the library was opened"),
+    )
+    for tts in (settings["tts"], runtime):
+        snapshot = {"tts": tts}
+        for _again in range(2):
+            with p.r.f.case.database.snapshot_session() as session:
+                bind_project_tts_reference(session, p.source["id"], snapshot)
+            assert snapshot["tts"][PROJECT_SPEECH_INPUT_KEY] == stored.pin
+            # What an earlier version recorded under the other name counts too.
+            snapshot["tts"][PROJECT_SPEECH_SELECTOR_KEY] = speech_reference_selector_hash(
+                {**selector, "service": tts["service"]}
+            )
+
+
 def test_voice_rebinding_strips_narrator_source_compatibility():
     from pandrator.web.generation_cast_runtime import (
         apply_resolved_binding,

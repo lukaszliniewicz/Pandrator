@@ -46,6 +46,7 @@ from .database import Database
 from .domain_blueprints import DomainBlueprints
 from .http_serialization import model_payload as _model_dict
 from .models import Provider, ProviderModel, utcnow
+from .network_reach import workspace_reach
 from .provider_access import (
     ProviderScopeInvalid,
     member_model_catalogue,
@@ -290,6 +291,25 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
 
         return wrapped
 
+    def refused_address(base_url, provider_id=None):
+        """The answer to an address this workspace may not use, asked before the write.
+
+        Looking up a name can take seconds, which no writer should wait for. An
+        address saved earlier may stay; the call itself refuses it.
+        """
+        with database.snapshot_session() as db_session:
+            namespace, _access = scope(db_session, action=WorkspaceAction.MANAGE)
+            reach = workspace_reach(db_session, namespace.workspace_id)
+            saved = provider_in_namespace(db_session, provider_id, namespace) if provider_id else None
+            unchanged = saved is not None and saved.base_url == base_url
+        if reach is None or unchanged or not str(base_url or "").strip():
+            return None
+        try:
+            reach.require_url(str(base_url).strip())
+        except ValueError as error:
+            return error_response("address_not_allowed", str(error), 422)
+        return None
+
     @app.get("/api/v1/providers")
     @require_auth
     @scoped_errors
@@ -350,6 +370,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 raise ValueError("The legacy secret_ref uses an unsupported credential scheme.")
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
+        refusal = refused_address(payload.base_url)
+        if refusal is not None:
+            return refusal
         try:
             with database.immediate_session() as db_session:
                 namespace, _access = scope(db_session, action=WorkspaceAction.MANAGE)
@@ -433,6 +456,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
         payload = ProviderUpdate.model_validate(request.get_json(silent=True) or {})
         conflict_label = str(payload.label or "").strip()
+        refusal = refused_address(payload.base_url, provider_id)
+        if refusal is not None:
+            return refusal
         try:
             with database.immediate_session() as db_session:
                 namespace, _access = scope(db_session, action=WorkspaceAction.MANAGE)
@@ -1061,6 +1087,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 return error_response(
                     "revision_conflict", "The provider changed in another client.", 409
                 )
+            reach = workspace_reach(db_session, current_namespace.workspace_id)
         discovery = discover_provider_models(
             {
                 "provider": provider.provider_key,
@@ -1068,6 +1095,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 "api_key_env": credential.environment_variable,
                 "api_key": credential.value,
                 "models": existing_ids,
+                "network_reach": reach,
             }
         )
         detected = list(discovery.models) if discovery.source != "preserved" else []

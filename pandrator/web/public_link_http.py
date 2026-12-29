@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -67,12 +68,27 @@ def csrf_valid(context: ProjectLinkContext, supplied: object) -> bool:
     )
 
 
-# Reviewed source inventory, 2026-11-01. These are complete registered templates,
-# never prefix permissions. New endpoints need an explicit entry and root proof.
+# These are complete registered templates, never prefix permissions. A new route is
+# entered here with its proof, or in the list of deliberate refusals in
+# tests/test_public_link_http_policy.py, which fails until one of the two is done.
 # The routes of other resources, with the methods a link may use, are ITEM_RULES.
 _SESSION_RULES: dict[str, frozenset[str]] = {
     "": frozenset({"GET", "PATCH", "DELETE"}),
+    "/restore": frozenset({"POST"}),
+    "/agent-runs": frozenset({"GET", "POST"}),
+    "/audiobook-generation-preparation": frozenset({"POST"}),
+    "/audiobook-segmentation-preview": frozenset({"POST"}),
+    "/audiobook-setup": frozenset({"GET", "PATCH"}),
+    "/voice-setup": frozenset({"GET", "PATCH"}),
+    "/transcription-readiness": frozenset({"POST"}),
+    "/speech-plan/preview": frozenset({"POST"}),
+    "/speech-plan/selection": frozenset({"POST"}),
+    "/speech-plan/selection-preview": frozenset({"POST"}),
+    "/speech-plan/selection-context": frozenset({"POST"}),
+    "/speech-plan/selection-batch": frozenset({"POST"}),
+    "/speech-plan/selection-batch-preview": frozenset({"POST"}),
     "/sources/<artifact_id>/left-out": frozenset({"GET"}),
+    "/sources/<artifact_id>/left-out/restore": frozenset({"POST"}),
     "/generation-plan": frozenset({"POST"}),
     "/generation-plan/topology": frozenset({"POST"}),
     "/generation-plan/topology/batch": frozenset({"POST"}),
@@ -218,7 +234,9 @@ def _identifier(value: Any) -> str:
     return value
 
 
-def _prove_session(session: Session, context: ProjectLinkContext, session_id: Any) -> str:
+def _prove_session(
+    session: Session, context: ProjectLinkContext, session_id: Any, *, in_trash: bool = False
+) -> str:
     identifier = _identifier(session_id)
     require_session_access(
         session,
@@ -229,7 +247,8 @@ def _prove_session(session: Session, context: ProjectLinkContext, session_id: An
     if (
         session.scalar(
             select(m.SessionRecord.id).where(
-                m.SessionRecord.id == identifier, m.SessionRecord.trashed_at.is_(None)
+                m.SessionRecord.id == identifier,
+                true() if in_trash else m.SessionRecord.trashed_at.is_(None),
             )
         )
         is None
@@ -317,17 +336,11 @@ def _secondary(
     if "session_id" in arguments:
         if "artifact_id" in arguments:
             _prove_artifact(session, context, arguments["artifact_id"], primary_session)
-        if "revision_id" in arguments:
-            actual = session.scalar(
-                select(m.GenerationPlan.session_id)
-                .join(
-                    m.GenerationPlanRevision,
-                    m.GenerationPlanRevision.plan_id == m.GenerationPlan.id,
-                )
-                .where(m.GenerationPlanRevision.id == _identifier(arguments["revision_id"]))
-            )
-            if actual != primary_session:
-                raise _denied()
+        if (
+            "revision_id" in arguments
+            and _plan_revision_session(session, arguments["revision_id"]) != primary_session
+        ):
+            raise _denied()
         if "attachment_id" in arguments:
             actual = session.scalar(
                 select(m.SessionSource.session_id).where(
@@ -398,6 +411,60 @@ def _secondary(
             )
             if actual != primary_session:
                 raise _denied()
+
+
+def _plan_revision_session(session: Session, revision_id: Any) -> str | None:
+    return session.scalar(
+        select(m.GenerationPlan.session_id)
+        .join(m.GenerationPlanRevision, m.GenerationPlanRevision.plan_id == m.GenerationPlan.id)
+        .where(m.GenerationPlanRevision.id == _identifier(revision_id))
+    )
+
+
+# Identifiers inside a request, and how the project they belong to is found.
+_BODY_PARENTS: dict[str, Callable[[Session, Any], str | None]] = {
+    "revision_id": _plan_revision_session,
+    "speech_plan_revision_id": _plan_revision_session,
+    "segment_id": lambda session, value: owning_session_id(
+        session, "generation_segment", {"segment_id": _identifier(value)}
+    ),
+    "generation_run_id": lambda session, value: owning_session_id(
+        session, "generation_run", {"run_id": _identifier(value)}
+    ),
+    "settings_source_run_id": lambda session, value: owning_session_id(
+        session, "generation_run", {"run_id": _identifier(value)}
+    ),
+}
+# The requests whose identifiers are proved here, before the service reads them.
+_PROVED_BODIES = frozenset(
+    {
+        _SESSION_PREFIX + "/agent-runs",
+        _SESSION_PREFIX + "/audiobook-generation-preparation",
+        _SESSION_PREFIX + "/speech-plan/preview",
+        _SESSION_PREFIX + "/speech-plan/selection",
+        _SESSION_PREFIX + "/speech-plan/selection-preview",
+        _SESSION_PREFIX + "/speech-plan/selection-context",
+        _SESSION_PREFIX + "/speech-plan/selection-batch",
+        _SESSION_PREFIX + "/speech-plan/selection-batch-preview",
+    }
+)
+
+
+def _prove_body(
+    session: Session, context: ProjectLinkContext, session_id: str, body: Any
+) -> None:
+    """Every identifier in the request belongs to the project the link was given for."""
+    if not isinstance(body, dict):
+        return
+    changes = body.get("changes")
+    for part in [body, *(changes if isinstance(changes, list) else [])]:
+        if not isinstance(part, dict):
+            raise _denied()
+        for key, parent in _BODY_PARENTS.items():
+            if part.get(key) is not None and parent(session, part[key]) != session_id:
+                raise _denied()
+        if part.get("source_artifact_id") is not None:
+            _prove_artifact(session, context, part["source_artifact_id"], session_id)
 
 
 def _single(mapping: Any, key: str) -> Any:
@@ -485,7 +552,22 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
                 and not common
                 and not review
             ):
-                primary_session = _prove_session(session, link_context, arguments["session_id"])
+                primary_session = _prove_session(
+                    session,
+                    link_context,
+                    arguments["session_id"],
+                    in_trash=rule == _SESSION_PREFIX + "/restore",
+                )
+                if (
+                    rule == _SESSION_PREFIX
+                    and method == "DELETE"
+                    and primary_session == link_context.link.get("root_session_id")
+                ):
+                    # The project itself: the link would end with it, and nobody
+                    # who came through the link could bring it back.
+                    raise _denied()
+                if rule in _PROVED_BODIES:
+                    _prove_body(session, link_context, primary_session, body)
             elif item is not None and method in item[1] and not common and not review:
                 primary_session = _prove_item(session, link_context, item[0], arguments)
             elif catalogue:

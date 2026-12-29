@@ -239,7 +239,6 @@ def test_project_read_edit_run_and_export_routes(case: Case, manager) -> None:
     routes = [
         ("", "GET"),
         ("", "PATCH"),
-        ("", "DELETE"),
         ("/subtitles/catalog", "GET"),
         ("/subtitles/review", "GET"),
         ("/subtitles/<stage>/review", "POST"),
@@ -254,6 +253,13 @@ def test_project_read_edit_run_and_export_routes(case: Case, manager) -> None:
         ("/media-edit/render", "POST"),
         ("/comparison-exports", "POST"),
         ("/sound-plan/mix", "GET"),
+        ("/voice-setup", "GET"),
+        ("/voice-setup", "PATCH"),
+        ("/audiobook-setup", "GET"),
+        ("/audiobook-setup", "PATCH"),
+        ("/audiobook-segmentation-preview", "POST"),
+        ("/transcription-readiness", "POST"),
+        ("/agent-runs", "GET"),
     ]
     for suffix, method in routes:
         arguments = {"session_id": case.source_id}
@@ -279,6 +285,25 @@ def test_project_read_edit_run_and_export_routes(case: Case, manager) -> None:
         method="HEAD",
         arguments={"artifact_id": case.translation_id},
     )
+
+
+def test_the_project_itself_stays_but_a_language_version_can_go_and_come_back(
+    case: Case, manager
+) -> None:
+    from pandrator.web.model_base import utcnow
+
+    rule = "/api/v1/sessions/<session_id>"
+    with case.database.session() as session:
+        language = session.scalar(
+            select(SessionRecord.id).where(
+                SessionRecord.project_id == case.project_id, SessionRecord.id != case.source_id
+            )
+        )
+    denied(case, manager, rule, "DELETE", arguments={"session_id": case.source_id})
+    assert allowed(case, manager, rule, "DELETE", arguments={"session_id": language})
+    with case.database.immediate_session() as session:
+        session.get(SessionRecord, language).trashed_at = utcnow()
+    assert allowed(case, manager, rule + "/restore", "POST", arguments={"session_id": language})
 
 
 def test_reviewer_closed_operation_set(case: Case) -> None:
@@ -677,6 +702,115 @@ def test_generation_and_batch_parent_proofs_and_narrow_lease_exception(case: Cas
         arguments=arguments,
         body={"lease_token": "synthetic", "api_key": None},
     )
+
+
+def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case, manager) -> None:
+    """The generation dialog, the preview and the edits of a passage carry identifiers."""
+    from pandrator.web import models as m
+
+    items = []
+    with case.database.immediate_session() as session:
+        foreign = session.scalar(
+            select(SessionRecord.id).where(SessionRecord.project_id == case.other_project_id)
+        )
+        for project_id, source in [
+            (case.project_id, case.source_id), (case.other_project_id, foreign),
+        ]:
+            plan = m.GenerationPlan(session_id=source)
+            session.add(plan)
+            session.flush()
+            revision = m.GenerationPlanRevision(
+                plan_id=plan.id, revision_number=1, content_hash="revision"
+            )
+            session.add(revision)
+            session.flush()
+            segment = m.GenerationSegment(plan_revision_id=revision.id, ordinal=0, text="Synthetic")
+            run = m.GenerationRun(session_id=source, plan_revision_id=revision.id)
+            agent_run = m.AgentRun(session_id=source, kind="clean_source")
+            text = Artifact(
+                workspace_id=case.workspace_id, project_id=project_id, session_id=source,
+                kind="text", role="source", relative_path=f"{source}.txt",
+            )
+            session.add_all([segment, run, agent_run, text])
+            session.flush()
+            items.append((revision.id, segment.id, run.id, agent_run.id, text.id))
+    good, bad = items
+    words = {"revision_id": 0, "segment_id": 1}
+    requests = [
+        ("/audiobook-generation-preparation",
+         {"speech_plan_revision_id": 0, "settings_source_run_id": 2}),
+        ("/speech-plan/preview", words | {"generation_run_id": 2}),
+        ("/speech-plan/selection", words),
+        ("/speech-plan/selection-preview", words),
+        ("/speech-plan/selection-context", words),
+        ("/agent-runs", {"source_artifact_id": 4}),
+    ]
+    own = {"session_id": case.source_id}
+    for suffix, fields in requests:
+        rule = "/api/v1/sessions/<session_id>" + suffix
+        body = {key: good[index] for key, index in fields.items()}
+        assert allowed(case, manager, rule, "POST", arguments=own, body=body), suffix
+        denied(case, manager, rule, "POST", arguments={"session_id": foreign}, body=body)
+        for key, index in fields.items():
+            denied(case, manager, rule, "POST", arguments=own, body=body | {key: bad[index]})
+            denied(case, manager, rule, "POST", arguments=own, body=body | {key: new_id()})
+    for suffix in ["/speech-plan/selection-batch", "/speech-plan/selection-batch-preview"]:
+        rule = "/api/v1/sessions/<session_id>" + suffix
+        change = {key: good[index] for key, index in words.items()}
+        assert allowed(case, manager, rule, "POST", arguments=own, body={"changes": [change]})
+        for wrong in [change | {"segment_id": bad[1]}, change | {"revision_id": bad[0]}, "text"]:
+            denied(case, manager, rule, "POST", arguments=own, body={"changes": [change, wrong]})
+    for rule, method, argument, index in [
+        ("/api/v1/generation-runs/<run_id>/repair-timing", "POST", "run_id", 2),
+        ("/api/v1/agent-runs/<run_id>/steps", "GET", "run_id", 3),
+        ("/api/v1/agent-runs/<run_id>/accept", "POST", "run_id", 3),
+        ("/api/v1/agent-runs/<run_id>/resume", "POST", "run_id", 3),
+    ]:
+        assert allowed(case, manager, rule, method, arguments={argument: good[index]}), rule
+        denied(case, manager, rule, method, arguments={argument: bad[index]})
+    restore = "/api/v1/sessions/<session_id>/sources/<artifact_id>/left-out/restore"
+    assert allowed(case, manager, restore, "POST", arguments=own | {"artifact_id": good[4]})
+    denied(case, manager, restore, "POST", arguments=own | {"artifact_id": bad[4]})
+
+
+# What a guest may not do in a project, and why. A new route belongs here or in
+# _SESSION_RULES and ITEM_RULES; the test below fails until somebody has decided.
+_REFUSED_TO_GUESTS = {
+    # Ending or emptying the project is for those who own it.
+    ("/purge", "POST"),
+    ("/purge-admissions", "POST"),
+    ("/purge-inspections", "POST"),
+    ("/purge-preview", "GET"),
+    ("/reindex", "POST"),
+    # These make a project of their own, or put this one into the owner's folders.
+    ("/bundle", "POST"),
+    ("/forks", "POST"),
+    ("/project-folders", "PUT"),
+    ("/sources/start-new-session", "POST"),
+    # The owner's computer would fetch an address a stranger chose.
+    ("/sources/url", "POST"),
+    # The raw store of glossary, cast and pronunciations; the pages use their own routes.
+    ("/knowledge/<kind>", "GET"),
+    ("/knowledge/<kind>", "POST"),
+}
+
+
+def test_every_project_route_is_open_to_a_guest_or_refused_on_purpose(tmp_path) -> None:
+    from pandrator.web.api import create_app
+    from pandrator.web.public_link_http import _SESSION_PREFIX, _SESSION_RULES
+
+    app = create_app(data_root=tmp_path, testing=True)
+    served = {
+        (rule.rule.removeprefix(_SESSION_PREFIX), method)
+        for rule in app.url_map.iter_rules()
+        if rule.rule == _SESSION_PREFIX or rule.rule.startswith(_SESSION_PREFIX + "/")
+        for method in rule.methods - {"HEAD", "OPTIONS"}
+    }
+    app.extensions["pandrator"]["database"].engine.dispose()
+    opened = {(suffix, method) for suffix, methods in _SESSION_RULES.items() for method in methods}
+    assert not opened & _REFUSED_TO_GUESTS
+    assert sorted(served - opened - _REFUSED_TO_GUESTS) == []
+    assert sorted((opened | _REFUSED_TO_GUESTS) - served) == []
 
 
 def test_static_allowlist_matches_current_backend_registration_templates() -> None:

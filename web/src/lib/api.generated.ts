@@ -8256,6 +8256,45 @@ export interface components {
             /** Offset */
             offset: number;
         };
+        /** ListedProjectLink */
+        ListedProjectLink: {
+            /**
+             * Ended
+             * @description Why the link opens nothing any more, or null while it works.
+             */
+            ended: ("revoked" | "expired" | "password_changed" | "issuer_left" | "translation_changed" | "unavailable") | null;
+            /** Expires At */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "manage_project" | "review_translation";
+            /** Project Id */
+            project_id: string;
+            /** Revision */
+            revision: number;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Root Session Id */
+            root_session_id: string;
+            /** Target Artifact Id */
+            target_artifact_id: string | null;
+            /** Target Composition Hash */
+            target_composition_hash: string | null;
+            /** Target Hash */
+            target_hash: string | null;
+            /** Target Revision Id */
+            target_revision_id: string | null;
+            /** Target Revision Number */
+            target_revision_number: number | null;
+            /** Target Session Id */
+            target_session_id: string | null;
+        };
         /** LoginRequest */
         LoginRequest: {
             /**
@@ -9494,7 +9533,7 @@ export interface components {
         /** ProjectLinkListResponse */
         ProjectLinkListResponse: {
             /** Items */
-            items: components["schemas"]["ProjectLink"][];
+            items: components["schemas"]["ListedProjectLink"][];
         };
         /** ProjectLinkResponse */
         ProjectLinkResponse: {

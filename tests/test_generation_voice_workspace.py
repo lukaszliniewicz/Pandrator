@@ -14,16 +14,19 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
-from pandrator.web import plan_blocks
+from pandrator.web import generation_audio_identity, plan_blocks
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import (
+    IDENTITY_KEY,
     AudioIdentityContext,
     _material_settings,
     identity_for_storage,
+    identity_matches,
+    stored_take_reuse_reason,
 )
 from pandrator.web.generation_cast_runtime import resolve_binding
 from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
@@ -520,3 +523,35 @@ def test_audio_cpp_identity_resolves_own_sample_for_identical_alias(case):
             == {"schema_version", "settings_hash", "voice_reference_hash"}
             for identity in identities
         )
+
+
+@pytest.mark.parametrize("service", ["audio_cpp", "silero"])
+def test_a_reader_without_the_library_does_not_see_recordings_as_changed(case, monkeypatch, service):
+    """A guest with a project link learns nothing of the library, not even that a voice changed."""
+    from pandrator.web import generation_voice_references as references
+    from pandrator.web.access.contracts import WorkspaceNotFound
+
+    def identity(index=0, voice="Shared"):
+        with case.database.session() as session:
+            context = AudioIdentityContext(session, {"tts": {"service": service, "voice": voice}})
+            return context.for_segment(plan_blocks.block_by_id(session, case.segments[index]))
+
+    def verdict(stored, expected):
+        return stored_take_reuse_reason(
+            "completed", "completed", "current", {IDENTITY_KEY: identity_for_storage(stored)}, expected
+        )
+
+    owner = identity()
+    assert verdict({**owner, "voice_reference_hash": "0" * 64}, owner) == "voice_reference_changed"
+
+    def closed(*_args):
+        raise WorkspaceNotFound()
+
+    monkeypatch.setattr(references, "require_current_voice_library_read", closed)
+    monkeypatch.setattr(generation_audio_identity, "require_current_voice_library_read", closed)
+    guest, other = identity(), identity(voice="Nobody")
+    assert guest["voice_reference_hash"] == other["voice_reference_hash"]
+    # Both ways: what the owner recorded for the guest, and what the guest records for the owner.
+    assert verdict(owner, guest) == verdict(guest, owner) == "reusable"
+    assert identity_matches(guest, owner) and identity_matches(owner, guest)
+    assert verdict(owner, other) == "generation_settings_changed"

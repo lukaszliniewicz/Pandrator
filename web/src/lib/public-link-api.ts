@@ -3,6 +3,7 @@ import { apiJson, type ApiMutationAttempt } from './api';
 import type { components } from './api.generated';
 
 export type ProjectLink = components['schemas']['ProjectLink'];
+export type ListedProjectLink = components['schemas']['ListedProjectLink'];
 export type PublicSharingSettings =
   components['schemas']['PublicSharingSettingsResponse'];
 export type ReviewSubmission = components['schemas']['LinkSubmissionSummary'];
@@ -32,7 +33,7 @@ export const publicLinkApi = {
       })
     }),
   list: (projectId: string) =>
-    apiJson<{ items: ProjectLink[] }>(
+    apiJson<{ items: ListedProjectLink[] }>(
       `/projects/${encodeURIComponent(projectId)}/links`
     ),
   create: (

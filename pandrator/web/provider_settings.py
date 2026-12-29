@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 
 from pandrator.logic.llm_handler import provider_request_options
+from pandrator.logic.network_reach import NetworkReach
 from pandrator.runtime import DataPaths
 
 from .credential_identity import CredentialNamespace
@@ -24,6 +25,7 @@ from .credentials import (
 )
 from .database import Database
 from .models import Provider, ProviderModel
+from .network_reach import workspace_reach
 from .provider_identity import NONINITIAL_LLM_PROVIDER_KEYS, provider_namespace
 
 LLM_PROVIDER_PROFILES: tuple[dict[str, Any], ...] = (
@@ -247,6 +249,7 @@ def _build_scoped_settings(
     model_rows: list[ProviderModel],
     namespace: CredentialNamespace,
     request_timeout_seconds: int | None,
+    reach: NetworkReach | None,
 ) -> tuple[SimpleNamespace, str]:
     provider_key = str(provider.provider_key or "").strip().lower()
     if provider_key not in NONINITIAL_LLM_PROVIDER_KEYS:
@@ -307,6 +310,7 @@ def _build_scoped_settings(
         "models": [_model_record(row) for row in rows],
         "models_explicit": True,
         "request_options": request_options,
+        "network_reach": reach,
     }
     return (
         SimpleNamespace(
@@ -387,6 +391,7 @@ def build_llm_settings(
             )
         )
         model_rows = list(session.scalars(model_statement.order_by(*model_order)).all())
+        reach = workspace_reach(session, namespace.workspace_id)
 
     if not namespace.host_credentials_allowed:
         provider, selected_row = _select_scoped_provider_model(
@@ -403,6 +408,7 @@ def build_llm_settings(
             [row for row in model_rows if row.provider_id == provider.id],
             namespace,
             request_timeout_seconds,
+            reach,
         )
 
     if provider_scope and not providers:

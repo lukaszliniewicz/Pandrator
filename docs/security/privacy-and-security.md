@@ -18,7 +18,7 @@ vulnerability reporting form; see [SECURITY.md](../../SECURITY.md).
 | Cloud TTS | Speech text, voice/model identifiers, optional reference material | Configured speech provider |
 | Passive dispatch | Claimed subtitle batch and context | The model/runtime selected by the MCP host |
 | Optional web research | Query terms and bounded source requests | Configured research service and retrieved sites |
-| URL import | Source URL and media request metadata | Source service and `yt-dlp`-supported network endpoints |
+| URL import (Administrators only) | Source URL and media request metadata | Source service and `yt-dlp`-supported network endpoints |
 
 Local services keep stage data on the host, but backups, operating-system
 telemetry, crash collection, and third-party model wrappers have their own
@@ -85,6 +85,62 @@ instance Administrators can acquire missing models or manage accounts. Personal
 credentials and libraries do not silently become shared through a project copy.
 Read [Solo, accounts and workspaces](../guides/collaboration.md) for setup,
 read-only Can view grants, revocation and recovery.
+
+### Addresses other accounts may use
+
+The owner's own workspace may use any address, such as a language model or a
+speech server on this computer or in the home network. Every other workspace
+may use public addresses only. Otherwise anybody with an account could have
+Pandrator ask the router, a printer or another program on the server, and read
+the answer. This holds for the addresses of language models and speech
+services, for redirects from them, and for everything a job of that workspace
+connects to. Pandrator looks up the name each time and checks every address it
+stands for.
+
+An Administrator can allow single addresses for all accounts, each with its
+port, for instance `192.168.1.4:11434` for a model server that the team shares.
+Accounts that used such a server before this rule existed need that too. The
+Manager and voice conversion (RVC) belong to Pandrator itself and need no
+permission.
+
+Three gaps remain. A name could change its address between the check and the
+connection. `yt-dlp` follows redirects by itself when it imports from a web
+address, which only Administrators can do. If Pandrator reaches the Internet
+through a proxy, a name that only the proxy can look up is not checked.
+
+The folders and programs of the computer are shown to its owner alone, not to
+other accounts or to visitors with a project link.
+
+## What deleting permanently removes
+
+**Delete permanently** removes a project's texts and audio, its exports, and the
+corrections reviewers sent through its links; those links stop working. Copies
+of the project are projects of their own and stay. The hourly maintenance then
+clears what was kept outside the project:
+
+- the texts held by the finished job that made a copy;
+- saved answers to requests, one day after the request;
+- voice previews, once they are older than the time set for logs and temporary
+  history (30 days unless you change it). A preview from which a voice was made
+  belongs to that voice and stays.
+
+Some things stay on purpose:
+
+- **The original file** you uploaded. It belongs to the source library, where
+  other projects can use it.
+- **The text cache**, `cache/text-pipeline.sqlite3` in the data folder. It
+  holds sentences from all books in their spoken form, up to 200,000 entries, so
+  that preparing a book again takes seconds. It does not know which book a
+  sentence came from, and emptying it with every deletion would mean preparing
+  all other books anew. You can delete the file while Pandrator is not running;
+  it is made again.
+- **Costs and the job list**, without the texts. The project's name can stay
+  with them.
+- **Voices** and the recordings and transcripts they were made from.
+- **Backups**, and whatever a provider keeps.
+
+The database reuses the space of deleted rows over time and does not overwrite
+it at once. Full-disk encryption protects what is left there.
 
 ## Optional project links
 

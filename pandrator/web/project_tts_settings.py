@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.speech_performance import resolve_capabilities
+from pandrator.logic.tts_service_identity import normalize_service_id
 from pandrator.runtime import DataPaths
 
 from .access.contracts import AccessContext, ProjectAction
@@ -75,6 +76,21 @@ def _retained_selection(settings: dict[str, Any]) -> tuple[dict[str, Any], dict[
     )
 
 
+def same_choice_hashes(selector: dict[str, Any], settings: dict[str, Any]) -> frozenset[str]:
+    """This choice of a voice under every name its service goes by.
+
+    The settings keep the id of a service. A run that was started step by step has
+    its display name instead, and a connection of one's own is an endpoint there.
+    """
+    service = str(settings.get("service") or settings.get("tts_service") or "")
+    names = {selector["service"], service}
+    if normalize_service_id(service) in {"custom", "openai_compatible"}:
+        names.add(str(settings.get("openai_audio_endpoint") or ""))
+    return frozenset(
+        speech_reference_selector_hash({**selector, "service": name}) for name in names if name
+    )
+
+
 def bind_project_tts_reference(
     session: Session, session_id: str, snapshot: dict[str, Any], *,
     _missing_selection: MissingSpeechSelection | None = None,
@@ -110,10 +126,11 @@ def bind_project_tts_reference(
         return
     selector, selected = selection
     selector_hash = speech_reference_selector_hash(selector)
+    same_choice = same_choice_hashes(selector, settings)
     guard(session)
     if saved_binding is not None and (
         (saved_binding["model"], saved_binding["voice"]) != (selected["model"], selected["voice"])
-        or settings[PROJECT_SPEECH_SELECTOR_KEY] != selector_hash
+        or settings[PROJECT_SPEECH_SELECTOR_KEY] not in same_choice
     ):
         # A new alternate model/voice must not inherit its source run's input.
         saved_binding = None
@@ -134,7 +151,7 @@ def bind_project_tts_reference(
         # Source compatibility belongs only to an unchanged carried pin/binding.
         settings.pop(PROJECT_SPEECH_SOURCE_KEY, None)
         stored = get_project_speech_reference(session, session_id, "tts", authorization_guard=guard)
-        if stored is not None and stored.selector_hash != selector_hash:
+        if stored is not None and stored.selector_hash not in same_choice:
             stored = None
         if stored is not None and saved_reference_gained_transcript(
             session, owner, selector, selected, stored.binding, stored.pin, _proofs=proofs

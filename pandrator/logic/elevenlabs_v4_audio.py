@@ -21,6 +21,7 @@ from .elevenlabs_speech_contracts import (
     ELEVENLABS_V4_TURBO_MODEL,
     _validated_elevenlabs_voice_settings,
 )
+from .network_reach import require_reachable
 from .retry_utils import RETRYABLE_HTTP_STATUSES
 from .tts_io_policy import TtsIoDenied, check_tts_io
 
@@ -257,6 +258,7 @@ def stream_turbo_dialogue_audio(
     if language_code:
         query.append(("language_code", language_code))
     uri = urlunsplit((scheme, netloc, f"{path}{_WEBSOCKET_PATH}", urlencode(query), ""))
+    require_reachable(uri)
     deadline = time.monotonic() + timeout
     text_sent = False
 

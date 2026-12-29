@@ -19,6 +19,7 @@ from pydub import AudioSegment
 from pandrator.logic import tts_handler
 from pandrator.logic.google_tts_audio import is_structured_tts_model
 from pandrator.logic.google_tts_catalogue_http import get_google_voice_catalog
+from pandrator.logic.network_reach import require_reachable
 from pandrator.logic.tts_endpoint_transport import EndpointSessionPool
 from pandrator.logic.tts_retry import TtsRetryPaused
 from pandrator.logic.tts_service_identity import (
@@ -141,6 +142,10 @@ class LegacyTtsAdapter:
         online = False
         if parsed.hostname:
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            try:
+                require_reachable(str(service["api_base"]))
+            except ValueError as error:
+                return TtsHealth(online=False, available=False, reason=str(error))
             try:
                 with socket.create_connection(
                     (parsed.hostname, port),

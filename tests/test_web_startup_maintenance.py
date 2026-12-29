@@ -120,6 +120,12 @@ class StartupMaintenanceTests(unittest.TestCase):
                         "expired_uploads": 4,
                         "source_reset_cleanup": {},
                         "unfinished_dispatch_runs": 0,
+                        "deleted_text": {
+                            "project_copies": 0,
+                            "request_receipts": 0,
+                            "voice_previews": 0,
+                            "voice_preview_jobs": 0,
+                        },
                     },
                     result,
                 )

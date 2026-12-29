@@ -1,6 +1,7 @@
 import { dedupeInflight } from './inflight-dedupe';
 import { sessionApi } from './domain-api';
 import { browserStorageKey } from './browser-identity';
+import { activeProjectLink } from './project-link-context';
 import type { SpeechCatalogueScope } from './speech-catalogue-api';
 import type {
   ItemPage,
@@ -101,6 +102,8 @@ export function getVoiceLibrary(
   force = false,
   scope: SpeechCatalogueScope = {}
 ): Promise<ItemPage<VoiceRecord>> {
+  // The library belongs to the owner. The project keeps a copy of its own voices.
+  if (activeProjectLink()) return Promise.resolve({ items: [] });
   return dedupeInflight(
     voicesSlots,
     speechCatalogueKey(scope),

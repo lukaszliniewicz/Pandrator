@@ -18,7 +18,7 @@ from ..project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from ..project_tts_settings import _retained_selection
+from ..project_tts_settings import _retained_selection, same_choice_hashes
 from ..speech_input_contracts import (
     AUDIO_LIMIT,
     JSON_LIMIT,
@@ -252,9 +252,11 @@ def _freeze_reference(
     if selection is None:
         raise _invalid("Saved TTS settings do not retain a speech selection.")
     selected_selector, selected = selection
-    expected_selector = (cast_binding.model_dump(mode="json")
-                         if cast_binding is not None else selected_selector)
-    if speech_reference_selector(expected_selector) != selector:
+    if cast_binding is not None:
+        agrees = speech_reference_selector(cast_binding.model_dump(mode="json")) == selector
+    else:
+        agrees = reference["selector_hash"] in same_choice_hashes(selected_selector, effective_tts)
+    if not agrees:
         raise _invalid("Saved TTS selector disagrees with effective settings.")
     if binding["model"] != selected["model"]:
         raise _invalid("Saved TTS binding model disagrees with effective settings.")

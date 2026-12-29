@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from .job_identity import job_creation_ownership
 from .models import WorkspaceSetting
 
-HOST_SETTING_KEYS = frozenset({"system.identity", "session.trash_policy", "web.preferences"})
+HOST_SETTING_KEYS = frozenset(
+    {"system.identity", "session.trash_policy", "web.preferences", "network.allowed_addresses"}
+)
 
 
 def settings_workspace_id(

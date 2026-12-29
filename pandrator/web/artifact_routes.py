@@ -19,6 +19,7 @@ from .access.artifact_policy import (
 )
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
 from .access.job_policy import job_visibility_clause
+from .access.local_tools_policy import sees_the_host
 from .access.session_policy import SessionNotFound, require_session_access
 from .accounts.actor_authorization import ActorAuthorizationDenied
 from .accounts.execution_actor import execution_actor_scope
@@ -235,6 +236,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     }
                 )
             records = list(db_session.scalars(statement.limit(limit).offset(offset)).all())
+            with_path = output_only and sees_the_host(db_session, access.actor)
             items = []
             for item in records:
                 serialized = _model_dict(
@@ -264,11 +266,12 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     serialized.pop("relative_path", None)
                     items.append(serialized)
                     continue
-                # The owner UI may copy the server-local path for completed
-                # outputs. The relative managed key remains the durable API
-                # identifier; this presentation field is intentionally
-                # read-only and never accepted back as an input path.
-                serialized["path"] = str(paths.managed_path(item.relative_path).resolve())
+                # The owner may copy the server-local path of a completed output.
+                # The relative managed key remains the durable API identifier;
+                # this presentation field is intentionally read-only and never
+                # accepted back as an input path.
+                if with_path:
+                    serialized["path"] = str(paths.managed_path(item.relative_path).resolve())
                 items.append(serialized)
             return jsonify({"items": items})
 

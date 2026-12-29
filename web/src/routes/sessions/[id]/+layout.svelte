@@ -121,7 +121,10 @@
       await loadSourceProfile();
     },
     customize: () => void openWorkflowCustomizer(),
-    assignFolders: () => (assigningFolders = true)
+    // Folders belong to the people who own the library, never to a guest.
+    assignFolders: appState.projectLink
+      ? undefined
+      : () => (assigningFolders = true)
   };
   setContext(SESSION_CONTEXT, contextState);
   const sourceContext: SessionContext = {
@@ -740,9 +743,7 @@
       </p>{/if}
     {#if currentSuffix}<div class="mt-4 flex justify-end">
         <ProjectActions
-          onfolders={appState.projectLink
-            ? undefined
-            : contextState.assignFolders}
+          onfolders={contextState.assignFolders}
           oncustomize={contextState.customize}
         />
       </div>{/if}

@@ -282,7 +282,8 @@ def test_named_users_copy_video_cuts_and_continue_after_creator_leaves(
             json={
                 "provider_key": "openai",
                 "label": "Private synthetic correction provider",
-                "base_url": "http://127.0.0.1:9/v1",
+                # A public address, as another account needs one. Nothing can connect here.
+                "base_url": "http://93.184.216.34/v1",
                 "api_key": "disposable-media-test-value",
                 "options": {"is_custom": True},
             },

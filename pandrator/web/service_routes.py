@@ -13,6 +13,7 @@ from werkzeug.datastructures import MultiDict
 
 from pandrator.logic.audio_cpp_catalogue import catalogue_page
 from pandrator.logic.model_catalogue import catalogue_page as model_catalogue_page
+from pandrator.logic.network_reach import AddressNotAllowed
 from pandrator.logic.tts_service_identity import normalize_service_id
 
 from .access.contracts import ProjectNotFound, WorkspaceNotFound
@@ -28,6 +29,7 @@ from .http_serialization import job_payload as _job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .installed_speech_model import SpeechVoiceNotChosen
 from .models import ApiIdempotency
+from .network_reach import workspace_reach_scope
 from .route_context import RouteContext
 from .schemas import (
     TtsDiscoverSampleRequest,
@@ -195,6 +197,8 @@ def register_service_routes(
                 return error_response("catalogue_changed", str(error), 409)
             except (WorkspaceNotFound, ProjectNotFound, SessionNotFound):
                 return error_response("not_found", "Speech workspace not found.", 404)
+            except AddressNotAllowed as error:
+                return error_response("address_not_allowed", str(error), 422)
             except SpeechScopeInvalid as error:
                 return error_response("validation_error", str(error), 422)
 
@@ -348,7 +352,8 @@ def register_service_routes(
             @wraps(function)
             def wrapped(*args, **kwargs):
                 captured = capture_tts(action=action, admin=True, sessions=False)
-                response = function(*args, _speech=captured, **kwargs)
+                with workspace_reach_scope(database, captured[0].workspace.id):
+                    response = function(*args, _speech=captured, **kwargs)
                 captured[2]()
                 return response
 
@@ -833,7 +838,8 @@ def register_service_routes(
             )
             api_key = credential.resolved_value()
         fence()
-        result = discover_tts_endpoint(payload.base_url, api_key=api_key)
+        with workspace_reach_scope(database, access.workspace.id):
+            result = discover_tts_endpoint(payload.base_url, api_key=api_key)
         result["models"] = tts_handler.normalize_tts_model_catalog(
             payload.service_id, result.get("models") or []
         )
@@ -852,7 +858,7 @@ def register_service_routes(
 
         from .credentials import redact_secret_text
 
-        _access, _settings, fence, _allow_host_adc = capture_tts(
+        access, _settings, fence, _allow_host_adc = capture_tts(
             action=WorkspaceAction.MANAGE, refresh=True, admin=True, sessions=False
         )
         payload = TtsDiscoverSampleRequest.model_validate(request.get_json(silent=True) or {})
@@ -868,7 +874,7 @@ def register_service_routes(
             return message
 
         try:
-            with tts_io_scope(
+            with workspace_reach_scope(database, access.workspace.id), tts_io_scope(
                 fence,
                 allow_environment_credentials=_allow_host_adc,
                 allow_host_adc=_allow_host_adc,

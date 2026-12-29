@@ -82,6 +82,25 @@ def audio_cpp_reference_identity(
     }
 
 
+# In place of the voice's hash where the reader may not open the voice library: a guest,
+# or an assistant with one project. It is the same whatever the library holds, and a
+# recording is not called out of date for it: nobody knows. Its name is in the settings.
+UNKNOWN_VOICE_REFERENCE = stable_hash("the voice library is closed to this reader")
+_VOICE_HASHES = ("voice_reference_hash", "source_voice_reference_hash", "legacy_voice_reference_hash")
+
+
+def same_voice_reference(
+    stored: Mapping[str, Any], expected: Mapping[str, Any], names: Collection[str] = _VOICE_HASHES
+) -> bool:
+    """Whether two identities speak with the same recording of a voice, as far as is known."""
+    ours, theirs = (
+        {value for name in names
+         if type(value := identity.get(name)) is str and SHA256.fullmatch(value)}
+        for identity in (stored, expected)
+    )
+    return bool(ours & theirs) or UNKNOWN_VOICE_REFERENCE in ours | theirs
+
+
 def voice_reference_hash(references: list[dict[str, Any]]) -> str:
     """Preserve the version1 sorted/deduplicated reference hash exactly."""
     return stable_hash(sorted({stable_hash(item) for item in references}))
@@ -337,6 +356,10 @@ def settings_source_material_diff(
 class AudioIdentityContext:
     """Resolve one settings snapshot and managed voice inventory per inspection."""
 
+    conversion: Mapping[str, Any] = {}
+    # Set when the reader turns out to have no right to the voice library.
+    _library_closed = False
+
     def __init__(
         self, session: Session, snapshot: dict[str, Any], *, _service_config_cache=None,
         _segment_references: SegmentSpeechReferenceIndex | None = None,
@@ -454,6 +477,7 @@ class AudioIdentityContext:
                 # Project readers may inspect history without a library grant.
                 # Actual fresh use has its own required source authority.
                 self.voices = {}
+                self._library_closed = True
             self._voice_references_loaded = True
 
     def _current_narrator_settings(
@@ -702,6 +726,7 @@ class AudioIdentityContext:
                 complete_live_material = True
                 has_legacy_source = False
                 complete_legacy_source = True
+                unknown_voice = False
                 from .generation_speech_inputs import retained_generation_input
                 from .speech_inputs import speech_input_adapter
 
@@ -713,6 +738,8 @@ class AudioIdentityContext:
                     alternate_references = [source_reference] if source_reference is not None else references
                     live_references = alternate_references
                     retained = retained_generation_input(part_settings)
+                    if retained is None and self._library_closed:
+                        unknown_voice = True
                     if retained is None and self._live_cast_material and speech_input_adapter(part_settings)[0] == "audio_cpp":
                         live_material = self._live_cast_material_references(part_settings)
                         if live_material is None:
@@ -748,7 +775,10 @@ class AudioIdentityContext:
                         "parts": part_settings,
                         "rvc": rvc_material,
                     }),
-                    "voice_reference_hash": stable_hash([part["references"] for part in requests]),
+                    "voice_reference_hash": (
+                        UNKNOWN_VOICE_REFERENCE if unknown_voice
+                        else stable_hash([part["references"] for part in requests])
+                    ),
                     **({"source_voice_reference_hash": stable_hash([
                         part["live_references"] if complete_live_material and has_live_material
                         else part["source_references"] for part in requests
@@ -965,6 +995,8 @@ class AudioIdentityContext:
             references = self.voices.get(voice_key(selected_voice), [])
             if segment.voice_id and not strict_single_voice:
                 references = [*references, *self.voices.get(voice_key(segment.voice_id), [])]
+            if self._library_closed:
+                references = None
         if service_id == "audio_cpp" and root_error is None:
             if retained is None and "audio_cpp_voice_ref" not in settings and not settings.get("casting_enabled"):
                 # Request-scoped: same session/settings snapshot within one
@@ -979,7 +1011,9 @@ class AudioIdentityContext:
                             self._service_config_cache,
                             workspace_id=self.workspace_id,
                         )
-                    except (ValueError, AccessDenied, WorkspaceNotFound):
+                    except (AccessDenied, WorkspaceNotFound):
+                        cached = None
+                    except ValueError:
                         cached = [{"unavailable": True}]
                     else:
                         cached = []
@@ -991,12 +1025,16 @@ class AudioIdentityContext:
                             )]
                     self._voice_reference_cache[settings_hash_key] = cached
                 references = cached
+        if references is None:
+            voice_hash = UNKNOWN_VOICE_REFERENCE
+        else:
+            voice_hash = voice_reference_hash(references)
         material = self._memoized_material_settings(settings)
         rvc_material = self.conversion
         identity = {
             "schema_version": IDENTITY_VERSION,
             "settings_hash": stable_hash({"tts": material, "rvc": rvc_material}),
-            "voice_reference_hash": voice_reference_hash(references),
+            "voice_reference_hash": voice_hash,
         }
         if "timing_context_enabled" not in material:
             # Takes stamped before the key was excluded still hash it.
@@ -1104,6 +1142,10 @@ def identity_matches(stored: Any, expected: dict[str, Any]) -> bool:
     if not hashes_match:
         return False
     ignored = {"settings_hash", "legacy_settings_hashes"}
+    if UNKNOWN_VOICE_REFERENCE in (
+        stored.get("voice_reference_hash"), expected.get("voice_reference_hash")
+    ):
+        ignored.update(_VOICE_HASHES)
     return {key: value for key, value in stored.items() if key not in ignored} == {
         key: value for key, value in expected.items() if key not in ignored
     }
@@ -1136,12 +1178,7 @@ def stored_take_reuse_reason(
         return "audio_identity_unknown"
     if not settings_hash_matches(expected, actual.get("settings_hash")):
         return "generation_settings_changed"
-    candidates = ("voice_reference_hash", "source_voice_reference_hash", "legacy_voice_reference_hash")
-    actual_hashes = {value for name in candidates
-                     if type(value := actual.get(name)) is str and SHA256.fullmatch(value)}
-    expected_hashes = {value for name in candidates
-                       if type(value := expected.get(name)) is str and SHA256.fullmatch(value)}
-    if not actual_hashes.intersection(expected_hashes):
+    if not same_voice_reference(actual, expected):
         return "voice_reference_changed"
     if actual.get("performance_request_hash") != expected.get("performance_request_hash"):
         return "performance_changed"

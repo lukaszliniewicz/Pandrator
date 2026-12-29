@@ -25,6 +25,8 @@ import psutil
 import requests
 from flask import g, has_request_context, jsonify, request
 
+from pandrator.logic.network_reach import network_reach_scope
+
 from .schemas import (
     ManagerOperationRequest,
     ManagerPlanRequest,
@@ -221,6 +223,7 @@ class LocalManagerProxy:
             self._inventory_cache = None
             self._inventory_generation += 1
 
+    @network_reach_scope(None)
     def request_json(
         self,
         method: str,

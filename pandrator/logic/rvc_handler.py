@@ -15,7 +15,9 @@ from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 
 from .file_names import safe_file_stem
+from .network_reach import network_reach_scope
 
+# Set by whoever runs this computer, so every workspace may use it.
 RVC_API_URL = os.environ.get("PANDRATOR_RVC_API_URL", "http://127.0.0.1:8050").rstrip("/")
 RVC_HEALTH_TIMEOUT_SECONDS = 1.0
 RVC_REQUEST_TIMEOUT_SECONDS = 600.0
@@ -30,6 +32,7 @@ def _response_error_message(response: requests.Response) -> str:
         return response.text or f"HTTP {response.status_code}"
 
 
+@network_reach_scope(None)
 def is_rvc_available() -> bool:
     """Return whether the selected RVC service is online."""
     try:
@@ -63,6 +66,7 @@ def _required_model(settings: dict) -> str:
 _listed_models: list[str] = []
 
 
+@network_reach_scope(None)
 def get_rvc_models() -> list[str]:
     """Return model names reported by the RVC service, or the last ones while it converts."""
     try:
@@ -80,6 +84,7 @@ def get_rvc_models() -> list[str]:
         return []
 
 
+@network_reach_scope(None)
 def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegment:
     """Convert an audio segment using the selected model and parameters.
 
@@ -224,6 +229,7 @@ def restore_replaced_rvc_model(rvc_models_dir: str, model_name: str) -> None:
     _refresh_rvc_models()
 
 
+@network_reach_scope(None)
 def _refresh_rvc_models() -> None:
     try:
         response = requests.post(

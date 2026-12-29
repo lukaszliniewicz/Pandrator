@@ -40,6 +40,7 @@ from .access.local_tools_policy import (
     LocalToolOperation,
     require_local_tool_inputs,
     require_local_tool_workspace,
+    sees_the_host,
 )
 from .access.session_policy import SessionNotFound, require_session_access
 from .access.session_presentation import session_access_payloads
@@ -52,7 +53,7 @@ from .accounts.administration import PRIVILEGED_JOB_SCOPES, AdministratorRequire
 from .accounts.auth_state import account_state_in_session
 from .accounts.browser_auth import establish_browser_session, revoke_browser_session
 from .accounts.credential_resources import default_personal_resources, require_delegation_resources
-from .accounts.execution_actor import execution_actor_scope
+from .accounts.execution_actor import actor_from_principal, execution_actor_scope
 from .accounts.installation_mode import installation_mode_in_session
 from .agent_run_commands import AgentRunAdmissionError, AgentRunStateError
 from .artifact_routes import register_artifact_routes
@@ -72,6 +73,7 @@ from .auth import (
     normalize_scopes,
 )
 from .automation_routes import register_automation_routes
+from .capabilities import without_host_paths
 from .credentials import (
     redact_inline_secrets,
 )
@@ -788,6 +790,14 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "API token not found.", 404)
         return "", 204
 
+    def caller_sees_the_host() -> bool:
+        principal = context.guards.principal()
+        actor = actor_from_principal(principal) if principal is not None else None
+        if actor is None:
+            return False
+        with database.snapshot_session() as db_session:
+            return sees_the_host(db_session, actor)
+
     @app.get("/api/v1/capabilities")
     @require_auth
     def capabilities():
@@ -795,6 +805,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload = capability_service.get(
             local_mode=_is_loopback_address(request.remote_addr),
             force=force,
+            host_visible=caller_sees_the_host(),
         )
         payload["application"] = {"version": PANDRATOR_VERSION}
         return jsonify(payload)
@@ -1724,7 +1735,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         # Capture the cursor before reading resources. Events committed while
         # the snapshot is assembled are replayed after this cursor.
         local_mode = _is_loopback_address(request.remote_addr)
-        capability_payload = capability_service.get(local_mode=local_mode)
+        host_visible = caller_sees_the_host()
+        capability_payload = capability_service.get(
+            local_mode=local_mode, host_visible=host_visible
+        )
         capability_payload["application"] = {"version": PANDRATOR_VERSION}
         with database.snapshot_session() as db_session:
             access = context.guards.access_context()
@@ -1749,6 +1763,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     project=projects.get(item.id),
                 ) for item in items
             ]
+            if not host_visible:
+                # What a job was started with, or says went wrong, can name a program or a folder.
+                for item in job_items:
+                    for key in {"payload_json", "result_json", "error_message"} & item.keys():
+                        item[key] = without_host_paths(item[key])
         return jsonify(
             {
                 "cursor": bounds.latest,

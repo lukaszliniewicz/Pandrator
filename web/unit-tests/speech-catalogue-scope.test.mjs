@@ -8,6 +8,7 @@ const bundle = await build({
     contents: `export * from './src/lib/speech-catalogue-api';
       export * from './src/lib/tts-catalogue-cache';
       export * from './src/lib/browser-identity';
+      export * from './src/lib/project-link-context';
       export * from './src/lib/tts-provider-policy';`,
     resolveDir: process.cwd()
   },
@@ -203,4 +204,22 @@ test('a project that names no model shows the one that will speak for it', () =>
     ),
     fallback
   );
+});
+
+test('a guest does not ask for the voice library of the owner', async () => {
+  speech.selectProjectLink({
+    id: '0b0d3c1e-6b1f-4d4e-9b0a-3f5d8c7a1e22',
+    mode: 'manage_project',
+    csrf: 'token'
+  });
+  try {
+    assert.deepEqual(
+      await speech.getVoiceLibrary(false, { sessionId: 'project-a' }),
+      { items: [] }
+    );
+  } finally {
+    speech.clearProjectLink();
+  }
+  const asked = await speech.getVoiceLibrary(false, { sessionId: 'project-a' });
+  assert.equal(asked.name, 'voices');
 });
