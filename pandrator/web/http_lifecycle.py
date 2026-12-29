@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import ipaddress
 import re
@@ -51,6 +52,7 @@ from .request_errors import (
     validation_error_message,
 )
 from .review_holds import ReviewHoldActive
+from .upload_activity import InsufficientStorage, UploadBusy
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 # Flask reuses the app context (and therefore ``g``) for nested request
@@ -933,6 +935,27 @@ class ApiGuards:
         @app.errorhandler(ArtifactNotFound)
         def _resource_not_found(_error):
             return self.error_response("not_found", "Resource not found.", 404)
+
+        @app.errorhandler(UploadBusy)
+        def _upload_busy(_error):
+            response, status = self.error_response(
+                "upload_busy",
+                "Pandrator is still working on an upload here. Try again in a moment.",
+                409,
+            )
+            response.headers["Retry-After"] = "2"
+            return response, status
+
+        @app.errorhandler(OSError)
+        def _disk_error(error):
+            if error.errno != errno.ENOSPC:
+                return _unexpected_error(error)
+            message = (
+                str(error.strerror)
+                if isinstance(error, InsufficientStorage)
+                else "The disk with your Pandrator data is full. Free some space and try again."
+            )
+            return self.error_response("insufficient_storage", message, 507)
 
         @app.errorhandler(HTTPException)
         def _http_error(error):

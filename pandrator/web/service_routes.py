@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from functools import wraps
 from typing import Any
@@ -35,6 +37,7 @@ from .schemas import (
     TtsDiscoverSampleRequest,
     TtsEndpointDiscoveryRequest,
     TtsVoicePreviewRequest,
+    XttsModelFromUploads,
 )
 from .speech_catalogue_access import (
     CatalogueChanged,
@@ -48,6 +51,7 @@ from .speech_catalogue_projection import (
     public_configuration,
     summary_tts_payload,
 )
+from .upload_activity import UploadBusy
 from .voice_provider_settings import capture_voice_provider_settings, check_voice_provider_settings
 from .xtts_model_proxy import (
     _XTTS_MODEL_BUNDLE_FILENAME_SET,
@@ -63,6 +67,8 @@ from .xtts_model_proxy import (
     _xtts_wrapper_error_details,
     _xtts_wrapper_error_message,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _tts_service_selection(args: Any) -> list[str] | None:
@@ -182,6 +188,7 @@ def register_service_routes(
     paths = services.paths
     tts_catalogue = services.tts_catalogue
     jobs = services.jobs
+    chunk_uploads = services.chunk_uploads
     error_response = context.guards.error_response
     require_auth = context.guards.require_auth
     mutation_idempotency_key = idempotency.require_key
@@ -564,27 +571,63 @@ def register_service_routes(
     @speech_errors
     @live_scope(WorkspaceAction.MANAGE)
     def xtts_model_upload(*, _speech):
-        if set(request.form.keys()) != {"model_id"}:
-            return error_response(
-                "validation_error",
-                "Upload exactly one model_id field with the XTTS bundle.",
-                422,
-            )
-        model_ids = [str(value or "").strip() for value in request.form.getlist("model_id")]
-        model_id_error = _xtts_model_id_error(model_ids[0]) if len(model_ids) == 1 else ""
-        if len(model_ids) != 1 or model_id_error:
-            return error_response(
-                "validation_error",
-                model_id_error or "Upload exactly one model_id field with the XTTS bundle.",
-                422,
-            )
-        if set(request.files.keys()) != {"files"}:
-            return error_response(
-                "validation_error",
-                "Upload the XTTS bundle as repeated 'files' fields.",
-                422,
-            )
-        uploaded_files = request.files.getlist("files")
+        # Either one multipart request, or the IDs of the four files sent in chunks:
+        # a real model.pth is larger than any single request may be.
+        upload_ids: list[str] = []
+        uploaded_files: list[Any] = []
+        if request.is_json:
+            payload = XttsModelFromUploads.model_validate(request.get_json(silent=True) or {})
+            model_id, upload_ids = payload.model_id.strip(), payload.upload_ids
+            model_id_error = _xtts_model_id_error(payload.model_id)
+        else:
+            if set(request.form.keys()) != {"model_id"}:
+                return error_response(
+                    "validation_error",
+                    "Upload exactly one model_id field with the XTTS bundle.",
+                    422,
+                )
+            model_ids = [str(value or "").strip() for value in request.form.getlist("model_id")]
+            model_id_error = _xtts_model_id_error(model_ids[0]) if len(model_ids) == 1 else ""
+            if len(model_ids) != 1 and not model_id_error:
+                model_id_error = "Upload exactly one model_id field with the XTTS bundle."
+            model_id = model_ids[0] if model_ids else ""
+        if model_id_error:
+            return error_response("validation_error", model_id_error, 422)
+        if not upload_ids:
+            if set(request.files.keys()) != {"files"}:
+                return error_response(
+                    "validation_error",
+                    "Upload the XTTS bundle as repeated 'files' fields.",
+                    422,
+                )
+            uploaded_files = request.files.getlist("files")
+
+        access = _speech[0]
+        source = (
+            chunk_uploads.received_files(upload_ids, workspace_id=access.workspace.id)
+            if upload_ids
+            else nullcontext(uploaded_files)
+        )
+        with ExitStack() as held:
+            try:
+                files = held.enter_context(source)
+            except KeyError:
+                return error_response("not_found", "Upload not found.", 404)
+            except UploadBusy:
+                raise
+            except ValueError as error:
+                return error_response("upload_incomplete", str(error), 409)
+            response = install_xtts_model(model_id, files, _speech)
+        if upload_ids and isinstance(response, tuple) and response[1] == 201:
+            for upload_id in upload_ids:
+                try:
+                    chunk_uploads.cancel(upload_id, workspace_id=access.workspace.id)
+                except Exception:
+                    # The model is installed; an upload left over expires by itself.
+                    logger.warning("Could not remove XTTS upload %s", upload_id, exc_info=True)
+        return response
+
+    def install_xtts_model(model_id, uploaded_files, _speech):
         filenames = [str(uploaded_file.filename or "") for uploaded_file in uploaded_files]
         if (
             len(uploaded_files) != len(XTTS_MODEL_BUNDLE_FILENAMES)
@@ -597,7 +640,7 @@ def register_service_routes(
             )
         try:
             boundary, body = _xtts_model_bundle_upload_parts(
-                model_ids[0],
+                model_id,
                 uploaded_files,
             )
         except ValueError as error:

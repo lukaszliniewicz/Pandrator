@@ -23,7 +23,7 @@ from .models import Artifact, AudioTake, GenerationPlan, GenerationPlanRevision,
 from .projects.identity import session_project
 from .pronunciation_marks import CHANGED as PRONUNCIATION_CHANGED
 from .pronunciation_marks import PronunciationMarks
-from .settings_policy import stable_hash
+from .settings_policy import legacy_xtts_vocabulary, stable_hash
 from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
@@ -176,7 +176,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
         **adapt_runtime_settings("tts", snapshot.get("tts") or {}, _service_config_cache),
         **adapt_runtime_settings("audio", snapshot.get("audio") or {}),
     }
-    values = {**_RETIRED_TTS_DEFAULTS, **values}
+    values = legacy_xtts_vocabulary({**_RETIRED_TTS_DEFAULTS, **values})
     inline_reference = values.get("audio_cpp_voice_ref")
     if inline_reference is not None:
         values["inline_voice_reference_hash"] = stable_hash(

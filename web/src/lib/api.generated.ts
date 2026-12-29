@@ -2200,6 +2200,7 @@ export interface paths {
         };
         get: operations["listXttsModels"];
         put?: never;
+        /** @description Install an XTTS model. A model is usually larger than one request may be: send each file with the chunked upload, leave it uncompleted and give the four upload IDs. */
         post: operations["uploadXttsModel"];
         delete?: never;
         options?: never;
@@ -6573,8 +6574,16 @@ export interface components {
              * @default null
              */
             name?: string | null;
-            /** Source Artifact Id */
-            source_artifact_id: string;
+            /**
+             * Source Artifact Id
+             * @default null
+             */
+            source_artifact_id?: string | null;
+            /**
+             * Upload Id
+             * @default null
+             */
+            upload_id?: string | null;
         };
         /**
          * CastSettings
@@ -13573,6 +13582,16 @@ export interface components {
             removable: boolean;
             source: string;
         };
+        /**
+         * XttsModelFromUploads
+         * @description The four bundle files, each sent with the chunked upload and not completed.
+         */
+        XttsModelFromUploads: {
+            /** Model Id */
+            model_id: string;
+            /** Upload Ids */
+            upload_ids: string[];
+        };
     };
     responses: never;
     parameters: never;
@@ -19498,6 +19517,7 @@ export interface operations {
         };
         requestBody: {
             content: {
+                "application/json": components["schemas"]["XttsModelFromUploads"];
                 "multipart/form-data": {
                     files: string[];
                     model_id: string;

@@ -33,6 +33,13 @@ class UploadBusy(ValueError):
     """Another process or request is already operating on this upload owner."""
 
 
+class InsufficientStorage(OSError):
+    """There is not enough free space for an upload, known before it begins."""
+
+    def __init__(self, message: str):
+        super().__init__(errno.ENOSPC, message)
+
+
 def _lock_path(paths: DataPaths, session_id: str | None, upload_id: str | None) -> Path:
     for value in (session_id, upload_id):
         if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):

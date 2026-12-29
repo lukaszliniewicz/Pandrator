@@ -57,6 +57,10 @@ class StartupMaintenance:
                 SessionPurgeService(self.database, self.paths).sweep()
             except Exception:
                 self.logger.exception("Periodic session purge maintenance failed")
+            try:
+                self.uploads.cleanup_expired()
+            except Exception:
+                self.logger.exception("Periodic upload maintenance failed")
             self._forget_deleted_text()
 
     def _retention_days(self) -> int:

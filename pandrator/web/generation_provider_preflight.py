@@ -7,6 +7,7 @@ import os
 from typing import Any
 
 from pandrator.logic import google_tts_audio, tts_handler
+from pandrator.logic.audio_cpp_speech_payload import left_out_speed_note
 from pandrator.logic.tts_provider_policy import DEFAULT_TTS_SERVICE_ID
 from pandrator.runtime import DataPaths
 
@@ -66,6 +67,29 @@ def _credential_scope(
     return resolved_workspace_id, namespace.host_credentials_allowed
 
 
+def left_out_speed(tts_settings: dict[str, Any]) -> str:
+    """The note for a run whose model has no speed control, else nothing."""
+    selected = str(
+        tts_settings.get("service") or tts_settings.get("tts_service") or ""
+    ).strip()
+    service_config = tts_handler.get_service_config(tts_settings, selected) or {}
+    service_id = tts_handler._normalize_service_id(
+        str(service_config.get("id") or selected)
+    )
+    if service_id != "audio_cpp" and service_config.get("adapter") != "audio_cpp":
+        return ""
+    model = str(
+        tts_settings.get("xtts_model")
+        or tts_settings.get("model")
+        or service_config.get("default_model")
+        or ""
+    ).strip()
+    metadata = tts_handler._audio_cpp_model_metadata(model, service_config)
+    return left_out_speed_note(
+        tts_settings, str(metadata.get("family") or "").lower(), model
+    )
+
+
 def generation_provider_preflight(
     database: Database,
     snapshot: dict[str, Any],
@@ -123,6 +147,9 @@ def generation_provider_preflight(
         "voice": _bounded_text(voice, _MAX_VOICE_LENGTH),
         "access_checked": False,
     }
+    speed_note = left_out_speed(tts_settings)
+    if speed_note:
+        projection["speed_note"] = speed_note
 
     if provider_id not in {tts_handler.GEMINI_PROVIDER, tts_handler.VERTEX_PROVIDER}:
         return projection

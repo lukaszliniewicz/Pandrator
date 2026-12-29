@@ -11,6 +11,8 @@ import shutil
 import stat
 import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, timedelta
 from pathlib import Path
@@ -33,7 +35,12 @@ from .database import Database
 from .media_types import media_type
 from .models import UploadSessionRecord, utcnow
 from .source_library import SourceLibraryService
-from .upload_activity import UploadBusy, require_writable_upload_owner, upload_activity
+from .upload_activity import (
+    InsufficientStorage,
+    UploadBusy,
+    require_writable_upload_owner,
+    upload_activity,
+)
 from .upload_identity import (
     upload_creation_ownership,
     upload_ownership,
@@ -43,6 +50,10 @@ from .upload_identity import (
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
 MAX_CHUNK_SIZE = 16 * 1024 * 1024
 DEFAULT_MAX_UPLOAD_SIZE = 100 * 1024 * 1024 * 1024
+# What an upload must leave free for the database and running jobs.
+UPLOAD_FREE_SPACE_MARGIN = 256 * 1024 * 1024
+UPLOAD_LIFETIME = timedelta(hours=24)
+_ASSEMBLED_NAME = "assembled.part"
 UPLOAD_STEM_MAX_BYTES = 100
 _UPLOAD_SUFFIX = re.compile(r"[A-Za-z0-9]{1,16}")
 _UPLOAD_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -138,6 +149,130 @@ def _regular_upload_file(path: Path) -> Path:
     return path
 
 
+def _require_free_space(directory: Path, size_bytes: int) -> None:
+    free = shutil.disk_usage(directory).free
+    needed = size_bytes + UPLOAD_FREE_SPACE_MARGIN
+    if needed > free:
+        raise InsufficientStorage(
+            f"There is not enough free space for this file. It needs {_size(needed)} "
+            f"and only {_size(free)} is free. Free some space and try again."
+        )
+
+
+def _size(value: int) -> str:
+    if value >= 1024**3:
+        return f"{value / 1024**3:.1f} GB"
+    return f"{math.ceil(value / 1024**2)} MB"
+
+
+def _chunk_length(record: UploadSessionRecord, index: int) -> int:
+    if index < record.chunk_count - 1:
+        return record.chunk_size
+    return record.size_bytes - record.chunk_size * (record.chunk_count - 1)
+
+
+def _part_path(directory: Path, index: int) -> Path:
+    return _regular_upload_file(directory / f"{index:08d}.part")
+
+
+class _ChunksLost(ValueError):
+    """Chunks that were received are no longer on disk and must be sent again."""
+
+    def __init__(self, indexes: list[int]):
+        super().__init__(f"Upload is incomplete; missing {len(indexes)} chunk(s).")
+        self.indexes = indexes
+
+
+def _join_parts(directory: Path, record: UploadSessionRecord) -> str:
+    """Join the chunks into one file, using no more space than the file itself.
+
+    A part is deleted once its bytes are on disk in the joined file, so a join
+    that was interrupted goes on from there: each chunk is taken from the joined
+    file when its checksum is right, and from its part otherwise.
+    """
+    received = record.received_json or {}
+    # Earlier versions joined under a new name each time and kept the parts.
+    for stale in directory.glob("assembled-*.part"):
+        stale.unlink(missing_ok=True)
+    assembled = _regular_upload_file(directory / _ASSEMBLED_NAME)
+    digest = hashlib.sha256()
+
+    def missing_from(start: int) -> list[int]:
+        return [
+            index for index in range(start, record.chunk_count)
+            if not _part_path(directory, index).exists()
+        ]
+
+    with assembled.open("r+b" if assembled.exists() else "x+b") as output:
+        for index in range(record.chunk_count):
+            offset = index * record.chunk_size
+            length = _chunk_length(record, index)
+            part = _part_path(directory, index)
+            output.seek(offset)
+            joined = output.read(length)
+            if len(joined) == length and hashlib.sha256(joined).hexdigest() == received.get(str(index)):
+                digest.update(joined)
+            else:
+                output.seek(offset)
+                output.truncate()
+                if not part.exists():
+                    raise _ChunksLost(missing_from(index))
+                chunk_digest = hashlib.sha256()
+                with part.open("rb") as source:
+                    while data := source.read(1024 * 1024):
+                        output.write(data)
+                        digest.update(data)
+                        chunk_digest.update(data)
+                if output.tell() != offset + length or chunk_digest.hexdigest() != received.get(str(index)):
+                    output.seek(offset)
+                    output.truncate()
+                    part.unlink()
+                    raise _ChunksLost(missing_from(index))
+                output.flush()
+                os.fsync(output.fileno())
+            # Windows may hold the part open for a moment; it goes with the folder.
+            with suppress(PermissionError):
+                part.unlink(missing_ok=True)
+        output.seek(record.size_bytes)
+        output.truncate()
+    return digest.hexdigest()
+
+
+class _PartsReader:
+    """Read a fully received upload as one file, without joining it on disk."""
+
+    def __init__(self, directory: Path, record: UploadSessionRecord):
+        self._directory = directory
+        self._chunk_size = record.chunk_size
+        self._size = record.size_bytes
+        self._position = 0
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        base = {os.SEEK_SET: 0, os.SEEK_CUR: self._position, os.SEEK_END: self._size}[whence]
+        self._position = base + offset
+        return self._position
+
+    def tell(self) -> int:
+        return self._position
+
+    def read(self, size: int) -> bytes:
+        remaining = self._size - self._position
+        if size <= 0 or remaining <= 0:
+            return b""
+        index, offset = divmod(self._position, self._chunk_size)
+        with _part_path(self._directory, index).open("rb") as part:
+            part.seek(offset)
+            data = part.read(min(size, remaining, self._chunk_size - offset))
+        self._position += len(data)
+        return data
+
+
+@dataclass(frozen=True, slots=True)
+class ReceivedFile:
+    filename: str
+    stream: _PartsReader
+
+
 class ChunkUploadService:
     def __init__(
         self,
@@ -224,6 +359,7 @@ class ChunkUploadService:
         if not attach_to_session and ownership.project_id is None:
             raise ValueError("Staged uploads require an existing project.")
         self._writable_owner(db_session, session_id)
+        _require_free_space(self.paths.root, size_bytes)
         relative = (self.paths.temporary / "uploads" / upload_id).relative_to(self.paths.root).as_posix()
         directory = managed_upload_directory(self.paths, upload_id, relative)
         directory.mkdir(parents=True, exist_ok=False)
@@ -246,7 +382,7 @@ class ChunkUploadService:
                 received_json={},
                 expected_hash=expected_hash.lower() if expected_hash else None,
                 temporary_relative_path=relative,
-                expires_at=utcnow() + timedelta(hours=24),
+                expires_at=utcnow() + UPLOAD_LIFETIME,
             )
             db_session.add(record)
             db_session.flush()
@@ -417,10 +553,7 @@ class ChunkUploadService:
             index = int(index)
             if index < 0 or index >= record.chunk_count:
                 raise ValueError("Chunk index is outside the upload.")
-            expected_size = (
-                record.chunk_size if index < record.chunk_count - 1
-                else record.size_bytes - record.chunk_size * (record.chunk_count - 1)
-            )
+            expected_size = _chunk_length(record, index)
             directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
             destination = _regular_upload_file(directory / f"{index:08d}.part")
             temporary = directory / f"{index:08d}-{uuid.uuid4()}.tmp"
@@ -452,6 +585,8 @@ class ChunkUploadService:
                     received[str(index)] = actual_hash
                     current.received_json = received
                     current.updated_at = utcnow()
+                    # An upload that is still being sent does not expire.
+                    current.expires_at = utcnow() + UPLOAD_LIFETIME
                 return {"index": index, "size_bytes": written, "sha256": actual_hash}
             finally:
                 temporary.unlink(missing_ok=True)
@@ -475,25 +610,19 @@ class ChunkUploadService:
             if missing:
                 raise ValueError(f"Upload is incomplete; missing {len(missing)} chunk(s).")
             directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
-            assembled = directory / f"assembled-{uuid.uuid4()}.part"
+            assembled = directory / _ASSEMBLED_NAME
             safe_name = safe_upload_filename(record.filename)
-            destination = self.paths.uploads / f"{uuid.uuid4()}-{safe_name}"
-            digest = hashlib.sha256()
-            size = 0
+            # Named after the upload, so that an interrupted publication is found again.
+            destination = self._destination(record)
+            size = record.size_bytes
             cover_path = None
             try:
-                with assembled.open("xb") as output:
-                    for index in range(record.chunk_count):
-                        part = _regular_upload_file(directory / f"{index:08d}.part")
-                        with part.open("rb") as source:
-                            while chunk := source.read(1024 * 1024):
-                                output.write(chunk)
-                                digest.update(chunk)
-                                size += len(chunk)
-                actual_hash = digest.hexdigest()
-                if size != record.size_bytes:
-                    raise ValueError("Assembled upload size does not match the declared size.")
+                if destination.exists() and not assembled.exists():
+                    os.replace(destination, assembled)
+                actual_hash = _join_parts(directory, record)
                 if record.expected_hash and record.expected_hash != actual_hash:
+                    assembled.unlink(missing_ok=True)
+                    self._forget_chunks(upload_id, range(record.chunk_count), workspace_id)
                     raise ValueError("Assembled upload SHA-256 mismatch.")
                 from pandrator.logic.text_reading import validate_text_source
 
@@ -555,12 +684,15 @@ class ChunkUploadService:
                     current.state = "completed"
                     current.result_json = result
                     current.updated_at = utcnow()
+            except _ChunksLost as lost:
+                self._forget_chunks(upload_id, lost.indexes, workspace_id)
+                raise
             except Exception:
-                # Both candidates belong to this attempt; original chunks survive.
                 if cover_path is not None:
                     cover_path.unlink(missing_ok=True)
-                assembled.unlink(missing_ok=True)
-                destination.unlink(missing_ok=True)
+                # The joined file is now the only copy: keep it for another attempt.
+                if destination.exists():
+                    os.replace(destination, assembled)
                 raise
             # Registration has committed. Cleanup failures must preserve its artifact.
             with self.database.session() as session:
@@ -577,6 +709,57 @@ class ChunkUploadService:
             shutil.rmtree(directory, ignore_errors=True)
             return result
 
+    def _destination(self, record: UploadSessionRecord) -> Path:
+        return self.paths.uploads / f"{record.id}-{safe_upload_filename(record.filename)}"
+
+    def _discard_files(self, record: UploadSessionRecord, directory: Path) -> None:
+        """Remove what an upload that will never be completed left on disk."""
+        if directory.exists():
+            shutil.rmtree(directory)
+        # Only an interrupted completion leaves a file here before it commits.
+        self._destination(record).unlink(missing_ok=True)
+
+    def _forget_chunks(self, upload_id: str, indexes, workspace_id: str | None) -> None:
+        with self.database.immediate_session() as session:
+            current = self._current(session, upload_id, workspace_id=workspace_id)
+            lost = {str(index) for index in indexes}
+            current.received_json = {
+                key: value for key, value in (current.received_json or {}).items() if key not in lost
+            }
+            current.updated_at = utcnow()
+
+    @contextmanager
+    def received_files(
+        self, upload_ids: list[str], *, workspace_id: str | None = None
+    ) -> Iterator[list[ReceivedFile]]:
+        """Hold uploads whose chunks have all arrived, to be read where they are.
+
+        For files that belong to no project and are handed on to a service, not
+        kept: they are never completed. Cancel them once they have been used.
+        """
+        if len(set(upload_ids)) != len(upload_ids):
+            raise ValueError("Each upload may be given only once.")
+        with ExitStack() as held:
+            files = []
+            for upload_id in upload_ids:
+                initial = self._record(upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT)
+                if initial.session_id is not None:
+                    raise ValueError("Start these uploads without a project.")
+                held.enter_context(upload_activity(self.paths, upload_id=upload_id))
+                record = self._locked_record(initial, workspace_id=workspace_id)
+                directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
+                received = record.received_json or {}
+                missing = [
+                    index for index in range(record.chunk_count)
+                    if str(index) not in received or not _part_path(directory, index).exists()
+                ]
+                if missing:
+                    # So that the status asks for them again.
+                    self._forget_chunks(upload_id, missing, workspace_id)
+                    raise _ChunksLost(missing)
+                files.append(ReceivedFile(record.filename, _PartsReader(directory, record)))
+            yield files
+
     def cancel(self, upload_id: str, *, workspace_id: str | None = None) -> None:
         initial = self._record(
             upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT
@@ -584,8 +767,7 @@ class ChunkUploadService:
         with upload_activity(self.paths, session_id=initial.session_id, upload_id=upload_id):
             record = self._locked_record(initial, workspace_id=workspace_id)
             directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
-            if directory.exists():
-                shutil.rmtree(directory)
+            self._discard_files(record, directory)
             with self.database.immediate_session() as session:
                 current = self._current(
                     session, upload_id, workspace_id=workspace_id
@@ -621,8 +803,7 @@ class ChunkUploadService:
                         if expires_at > utcnow():
                             continue
                         directory = managed_upload_directory(self.paths, current.id, current.temporary_relative_path)
-                    if directory.exists():
-                        shutil.rmtree(directory)
+                    self._discard_files(initial, directory)
                     with self.database.immediate_session() as session:
                         current = self._maintenance_record(session, identifier)
                         if current is None or current.state != "open":

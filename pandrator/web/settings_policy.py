@@ -191,34 +191,21 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "retry_timeout_seconds": DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
         "tts_batch_size": 10,
         "tts_concurrent_requests": 1,
-        "temperature": 0.75,
-        "length_penalty": 1.0,
-        "repetition_penalty": 5.0,
-        "top_k": 50,
-        "top_p": 0.85,
-        "do_sample": True,
-        "num_beams": 1,
-        "enable_text_splitting": True,
-        "stream_chunk_size": 100,
-        "gpt_cond_len": 12,
-        "gpt_cond_chunk_len": 4,
-        "max_ref_len": 12,
-        "sound_norm_refs": False,
-        "overlap_wav_len": 1024,
-        "xtts_send_temperature": False,
-        "xtts_send_length_penalty": False,
-        "xtts_send_repetition_penalty": False,
-        "xtts_send_top_k": False,
-        "xtts_send_top_p": False,
-        "xtts_send_do_sample": False,
-        "xtts_send_num_beams": False,
-        "xtts_send_stream_chunk_size": False,
-        "xtts_send_enable_text_splitting": False,
-        "xtts_send_gpt_cond_len": False,
-        "xtts_send_gpt_cond_chunk_len": False,
-        "xtts_send_max_ref_len": False,
-        "xtts_send_sound_norm_refs": False,
-        "xtts_send_overlap_wav_len": False,
+        # XTTS: None leaves the value to the engine, and nothing is sent.
+        "temperature": None,
+        "length_penalty": None,
+        "repetition_penalty": None,
+        "top_k": None,
+        "top_p": None,
+        "do_sample": None,
+        "num_beams": None,
+        "enable_text_splitting": None,
+        "stream_chunk_size": None,
+        "gpt_cond_len": None,
+        "gpt_cond_chunk_len": None,
+        "max_ref_len": None,
+        "sound_norm_refs": None,
+        "overlap_wav_len": None,
         "voxcpm_cfg_value": 1.5,
         "voxcpm_inference_timesteps": 15,
         "voxcpm_normalize": False,
@@ -446,9 +433,10 @@ def flat_speech_override(values: Mapping[str, Any]) -> dict[str, Any]:
     ``adapt_runtime_settings`` would keep that one.
     """
     result = dict(values)
-    for name, other in (("model", "xtts_model"), ("xtts_model", "model")):
-        if name in result:
-            result.setdefault(other, result[name])
+    if "model" in result:
+        result["xtts_model"] = result["model"]
+    elif "xtts_model" in result:
+        result["model"] = result["xtts_model"]
     return result
 
 
@@ -666,6 +654,24 @@ SECRET_KEYS = {
     "credential",
     "credentials",
 }
+
+
+def legacy_xtts_vocabulary(values: dict[str, Any]) -> dict[str, Any]:
+    """XTTS values as settings held them up to 0.22.2, for hashes stored then.
+
+    A value nobody set was the built-in number with its send switch off; now it
+    is ``None`` and there is no switch.
+    """
+    from pandrator.logic.tts_handler import XTTS_OVERRIDE_SPECS
+
+    result = dict(values)
+    for _sent, name, send_flag, _coercer, built_in in XTTS_OVERRIDE_SPECS:
+        if name not in result:
+            continue
+        if result[name] is None or result[name] == "":
+            result[name] = built_in
+        result.setdefault(send_flag, False)
+    return result
 
 
 def _merge(*values: dict[str, Any]) -> dict[str, Any]:

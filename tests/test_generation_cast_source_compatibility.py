@@ -693,7 +693,7 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
     context._parsed_markup = {}
     context._session_ids_by_revision = {"revision": "session"}
     context._pending_proof = None
-    context.selected_rvc = {}
+    context.conversion = {}
     context.performance_states = {"revision": (snapshot, {})}
     monkeypatch.setattr(
         context, "_references_for_settings", lambda values: [{"legacy": values["voice"]}]

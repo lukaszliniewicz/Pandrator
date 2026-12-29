@@ -482,6 +482,28 @@ test('known Vertex configuration problems block confirmation and show redacted p
   await expect(dialog.getByTestId('generation-start-submit')).toBeDisabled();
 });
 
+test('a speed the model cannot follow is named, and does not stop the start', async ({
+  page
+}) => {
+  const { sessionId, revisionId } = await setupSession(page);
+  const speed_note =
+    'Speed 1.2 is left out: VoxCPM2 has no speed control and speaks at its own pace.';
+  await mockPreview(page, sessionId, () => ({
+    ...previewsFor(revisionId).missing,
+    provider_preflight: {
+      route_id: 'audio_cpp',
+      model: 'voxcpm2',
+      voice: 'Ada',
+      access_checked: false,
+      speed_note
+    }
+  }));
+  await page.goto(`/sessions/${sessionId}`);
+  const dialog = await openDialog(page);
+  await expect(dialog).toContainText(speed_note);
+  await expect(dialog.getByTestId('generation-start-submit')).toBeEnabled();
+});
+
 test('Generate defaults to refresh, explains changed audio and needs acknowledgment', async ({
   page
 }) => {

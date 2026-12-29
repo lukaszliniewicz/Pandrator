@@ -303,8 +303,9 @@ def test_completion_writer_loss_preserves_chunks_and_has_no_publication(
         monkeypatch.setattr(case.service.artifacts, "prepare_registration", lose_after_preparation)
         with pytest.raises((AccessDenied, KeyError)):
             case.service.complete(identifier)
-    assert (_directory(case, identifier) / "00000000.part").read_bytes() == b"abc"
-    assert [p.name for p in _directory(case, identifier).iterdir()] == ["00000000.part"]
+    # The part is gone once it is joined; the joined file holds its bytes.
+    assert (_directory(case, identifier) / "assembled.part").read_bytes() == b"abc"
+    assert [p.name for p in _directory(case, identifier).iterdir()] == ["assembled.part"]
     assert not list(case.paths.uploads.iterdir())
     with case.database.session() as unit:
         assert unit.scalar(select(Artifact.id)) is None

@@ -180,7 +180,7 @@ class ElevenLabsVoiceSettingsInput(ToolInput):
     stability: float | None = Field(default=None, ge=0, le=1)
     similarity_boost: float | None = Field(default=None, ge=0, le=1)
     style: float | None = Field(default=None, ge=0, le=1)
-    speed: float | None = Field(default=None, ge=0.25, le=4)
+    speed: float | None = Field(default=None, ge=0.7, le=1.2)
     use_speaker_boost: bool | None = Field(default=None, strict=True)
 
     @field_validator("stability", "similarity_boost", "style", "speed", mode="before")

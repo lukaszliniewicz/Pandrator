@@ -968,17 +968,27 @@ def _build_xtts_overrides(tts_settings: dict) -> dict[str, object]:
     overrides: dict[str, object] = {}
 
     for output_name, setting_name, send_flag, coercer, fallback in XTTS_OVERRIDE_SPECS:
-        if not _coerce_bool(tts_settings.get(send_flag), False):
-            continue
         value = tts_settings.get(setting_name)
+        # Up to 0.22.2 each value had a send switch and a built-in default.
+        # Saved settings and frozen runs still carry both.
+        switch = tts_settings.get(send_flag)
+        switched_on = _coerce_bool(switch, False)
+        if value is None or value == "":
+            if not switched_on:
+                continue
+            value = fallback
         if coercer is _coerce_bool and isinstance(fallback, bool):
-            overrides[output_name] = _coerce_bool(value, fallback)
+            sent = _coerce_bool(value, fallback)
         elif coercer is _coerce_int and isinstance(fallback, int):
-            overrides[output_name] = _coerce_int(value, fallback)
+            sent = _coerce_int(value, fallback)
         elif coercer is _coerce_float and isinstance(fallback, float):
-            overrides[output_name] = _coerce_float(value, fallback)
+            sent = _coerce_float(value, fallback)
         else:
             raise TypeError(f"Invalid XTTS override specification: {output_name}")
+        # A switch that is off beside the old built-in value: nobody chose it.
+        if switch is not None and not switched_on and sent == fallback:
+            continue
+        overrides[output_name] = sent
 
     return overrides
 

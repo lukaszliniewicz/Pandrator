@@ -444,6 +444,17 @@ training directories, incomplete exports, and an existing model ID are
 rejected. User models belong in managed user data, not a versioned service
 source directory.
 
+The files are sent in parts, so their size is not limited by one request. If
+the upload stops, choose the same files again and it goes on from where it
+was; what is left unfinished is removed after a day.
+
+Over the HTTP API, send each file with the chunked upload (`/api/v1/uploads/init`
+without a project, then its chunks), do not complete it, and give the four IDs
+to `POST /api/v1/services/tts/xtts/models` as
+`{"model_id": "...", "upload_ids": [...]}`. A project bundle larger than 1 GB
+is uploaded the same way, completed, and imported with
+`POST /api/v1/session-bundles/import` and `{"upload_id": "..."}`.
+
 ## A speech server of your own
 
 Under **Providers & services → Speech services → External**, an administrator

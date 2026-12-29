@@ -36,11 +36,11 @@ from .models import (
 )
 from .multilingual_setup import canonical_language
 from .output_settings_snapshot import build_output_settings_snapshot
-from .settings_policy import stable_hash
 from .source_management import ACTIVE_JOB
 from .speech_plan_workspace import speech_plan_status
 from .translation_projects import _checkpoint, _selected_checkpoint, _source_edit
 from .voice_setup import get_voice_setup
+from .workspace_settings import branch_settings_hash
 
 _ACTIVE_DISPATCH = frozenset({"ready", "running", "finalizing"})
 _TTS_FIELDS = (
@@ -74,7 +74,7 @@ def _settings_identity(snapshot: dict) -> dict:
     return {
         "revision": snapshot["revision"],
         "global_revision": snapshot["global_revision"],
-        "settings_hash": stable_hash(snapshot["effective"]),
+        "settings_hash": branch_settings_hash(snapshot),
     }
 
 

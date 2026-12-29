@@ -4,6 +4,7 @@
   import { Plus, Trash2 } from '@lucide/svelte';
   import {
     isMultiline,
+    modelDecides,
     numberPresentation,
     optionsFor,
     settingLabel
@@ -38,6 +39,8 @@
   let rangeValue = $derived(Number(value ?? 0));
   const choices = $derived(optionsFor(section, keyName));
   const numberMeta = $derived(numberPresentation(keyName));
+  // These can go back to the model's own choice, so empty is an answer.
+  const undecided = $derived(modelDecides(section, keyName));
   const objectEntries = $derived(
     Object.entries(
       value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -84,7 +87,39 @@
     controlId={value && typeof value === 'object' ? undefined : controlId}
     {compact}
   />
-  {#if typeof value === 'boolean'}
+  {#if undecided === 'boolean'}
+    <select
+      id={controlId}
+      class="input mt-1.5 w-full"
+      value={typeof value === 'boolean' ? String(value) : ''}
+      onchange={(event) =>
+        onchange(
+          event.currentTarget.value === ''
+            ? null
+            : event.currentTarget.value === 'true'
+        )}
+      ><option value="">As XTTS does</option><option value="true"
+        >Enabled</option
+      ><option value="false">Disabled</option></select
+    >
+  {:else if undecided === 'number'}
+    <input
+      id={controlId}
+      class="input mt-1.5 w-full"
+      type="number"
+      value={typeof value === 'number' ? value : ''}
+      placeholder="As XTTS does"
+      min={numberMeta.min}
+      max={numberMeta.max}
+      step={numberMeta.step ?? 'any'}
+      oninput={(event) => {
+        // A lone minus sign or point reads as empty as well.
+        if (event.currentTarget.value !== '')
+          onchange(event.currentTarget.valueAsNumber);
+        else if (!event.currentTarget.validity.badInput) onchange(null);
+      }}
+    />
+  {:else if typeof value === 'boolean'}
     <span class="input boolean-field mt-1.5 flex w-full items-center gap-2"
       ><input
         id={controlId}

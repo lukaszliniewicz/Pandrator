@@ -640,6 +640,8 @@
       const service = String(
         value('service', payload?.effective?.service ?? '')
       ).toLowerCase();
+      // Saved by versions that had a send switch beside each XTTS value.
+      if (key.startsWith('xtts_send_')) return false;
       if (key.startsWith('voxcpm_')) return service.includes('voxcpm');
       if (key.startsWith('fishs2_')) return service.includes('fish');
       if (key.startsWith('voxtral_')) return service.includes('voxtral');

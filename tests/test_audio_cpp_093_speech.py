@@ -130,8 +130,10 @@ def test_gradium_prebuilt_default_does_not_send_clone_fields():
 @pytest.mark.parametrize("rate", [0.9, True, "1"])
 def test_new_families_reject_unsupported_shared_rate(model, rate):
     settings = {"audio_cpp_voice_ref": WAV_REFERENCE} if model == XTTS else {}
+    # The speed set for every service is left out; one given for the model is not.
+    assert "speed" not in _payload(model, speed=rate, **settings)
     with pytest.raises(ValueError, match="speed is unsupported"):
-        _payload(model, speed=rate, **settings)
+        _payload(model, audio_cpp_speed=rate, **settings)
 
 
 @pytest.mark.parametrize("model", [MING_TTS, MING_AUDIO])

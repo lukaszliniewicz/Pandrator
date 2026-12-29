@@ -509,6 +509,8 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(2, patched.get_json()["revision"])
         expected = {**original, "performance_enabled": False, "voice_mode_version": 1}
         expected["speaker"] = "Kobo"
+        # The model is stored under both its names, so neither can go stale.
+        expected["xtts_model"] = original["model"]
         self.assertEqual(expected, patched.get_json()["override"])
 
         replay = self.client.patch(
