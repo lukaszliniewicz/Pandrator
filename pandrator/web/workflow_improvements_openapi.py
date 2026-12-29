@@ -1,8 +1,14 @@
 """Contracts for bounded workflow inspections and guarded controls."""
 
-from .schemas import ReviewSplitInspection, SpeechOptimizationConfiguration, WorkflowInputSelection
+from .schemas import (
+    LeftOutPutBackRequest,
+    ReviewSplitInspection,
+    SpeechOptimizationConfiguration,
+    WorkflowInputSelection,
+)
 
 WORKFLOW_IMPROVEMENT_SCHEMAS = {
+    "LeftOutPutBackRequest": LeftOutPutBackRequest,
     "ReviewSplitInspection": ReviewSplitInspection,
     "WorkflowInputSelection": WorkflowInputSelection,
     "SpeechOptimizationConfiguration": SpeechOptimizationConfiguration,
@@ -43,6 +49,19 @@ def workflow_improvements_paths():
         },
         "/api/v1/sessions/{sessionId}/workflow-inputs/speech-optimization": {
             "post": operation("configureSpeechOptimization", "app.write", model="SpeechOptimizationConfiguration", write=True),
+        },
+        "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out": {
+            "get": operation("listLeftOutPassages", "app.read", parameters=[
+                query("reason", {"type": "string"}),
+                query("offset", {"type": "integer", "minimum": 0, "default": 0}),
+                query("limit", {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}),
+            ]),
+        },
+        "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out/restore": {
+            "post": operation("putBackLeftOutPassages", "app.run", model="LeftOutPutBackRequest", parameters=[
+                {"name": "Idempotency-Key", "in": "header", "required": False,
+                 "schema": {"type": "string", "minLength": 8, "maxLength": 200}},
+            ]),
         },
         "/api/v1/subtitle-evidence/routes": {
             "get": operation("listSubtitleEvidenceRoutes", "app.read", parameters=[

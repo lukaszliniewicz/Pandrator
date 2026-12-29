@@ -207,7 +207,7 @@ def test_missing_baseline_or_artifact_rejects(rig, side):
         value = deepcopy(run.audio_version_json)
         value[f"{side}_take_ids"].pop(rig.segment_ids[1])
         run.audio_version_json = value
-    with pytest.raises(ValueError, match="complete baseline"):
+    with pytest.raises(ValueError, match="no recording of passage"):
         queue(rig, side)
 
 

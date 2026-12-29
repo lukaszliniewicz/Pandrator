@@ -21,6 +21,7 @@ REASON_KEYS = (
     "settings_changed",
     "voice_changed",
     "performance_changed",
+    "pronunciation_changed",
     "identity_unknown",
     "requested",
 )
@@ -29,6 +30,7 @@ _REUSE_TO_REASON = {
     "generation_settings_changed": "settings_changed",
     "voice_reference_changed": "voice_changed",
     "performance_changed": "performance_changed",
+    "pronunciation_changed": "pronunciation_changed",
     "audio_identity_unknown": "identity_unknown",
 }
 
@@ -275,8 +277,10 @@ def compute_selection(
             take_reuse_reason,
         )
         from .models import Artifact, AudioTake
+        from .pronunciation_marks import PronunciationMarks
 
         context = AudioIdentityContext(session, resolved_snapshot)
+        pronunciations = PronunciationMarks(session, bound_revision_id, resolved_snapshot)
         # The settings may be a run's, and a run speaks for the blocks it
         # froze. A block it did not freeze is judged under the same settings
         # with the cast and the speaker plan as they are now, by a context of
@@ -337,7 +341,7 @@ def compute_selection(
                 else None
             )
             reuse_by_id[segment_id] = take_reuse_reason(
-                segment, orm_take, orm_artifact, expected
+                segment, orm_take, orm_artifact, expected, pronunciations
             )
             actual_fp_by_id[segment_id] = stored_identity_fingerprint(
                 orm_artifact.metadata_json if orm_artifact is not None else None

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
 
 from . import models as m
+from .block_content import BLOCK_END_PLAN_KEYS
 from .performance_plans import SPEAKER_PLAN_WAIVER_KEY
 from .plan_revision_operations import written_by_an_edit
 from .settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
@@ -63,8 +64,37 @@ def plan_is_reviewed(session, revision: Any) -> bool:
     ) is not None
 
 
+# Block fields that a person's edit of the wording, type or delivery changes.
+# `marked` and manual pauses are run state and stay out of this list.
+_EDIT_CONTENT_FIELDS = (
+    "text",
+    "optimized_text",
+    "node_kind",
+    "paragraph_break_after",
+    "voice_id",
+    "voice",
+    "language",
+    "removed",
+    "speaker",
+)
+
+
+def _speech_plan_content_changed(before: Any, after: Any) -> bool:
+    left = before if isinstance(before, dict) else {}
+    right = after if isinstance(after, dict) else {}
+    left_content = {k: v for k, v in left.items() if k not in BLOCK_END_PLAN_KEYS}
+    right_content = {k: v for k, v in right.items() if k not in BLOCK_END_PLAN_KEYS}
+    return left_content != right_content
+
+
 def plan_has_edits(session, revision: Any) -> bool:
-    """Whether a person edited this revision or any of its blocks."""
+    """Whether a person edited this revision's content or chose a take.
+
+    A mark alone raises the block's revision counter without changing its
+    content, so the counter is not used here. Content edits are read from the
+    block's revision history instead, and a chosen take from the take's own
+    revision counter.
+    """
     revision_id = _revision_id(revision)
     if not revision_id:
         return False
@@ -77,14 +107,69 @@ def plan_has_edits(session, revision: Any) -> bool:
         row.operation_json
     ):
         return True
-    return session.scalar(
-        select(m.GenerationSegment.id)
-        .where(
-            m.GenerationSegment.plan_revision_id == revision_id,
-            m.GenerationSegment.revision > 1,
-        )
+    listing = m.generation_revision_blocks_table
+    live = m.generation_blocks_table
+    history = m.GenerationSegmentRevision.__table__
+    if session.scalar(
+        select(m.AudioTake.id)
+        .join(live, m.AudioTake.generation_segment_id == live.c.id)
+        .join(listing, listing.c.block_id == live.c.id)
+        .where(listing.c.revision_id == revision_id, m.AudioTake.revision > 1)
         .limit(1)
-    ) is not None
+    ) is not None:
+        return True
+    # Only touched blocks can have a content edit: an untouched block has
+    # revision 1. One join reads only the columns compared below, with no IN
+    # list of every block in the plan.
+    columns = [
+        listing.c.block_id,
+        live.c.revision.label("live_revision"),
+        history.c.revision.label("history_revision"),
+        *(
+            (listing if key == "removed" else live).c[key].label(f"{key}_live")
+            for key in _EDIT_CONTENT_FIELDS
+        ),
+        *(history.c[key].label(f"{key}_history") for key in _EDIT_CONTENT_FIELDS),
+        live.c.speech_plan_json.label("speech_plan_live"),
+        history.c.speech_plan_json.label("speech_plan_history"),
+    ]
+    statement = (
+        select(*columns)
+        .select_from(
+            listing.join(live, listing.c.block_id == live.c.id).outerjoin(
+                history, history.c.generation_segment_id == live.c.id
+            )
+        )
+        .where(listing.c.revision_id == revision_id, live.c.revision > 1)
+    )
+    by_block: dict[str, list[tuple[int, tuple[Any, ...], Any]]] = {}
+    for row in session.execute(statement):
+        snapshots = by_block.setdefault(str(row.block_id), [])
+        if row.history_revision is not None:
+            snapshots.append(
+                (
+                    int(row.history_revision),
+                    tuple(getattr(row, f"{key}_history") for key in _EDIT_CONTENT_FIELDS),
+                    row.speech_plan_history,
+                )
+            )
+        # Each history row holds the state before an edit; the live block is
+        # the state after the last one. Together they show every change.
+        snapshots.append(
+            (
+                int(row.live_revision),
+                tuple(getattr(row, f"{key}_live") for key in _EDIT_CONTENT_FIELDS),
+                row.speech_plan_live,
+            )
+        )
+    for snapshots in by_block.values():
+        snapshots.sort(key=lambda item: item[0])
+        for before, after in zip(snapshots, snapshots[1:], strict=False):
+            if before[1] != after[1] or _speech_plan_content_changed(
+                before[2], after[2]
+            ):
+                return True
+    return False
 
 
 class PreparationSettingsChanged(ValueError):
@@ -138,6 +223,9 @@ def prepare_text_settings(sections: Mapping[str, Any]) -> dict[str, Any]:
 
 # Where a prepared text records the settings that decided its blocks.
 PREPARATION_SETTINGS_KEY = "preparation_settings"
+# Language inferred once from the text at preparation when the project left
+# its source language on 'auto', so later settings comparisons agree.
+INFERRED_LANGUAGE_KEY = "inferred_source_language"
 
 
 def narration_options(
@@ -278,9 +366,16 @@ def preparation_settings_pair(
         return None
     chosen_language = language or str(record.source_language or "auto")
     chosen_kind = workflow_kind or record.workflow_kind
+    metadata = (
+        existing.metadata_json if isinstance(existing.metadata_json, dict) else {}
+    )
     try:
-        stored = (existing.metadata_json or {}).get(PREPARATION_SETTINGS_KEY)
+        stored = metadata.get(PREPARATION_SETTINGS_KEY)
         if isinstance(stored, dict):
+            if chosen_language.strip().lower() in {"auto", ""}:
+                inferred = str(metadata.get(INFERRED_LANGUAGE_KEY) or "").strip()
+                if inferred:
+                    chosen_language = inferred
             stored = {
                 key: value
                 for key, value in stored.items()

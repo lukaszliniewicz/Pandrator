@@ -943,6 +943,10 @@ class GenerationTopologyService:
             values["optimization_source_hash"] = None
             values["optimization_reviewed"] = False
             values["optimization_model"] = None
+        # Splitting a heading leaves the first half as the heading; the second
+        # half is prose and must not be mistaken for another chapter start.
+        if segment.node_kind in plan_blocks.HEADING_NODE_KINDS:
+            right_values["node_kind"] = "paragraph"
         # The pause belongs to the block's end, so the right part keeps them.
         for pause_key in BLOCK_END_PLAN_KEYS:
             if pause_key in (segment.speech_plan_json or {}):
@@ -1015,6 +1019,17 @@ class GenerationTopologyService:
         ):
             raise ValueError(
                 "Merge segments must be adjacent active-plan segments."
+            )
+        if (
+            left.node_kind in plan_blocks.HEADING_NODE_KINDS
+            or right.node_kind in plan_blocks.HEADING_NODE_KINDS
+        ):
+            heading = (
+                left if left.node_kind in plan_blocks.HEADING_NODE_KINDS else right
+            )
+            raise ValueError(
+                f"{plan_blocks.HEADING_MERGE_REASON} "
+                f"Heading at block {heading.ordinal + 1}."
             )
         if left.speaker and right.speaker and left.speaker != right.speaker:
             raise ValueError("Segments with different speakers cannot be merged.")

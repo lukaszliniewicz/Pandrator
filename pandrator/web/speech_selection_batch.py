@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from pandrator.logic.speech_sound_markup import insert_sound_markers, split_sound_markup
+from pandrator.logic.speech_sound_markup import insert_sound_markers
 
 from . import models as m
 from . import performance_entries, plan_blocks
@@ -27,6 +27,7 @@ from .speech_selection_batch_schemas import (
     SpeechSelectionBatchApplyRequest,
     SpeechSelectionBatchRequest,
 )
+from .speech_selection_sounds import split_sound_markers
 from .speech_sound_cues import (
     is_behind,
     load_source_state,
@@ -175,9 +176,9 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
         edit = deepcopy(item)
         edit.pop("expected_sound_plan_revision", None)
         edit.pop("expected_preview_revision", None)
-        markers = None
-        if item.get("speech_xml") is not None:
-            edit["speech_xml"], markers = split_sound_markup(item["speech_xml"])
+        edit["speech_xml"], markers = split_sound_markers(
+            item.get("speech_xml"), item.get("expected_sound_plan_revision")
+        )
         candidates[segment_id] = core._candidate_markup(
             source_xml=candidates[segment_id], segment=segments[segment_id],
             text=text, characters=characters, values=edit,

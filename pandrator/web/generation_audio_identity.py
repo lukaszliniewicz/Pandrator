@@ -21,6 +21,8 @@ from .frozen_scope import PLAN_FREEZES
 from .generation_voice_references import voice_key, voice_reference_index
 from .models import Artifact, AudioTake, GenerationPlan, GenerationPlanRevision, GenerationSegment
 from .projects.identity import session_project
+from .pronunciation_marks import CHANGED as PRONUNCIATION_CHANGED
+from .pronunciation_marks import PronunciationMarks
 from .settings_policy import stable_hash
 from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
@@ -1019,12 +1021,25 @@ def take_reuse_reason(
     take: AudioTake | None,
     artifact: Artifact | None,
     expected: dict[str, Any],
+    pronunciations: PronunciationMarks | None = None,
 ) -> str:
+    """Why this take cannot be kept, or ``reusable``.
+
+    ``pronunciations`` is for the readers that offer a new recording. A run does not ask
+    it about its own takes: a name corrected meanwhile must not make it speak them twice.
+    """
     if take is None or artifact is None:
         return "audio_unavailable"
-    return stored_take_reuse_reason(
+    reason = stored_take_reuse_reason(
         segment.status, take.status, artifact.state, artifact.metadata_json, expected,
     )
+    if (
+        reason == "reusable"
+        and pronunciations is not None
+        and pronunciations.changed(segment, artifact.metadata_json)
+    ):
+        return PRONUNCIATION_CHANGED
+    return reason
 
 
 def reuse_identity_basis(

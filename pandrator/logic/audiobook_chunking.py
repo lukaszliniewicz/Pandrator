@@ -13,7 +13,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from .audio_cpp_segmentation import narration_character_policy
+from .audio_cpp_segmentation import narration_character_policy, xtts_reserved_limit
 from .narration_packing import validate_sentence_packing_settings
 from .tts_handler import _audio_cpp_model_metadata, _audio_cpp_selected_model_options
 
@@ -165,7 +165,9 @@ def _language_is_cjk(language: str) -> bool:
     return base in {"zh", "ja", "ko"}
 
 
-def _provider_profile(settings: Mapping[str, Any]) -> tuple[str, int, int | None, str]:
+def _provider_profile(
+    settings: Mapping[str, Any], language: str = "en"
+) -> tuple[str, int, int | None, str]:
     """Return profile, policy limit, verified input limit, and explanation."""
 
     service = _normalised_service(settings)
@@ -229,6 +231,9 @@ def _provider_profile(settings: Mapping[str, Any]) -> tuple[str, int, int | None
     } or "qwen" in model:
         return "qwen3_tts", 350, None, "Qwen application policy"
     if service in {"xtts", "xtts_v2", "xtts2", "pandrator_xtts2_api"} or "xtts" in model:
+        reserved = xtts_reserved_limit(language)
+        if reserved is not None:
+            return "xtts", reserved, None, "XTTS language character limit with the shared reserve"
         return "xtts", 200, None, "XTTS application policy"
     return "unknown", 300, None, "unknown provider/family fallback policy"
 
@@ -247,7 +252,7 @@ def audiobook_chunk_budget(
         if "audiobook_chunking" not in text and "max_sentence_length" in text
         else _normalise_mode(text.get("audiobook_chunking"))
     )
-    profile, policy_limit, input_limit, policy_reason = _provider_profile(tts)
+    profile, policy_limit, input_limit, policy_reason = _provider_profile(tts, language)
     cjk_qwen = profile == "qwen3_tts" and _language_is_cjk(language)
     model = _model_name(tts).casefold()
     cjk_mini = (

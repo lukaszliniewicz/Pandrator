@@ -598,9 +598,21 @@ def prepare_recast(
         frozen = snapshot.get("generation_control_snapshot") or {}
         entries = frozen.get("segments") or {}
         provenance = _recorded_snapshots(session, session_id, recorded)
-        recorded_segments = _load(
-            session, m.GenerationSegment, [value[3] for value in provenance.values()]
+        # Each recording belongs to the plan revision of the run that made it;
+        # a segment ID in a later revision's listing is a different row.
+        provenance_runs = _load(
+            session, m.GenerationRun, [value[2] for value in provenance.values()]
         )
+        by_revision: dict[str, list[str]] = {}
+        for value in provenance.values():
+            run = provenance_runs.get(value[2])
+            if run is not None:
+                by_revision.setdefault(run.plan_revision_id, []).append(value[3])
+        recorded_segments: dict[str, Any] = {}
+        for revision_id, block_ids in by_revision.items():
+            recorded_segments.update(
+                plan_blocks.blocks_in_revision(session, revision_id, block_ids)
+            )
         context = AudioIdentityContext(session, snapshot)
         counts = {
             key: {
@@ -669,7 +681,7 @@ def prepare_recast(
                     historical_contexts[executor] = AudioIdentityContext(session, old_snapshot)
                     historical_snapshot_hashes[executor] = stable_hash(old_snapshot)
                 old_identity = actual_identity
-                recorded_segment = recorded_segments.get(recorded_segment_id)
+                recorded_segment = recorded_segments.get(recorded_segment_id or segment.id)
                 current_old_identity = (
                     historical_contexts[executor].for_segment(recorded_segment)
                     if recorded_segment

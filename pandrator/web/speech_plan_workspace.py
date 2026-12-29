@@ -46,6 +46,7 @@ def freeze_speech_snapshot(
     snapshot: dict[str, Any],
     *,
     preserve_words: bool = False,
+    guard_revision: bool = False,
     allow_without_speaker_plan: bool = False,
     segment_ids: Collection[str] | None = None,
     cast_segment_ids: Collection[str] | None = None,
@@ -77,8 +78,9 @@ def freeze_speech_snapshot(
     freeze unless it was acknowledged (``allow_without_speaker_plan`` for the
     request that acknowledges it).
     ``preserve_words`` freezes the wording for a run that repeats exact words
-    from an existing run or settings source; naming a revision alone only
-    guards against concurrent edits and does not freeze an unedited plan.
+    from an existing run or settings source. ``guard_revision`` is for a start that
+    names the revision: the run is refused if the plan is edited before it begins,
+    and an unedited plan's wording stays open.
     ``_parsed_markup`` is shared with the cast freeze and the boundary freeze,
     so a block's markup is parsed once for both; without one each freeze keeps
     its own memo.
@@ -200,15 +202,14 @@ def freeze_speech_snapshot(
     if narrowed:
         # Cut after the pause map, which reads every block's adopted markup.
         narrow_performance_snapshot(snapshot, requested_ids)
-    if revision is not None:
-        # Every run records which revision it guards, whether or not its wording
-        # is frozen, so a concurrent block change still fails the run.
+    frozen = revision is not None and (preserve_words or plan_is_reviewed(session, revision))
+    if revision is not None and (frozen or guard_revision):
         snapshot["speech_plan_signature"] = (
             _plan_signature
             if _plan_signature is not None
             else plan_signature(session, revision_id)
         )
-    if revision is not None and (preserve_words or plan_is_reviewed(session, revision)):
+    if frozen:
         snapshot["speech_plan_frozen"] = True
         snapshot["text"] = {
             **dict(snapshot.get("text") or {}),

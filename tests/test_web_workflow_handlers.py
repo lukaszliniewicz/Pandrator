@@ -427,7 +427,16 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             baseline = db.scalar(select(Artifact).where(Artifact.role == "extracted_text"))
             edges = set(db.execute(select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)).all())
-            self.assertEqual({(source.id, baseline.id), (source.id, clean.id), (baseline.id, clean.id)}, edges)
+            left_out = db.scalar(select(Artifact).where(Artifact.role == "left_out_list"))
+            self.assertEqual(
+                {
+                    (source.id, baseline.id),
+                    (source.id, clean.id),
+                    (baseline.id, clean.id),
+                    (clean.id, left_out.id),
+                },
+                edges,
+            )
         self.assertEqual(source_bytes, self.artifacts.resolve(baseline.id)[1].read_bytes())
 
     def test_prepare_text_uses_overridden_store_and_captured_progress_callback(self):
@@ -2270,11 +2279,14 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 frozen = run.settings_snapshot_json
                 self.assertEqual(revision.id, frozen["speech_plan_revision_id"])
                 # Naming a revision guards against concurrent edits; it does not
-                # freeze an unedited, unreviewed plan.
+                # freeze an unedited, unreviewed plan. The second start names it.
                 self.assertNotIn("speech_plan_frozen", frozen)
+                self.assertEqual(
+                    plan_signature(db, revision.id) if run_ids else None,
+                    frozen.get("speech_plan_signature"),
+                )
                 self.assertEqual(len(run_ids) + 1, run.sequence_number)
                 revision_ids.append(revision.id)
-                self.assertEqual(plan_signature(db, revision.id), frozen["speech_plan_signature"])
                 self.assertEqual(source.id, frozen["source_artifact_id"])
                 self.assertEqual("fr", frozen["tts"]["language"])
                 self.assertEqual(7, frozen["audio"]["fade_in_ms"])

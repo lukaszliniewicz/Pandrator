@@ -275,6 +275,126 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(0, reuse["reused_audio_count"])
         self.assertEqual({"synthesized_text_changed": 1}, reuse["reason_counts"])
 
+    def _speak_two_passages(self) -> list[str]:
+        plan = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-plan",
+            json={"segments": [
+                {"text": "Siobhan paid the bill.", "language": "en"},
+                {"text": "The waiter thanked her.", "language": "en"},
+            ]},
+            headers=self.headers,
+        )
+        self.assertEqual(201, plan.status_code, plan.get_json())
+        self.start(with_revision=True, via_admission=True)
+        return self.drain_jobs()
+
+    def _name(self, spoken: str = "shivawn", written: str = "Siobhan") -> dict:
+        return PronunciationLibrary(self.services["database"]).create(
+            {"source_form": written, "phonetic": spoken, "language": "und", "status": "reviewed"}
+        )
+
+    def _changed(self) -> dict:
+        response = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-runs/preview",
+            json={"operation": "generate", "stale_only": True},
+            headers=self.headers,
+        )
+        self.assertEqual(200, response.status_code, response.get_json())
+        return response.get_json()
+
+    def _reuse_reasons(self) -> list[str]:
+        rows = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-segments", headers=self.headers
+        ).get_json()["items"]
+        return [row["audio_reuse_reason"] for row in rows]
+
+    def _speak_what_changed(self) -> list[str]:
+        response = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-admissions",
+            json={"operation": "generate", "stale_only": True},
+            headers={**self.headers, "Idempotency-Key": f"changed-key-{self.counter:04d}"},
+        )
+        self.counter += 1
+        self.assertEqual(202, response.status_code, response.get_json())
+        return self.drain_jobs()
+
+    def test_a_pronunciation_offers_exactly_the_passages_with_the_word(self):
+        self.assertEqual(
+            ["Siobhan paid the bill.", "The waiter thanked her."], self._speak_two_passages()
+        )
+        self.assertEqual(0, self._changed()["generate_count"])
+
+        entry = self._name()
+        preview = self._changed()
+        self.assertEqual(1, preview["generate_count"])
+        self.assertEqual(1, preview["reasons"]["pronunciation_changed"])
+        self.assertEqual(["pronunciation_changed", "reusable"], self._reuse_reasons())
+        history = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions", headers=self.headers
+        ).get_json()
+        active = next(item for item in history["items"] if item["is_active"])
+        self.assertEqual(1, active["pronunciation_changed_segment_count"])
+        self.assertEqual(0, active["identity_unknown_segment_count"])
+        self.assertEqual(["shivawn paid the bill."], self._speak_what_changed())
+        self.assertEqual(["reusable", "reusable"], self._reuse_reasons())
+
+        library = PronunciationLibrary(self.services["database"])
+        noted = library.update(entry["id"], entry["revision"], {"notes": "Irish"})
+        self.assertEqual(0, self._changed()["generate_count"])
+        library.update(entry["id"], noted["revision"], {"phonetic": "shee-vawn"})
+        self.assertEqual(["sheevawn paid the bill."], self._speak_what_changed())
+
+        self.patch_settings("text", {"apply_reviewed_pronunciations": False})
+        self.assertEqual(["Siobhan paid the bill."], self._speak_what_changed())
+        self.assertEqual(0, self._changed()["generate_count"])
+
+    def test_recordings_from_before_the_marks_stay_current(self):
+        from pandrator.web.pronunciation_marks import MARK_KEY
+
+        self._speak_two_passages()
+        with self.services["database"].immediate_session() as session:
+            for artifact in session.scalars(select(m.Artifact)):
+                metadata = dict(artifact.metadata_json or {})
+                if metadata.pop(MARK_KEY, None) is not None:
+                    artifact.metadata_json = metadata
+        self._name()
+        self.assertEqual(0, self._changed()["generate_count"])
+        self.assertEqual(["reusable", "reusable"], self._reuse_reasons())
+
+    def test_words_that_a_person_wrote_are_not_respelled(self):
+        self._speak_two_passages()
+        block = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-segments", headers=self.headers
+        ).get_json()["items"][0]
+        edited = self.client.patch(
+            f"/api/v1/generation-segments/{block['id']}",
+            json={"optimized_text": "Siobhan has paid."},
+            headers={**self.headers, "If-Match": f'"{block["revision"]}"'},
+        )
+        self.assertEqual(200, edited.status_code, edited.get_json())
+        self.assertEqual(["Siobhan has paid."], self._speak_what_changed())
+        self._name()
+        self.assertEqual(0, self._changed()["generate_count"])
+
+    def test_a_name_corrected_during_a_run_is_offered_after_it(self):
+        self.start(with_revision=True, via_admission=True)
+        handlers = self.services["workflow_handlers"]
+        worker = Worker(self.services["jobs"], "starts-test-worker", handlers.handlers())
+        spoken: list[str] = []
+
+        def synthesize(text, *_args, **_kwargs):
+            spoken.append(text)
+            if len(spoken) == 1:
+                self._name()
+            return AudioSegment.silent(duration=25)
+
+        with patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize):
+            while worker.run_once():
+                pass
+        self.assertEqual("completed", self.last_run().status)
+        self.assertEqual(["Siobhan paid the bill."], spoken)
+        self.assertEqual(1, self._changed()["reasons"]["pronunciation_changed"])
+
     def test_model_rewritten_take_is_not_reused_after_optimisation_is_off(self):
         from pandrator.web.tts_optimization import OptimizationUsage
 

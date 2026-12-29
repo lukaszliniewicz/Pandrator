@@ -405,6 +405,8 @@ _REUSE_FIELDS = (
     "audio_reuse_checked",
     "reuse_basis",
 )
+# Pandrator before 0.22.2 does not count these on their own.
+_NEWER_REUSE_FIELDS = ("pronunciation_changed_segment_count",)
 # The summary already succeeded; these failures of the optional detail read only
 # leave the active item unchecked. Access and authentication failures still raise.
 _DEGRADABLE_DETAIL_CODES = frozenset(
@@ -464,8 +466,13 @@ def _with_active_reuse_counts(
                 ),
             )
         ]
+    counts = {
+        key: revision[key]
+        for key in (*_REUSE_FIELDS, *_NEWER_REUSE_FIELDS)
+        if key in revision
+    }
     merged = [
-        {**item, **{key: revision[key] for key in _REUSE_FIELDS}}
+        {**item, **counts}
         if isinstance(item, dict) and item.get("id") == active_revision_id
         else item
         for item in items

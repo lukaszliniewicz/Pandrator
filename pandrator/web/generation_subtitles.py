@@ -23,6 +23,7 @@ from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
     wrap_subtitle_text,
 )
+from pandrator.logic.dubbing.text_units import join_fragments
 
 from .export_subtitles import captions_exact
 from .logical_passages import passage_srt, stored_passages
@@ -218,7 +219,7 @@ def _validated_provenance_spans(
                 return None
             covered[start:end] = [True] * (end - start)
             pieces.append(display_text[start:end])
-        texts[reference] = " ".join(piece.strip() for piece in pieces).strip()
+        texts[reference] = join_fragments(pieces)
         if not texts[reference] or texts[reference] != str(
             cue.get("display_text") or ""
         ).strip():
@@ -356,7 +357,7 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
         # cue text and boundaries. Edited merged blocks use the union window.
         if len(group) == 1 and len(refs) > 1:
             row = group[0]
-            source_text = " ".join(cue_by_index[ref].text.strip() for ref in sorted(refs))
+            source_text = join_fragments(cue_by_index[ref].text for ref in sorted(refs))
             span_texts = _validated_provenance_spans(row[1], refs, row[4])
             if span_texts is not None:
                 for ref in sorted(refs):
@@ -368,7 +369,7 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
             if row[1] == source_text:
                 replacements.extend(cue_by_index[ref] for ref in sorted(refs))
                 continue
-        text = " ".join(row[1] for row in active if row[1]).strip()
+        text = join_fragments(row[1] for row in active if row[1])
         if not text:
             continue
         windows = [cue_by_index[ref] for ref in refs]

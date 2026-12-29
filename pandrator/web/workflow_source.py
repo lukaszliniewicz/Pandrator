@@ -34,6 +34,7 @@ from .models import (
 from .projects.identity import session_project
 from .projects.source_identity import source_creation_workspace
 from .speech_plan_state import (
+    INFERRED_LANGUAGE_KEY,
     PREPARATION_SETTINGS_KEY,
     narration_options,
     narration_preparation_settings,
@@ -790,6 +791,7 @@ def prepare_text(
     )
 
     from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
+    from pandrator.logic.dubbing.text_units import infer_cjk_language
 
     settings = dict(payload.get("settings") or {})
     if source_path.suffix.lower() not in {".txt", ".md"}:
@@ -812,8 +814,14 @@ def prepare_text(
     )
     record = context._session_record(session_id)
     source_language = str(record.source_language or "auto")
+    inferred_language = ""
+    effective_language = source_language
+    if source_language.strip().lower() in {"auto", ""}:
+        inferred_language = infer_cjk_language(text)
+        if inferred_language:
+            effective_language = inferred_language
     captured_tts = narration_speech_settings(payload, settings)
-    budget = audiobook_chunk_budget(settings, captured_tts, source_language)
+    budget = audiobook_chunk_budget(settings, captured_tts, effective_language)
     _forward_text_preparation_progress(
         context,
         session_id,
@@ -873,7 +881,7 @@ def prepare_text(
             settings=settings,
             captured_tts=captured_tts,
             budget=budget,
-            source_language=source_language,
+            source_language=effective_language,
             workflow_kind=record.workflow_kind,
             supplied_markup=supplied_markup,
             characters=characters,
@@ -923,7 +931,7 @@ def prepare_text(
     artifact_settings = dict(settings)
     artifact_settings["_audiobook_chunk_budget"] = deepcopy(budget)
     preparation_settings = narration_preparation_settings(
-        settings, captured_tts, budget, source_language, record.workflow_kind
+        settings, captured_tts, budget, effective_language, record.workflow_kind
     )
     _forward_text_preparation_progress(
         context,
@@ -1003,6 +1011,7 @@ def prepare_text(
                 "segment_count": len(prepared),
                 "segmentation": segmentation,
                 PREPARATION_SETTINGS_KEY: preparation_settings,
+                **({INFERRED_LANGUAGE_KEY: inferred_language} if inferred_language else {}),
             },
             _prepared=prepared_registration,
         )

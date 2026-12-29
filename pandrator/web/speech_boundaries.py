@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import threading
 from collections import OrderedDict
 from collections.abc import Collection, Container, Iterable, Mapping, Sequence
@@ -19,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import func, select
 
+from pandrator.logic.sentence_ends import SENTENCE_END_RE
 from pandrator.logic.speech_markup import ParsedSpeechMarkup
 from pandrator.logic.speech_performance import content_hash
 
@@ -106,7 +106,7 @@ def record_continues_sentence(record: dict) -> bool:
     # terminal punctuation distinguishes an internal clause from the last part.
     if record.get("split_part") is not None:
         text = str(record.get("text") or record.get("original_sentence") or "").rstrip()
-        return re.search(r"[.!?…。！？…][\"'”’)\]}]*$", text) is None
+        return SENTENCE_END_RE.search(text) is None
     return False
 
 

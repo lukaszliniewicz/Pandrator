@@ -1655,6 +1655,8 @@ export type GenerationSegment = {
   previous_segment_id?: string | null;
   ordinal: number;
   node_kind: 'paragraph' | 'heading' | 'chapter_marker' | 'subtitle_cue';
+  /** Why it stays a passage of its own; null where it can be merged. */
+  merge_blocked_reason?: string | null;
   paragraph_break_after: boolean;
   speaker?: string | null;
   text: string;

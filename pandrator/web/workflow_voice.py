@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.text_units import join_fragments
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
@@ -206,8 +207,8 @@ def transcribe_voice(
         )
         # Read the canonical transcript so voice-reference text stays
         # independent from subtitle layout and structured speaker metadata.
-        transcript = " ".join(
-            segment.text.replace("\n", " ").strip()
+        transcript = join_fragments(
+            segment.text
             for segment in load_transcript(
                 transcription_result.word_timestamps_path
             ).segments

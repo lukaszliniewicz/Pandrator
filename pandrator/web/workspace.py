@@ -145,12 +145,15 @@ def _job_voiced_every_block(job: Job) -> bool:
     )
 
 
-def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+def output_assembly_settings_snapshot(
+    snapshot: dict[str, Any], *, session_name: str | None = None
+) -> dict[str, Any]:
     """Return the settings that materially define assembled audio.
 
     ``generation_run_id`` selects the take snapshot and is stored separately on
     ``OutputAssembly``. It must not change the settings hash for otherwise
-    identical assembly parameters.
+    identical assembly parameters. ``session_name`` resolves the default
+    output title, so renaming the project makes earlier exports out of date.
     """
 
     output = dict(snapshot.get("output") or {})
@@ -163,14 +166,18 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
         "genre",
         "language",
         "cover_artifact_id",
+        "resolved_title",
     )
     audio = without_zero_chapter_pauses(snapshot.get("audio") or {})
     # Preserve the assembly hashes of runs saved before this opt-in existed.
     if audio.get("trailing_breath_removal_enabled") is False:
         audio.pop("trailing_breath_removal_enabled")
+    resolved_output = {key: output.get(key) for key in assembly_output_keys}
+    if session_name is not None:
+        resolved_output["resolved_title"] = str(output.get("title") or session_name)
     return {
         "audio": audio,
-        "output": {key: output.get(key) for key in assembly_output_keys},
+        "output": resolved_output,
         # Bumped whenever assembly output changes for settings that did not
         # change, so an assembly built by an earlier algorithm stops matching
         # and is rebuilt at the next export. Version 2 trims the silence
@@ -179,8 +186,10 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
     }
 
 
-def output_assembly_settings_hash(snapshot: dict[str, Any]) -> str:
-    return stable_hash(output_assembly_settings_snapshot(snapshot))
+def output_assembly_settings_hash(
+    snapshot: dict[str, Any], *, session_name: str | None = None
+) -> str:
+    return stable_hash(output_assembly_settings_snapshot(snapshot, session_name=session_name))
 
 
 def _require_live_inline_job_lease(
@@ -232,27 +241,22 @@ def _settings_source_mode(
 
 
 def _settings_source_revision_ids(
-    session: Session, revision_id: str | None, *, limit: int = 50
+    session: Session, revision_id: str | None
 ) -> set[str]:
     """The bound plan revision and its ancestry, for a replayed settings source.
 
     A generation plan keeps its revision history in ``parent_revision_id``, so
     a run from before a plan edit is still a legitimate settings source for the
     current revision as long as it belongs to the same plan in the same
-    session.  The walk is bounded so a corrupt or cyclic chain cannot stall
-    admission.
+    session.  The visited set ends a corrupt or cyclic chain.
     """
 
     revisions: set[str] = set()
     current = revision_id
-    steps = 0
-    while current and steps < limit:
-        if current in revisions:
-            break
+    while current and current not in revisions:
         revisions.add(current)
         revision = session.get(GenerationPlanRevision, current)
         current = revision.parent_revision_id if revision is not None else None
-        steps += 1
     return revisions
 
 
@@ -386,7 +390,11 @@ def expected_output_assembly_snapshot(
 
     from .speech_boundaries import resolve_run_boundaries
 
-    snapshot = output_assembly_settings_snapshot(resolved_settings_snapshot)
+    project = session.get(SessionRecord, run.session_id)
+    snapshot = output_assembly_settings_snapshot(
+        resolved_settings_snapshot,
+        session_name=str(project.name or "") if project is not None else None,
+    )
     snapshot["speech_boundaries"] = resolve_run_boundaries(
         session,
         run.plan_revision_id,
@@ -430,6 +438,7 @@ def output_assembly_matches(
     expected_settings_hash: str,
     expected_plan_revision_id: str,
     earlier_boundaries: Callable[[], dict[str, Any] | None] | None = None,
+    file_title: str | None = None,
 ) -> bool:
     """Use one compatibility-aware freshness rule for every export path.
 
@@ -466,6 +475,25 @@ def output_assembly_matches(
         # The stored render was produced by different assembly code, so its
         # output for the same settings is not the one the caller expects.
         return False
+    stored_output = stored_resolved.get("output")
+    stored_output = stored_output if isinstance(stored_output, dict) else {}
+    expected_output = expected_snapshot.get("output") or {}
+    expected_title = expected_output.get("resolved_title")
+    if "resolved_title" not in stored_output and expected_title is not None:
+        # Exports finished before the resolved title entered the snapshot stay
+        # current when the title written into their file is the resolved one;
+        # where the file's title is not known, keep the old comparison.
+        if file_title is not None and str(file_title) != str(expected_title):
+            return False
+        legacy_expected = {
+            **expected_snapshot,
+            "output": {key: value for key, value in expected_output.items() if key != "resolved_title"},
+        }
+        legacy_hash = output_assembly_settings_hash(legacy_expected)
+        return (
+            assembly.settings_hash == legacy_hash
+            or output_assembly_settings_hash(stored_resolved) == legacy_hash
+        )
     return (
         assembly.settings_hash == expected_settings_hash
         or output_assembly_settings_hash(stored_resolved)
@@ -492,9 +520,7 @@ def find_matching_output_assembly(
         run,
         resolved_settings_snapshot,
     )
-    expected_settings_hash = output_assembly_settings_hash(
-        resolved_settings_snapshot
-    )
+    expected_settings_hash = output_assembly_settings_hash(expected_snapshot)
     filters = [
         OutputAssembly.session_id == session_id,
         OutputAssembly.generation_run_id == run.id,
@@ -521,6 +547,12 @@ def find_matching_output_assembly(
             session, run.plan_revision_id, run.settings_snapshot_json or {}
         )
     )
+    def file_title(candidate: OutputAssembly) -> str | None:
+        artifact = session.get(Artifact, candidate.artifact_id)
+        info = (artifact.metadata_json or {}).get("metadata") if artifact is not None else None
+        title = info.get("title") if isinstance(info, dict) else None
+        return str(title) if isinstance(title, str) else None
+
     match = next(
         (
             candidate
@@ -532,6 +564,7 @@ def find_matching_output_assembly(
                 expected_settings_hash=expected_settings_hash,
                 expected_plan_revision_id=run.plan_revision_id,
                 earlier_boundaries=earlier_boundaries,
+                file_title=file_title(candidate),
             )
         ),
         None,
@@ -1988,6 +2021,7 @@ class GenerationService(GenerationHistoryReader):
                     session,
                     revision_id,
                     snapshot,
+                    guard_revision=bool(speech_plan_revision_id),
                     preserve_words=(
                         operation == "regenerate"
                         or bool(
@@ -3550,8 +3584,10 @@ class GenerationService(GenerationHistoryReader):
 
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.RUN)
-            if session.get(SessionRecord, session_id) is None:
+            project = session.get(SessionRecord, session_id)
+            if project is None:
                 raise KeyError(session_id)
+            session_name = str(project.name or "")
             run = session.get(GenerationRun, generation_run_id) if generation_run_id else None
             if generation_run_id and (run is None or run.session_id != session_id):
                 raise KeyError(generation_run_id)
@@ -3575,7 +3611,7 @@ class GenerationService(GenerationHistoryReader):
                 run_override=run_override,
             )
         include_sounds = (snapshot.get("output") or {}).get("include_sounds", True)
-        snapshot = output_assembly_settings_snapshot(snapshot)
+        snapshot = output_assembly_settings_snapshot(snapshot, session_name=session_name)
         settings_hash = stable_hash(snapshot)
         output_format = str(
             (snapshot.get("output") or {}).get("format") or "wav"
