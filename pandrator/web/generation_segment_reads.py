@@ -30,6 +30,19 @@ from .plan_blocks import HEADING_MERGE_REASON, HEADING_NODE_KINDS
 from .workspace_settings import WorkspaceSettingsService
 
 
+def _speaks_current_words(artifact: Any, block: Any, *, stale: bool) -> bool:
+    """Whether a take says what its passage says now.
+
+    The recorded words decide, so a passage that is stale for another voice alone
+    keeps a current take. An old take without that record follows the passage.
+    """
+
+    from .speech_plan_audio_reuse import take_words_match
+
+    match = take_words_match(artifact.metadata_json if artifact is not None else {}, block)
+    return not stale if match is None else match
+
+
 def _take_payload(
     take: AudioTake,
     artifact: Artifact | None,
@@ -141,7 +154,11 @@ class GenerationSegmentReader:
             if around_ordinal is not None or source_cue_id is not None:
                 raise ValueError("Choose explicit segment IDs or contextual inspection.")
         requested_plan_revision_id = plan_revision_id
-        audio_snapshot, _ = self.settings.resolve(session_id, sections=["tts", "audio"])
+        audio_snapshot, _ = self.settings.resolve(
+            session_id, sections=["tts", "audio", "text"]
+        )
+        # The words depend on these too, the audio identity does not.
+        text_settings = audio_snapshot.pop("text", {})
         project_assembly_pause = (
             (fields is None and view == "full")
             or (fields is not None and "assembly_silence_after_ms" in fields)
@@ -590,8 +607,6 @@ class GenerationSegmentReader:
                 })
 
             from .generation_failure_reads import standing_failures_for_segments
-            from .speech_plan_audio_reuse import take_words_match
-
             failures = standing_failures_for_segments(
                 session,
                 session_id,
@@ -652,15 +667,11 @@ class GenerationSegmentReader:
                                 session_record.workflow_kind == "audiobook"
                                 and item.node_kind != "subtitle_cue"
                             ),
-                            is_current=not (take.is_active and item.status == "stale")
-                            and take_words_match(
-                                artifact_for_take.metadata_json
-                                if (artifact_for_take := artifacts_by_id.get(str(take.artifact_id or "")))
-                                is not None
-                                else {},
+                            is_current=_speaks_current_words(
+                                artifacts_by_id.get(str(take.artifact_id or "")),
                                 item,
-                            )
-                            is not False,
+                                stale=take.is_active and item.status == "stale",
+                            ),
                         )
                         for take in takes_by_segment.get(item.id, [])
                     ],
@@ -712,11 +723,21 @@ class GenerationSegmentReader:
                 _cast_segment_ids=outside,
             ) if needs_reuse and outside else None
             outside_ids = set(outside)
-            pronunciations = (
-                PronunciationMarks(session, plan_revision_id, identity_snapshot)
-                if needs_reuse
-                else None
-            )
+            pronunciations = live_pronunciations = None
+            if needs_reuse:
+                if selected_run is None:
+                    pronunciations = live_pronunciations = PronunciationMarks(
+                        session,
+                        plan_revision_id,
+                        {**identity_snapshot, "text": text_settings},
+                    )
+                else:
+                    pronunciations = PronunciationMarks(
+                        session, plan_revision_id, identity_snapshot
+                    )
+                    live_pronunciations = PronunciationMarks(
+                        session, plan_revision_id, settings_beyond_scope(identity_snapshot)
+                    )
 
             reuse_inputs: list[tuple[GenerationSegment, dict[str, Any], Any, Any]] = []
             for row, item in zip(rows, items, strict=True):
@@ -753,7 +774,8 @@ class GenerationSegmentReader:
                     )
                     assert context is not None
                     reason = take_reuse_reason(
-                        row, active_take, artifact, context.for_segment(row), pronunciations
+                        row, active_take, artifact, context.for_segment(row),
+                        live_pronunciations if row.id in outside_ids else pronunciations,
                     )
                     item["audio_reuse_reason"] = reason
                     item["has_reusable_take"] = reason == "reusable"

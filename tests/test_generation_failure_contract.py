@@ -13,7 +13,8 @@ from pandrator.logic import tts_handler
 from pandrator.logic.retry_utils import wait_for_retry
 from pandrator.logic.tts_retry import TtsRetryGate
 from pandrator.web import plan_blocks
-from pandrator.web.models import Job
+from pandrator.web.jobs import Worker
+from pandrator.web.models import GenerationRun, Job
 from pandrator.web.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
 
@@ -235,3 +236,172 @@ class FailureContractTests(unittest.TestCase):
         )
         self.assertIn(canceled.status_code, (200, 202), canceled.get_json())
         self.assertEqual("canceled", canceled.get_json()["status"])
+
+
+def _unavailable(_text, _settings, **_kwargs):
+    raise tts_handler.TtsGenerationError(
+        "The speech service is unavailable.", retryable=True, reason="provider_unavailable"
+    )
+
+
+class FailureReceiptTests(unittest.TestCase):
+    """Where a run keeps what failed, and how it is read back."""
+
+    setUp = missing_only.GenerationMissingOnlyTests.setUp
+    _override = staticmethod(missing_only.GenerationMissingOnlyTests._override)
+    _create_case = missing_only.GenerationMissingOnlyTests._create_case
+    _job_payload = missing_only.GenerationMissingOnlyTests._job_payload
+    _execute = FailureContractTests._execute
+
+    def _passages(self, session_id):
+        return self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-segments"
+        ).get_json()["items"]
+
+    def _run_as_worker(self, synthesize):
+        worker = Worker(
+            self.services["jobs"],
+            "failing-run",
+            {"generation.run": self.handlers.handlers()["generation.run"]},
+        )
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+            ),
+        ):
+            self.assertTrue(worker.run_once())
+
+    def _one_failed_passage(self):
+        def synthesize(text, _settings, **_kwargs):
+            if "FAILTTS" in text:
+                _unavailable(text, _settings)
+            return AudioSegment.silent(duration=20)
+
+        session_id, _revision, segment_ids = self._create_case(
+            texts=["One", "FAILTTS two", "Three"]
+        )
+        started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
+        self._execute(started, synthesize)
+        return session_id, segment_ids, started
+
+    def test_a_failure_stays_after_many_later_failures_elsewhere(self):
+        session_id, segment_ids, started = self._one_failed_passage()
+        with self.database.immediate_session() as session:
+            first = session.get(Job, started["job_id"])
+            for _index in range(55):
+                session.add(Job(
+                    kind="generation.run",
+                    workspace_id=first.workspace_id,
+                    project_id=first.project_id,
+                    session_id=session_id,
+                    status="succeeded",
+                    result_json={"failed_segments": [{"segment_id": segment_ids[0]}]},
+                ))
+
+        failure = self._passages(session_id)[1]["failure"]
+
+        self.assertIsNotNone(failure)
+        self.assertEqual("The speech service is unavailable.", failure["message"])
+
+    def test_an_odd_stored_result_does_not_break_the_passages(self):
+        session_id, segment_ids, started = self._one_failed_passage()
+        with self.database.immediate_session() as session:
+            job = session.get(Job, started["job_id"])
+            entry = job.result_json["failed_segments"][0]
+            job.result_json = {
+                "failed_segments": ["a text", 7, entry],
+                "artifacts": [
+                    "a text",
+                    7,
+                    {"stage": "generate_audio", "failed_segments": ["a text", 7, entry]},
+                ],
+            }
+
+        passages = self._passages(session_id)
+
+        self.assertIsNotNone(passages[1]["failure"])
+        self.assertIsNone(passages[0]["failure"])
+
+    def test_a_continued_voiceover_reports_its_failures_too(self):
+        session_id, segment_ids, started = self._one_failed_passage()
+        with self.database.immediate_session() as session:
+            job = session.get(Job, started["job_id"])
+            job.kind = "workflow.continue"
+            job.result_json = {
+                "artifacts": [{"stage": "generate_audio", **job.result_json}],
+                "target_stage": "generate_audio",
+            }
+
+        run = next(
+            item for item in self.client.get(
+                f"/api/v1/sessions/{session_id}/generation-runs"
+            ).get_json()["items"]
+            if item["id"] == started["id"]
+        )
+        self.assertEqual(1, run["failed_count"])
+        self.assertEqual([segment_ids[1]], run["failed_segment_ids"])
+        self.assertIn("could not be spoken", run["error_message"])
+        self.assertIsNotNone(self._passages(session_id)[1]["failure"])
+        with self.database.immediate_session() as session:
+            session.get(GenerationRun, started["id"]).status = "paused"
+        summary = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation/summary"
+        ).get_json()
+        self.assertEqual(1, summary["active_run"]["failed_count"])
+
+    def test_passage_numbers_count_the_whole_plan(self):
+        def synthesize(text, _settings, **_kwargs):
+            if "FAILTTS" in text:
+                _unavailable(text, _settings)
+            return AudioSegment.silent(duration=20)
+
+        session_id, _revision, segment_ids = self._create_case(
+            texts=["One", "Two", "FAILTTS three"]
+        )
+        started = self.generation.start(
+            session_id,
+            segment_ids=segment_ids[1:],
+            run_override=self._override(max_attempts=1),
+        )
+        _finished, details = self._execute(started, synthesize)
+
+        self.assertIn("Generating speech: passage 2 of 3", details)
+        self.assertIn("Generated passage 2 of 3", details)
+        self.assertTrue(any(str(item).startswith("Skipped passage 3 of 3") for item in details))
+
+    def test_a_failed_run_keeps_the_reason_of_its_passage(self):
+        session_id, _revision, segment_ids = self._create_case(texts=["One"])
+        started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
+        with self.database.immediate_session() as session:
+            session.get(Job, started["job_id"]).max_attempts = 1
+
+        self._run_as_worker(_unavailable)
+
+        with self.database.session() as session:
+            self.assertEqual("failed", session.get(Job, started["job_id"]).status)
+        failure = self._passages(session_id)[0]["failure"]
+        self.assertIsNotNone(failure)
+        self.assertEqual("provider_unavailable", failure["kind"])
+        run = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-runs"
+        ).get_json()["items"][0]
+        self.assertEqual(1, run["failed_count"])
+        self.assertEqual(segment_ids[:1], run["failed_segment_ids"])
+
+    def test_a_run_stopped_by_failures_in_a_row_keeps_every_reason(self):
+        session_id, _revision, _ids = self._create_case(
+            texts=["One", "Two", "Three", "Four"]
+        )
+        started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
+        with self.database.immediate_session() as session:
+            session.get(Job, started["job_id"]).max_attempts = 1
+
+        self._run_as_worker(_unavailable)
+
+        self.assertEqual(
+            [True, True, True, False],
+            [item["failure"] is not None for item in self._passages(session_id)],
+        )

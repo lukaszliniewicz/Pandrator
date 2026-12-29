@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const bundled = await build({
-  entryPoints: [new URL('../src/lib/work-watch.ts', import.meta.url).pathname],
+  entryPoints: [
+    fileURLToPath(new URL('../src/lib/work-watch.ts', import.meta.url))
+  ],
   bundle: true,
   format: 'esm',
   write: false
@@ -172,4 +175,51 @@ test('the title counts the work that has run longest', () => {
     12
   );
   assert.equal(workProgress([job('a', { progress: 1 })]), 99);
+});
+
+test('the times and the reason of an end may follow late', () => {
+  const watch = new WorkWatch();
+  const bare = { status: 'failed', finished_at: undefined };
+  watch.look([job('a', { started_at: null })], 0);
+  assert.deepEqual(watch.look([job('a', bare)], 5_000).notices, []);
+  const later = watch.look([job('a', bare)], 25_000);
+  assert.deepEqual(later.notices, []);
+  assert.ok(later.again > 0);
+  const [notice] = watch.look(
+    [ended('a', 600, { status: 'failed', error_message: 'The disk is full.' })],
+    30_000
+  ).notices;
+  assert.equal(notice.state, 'failed');
+  assert.equal(notice.text, 'The disk is full.');
+});
+
+test('an export that failed beside another one is told', () => {
+  const made = { kind: 'export.create' };
+  const [notice, ...more] = follow(
+    [job('m4b', made), job('mp3', made)],
+    [
+      ended('m4b', 300, {
+        ...made,
+        status: 'failed',
+        error_message: 'The cover cannot be read.'
+      }),
+      ended('mp3', 600, made)
+    ]
+  );
+  assert.deepEqual(more, []);
+  assert.equal(notice.state, 'failed');
+  assert.equal(notice.text, 'The cover cannot be read.');
+  // The same export made again after its failure is a success.
+  const [again] = follow(
+    [job('m4b', made)],
+    [
+      ended('m4b', 300, { ...made, status: 'failed' }),
+      job('again', { ...made, started_at: at(301) })
+    ],
+    [
+      ended('m4b', 300, { ...made, status: 'failed' }),
+      ended('again', 600, { ...made, started_at: at(301) })
+    ]
+  );
+  assert.equal(again.state, 'finished');
 });

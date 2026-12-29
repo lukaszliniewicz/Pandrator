@@ -20,6 +20,7 @@ from .speech_plan_source import prepared_text_copies
 from .speech_plan_state import (
     changed_preparation_settings,
     plan_has_edits,
+    plan_is_reviewed,
     prepare_text_settings,
 )
 from .speech_plan_workspace import preparation_guard, selected_text
@@ -51,6 +52,9 @@ def _active_revision(session, session_id: str, expected: str):
 def _preservation_reason(session, revision, source) -> str | None:
     if source is None or source.role != "prepared_text" or source.state == "deleted":
         return "This plan was prepared separately. Its existing block boundaries have been kept."
+    if plan_is_reviewed(session, revision):
+        # Reviewed wording stays until somebody asks for it to be prepared again.
+        return "This plan was reviewed. Its existing blocks have been kept."
     segmentation = (source.metadata_json or {}).get("segmentation") or {}
     if segmentation.get("policy_applied") is not True or plan_has_edits(session, revision):
         return (

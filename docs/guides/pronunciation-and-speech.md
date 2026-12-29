@@ -32,10 +32,12 @@ case-insensitive, longest-first, and non-overlapping. The display text remains
 unchanged; the replacement occurs when Pandrator prepares a synthesis request.
 
 After you change an entry, the recordings that contain the word are marked
-**Pronunciation changed**. Generate with **Refresh changed audio** to record
-exactly those again. Recordings made before Pandrator 0.22.2 do not know which entries they
+**Pronunciation changed**. Generate with **Refresh changed audio** to record them
+again, along with any other missing or changed audio. Recordings made before Pandrator 0.22.2 do not know which entries they
 were spoken with, so they are not marked; choose their passages by hand. A
-passage whose spoken form you wrote yourself keeps your words.
+passage whose spoken form you wrote yourself keeps your words, and so does every
+spoken form in a speech plan that you marked as reviewed. Correct those in the
+passage itself.
 
 ## Speech-text optimization
 

@@ -10,11 +10,15 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.jobs import Worker
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.speech_plan_audio_reuse import inherit_rebuilt_plan_audio
+from pandrator.web.pronunciations import PronunciationLibrary, ReviewedPronunciationCache
+from pandrator.web.speech_plan_audio_reuse import (
+    inherit_rebuilt_plan_audio,
+    take_speaks_block_text,
+)
 
 
 class SpeechPlanStartsTests(unittest.TestCase):
@@ -348,6 +352,64 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(["Siobhan paid the bill."], self._speak_what_changed())
         self.assertEqual(0, self._changed()["generate_count"])
 
+    def test_the_list_reads_the_text_settings_when_no_run_is_chosen(self):
+        self.patch_settings("text", {"apply_reviewed_pronunciations": False})
+        self._speak_two_passages()
+        self._name()
+        self.assertEqual(["reusable", "reusable"], self._reuse_reasons())
+
+    def test_a_hyphen_that_is_not_spoken_is_no_change(self):
+        entry = self._name(spoken="shee-vawn")
+        self._speak_two_passages()
+        PronunciationLibrary(self.services["database"]).update(
+            entry["id"], entry["revision"], {"phonetic": "sheevawn"}
+        )
+        self.assertEqual(0, self._changed()["generate_count"])
+
+    def test_the_review_counts_a_block_the_chosen_run_did_not_speak(self):
+        entry = self._name()
+        self._speak_two_passages()
+        rows = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-segments",
+            headers=self.headers,
+        ).get_json()["items"]
+        # The first block has a spoken form of its own, so a run that keeps its
+        # words would not look at the dictionary for it.
+        with self.services["database"].session() as session:
+            block = plan_blocks.block_by_id(session, rows[0]["id"])
+            block.optimized_text = "Siobhan paid the bill."
+            block.optimization_status = "optimized"
+        self.start(with_revision=True, via_admission=True)
+        self.drain_jobs()
+        response = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-runs",
+            json={"operation": "regenerate", "segment_ids": [rows[1]["id"]]},
+            headers={**self.headers, "Idempotency-Key": "scoped-key-0001"},
+        )
+        self.assertEqual(202, response.status_code, response.get_json())
+        self.drain_jobs()
+        run_id = self.last_run().id
+        # What a cast or directed run of one block keeps: a scope that names it.
+        with self.services["database"].session() as session:
+            run = session.get(m.GenerationRun, run_id)
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "performance_snapshot": {
+                    "plan_revision_id": run.plan_revision_id,
+                    "scope": [rows[1]["id"]],
+                },
+            }
+        PronunciationLibrary(self.services["database"]).update(
+            entry["id"], entry["revision"], {"phonetic": "shevon"}
+        )
+        history = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions",
+            query_string={"generation_run_id": run_id},
+            headers=self.headers,
+        ).get_json()
+        active = next(item for item in history["items"] if item["is_active"])
+        self.assertEqual(1, active["pronunciation_changed_segment_count"], active)
+
     def test_recordings_from_before_the_marks_stay_current(self):
         from pandrator.web.pronunciation_marks import MARK_KEY
 
@@ -423,6 +485,235 @@ class SpeechPlanStartsTests(unittest.TestCase):
         reuse = self._rebuilt_plan_reuse()
         self.assertEqual(0, reuse["reused_audio_count"])
         self.assertEqual({"synthesized_text_changed": 1}, reuse["reason_counts"])
+
+    def test_a_take_from_another_service_keeps_its_own_pronunciations(self):
+        library = PronunciationLibrary(self.services["database"])
+        for backend, spoken in (("xtts", "shivawn"), ("kokoro", "shevon")):
+            library.create(
+                {
+                    "source_form": "Siobhan",
+                    "phonetic": spoken,
+                    "language": "und",
+                    "backend": backend,
+                    "status": "reviewed",
+                }
+            )
+        self.start(with_revision=True, via_admission=True)
+        self.drain_jobs()
+        # A later reader judges the take under the settings of the whole run.
+        full_run_settings = self.last_run().settings_snapshot_json
+        rows = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-segments",
+            headers=self.headers,
+        ).get_json()["items"]
+        response = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-runs",
+            json={
+                "operation": "regenerate",
+                "segment_ids": [rows[0]["id"]],
+                "selected_segment_override": {
+                    "tts": {"service": "Kokoro", "voice": "af_heart"}
+                },
+            },
+            headers={**self.headers, "Idempotency-Key": "alternate-key-0001"},
+        )
+        self.assertEqual(202, response.status_code, response.get_json())
+        spoken = self.drain_jobs()
+        self.assertTrue(any("shevon" in text for text in spoken), spoken)
+
+        from pandrator.web.projects.copy_audio import audio_metadata
+        from pandrator.web.pronunciation_marks import PronunciationMarks
+
+        with self.services["database"].session() as session:
+            block = plan_blocks.block_by_id(session, rows[0]["id"])
+            take, artifact = session.execute(
+                select(m.AudioTake, m.Artifact)
+                .join(m.Artifact, m.Artifact.id == m.AudioTake.artifact_id)
+                .where(
+                    m.AudioTake.generation_segment_id == block.id,
+                    m.AudioTake.is_active.is_(True),
+                )
+            ).one()
+            metadata = artifact.metadata_json
+            self.assertIn("shevon", metadata["synthesized_text"])
+            self.assertTrue(
+                take_speaks_block_text(
+                    metadata,
+                    block,
+                    snapshot=full_run_settings,
+                    cache=ReviewedPronunciationCache(session, session_id=self.session_id),
+                )
+            )
+            marks = PronunciationMarks(
+                session, block.plan_revision_id, full_run_settings
+            )
+            self.assertFalse(marks.changed(block, metadata))
+            # A project with such a take can still be copied.
+            audio_metadata(metadata, metadata["synthesized_text"])
+
+    def _two_block_run_with_a_model(self):
+        """Stand-ins for a model that rewrites each block as its unit ends."""
+        from pandrator.web.tts_optimization import OptimizationUsage
+
+        self.patch_settings("text", {"llm_tts_optimization": True})
+        handlers = self.services["workflow_handlers"]
+        handlers._store_generation_plan(
+            self.session_id,
+            [
+                {"text": "Siobhan paid the bill.", "language": "en"},
+                {"text": "Niamh paid the rent.", "language": "en"},
+            ],
+            settings={"service": "XTTS", "voice": "fixture"},
+            force_new=True,
+        )
+        self.model_failures = 0
+
+        def rewrite(texts, *_args, on_plan_batch, **_kwargs):
+            output = []
+            for index, text in enumerate(texts):
+                if index == 1 and self.model_failures:
+                    self.model_failures -= 1
+                    raise RuntimeError("The model stopped answering.")
+                revised = f"Rewritten: {text}"
+                on_plan_batch([(index, revised, {"status": "planned"})])
+                output.append(revised)
+            return output, OptimizationUsage()
+
+        for target in (
+            patch.object(
+                handlers,
+                "_with_database_llm_settings",
+                return_value={
+                    "llm_provider_configs": [],
+                    "llm_default_model": "local/test",
+                    "request_timeout_seconds": 30,
+                    "tts_optimization_model": "local/test",
+                },
+            ),
+            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=rewrite),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def _resume(self, run_id: str):
+        response = self.client.post(
+            f"/api/v1/generation-runs/{run_id}/resume", headers=self.headers
+        )
+        self.assertEqual(202, response.status_code, response.get_json())
+
+    def _start_and_pause_after_the_first_block(self) -> list[str]:
+        self.start(with_revision=True, via_admission=True)
+        handlers = self.services["workflow_handlers"]
+        worker = Worker(self.services["jobs"], "starts-test-worker", handlers.handlers())
+        spoken: list[str] = []
+
+        def synthesize(text, *_args, **_kwargs):
+            spoken.append(text)
+            if len(spoken) == 1:
+                response = self.client.post(
+                    f"/api/v1/generation-runs/{self.last_run().id}/pause",
+                    headers=self.headers,
+                )
+                self.assertEqual(202, response.status_code, response.get_json())
+            return AudioSegment.silent(duration=25)
+
+        with patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize):
+            while worker.run_once():
+                pass
+        self.assertEqual("paused", self.last_run().status)
+        return spoken
+
+    def test_a_paused_run_goes_on_after_the_words_it_wrote_itself(self):
+        self._two_block_run_with_a_model()
+        spoken = self._start_and_pause_after_the_first_block()
+        self._resume(self.last_run().id)
+        spoken += self.drain_jobs()
+        self.assertEqual("completed", self.last_run().status)
+        self.assertEqual(
+            ["Rewritten: Siobhan paid the bill.", "Rewritten: Niamh paid the rent."],
+            spoken,
+        )
+
+    def test_a_run_goes_on_after_the_model_failed_in_the_middle(self):
+        self._two_block_run_with_a_model()
+        self.model_failures = 1
+        self.start(with_revision=True, via_admission=True)
+        handlers = self.services["workflow_handlers"]
+        worker = Worker(self.services["jobs"], "starts-test-worker", handlers.handlers())
+        self.assertTrue(worker.run_once())  # The admission queues the run.
+        with self.services["database"].session() as session:
+            session.get(m.Job, self.last_run().job_id).max_attempts = 2
+        spoken = self.drain_jobs()
+        self.assertEqual(0, self.model_failures)
+        self.assertEqual("completed", self.last_run().status)
+        self.assertEqual(
+            ["Rewritten: Siobhan paid the bill.", "Rewritten: Niamh paid the rent."],
+            spoken,
+        )
+
+    def test_a_person_editing_a_paused_run_still_ends_it(self):
+        self._two_block_run_with_a_model()
+        self._start_and_pause_after_the_first_block()
+        # An edit that reaches the run's own revision, whichever way it was made.
+        with self.services["database"].session() as session:
+            block = session.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == self.last_run().plan_revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            ).all()[1]
+            block.text = "Niamh paid the whole rent."
+        self._resume(self.last_run().id)
+        self.assertEqual([], self.drain_jobs())
+        with self.services["database"].session() as session:
+            job = session.get(m.Job, self.last_run().job_id)
+            self.assertIn("The selected speech plan changed", str(job.error_message))
+
+    def _plan_with_markup(self):
+        self.services["workflow_handlers"]._store_generation_plan(
+            self.session_id,
+            [
+                {
+                    "text": "Siobhan paid the bill.",
+                    "language": "en",
+                    "speech_plan": {
+                        "speech_xml": '<segment id="1">Siobhan paid the bill.</segment>'
+                    },
+                }
+            ],
+            settings={"service": "XTTS", "voice": "fixture"},
+            force_new=True,
+        )
+
+    def test_a_plan_with_speech_markup_keeps_its_words_and_is_spoken(self):
+        self._two_block_run_with_a_model()
+        self._plan_with_markup()
+        self.start(with_revision=True, via_admission=True)
+        spoken = self.drain_jobs()
+        self.assertEqual("completed", self.last_run().status)
+        self.assertEqual(["Siobhan paid the bill."], spoken)
+
+    def test_a_multi_voice_project_is_spoken_without_a_rewrite(self):
+        self.patch_settings("text", {"llm_tts_annotation_mode": "speakers"})
+        for reviewed in (False, True):
+            with self.subTest(reviewed=reviewed):
+                self._plan_with_markup()
+                if reviewed:
+                    status = self.client.get(
+                        f"/api/v1/sessions/{self.session_id}/generation-plan/status",
+                        headers=self.headers,
+                    ).get_json()
+                    review = self.client.post(
+                        f"/api/v1/sessions/{self.session_id}/generation-plan/review",
+                        json={
+                            "revision_id": self.active_revision_id(),
+                            "content_signature": status["content_signature"],
+                        },
+                        headers={**self.headers, "Idempotency-Key": "review-key-0003"},
+                    )
+                    self.assertEqual(200, review.status_code, review.get_json())
+                self.start(with_revision=True, via_admission=True)
+                self.assertEqual(["Siobhan paid the bill."], self.drain_jobs())
+                self.assertEqual("completed", self.last_run().status)
 
 
 def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:

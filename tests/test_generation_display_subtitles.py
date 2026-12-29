@@ -102,6 +102,10 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual([cue.text for cue in cues], ["Combined edit", "Untouched cue"])
         self.assertEqual((cues[0].start_ms, cues[0].end_ms), (1000, 4000))
 
+    def test_line_breaks_inside_a_reviewed_row_are_kept(self):
+        cues = self.project(row(0, "Edited\nover two lines", [1]))
+        self.assertEqual(cues[0].text, "Edited\nover two lines")
+
     def test_unchanged_merged_block_keeps_individual_cues(self):
         cues = self.project(row(0, "First cue Second cue", [1, 2]))
         self.assertEqual([cue.text for cue in cues], [

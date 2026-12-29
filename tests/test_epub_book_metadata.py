@@ -238,6 +238,27 @@ class TestEpubBookMetadata:
             )
             assert parent == source_id
 
+    def test_a_damaged_cover_leaves_the_title_and_author(self, tmp_path):
+        session_id = self._session()
+        picture = _cover_bytes()
+        epub = _write_epub(
+            tmp_path / "late-train.epub",
+            title="The Late Train",
+            author="A. Writer",
+            language="en",
+            cover_bytes=picture,
+        )
+        content = bytearray(epub.read_bytes())
+        content[content.index(picture) + len(picture) // 2] ^= 0xFF
+        epub.write_bytes(bytes(content))
+
+        self._upload_epub(session_id, epub)
+
+        effective = self._output_settings(session_id)["effective"]
+        assert effective["title"] == "The Late Train"
+        assert effective["artist"] == "A. Writer"
+        assert not effective.get("cover_artifact_id")
+
     def test_a_person_overrides_or_empties_a_field(self, tmp_path):
         session_id = self._session()
         epub = _write_epub(
@@ -397,6 +418,24 @@ class TestEpubBookMetadata:
             stream.get("codec_type") == "video" and stream.get("disposition", {}).get("attached_pic") == 1
             for stream in json.loads(probe.stdout)["streams"]
         )
+
+    def test_a_16_bit_grey_cover_keeps_its_greys_in_the_m4b(self, tmp_path):
+        picture = io.BytesIO()
+        Image.new("I;16", (24, 24), 32768).save(picture, format="PNG")
+        session_id = self._session()
+        epub = _write_epub(
+            tmp_path / "grey.epub",
+            title="Grey Book",
+            author="A. Writer",
+            language="en",
+            cover_bytes=picture.getvalue(),
+        )
+        self._upload_epub(session_id, epub)
+
+        tags = MP4(self._assemble_m4b(session_id)).tags
+
+        with Image.open(io.BytesIO(bytes(tags["covr"][0]))) as cover:
+            assert cover.convert("L").getpixel((12, 12)) == 128
 
     def test_legacy_epub_gains_metadata_on_cleaning_and_read_stays_bounded(self, tmp_path):
         import threading

@@ -1046,6 +1046,60 @@ def test_a_merge_of_other_blocks_keeps_the_recorded_narrator_verified(recast_cas
     assert narrator["unverified_count"] == 0
 
 
+def test_a_recast_after_a_merge_starts_on_the_plan_in_use(recast_case):
+    from pandrator.web.generation_recast_workspace import start_recast_in_session
+
+    case = recast_case
+    record(case)
+    ids = case["segment_ids"]
+    merged = case["services"]["generation"].revise_topology(
+        case["session_id"],
+        case["revision_id"],
+        {"action": "merge", "left_segment_id": ids[1], "right_segment_id": ids[2]},
+    )
+    change(case)
+    prepared = prepare(case, selector_keys=["narrator"])
+    assert prepared["preview"]["speech_plan_revision_id"] == merged["plan_revision_id"]
+    with case["services"]["database"].immediate_session() as session:
+        start_recast_in_session(
+            case["services"]["generation"], session, case["session_id"],
+            prepared, prepared["preview"]["selection_hash"],
+        )
+
+
+def test_recordings_copied_with_a_project_stay_verified(recast_case):
+    from pandrator.web import generation_recast
+
+    case = recast_case
+    seed_two_managed_recordings(case)
+    with case["services"]["database"].session() as session:
+        snapshot = deepcopy(
+            session.scalar(select(m.GenerationRun)).settings_snapshot_json
+        )
+        # A copy of a project holds its recordings without the run that made them.
+        for take in session.scalars(select(m.AudioTake)):
+            take.generation_run_id = None
+            artifact = session.get(m.Artifact, take.artifact_id)
+            artifact.metadata_json = {
+                key: value
+                for key, value in artifact.metadata_json.items()
+                if key != "generation_task_run_id"
+            }
+            artifact.metadata_json = {
+                **artifact.metadata_json,
+                "copied_speech_provenance": {},
+            }
+
+    def copied(take, *_args):
+        entries = snapshot["generation_control_snapshot"]["segments"]
+        return snapshot, entries[take.generation_segment_id]
+
+    with patch.object(generation_recast, "copied_recording_entry", copied):
+        preview = prepare(case, selector_keys=["character:fred"])["preview"]
+    narrator = next(row for row in preview["selectors"] if row["key"] == "narrator")
+    assert narrator["unverified_count"] == 0
+
+
 def test_recast_coverage_and_status_report_a_block_without_audio(recast_case):
     from pandrator.web.generation_operations import get_generation_run_coverage
     from pandrator.web.generation_recast_workspace import start_recast_in_session

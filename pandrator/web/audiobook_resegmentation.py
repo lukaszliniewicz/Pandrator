@@ -286,7 +286,13 @@ def project_split_markup(
             start=left,
             end=right,
             characters=characters,
-            boundary_after="continuation" if index == 0 else parsed.boundary_after,
+            boundary_after="continuation"
+            if index == 0
+            # A title's own chapter end gets the title's pause. The prose cut off
+            # it is no title, and must not end a chapter.
+            else "paragraph"
+            if segment.node_kind == "chapter_marker" and parsed.boundary_after == "chapter"
+            else parsed.boundary_after,
             include_end_events=index == 1,
         )
     projected_events = sum(

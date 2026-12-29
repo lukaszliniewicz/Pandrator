@@ -32,8 +32,33 @@ _OWN_LETTERS = {
     "cp1254": "ğışçöüâîûé",
     "cp1257": "ąčęėįšųūžāēģīķļņõäöü",
 }
+# The characters most used in Chinese (both scripts) and Korean writing, and the
+# punctuation of Chinese and Japanese. Japanese is known by its kana as well.
+_EVERYDAY_CJK = frozenset(
+    "的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动"
+    "同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自"
+    "二理起小物现实量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那"
+    "社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条"
+    "只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次"
+    "品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指几"
+    "九区强放决西被干做必战先回则任取据处队南给色光门即保治北造百规热领七海口东导器压"
+    "志世金增争济阶油思术极交受联什认六共权收证改清己美再采转更单风切打白教速花带安场"
+    "身车例真务具万每目至达走积示议声报斗完类八离华名确才科张信马节话米整空元况今集温"
+    "传土许步群广石记需段研界拉林律叫且究观越织装影算低持音众书布复容儿须际商非验连断"
+    "深难近矿千周委素技备半办青省列习响约支般史感劳便团往酸历市克何除消构府称太准精值"
+    "号率族维划选标写存候毛亲快效斯院查江型眼王按格养易置派层片始却专状育厂京识适属圆"
+    "包火住调满县局照参红细引听该铁价严這個國為們來時說對會過發經種麼還進與當點從業開"
+    "現實體機應裡後學樣見問間長無關話車東兩樓買氣電頭頂"
+    "이다는에하고가지서의기한은사리도자아나일인시대을를수해그어주상정게여거부장내보라"
+    "전니로면히스요있습까네세없었했합안오말우마신무님녀들적것럼데만친절녕층째"
+    "。、，？！：；「」『』（）《》…・ー"
+)
+# Real text has at least this share of them among its characters outside ASCII;
+# accented or Cyrillic letters read as East Asian ones come out as rare signs.
+_EVERYDAY_SHARE = 0.4
 _QUOTES = set("’‘“”„–—…«»§°€©®·¿¡•‚‹›´")
 _SAMPLE_BYTES = 200_000
+_HIGH_CONTROL_RE = re.compile("[\x80-\x9f]")
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _FOREIGN_SIGN_RE = re.compile(
     r"(?<=[^\W\d_])[^\w\s'’‘\-.,;:!?)\]»”“\"/…–—*_·(&@+\u0590-\u06ff](?=[^\W\d_])"
@@ -67,6 +92,15 @@ def _plausible_text(text: str) -> bool:
         return False
     bad = sum(1 for char in text if ord(char) < 32 and char not in "\n\r\t\f\v")
     return bad == 0
+
+
+def _reads_as_east_asian(text: str) -> bool:
+    """Whether a multibyte decoding looks like Chinese, Japanese or Korean."""
+    signs = [char for char in text[:_SAMPLE_BYTES] if not char.isascii() and not char.isspace()]
+    everyday = sum(
+        char in _EVERYDAY_CJK or "\u3041" <= char <= "\u30fa" for char in signs
+    )
+    return everyday >= len(signs) * _EVERYDAY_SHARE
 
 
 def _script_mixes(text: str) -> int:
@@ -178,10 +212,16 @@ def decode_text_bytes(raw: bytes, filename: str = "the file") -> TextRead:
         (b"\xfe\xff", "utf-16"),
     ):
         if raw.startswith(bom):
-            try:
-                return TextRead(raw.decode(encoding), encoding, False)
-            except UnicodeDecodeError:
-                break
+            text = raw.decode(encoding, errors="replace")
+            damaged = text.count("\ufffd") - raw.decode(encoding, errors="ignore").count("\ufffd")
+            # Control codes above ASCII beside damage mean this is no text.
+            if (
+                _plausible_text(text)
+                and _few_damaged(text, damaged)
+                and not _HIGH_CONTROL_RE.search(text)
+            ):
+                return TextRead(text, encoding, False, damaged)
+            raise _unreadable(filename)
     try:
         return TextRead(raw.decode("utf-8"), "utf-8", False)
     except UnicodeDecodeError:
@@ -189,21 +229,29 @@ def decode_text_bytes(raw: bytes, filename: str = "the file") -> TextRead:
     best = from_bytes(raw).best()
     if best is not None and best.encoding in MULTI_BYTE_ENCODINGS:
         text = str(best)
-        if _plausible_text(text):
+        # A few bytes of a European code page also pass for a multibyte one.
+        if _plausible_text(text) and _reads_as_east_asian(text):
             return TextRead(text, str(best.encoding), True)
     chosen = _choose_code_page(raw)
     if chosen is not None:
         encoding, text, damaged = chosen
-        # At most one character in a thousand may be damaged, with at least
-        # one allowed for a single bad byte in an otherwise readable file.
-        if damaged <= max(1, len(text) // 1000):
+        if _few_damaged(text, damaged):
             return TextRead(
                 text,
                 encoding,
                 guessed=encoding not in {"utf-8", "utf-8-sig", "utf-16", "utf-32"},
                 damaged=damaged,
             )
-    raise ValueError(
+    raise _unreadable(filename)
+
+
+def _few_damaged(text: str, damaged: int) -> bool:
+    """At most one character in a thousand, and always a single bad byte."""
+    return damaged <= max(1, len(text) // 1000)
+
+
+def _unreadable(filename: str) -> ValueError:
+    return ValueError(
         f"Pandrator could not read {filename}. Save the file as UTF-8 and try again."
     )
 
@@ -214,9 +262,11 @@ def read_text_file(path: str | Path) -> TextRead:
     return decode_text_bytes(source.read_bytes(), source.name)
 
 
-def validate_text_source(path: str | Path) -> TextRead:
-    """Refuse an unreadable text or caption file before a job is started."""
-    source = Path(path)
-    if source.suffix.lower() not in TEXT_SOURCE_SUFFIXES:
+def validate_text_source(path: str | Path, name: str) -> TextRead:
+    """Refuse an unreadable text or caption file before a job is started.
+
+    ``name`` is the file's own name: an upload waits under a temporary one.
+    """
+    if Path(name).suffix.lower() not in TEXT_SOURCE_SUFFIXES:
         return TextRead("", "utf-8", False)
-    return read_text_file(source)
+    return decode_text_bytes(Path(path).read_bytes(), name)

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.speaker_labels import strip_matching_speaker_label
@@ -28,7 +29,9 @@ from .models import (
     GenerationRun,
     GenerationSegment,
     Segment,
+    generation_revision_blocks_table,
 )
+from .speech_plan_context import signatures_around_writes
 from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
 from .workflow_text_protocols import (
@@ -71,6 +74,61 @@ def _block_end_keys(plan: Any) -> dict[str, Any]:
         for key, value in (plan if isinstance(plan, dict) else {}).items()
         if key in BLOCK_END_PLAN_KEYS
     }
+
+
+@contextmanager
+def _own_wording(
+    session, block_ids: Collection[str], guarded: dict[str, bool]
+) -> Iterator[None]:
+    """Move the guard of runs along with the words this pass writes itself.
+
+    A run that names its plan revision stops when the revision changes. What the pass
+    writes is no such change, so each guard that matched before the write matches
+    after it, in the same transaction. One that had already stopped matching, because
+    somebody edited the plan, is left as it is.
+
+    ``guarded`` remembers for the pass which runs have a guard at all: the settings
+    of a run are large, and whether they name a plan does not change.
+    """
+
+    listing = generation_revision_blocks_table
+    guard = GenerationRun.settings_snapshot_json["speech_plan_signature"].as_string()
+    runs = session.execute(
+        select(GenerationRun.id, GenerationRun.plan_revision_id).where(
+            GenerationRun.plan_revision_id.in_(
+                select(listing.c.revision_id).where(listing.c.block_id.in_(block_ids))
+            ),
+            GenerationRun.status != "completed",
+        )
+    ).all()
+    unread = [run_id for run_id, _revision_id in runs if run_id not in guarded]
+    if unread:
+        for run_id, signature in session.execute(
+            select(GenerationRun.id, guard).where(GenerationRun.id.in_(unread))
+        ):
+            guarded[run_id] = signature is not None
+    held: dict[str, list[str]] = {}
+    for run_id, revision_id in runs:
+        if guarded[run_id]:
+            held.setdefault(revision_id, []).append(run_id)
+    with signatures_around_writes(session, held, block_ids) as signatures:
+        yield
+    for revision_id, (before, after) in signatures.items():
+        if after == before:
+            continue
+        # The one key is written in place; the snapshot is not loaded and stored.
+        session.execute(
+            update(GenerationRun)
+            .where(GenerationRun.id.in_(held[revision_id]), guard == before)
+            .values(
+                settings_snapshot_json=func.json_set(
+                    GenerationRun.settings_snapshot_json,
+                    "$.speech_plan_signature",
+                    after,
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
 
 
 def _spans_signature(spans: Any) -> list[tuple[str, int]]:
@@ -1109,21 +1167,25 @@ def optimize_generation_texts(
     if cancel_event.is_set():
         return output, model_name
 
+    guarded_runs: dict[str, bool] = {}
+
     # Read and written in one write transaction, so a pause set meanwhile is kept.
     with context.database.immediate_session() as session:
         require_job_lease(session)
         # The wording this pass writes is run output, like a take: it belongs to
         # the block, and every revision that lists the block sees it. Edits by
         # people and tools go through block_successors.own_block instead.
-        for position in pending_positions:
-            segment_id = segment_ids[position]
-            segment = load_block(session, segment_id)
-            if segment is not None:
-                segment.optimization_status = "running"
-                segment.optimization_reviewed = False
-                segment.optimization_model = model_name
-                segment.speech_plan_json = _block_end_keys(segment.speech_plan_json)
-                segment.updated_at = context.utcnow()
+        blocks = [load_block(session, segment_ids[position]) for position in pending_positions]
+        with _own_wording(
+            session, [block.id for block in blocks if block is not None], guarded_runs
+        ):
+            for segment in blocks:
+                if segment is not None:
+                    segment.optimization_status = "running"
+                    segment.optimization_reviewed = False
+                    segment.optimization_model = model_name
+                    segment.speech_plan_json = _block_end_keys(segment.speech_plan_json)
+                    segment.updated_at = context.utcnow()
 
     if not pending_texts:
         return output, model_name
@@ -1146,6 +1208,7 @@ def optimize_generation_texts(
         nonlocal planned_fallbacks
         if cancel_event.is_set():
             return
+        planned: list[tuple[int, str, dict[str, Any]]] = []
         for local_index, revised, plan in items:
             position = pending_positions[local_index]
             if plan.get("status") == "safe_fallback":
@@ -1163,20 +1226,31 @@ def optimize_generation_texts(
                     default_language=pending_languages[local_index],
                 )
             plan["proposals"] = proposals
-            with context.database.immediate_session() as session:
-                require_job_lease(session)
-                segment = load_block(session, segment_ids[position])
-                if segment is None:
-                    continue
-                segment.optimized_text = revised
-                segment.speech_plan_json = _plan_with_current_block_end(
-                    plan, segment.speech_plan_json
-                )
-                segment.optimization_status = "optimized"
-                segment.optimization_source_hash = context._optimization_text_hash(texts[position])
-                segment.optimization_reviewed = False
-                segment.optimization_model = model_name
-                segment.updated_at = context.utcnow()
+            planned.append((position, revised, plan))
+        # One write for the batch: a guard is moved once for all of it.
+        with context.database.immediate_session() as session:
+            require_job_lease(session)
+            blocks = [
+                (load_block(session, segment_ids[position]), position, revised, plan)
+                for position, revised, plan in planned
+            ]
+            with _own_wording(
+                session, [item[0].id for item in blocks if item[0] is not None], guarded_runs
+            ):
+                for segment, position, revised, plan in blocks:
+                    if segment is None:
+                        continue
+                    segment.optimized_text = revised
+                    segment.speech_plan_json = _plan_with_current_block_end(
+                        plan, segment.speech_plan_json
+                    )
+                    segment.optimization_status = "optimized"
+                    segment.optimization_source_hash = context._optimization_text_hash(
+                        texts[position]
+                    )
+                    segment.optimization_reviewed = False
+                    segment.optimization_model = model_name
+                    segment.updated_at = context.utcnow()
 
     recorded_unit_usage = False
     planned_fallbacks = 0
@@ -1201,21 +1275,24 @@ def optimize_generation_texts(
     def settle_unfinished() -> None:
         with context.database.immediate_session() as session:
             require_job_lease(session)
-            for position in pending_positions:
-                segment = load_block(session, segment_ids[position])
-                if segment is None or segment.optimization_status != "running":
-                    continue
-                previous = segment_state[segment.id]
-                segment.speech_plan_json = _plan_with_current_block_end(
-                    deepcopy(previous["speech_plan"]), segment.speech_plan_json
-                )
-                if cancel_event.is_set():
-                    segment.optimization_status = previous["optimization_status"]
-                    segment.optimization_model = previous["optimization_model"]
-                    segment.optimization_reviewed = previous["optimization_reviewed"]
-                else:
-                    segment.optimization_status = "failed"
-                segment.updated_at = context.utcnow()
+            blocks = [load_block(session, segment_ids[position]) for position in pending_positions]
+            unfinished = [
+                block for block in blocks
+                if block is not None and block.optimization_status == "running"
+            ]
+            with _own_wording(session, [block.id for block in unfinished], guarded_runs):
+                for segment in unfinished:
+                    previous = segment_state[segment.id]
+                    segment.speech_plan_json = _plan_with_current_block_end(
+                        deepcopy(previous["speech_plan"]), segment.speech_plan_json
+                    )
+                    if cancel_event.is_set():
+                        segment.optimization_status = previous["optimization_status"]
+                        segment.optimization_model = previous["optimization_model"]
+                        segment.optimization_reviewed = previous["optimization_reviewed"]
+                    else:
+                        segment.optimization_status = "failed"
+                    segment.updated_at = context.utcnow()
 
     try:
         optimized, usage = optimize_texts(

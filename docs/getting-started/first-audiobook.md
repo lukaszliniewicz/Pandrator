@@ -136,8 +136,9 @@ If only a new recording failed, the one before stays selected.
 
 **A recording made before its text was changed** is marked **Text changed**, or
 **Pronunciation changed** after a correction in the pronunciation list. Choose
-**Refresh changed audio** when you generate again, and Pandrator records exactly
-those. The export page also says how many there are.
+**Refresh changed audio** when you generate again, and Pandrator records these
+passages, those without a recording, and those recorded with another voice or
+other settings. The export page also says how many speak an older text.
 
 To remove an experiment, choose its run in **Audio view** and select **Delete
 run**. Confirmation removes that run's assembled audio, redo history and the
@@ -154,7 +155,8 @@ Closing the browser does not stop a running job, and neither does a computer
 that sleeps: the work goes on when it wakes. Reopen Pandrator from the Manager
 and look at the job rather than starting a second one. The title of the browser
 tab shows the progress, and **Tell me when it is done** asks the browser for a
-message when work of more than a minute ends or fails.
+message when work of more than a minute ends or fails. The message comes only
+while a tab with Pandrator is open.
 
 ## 6. Assemble and export
 

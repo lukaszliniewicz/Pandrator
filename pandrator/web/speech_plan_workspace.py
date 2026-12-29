@@ -40,6 +40,27 @@ if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
 
 
+def _wording_cannot_be_rewritten(
+    snapshot: Mapping[str, Any], rows: Collection[m.GenerationSegment]
+) -> bool:
+    """Whether a model may not rewrite this plan's words while they are spoken.
+
+    Speech markup points at exact words, and a cast was worked out from them. A run
+    with a model set to rewrite them would stop instead.
+    """
+
+    text = adapt_runtime_settings("text", dict(snapshot.get("text") or {}))
+    if not text.get("llm_tts_optimization"):
+        return False
+    cast_analysis = (
+        (snapshot.get("tts") or {}).get("casting_enabled")
+        and str(text.get("llm_tts_annotation_mode") or "off") != "off"
+    )
+    return bool(cast_analysis) or any(
+        (row.speech_plan_json or {}).get("speech_xml") for row in rows
+    )
+
+
 def freeze_speech_snapshot(
     session,
     revision_id: str,
@@ -202,7 +223,11 @@ def freeze_speech_snapshot(
     if narrowed:
         # Cut after the pause map, which reads every block's adopted markup.
         narrow_performance_snapshot(snapshot, requested_ids)
-    frozen = revision is not None and (preserve_words or plan_is_reviewed(session, revision))
+    frozen = revision is not None and (
+        preserve_words
+        or plan_is_reviewed(session, revision)
+        or _wording_cannot_be_rewritten(snapshot, active_rows)
+    )
     if revision is not None and (frozen or guard_revision):
         snapshot["speech_plan_signature"] = (
             _plan_signature

@@ -1269,13 +1269,11 @@ class GenerationHistoryReader:
             for key in ("tts", "rvc", "selected_segment_override")
             if isinstance(snapshot.get(key), dict)
         }
-        from .generation_failure_reads import run_failure_fields
+        from .generation_failure_reads import receipt_failures, run_failure_fields
 
         failure_fields = run_failure_fields(
             session,
-            (job.result_json or {}).get("failed_segments")
-            if job is not None and isinstance(job.result_json, dict)
-            else None,
+            receipt_failures(job.result_json if job is not None else None),
             plan_revision_id=run.plan_revision_id,
             run_status=run.status,
             job_error_message=job.error_message if job is not None else None,

@@ -60,7 +60,7 @@ def _long_text() -> str:
 
 def _cores_in(text: str) -> list[str]:
     pieces = [part for part in nemo_normalizer._PROTECTED_BOUNDARY_RE.split(text) if part]
-    return nemo_normalizer._cores_of(pieces)
+    return nemo_normalizer._cores_of(pieces, "en")
 
 
 def _normalized_with(text: str, workers: int) -> str:
@@ -151,6 +151,20 @@ class NeMoNormalizerTests(unittest.TestCase):
 
         self.assertEqual(result, "[[Chapter]]Chapter 2\nPay five dollars.")
         self.assertEqual(normalizer.normalize.call_count, 1)
+
+    @patch("pandrator.logic.nemo_normalizer._get_normalizer")
+    def test_measure_dots_are_dropped_only_in_text_that_is_normalised(self, get_normalizer):
+        text = f"{nemo_normalizer._CHAPTER_MARKER}He is 6 ft. tall.\nShe is 5 ft. tall."
+        get_normalizer.return_value = None
+        self.assertEqual(text, nemo_normalizer.normalize_text_for_tts(text, "en"))
+
+        normalizer = MagicMock()
+        normalizer.normalize.side_effect = lambda core, **_kwargs: core
+        get_normalizer.return_value = normalizer
+        self.assertEqual(
+            f"{nemo_normalizer._CHAPTER_MARKER}He is 6 ft. tall.\nShe is 5 ft tall.",
+            nemo_normalizer.normalize_text_for_tts(text, "en"),
+        )
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")
     def test_unsupported_language_is_a_noop(self, get_normalizer):

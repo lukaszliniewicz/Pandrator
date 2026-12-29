@@ -85,6 +85,14 @@ def test_list_and_put_back_by_id_and_reason(app_case):
     app, client, headers = app_case
     session_id, clean_id, _source_id = _create_and_clean(app, client, headers, GUTENBERG_TEXT)
 
+    # The source card reads these two from the artifact it shows.
+    shown = client.get(f"/api/v1/artifacts?session_id={session_id}", headers=headers).get_json()
+    metadata = next(
+        item for item in shown["items"] if item["id"] == clean_id
+    )["metadata_json"]
+    assert metadata["left_out_counts"] == {"publishing_details": 2}
+    assert metadata["left_out_word_share"] > 0
+
     listed = client.get(
         f"/api/v1/sessions/{session_id}/sources/{clean_id}/left-out", headers=headers
     )
@@ -481,6 +489,24 @@ def test_duplicate_paragraph_and_shortened_paragraph_use_their_place():
     assert placements == []
     assert shifts == []
     assert exchanged == shortened.text
+
+
+def test_the_mcp_tool_takes_a_list_or_a_reason_without_passage_ids():
+    from pandrator_mcp.registrations.source_left_out import register_source_left_out_tools
+
+    tools = []
+    server = SimpleNamespace(tool=lambda **_details: lambda function: tools.append(function))
+
+    def call(_function, _runtime, model, values):
+        return model.model_validate(values)
+
+    register_source_left_out_tools(server, None, call, read_only=None, write_action=None)
+    listed = tools[0]("list", "session", "artifact")
+    assert (listed.entry_ids, listed.limit, listed.reason) == ([], 100, None)
+    chosen = tools[0](
+        "put_back", "session", "artifact", reason="note", idempotency_key="a-key-of-its-own"
+    )
+    assert (chosen.entry_ids, chosen.reason) == ([], "note")
 
 
 def test_access_denies_another_workspace_and_allows_a_shared_link(app_case):

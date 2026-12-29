@@ -321,7 +321,11 @@ def clean_source(
     from pandrator.logic.source_cleaning.left_out import (
         LEFT_OUT_REASONS,
         LeftOut,
+        before_blocks,
         counts_by_reason,
+        finalize_left_out,
+        word_share_left_out,
+        words_left_out,
         write_left_out,
     )
 
@@ -332,21 +336,6 @@ def clean_source(
     left_out_entries: list[LeftOut] = []
     progress(0.05, "Extracting source text")
     extension = source_path.suffix.lower()
-    # Books imported before 0.22.2 get their details with the next cleaning.
-    found_epub_metadata: dict[str, Any] = {}
-    legacy_cover_path = None
-    if extension == ".epub":
-        from .epub_source_metadata import prepare_epub_book_metadata
-
-        with context.database.snapshot_session() as unit:
-            source_row = unit.get(Artifact, source_id)
-            known = source_row is not None and bool(
-                (source_row.metadata_json or {}).get("epub_metadata")
-            )
-        if not known:
-            found_epub_metadata, legacy_cover_path = prepare_epub_book_metadata(
-                source_path, context.paths
-            )
     if extension == ".txt":
         prove()
         from pandrator.logic.text_reading import read_text_file
@@ -369,7 +358,6 @@ def clean_source(
                         "publishing_details",
                         "before Chapter 1",
                         file=source_path.name,
-                        before=cleaned_text[start_match.end() :].strip().split("\n\n")[0][:200],
                         before_index=0,
                     )
                 )
@@ -387,6 +375,7 @@ def clean_source(
                     )
                 )
             cleaned_text = cleaned_text[: end_match.start()].strip()
+        left_out_entries = finalize_left_out(left_out_entries, cleaned_text, name_places=False)
     elif extension == ".epub":
         prove()
         cleaned_text, epub_left_out = file_handler.extract_text_from_epub_with_left_out(
@@ -426,11 +415,13 @@ def clean_source(
         prove()
         baseline_text = document.plain_text()
         prove()
-        cleaned_text = source_cleaning.apply_cleaning_operations(
+        by_rules = source_cleaning.apply_cleaning_operations(
             document,
             deterministic_operations,
             trusted_operations=len(deterministic_operations),
-        ).cleaned_text
+        )
+        cleaned_text = by_rules.cleaned_text
+        left_out_entries = by_rules.left_out
     elif extension in {".docx", ".mobi"}:
         extracted = operation_dir() / f"{source_path.stem}_extracted.txt"
         prove()
@@ -457,6 +448,10 @@ def clean_source(
     if cancel_event.is_set():
         return {}
     progress(0.38, "Source extraction complete")
+    # Counted once: no edit of a model and no passage put back changes the source.
+    source_words = len(baseline_text.split()) + (
+        words_left_out(left_out_entries) if extension == ".epub" else 0
+    )
     extraction = "deterministic"
     source_warnings = list(pdf_document.warnings) if pdf_document is not None else []
     report: dict[str, Any] = {"warnings": source_warnings} if source_warnings else {}
@@ -510,6 +505,9 @@ def clean_source(
                 source_path=str(source_path),
                 filename=source_path.name,
             )
+        if extension != ".pdf":
+            # A PDF is cleaned again from its first block, with the rules' own operations.
+            document.left_out = before_blocks(left_out_entries, cleaned_text, document.blocks)
         prove()
         llm_settings, model_name = build_llm_settings(
             context.database,
@@ -627,7 +625,7 @@ def clean_source(
             remove_footnotes=bool(settings.get("remove_footnotes", False)),
         )
         cleaned_text = cleaning_result.cleaned_text
-        left_out_entries.extend(cleaning_result.left_out)
+        left_out_entries = cleaning_result.left_out
         report = {
             **(text_read.report if text_read is not None else {}),
             **cleaning_result.report,
@@ -635,8 +633,7 @@ def clean_source(
             "validation": validation.to_dict(),
             "warnings": source_warnings
             + pipeline.warnings
-            + validation.warnings
-            + cleaning_result.warnings,
+            + validation.warnings,
         }
         validation_errors = list(validation.errors)
         audit_dir = session_dir() / "source_cleaning"
@@ -651,9 +648,6 @@ def clean_source(
     if not cleaned_text.strip():
         raise ValueError(_why_empty(source_path.name, baseline_text, pdf_document))
     prove()
-    from pandrator.logic.source_cleaning.left_out import finalize_left_out
-
-    left_out_entries = finalize_left_out(left_out_entries, cleaned_text)
     from .source_left_out import apply_kept_choices, get_choices
 
     with context.database.snapshot_session() as unit:
@@ -661,18 +655,10 @@ def clean_source(
             get_choices(unit, session_id), cleaned_text, left_out_entries
         )
     left_out_counts = counts_by_reason(left_out_entries)
-    from pandrator.logic.source_cleaning.left_out import words_left_out
-
-    left_out_words = words_left_out(left_out_entries)
-    source_words = len(baseline_text.split()) + (
-        left_out_words if extension == ".epub" else 0
-    )
-    left_out_share = round(min(1.0, left_out_words / max(1, source_words)), 4)
+    left_out_share = word_share_left_out(source_words, left_out_entries)
     report["left_out_counts"] = left_out_counts
     report["left_out_word_share"] = left_out_share
-    if left_out_share > 0.15 and not any(
-        "left out" in str(warning).lower() for warning in report.get("warnings") or []
-    ):
+    if left_out_share > 0.15:
         report.setdefault("warnings", []).append(
             f"About {round(left_out_share * 100)}% of the words of {source_path.name} "
             "were left out of the narration; you can put passages back from the left-out list."
@@ -705,7 +691,26 @@ def clean_source(
     prove()
     if cancel_event.is_set():
         return {}
-    with context.database.immediate_session() as session:
+    # Books imported before 0.22.2 get their details with the next cleaning. Read
+    # them last, so that a cleaning that fails or is stopped leaves no cover behind.
+    from .epub_source_metadata import cover_kept_on_success, prepare_epub_book_metadata
+
+    found_epub_metadata: dict[str, Any] = {}
+    legacy_cover_path = None
+    if extension == ".epub":
+        with context.database.snapshot_session() as unit:
+            source_row = unit.get(Artifact, source_id)
+            known = source_row is not None and bool(
+                (source_row.metadata_json or {}).get("epub_metadata")
+            )
+        if not known:
+            found_epub_metadata, legacy_cover_path = prepare_epub_book_metadata(
+                source_path, context.paths
+            )
+    with (
+        cover_kept_on_success(legacy_cover_path),
+        context.database.immediate_session() as session,
+    ):
         require_source_cleaning_access(
             session,
             session_id,
@@ -716,20 +721,15 @@ def clean_source(
             from .epub_source_metadata import attach_prepared_epub_metadata
 
             source_row = session.get(Artifact, source_id)
-            try:
-                if source_row is None:
-                    raise KeyError("Source artifact not found.")
-                attach_prepared_epub_metadata(
-                    session,
-                    context.artifacts,
-                    source_row,
-                    found_epub_metadata,
-                    legacy_cover_path,
-                )
-            except Exception:
-                if legacy_cover_path is not None:
-                    legacy_cover_path.unlink(missing_ok=True)
-                raise
+            if source_row is None:
+                raise KeyError("Source artifact not found.")
+            attach_prepared_epub_metadata(
+                session,
+                context.artifacts,
+                source_row,
+                found_epub_metadata,
+                legacy_cover_path,
+            )
         baseline_artifact = context.artifacts.register_in_session(
             session,
             baseline_path,

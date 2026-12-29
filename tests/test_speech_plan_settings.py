@@ -15,6 +15,7 @@ from pandrator.web import models as m
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.jobs import Worker
+from pandrator.web.workflow_resolution import resolve_workflow_stage_in_session
 
 QWEN = "qwen3_tts_1_7b_base_q8_0"
 BREEZE = "breeze_tts_2_q8_0"
@@ -219,6 +220,65 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         self.assertEqual(
             "A careful narrator describes the village.", self.blocks()[0]["text"]
         )
+
+    def test_a_choice_among_the_overrides_is_planned_like_one_given_alone(self):
+        refused = self.plan_workflow(
+            target_stage="generate_audio",
+            continuation=False,
+            overrides={"rerun_stages": ["prepare_text"]},
+        )
+        self.assertEqual(422, refused.status_code, refused.get_json())
+        planned = self.plan_workflow(
+            target_stage="generate_audio", overrides={"rerun_stages": ["prepare_text"]}
+        )
+        self.assertEqual(201, planned.status_code, planned.get_json())
+        steps = {step["stage"]: step["decision"] for step in planned.get_json()["ordered_steps"]}
+        self.assertEqual("rerun_explicit", steps["prepare_text"])
+
+    def test_the_language_check_reads_in_the_callers_snapshot(self):
+        seen = []
+        with patch(
+            "pandrator.web.workflow_resolution."
+            "validate_generation_language_payload_for_session",
+            side_effect=lambda session, _payload: seen.append(session),
+        ):
+            with self.services["database"].snapshot_session() as session:
+                resolve_workflow_stage_in_session(
+                    self.services["database"], session, self.session_id,
+                    "generate_audio", {}, continuation=True,
+                )
+                self.assertEqual([session], seen)
+
+    def test_an_edit_made_right_after_narration_was_prepared_stops_the_run(self):
+        self.edit_first_block()
+        self.switch_length()
+        handlers = self.services["workflow_handlers"]
+        prepare = handlers.prepare_text
+
+        def prepare_then_somebody_edits(*args, **kwargs):
+            result = prepare(*args, **kwargs)
+            left, right = self.blocks()[:2]
+            self.services["generation"].revise_topology(
+                self.session_id,
+                self.active_revision_id(),
+                {
+                    "action": "merge",
+                    "left_segment_id": left["id"],
+                    "right_segment_id": right["id"],
+                },
+            )
+            return result
+
+        with patch.object(handlers, "prepare_text", side_effect=prepare_then_somebody_edits):
+            accepted = self.run_stage(rerun_stages=["prepare_text"])
+            self.assertEqual(202, accepted.status_code, accepted.get_json())
+            spoken = self.drain_jobs()
+        self.assertEqual([], spoken)
+        with self.services["database"].session() as session:
+            failed = session.scalar(
+                select(m.Job).where(m.Job.kind == "workflow.continue", m.Job.status == "failed")
+            )
+            self.assertIn("speech plan", str(failed.error_message).lower())
 
     def test_rerun_stages_rebuilds_blocks_and_carries_the_new_revision(self):
         self.edit_first_block()

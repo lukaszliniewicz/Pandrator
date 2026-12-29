@@ -48,9 +48,11 @@ from .job_lease_fence import (
     require_job_lease,
 )
 from .jobs import JobQueue
-from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, new_id, utcnow
+from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, Job, new_id, utcnow
 from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 from .pronunciation_marks import PronunciationMarks
+from .pronunciations import CONTEXT_KEY as PRONUNCIATION_CONTEXT_KEY
+from .pronunciations import pronunciation_backend
 from .speech_input_contracts import SpeechInputOwner
 from .tts_provider_contracts import TtsSynthesisResult, synthesize_with_optional_timing
 from .voice_execution_identity import voice_execution_workspace
@@ -92,19 +94,27 @@ if TYPE_CHECKING:
     from .tts_providers import TtsProviderRegistry
 
 
-def _spoken_text_for_request(text: str, node_kind: str | None) -> str:
+def _spoken_text_for_request(
+    text: str, node_kind: str | None, tts_settings: dict[str, Any]
+) -> str:
     """Give a heading a sentence end for the speech service only.
 
     Chapter titles are stored and shown exactly as the book wrote them. Some
     engines speak an unpunctuated title with an open ending, so the mark is
     added where a request is built, never in the plan.
+
+    A request whose speech markup covers its exact characters is left as it is.
     """
-    if node_kind != "chapter_marker":
+    if node_kind != "chapter_marker" or "_performance_markup_scope" in tts_settings:
         return text
-    from pandrator.logic.text_preprocessor import _ends_with_terminal_punctuation
+    from pandrator.logic.text_preprocessor import (
+        _ends_with_terminal_punctuation,
+        _terminal_punctuation_for,
+    )
 
     stripped = text.rstrip()
-    if not stripped or _ends_with_terminal_punctuation(stripped):
+    marks = _terminal_punctuation_for(str(tts_settings.get("language") or "auto"), stripped)
+    if not stripped or _ends_with_terminal_punctuation(stripped, marks):
         return text
     return stripped + "."
 
@@ -319,7 +329,6 @@ def _run_generation(
         # by now. It speaks nothing and only finishes the voiceover.
         nothing_to_speak = (
             not selected_ids
-            and output_run_id != run_id
             and bool(settings_snapshot.get("missing_only"))
             and settings_snapshot.get("generation_request_segment_ids") == []
         )
@@ -595,6 +604,7 @@ def _run_generation(
     )
     frozen = bool(settings_snapshot.get("speech_plan_frozen"))
     optimization_model = ""
+    pronunciation_context: dict[str, str] = {}
     pronunciations_by_id: dict[str, list[list[str]] | None] = {}
     optimized_by_id: dict[str, str] = {
         key: value["optimized_text"] or value["text"] for key, value in segment_seeds.items()
@@ -635,6 +645,14 @@ def _run_generation(
                     str(selected_tts_override.get("voice_language") or "").strip()
                     or None
                 )
+                pronunciation_context = {
+                    "backend": pronunciation_backend(alternate_pronunciation_settings),
+                    **(
+                        {"language": alternate_pronunciation_language}
+                        if alternate_pronunciation_language
+                        else {}
+                    ),
+                }
             optimization_segment_ids = [
                 segment_id
                 for segment_id in segment_ids
@@ -672,7 +690,13 @@ def _run_generation(
                         session_id,
                         plain_ids,
                         [segment_seeds[segment_id]["text"] for segment_id in plain_ids],
-                        {**text_settings, **tts_settings, "llm_tts_optimization": False},
+                        {
+                            **text_settings,
+                            **tts_settings,
+                            "llm_tts_optimization": False,
+                            # No model here: the cast's analysis is not this pass's work.
+                            "llm_tts_annotation_mode": "off",
+                        },
                         cancel_event,
                         lambda value, detail=None: None,
                         job_id=job_id,
@@ -691,7 +715,18 @@ def _run_generation(
                         segment_seeds[segment_id]["text"]
                         for segment_id in optimization_segment_ids
                     ],
-                    {**text_settings, **tts_settings},
+                    {
+                        **text_settings,
+                        **tts_settings,
+                        # Speakers and dialogue are worked out while a text is
+                        # prepared. Without a rewrite this pass only applies
+                        # pronunciations.
+                        **(
+                            {}
+                            if text_settings.get("llm_tts_optimization")
+                            else {"llm_tts_annotation_mode": "off"}
+                        ),
+                    },
                     cancel_event,
                     lambda value, detail=None: progress(
                         float(value) * optimization_share, detail
@@ -857,17 +892,17 @@ def _run_generation(
                 session, segment_id, canceled=cancel_event.is_set()
             )
             kept_previous_take = status == "completed"
+            # The failure that ends the run is reported with the others.
+            stops_run = False
             if declined:
                 if reason == "no_audio" and not kept_previous_take:
                     consecutive_no_audio += 1
-                    if consecutive_no_audio >= MAX_CONSECUTIVE_NO_AUDIO_SEGMENTS:
-                        return False
+                    stops_run = consecutive_no_audio >= MAX_CONSECUTIVE_NO_AUDIO_SEGMENTS
                 else:
                     consecutive_no_audio = 0
             else:
                 consecutive_failed_segments += 1
-                if consecutive_failed_segments >= MAX_CONSECUTIVE_NO_AUDIO_SEGMENTS:
-                    return False
+                stops_run = consecutive_failed_segments >= MAX_CONSECUTIVE_NO_AUDIO_SEGMENTS
             segment.status = status
             segment.updated_at = utcnow()
             ordinal = segment.ordinal
@@ -889,6 +924,8 @@ def _run_generation(
                 "attempt_at": utcnow().isoformat(),
             }
         )
+        if stops_run:
+            return False
         if reason not in SKIPPABLE_TTS_FAILURES:
             # Not about this passage alone, as a missing model or a wrong voice.
             last_refusal = error
@@ -898,10 +935,30 @@ def _run_generation(
         progress(
             optimization_share
             + ((index + 1) / len(segment_ids)) * (1.0 - optimization_share),
-            f"Skipped passage {ordinal + 1} of {len(segment_ids)}: {TTS_FAILURE_LABELS[reason]}",
+            f"Skipped passage {ordinal + 1} of {plan_total}: {TTS_FAILURE_LABELS[reason]}",
         )
         return True
 
+    def keep_failures() -> None:
+        """Leave what failed with the job before the run ends in an error."""
+
+        job_id = str(payload.get("_job_id") or "")
+        if not failed_segments or not job_id:
+            return
+        with context.database.immediate_session() as session:
+            require_job_lease(session)
+            job = session.get(Job, job_id)
+            if job is not None:
+                job.result_json = {
+                    "generation_run_id": run_id,
+                    "generated": generated,
+                    "failed_segments": failed_segments,
+                }
+
+    with context.database.session() as session:
+        plan_total = plan_blocks.revision_block_counts(
+            session, [plan_revision_id]
+        ).get(plan_revision_id, (0, 0))[0]
     verified_qwen_voices: set[str] = set()
     batch_results = None
     batch_contexts: dict[str, dict[str, Any]] = {}
@@ -1022,7 +1079,9 @@ def _run_generation(
                 batch_items.append(
                     (
                         segment_id,
-                        _spoken_text_for_request(synthesized_text, seed["node_kind"]),
+                        _spoken_text_for_request(
+                            synthesized_text, seed["node_kind"], segment_tts_settings
+                        ),
                         segment_tts_settings,
                     )
                 )
@@ -1097,6 +1156,7 @@ def _run_generation(
             parallel_wave_error is not None
             and segment_id in parallel_batch_boundaries
         ):
+            keep_failures()
             raise parallel_wave_error
         with context.database.session() as session:
             # The job holds the snapshot from its first load, so a per-block
@@ -1154,7 +1214,7 @@ def _run_generation(
         progress(
             optimization_share
             + (index / len(segment_ids)) * (1.0 - optimization_share),
-            f"Generating speech: passage {table_number} of {len(segment_ids)}",
+            f"Generating speech: passage {table_number} of {plan_total}",
         )
         if progress_state is not None:
             # Structured counts for the running estimate; never parsed from text.
@@ -1174,6 +1234,7 @@ def _run_generation(
         )
         try:
             synthesized_text = text
+            take_model = optimization_model
             if operation == "rvc":
                 with context.database.session() as session:
                     source_take = session.scalar(
@@ -1229,7 +1290,11 @@ def _run_generation(
                     preserve_assembly_boundaries=preserve_assembly_boundaries,
                 )
                 if any(part.get("silence_policy") == "assembly-v1" for part in render_manifest):
-                    synthesized_text = str((source_artifact.metadata_json or {}).get("synthesized_text") or synthesized_text)
+                    source_metadata = source_artifact.metadata_json or {}
+                    synthesized_text = str(source_metadata.get("synthesized_text") or synthesized_text)
+                    # Carried with the words, which say by them how they were made.
+                    take_model = str(source_metadata.get("llm_model") or "")
+                    pronunciations_by_id[segment_id] = source_metadata.get(PRONUNCIATION_MARK_KEY)
                 take_kind = "rvc"
                 parent_take_id = source_take_id
                 take_settings = rvc_settings
@@ -1318,7 +1383,9 @@ def _run_generation(
 
                     return synthesize_with_optional_timing(
                         context.tts_providers,
-                        _spoken_text_for_request(text_to_synthesize, node_kind),
+                        _spoken_text_for_request(
+                            text_to_synthesize, node_kind, settings_for_segment
+                        ),
                         settings_for_segment,
                         max_attempts=attempts_limit,
                         cancel_event=cancel_event,
@@ -1541,6 +1608,11 @@ def _run_generation(
                             "source_text": text,
                             "synthesized_text": synthesized_text,
                             **(
+                                {PRONUNCIATION_CONTEXT_KEY: pronunciation_context}
+                                if pronunciation_context
+                                else {}
+                            ),
+                            **(
                                 {PRONUNCIATION_MARK_KEY: pronunciations_by_id[segment_id]}
                                 if pronunciations_by_id.get(segment_id) is not None
                                 else {}
@@ -1548,7 +1620,7 @@ def _run_generation(
                             **({"render_parts": render_manifest} if render_manifest else {}),
                             **({"speech_timing": speech_timing} if speech_timing is not None else {}),
                             "llm_optimized": (operation != "rvc" and synthesized_text != text),
-                            "llm_model": optimization_model or None,
+                            "llm_model": take_model or None,
                             **({"audio_verification": verification} if verification is not None else {}),
                         },
                         prepared=prepared_artifact,
@@ -1582,7 +1654,7 @@ def _run_generation(
             progress(
                 optimization_share
                 + ((index + 1) / len(segment_ids)) * (1.0 - optimization_share),
-                f"Generated passage {table_number} of {len(segment_ids)}",
+                f"Generated passage {table_number} of {plan_total}",
             )
         except Exception as error:
             if take_path is not None and take_file_identity is not None and not take_committed:
@@ -1649,9 +1721,11 @@ def _run_generation(
                     "generated": generated,
                     **({"failed_segments": failed_segments} if failed_segments else {}),
                 }
+            keep_failures()
             raise
 
     if parallel_wave_error is not None:
+        keep_failures()
         raise parallel_wave_error
 
     verification_warning_count = context._finalize_run_audio_verification(output_run_id)
@@ -1668,6 +1742,7 @@ def _run_generation(
         and all(item.get("kept_previous_take") for item in failed_segments),
     )
     if final_status == "failed" and last_refusal is not None:
+        keep_failures()
         raise last_refusal
     progress(
         1.0,

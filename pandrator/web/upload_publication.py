@@ -54,7 +54,7 @@ def publish_multipart_upload(
         require_writable_upload_owner(session, session_id)
     from pandrator.logic.text_reading import validate_text_source
 
-    text_read = validate_text_source(temporary)
+    text_read = validate_text_source(temporary, original_filename)
     digest = sha256_file(temporary)
     destination = paths.uploads / f"{uuid.uuid4()}-{filename}"
     prepared = replace(

@@ -1140,8 +1140,18 @@ class GenerationService(GenerationHistoryReader):
         text_changed_from_effective = new_effective_speech != old_effective_speech
         spoken_still_current = not text_changed_from_effective
         if text_changed_from_effective:
+            # One passage edited alone brings no takes with it, as a batch does.
+            if completed_takes is None:
+                completed_takes = list(
+                    session.scalars(
+                        select(AudioTake).where(
+                            AudioTake.generation_segment_id == segment.id,
+                            AudioTake.status == "completed",
+                        )
+                    ).all()
+                )
             active_take = next(
-                (take for take in (completed_takes or []) if take.is_active), None
+                (take for take in completed_takes if take.is_active), None
             )
             artifact = (
                 session.get(Artifact, active_take.artifact_id)

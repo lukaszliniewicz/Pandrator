@@ -532,6 +532,66 @@ def test_a_dead_owners_retryable_job_is_reclaimed_inside_the_long_lease(tmp_path
         database.dispose()
 
 
+def expire_lease(database: Database, job_id: str, seconds_ago: float = 1.0) -> None:
+    with database.immediate_session() as session:
+        job = session.get(Job, job_id)
+        assert job is not None
+        job.lease_expires_at = utcnow() - timedelta(seconds=seconds_ago)
+
+
+def test_a_renewal_seen_only_elsewhere_still_earns_a_new_grace(tmp_path, monkeypatch):
+    """The server's queue does not hear the worker's beats, only their result."""
+
+    monkeypatch.setattr(jobs, "PASSED_LEASE_GRACE_HEARTBEATS", 3)
+    monkeypatch.setattr(jobs, "WORKER_HEARTBEAT_SECONDS", 0.2)
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        server, working = JobQueue(database), JobQueue(database)
+        job = server.enqueue("noop")
+        claimed = working.claim("live-worker")
+        assert claimed is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
+            expire_lease(database, job.id)
+            assert server.get(job.id).status == "running"
+            assert working.heartbeat(
+                job.id, "live-worker", lease_generation=claimed.lease_generation,
+            )
+            time.sleep(0.7)
+            expire_lease(database, job.id, seconds_ago=0.5)
+            assert server.get(job.id).status == "running"
+    finally:
+        database.dispose()
+
+
+@pytest.mark.parametrize("status", ["running", "cancel_requested"])
+def test_a_claim_does_not_take_over_a_late_or_cancelled_job(tmp_path, status):
+    """Queued work behind a spared job is taken; the spared job stays its owner's."""
+
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        late = queue.enqueue("noop", max_attempts=2)
+        claimed = queue.claim("live-worker")
+        assert claimed is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
+            if status == "cancel_requested":
+                queue.request_cancel(late.id)
+            expire_lease(database, late.id)
+            waiting = queue.enqueue("noop")
+
+            taken = queue.claim("other-worker")
+
+            assert taken is not None and taken.id == waiting.id
+            assert job_state(database, late.id) == (status, None, "live-worker")
+            assert queue.claim("third-worker") is None
+            assert job_state(database, late.id) == (status, None, "live-worker")
+            assert queue.should_cancel(
+                late.id, "live-worker", lease_generation=claimed.lease_generation,
+            ) is (status == "cancel_requested")
+    finally:
+        database.dispose()
+
+
 def test_a_restarted_worker_frees_what_its_predecessor_held(tmp_path):
     """The same worker id in a new process holds nothing it did not claim."""
     database = Database(prepare_web_test_data_root(tmp_path).database)

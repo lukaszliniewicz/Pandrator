@@ -6,8 +6,11 @@ import math
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from pandrator.logic.audio_cpp_segmentation import XTTS_CHARACTER_LIMITS
 from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
+from pandrator.logic.dubbing.natural_boundaries import natural_split_candidates
 from pandrator.logic.sentence_ends import AFTER_SENTENCE_RE, SENTENCE_ENDS
 from pandrator.logic.text_preprocessor import (
     _ensure_line_terminal_punctuation,
@@ -77,6 +80,21 @@ def test_after_sentence_finds_full_width_ends_without_whitespace():
     english = SimpleNamespace(text="One. Two.", optimized_text=None)
     assert resolve_split_boundary(english, {"after_sentence": 1}, text_layer="display") == 4
     assert len(list(AFTER_SENTENCE_RE.finditer(japanese.text))) == 3
+
+
+@pytest.mark.parametrize(
+    ("text", "ends"),
+    [
+        # A full-width decimal point is no sentence end.
+        ("金額は３．１４です。次です。", [10, 14]),
+        # An opening quote stays with the sentence it opens.
+        ("今日は雨です。「明日は晴れです。」", [7, 17]),
+        ("他来了。《书》很好。", [4, 10]),
+    ],
+)
+def test_full_width_numbers_and_opening_quotes_are_not_split(text, ends):
+    assert [match.end() for match in AFTER_SENTENCE_RE.finditer(text)] == ends
+    assert [end for end, _ in natural_split_candidates(text)] == ends
 
 
 def test_after_sentence_counts_a_run_of_marks_as_one_ending():

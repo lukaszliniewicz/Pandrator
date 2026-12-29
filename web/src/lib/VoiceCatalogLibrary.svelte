@@ -261,7 +261,12 @@
       const result = await voiceLibraryApi.query(request, scope);
       if (!alive || ticket !== sequence) return;
       const nothingOfMine =
-        firstLook && kind === 'managed' && !result.total && !query;
+        firstLook &&
+        request.kind === 'managed' &&
+        !result.total &&
+        !query &&
+        !collectionId &&
+        filterCount === 0;
       firstLook = false;
       if (nothingOfMine) {
         defaultKind = kind = 'provider';

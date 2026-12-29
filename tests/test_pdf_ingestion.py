@@ -1413,6 +1413,26 @@ class PDFIngestionTests(unittest.TestCase):
             ["ACT TWO"],
         )
 
+    def test_a_section_title_under_a_chapter_label_is_not_read_as_a_byline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "label.pdf")
+            document = fitz.open()
+            page = document.new_page(width=500, height=700)
+            page.insert_text((72, 90), "Chapter 1", fontsize=18)
+            page.insert_text((72, 115), "Introduction to Biology", fontsize=12)
+            page.insert_textbox(
+                fitz.Rect(72, 150, 430, 400),
+                "Narration begins after the chapter heading and continues with enough body "
+                "text to establish that this is a genuine content opening page.",
+                fontsize=11,
+            )
+            document.save(path)
+            document.close()
+            structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
+            chapter = next(block for block in structured.blocks if block.text == "Chapter 1")
+
+        self.assertGreaterEqual(chapter.role_score("deterministic_chapter"), 0.85)
+
     def test_pdf_heading_policy_promotes_content_openers_without_promoting_title_or_notes_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "headings.pdf")
@@ -2654,12 +2674,15 @@ class PDFParagraphReflowTests(unittest.TestCase):
             operations = propose_deterministic_operations(document)
             from tests.left_out_assertions import (
                 assert_before_matches_cleaned_text,
+                assert_each_goes_back_to_its_own_place,
                 assert_words_accounted_for,
             )
 
             result = apply_cleaning_operations(document, operations)
-            assert_words_accounted_for(document.plain_text(), result.cleaned_text, result.left_out)
+            source = document.plain_text()
+            assert_words_accounted_for(source, result.cleaned_text, result.left_out)
             assert_before_matches_cleaned_text(result.cleaned_text, result.left_out)
+            assert_each_goes_back_to_its_own_place(source, result.cleaned_text, result.left_out)
             return result.cleaned_text
 
     def test_a_line_wrapping_onto_a_year_stays_in_its_paragraph(self):
@@ -2680,6 +2703,15 @@ class PDFParagraphReflowTests(unittest.TestCase):
             "traded there for years.",
             text,
         )
+
+    def test_a_chapter_heading_is_not_joined_to_its_first_sentence(self):
+        def draw(page):
+            page.insert_text((50, 150), "CHAPTER I: THE LONG ROAD HOME", fontsize=11)
+            page.insert_text((50, 163.5), "He arrived at dawn.", fontsize=11)
+
+        paragraphs = self._clean([draw]).split("\n\n")
+
+        self.assertIn("He arrived at dawn.", paragraphs)
 
     def test_note_the_time_does_not_stop_page_reflow(self):
         def draw_first(page):
@@ -2725,6 +2757,21 @@ class PDFParagraphReflowTests(unittest.TestCase):
             _join_lines([{"text": "Stani-"}, {"text": "Ławski"}]), "Stani-Ławski"
         )
 
+    def test_page_break_hyphen_stays_when_the_book_also_prints_it_inside_a_line(self):
+        def draw_first(page):
+            page.insert_text((50, 100), "Recreation was not allowed in the yard,", fontsize=11)
+            page.insert_text((50, 113.5), "and a re-creation of it was shown.", fontsize=11)
+            page.insert_text((50, 500), "He called the whole thing a careful re-", fontsize=11)
+
+        def draw_second(page):
+            page.insert_text(
+                (50, 80), "creation of the original painting by the sea.", fontsize=11
+            )
+
+        text = self._clean([draw_first, draw_second])
+
+        self.assertIn("a careful re-creation of the original", text)
+
     def test_page_break_hyphen_stays_when_the_joined_word_is_unknown(self):
         def draw_first(page):
             page.insert_text((50, 500), "He had never seen such a lst-", fontsize=11)
@@ -2744,6 +2791,7 @@ class PDFParagraphReflowTests(unittest.TestCase):
         # (text, font_ratio, y0, is_content_opener, has_weight)
         headings = [
             ("Notes", 1.0, 0.12, False, False),
+            ("Notes:", 1.0, 0.12, False, False),
             ("Index", 1.3, 0.60, False, False),
             ("Glossary", 1.0, 0.60, True, False),
             ("Select Bibliography", 1.6, 0.12, False, False),
@@ -2793,7 +2841,11 @@ class PDFParagraphReflowTests(unittest.TestCase):
                 )
 
     def test_numbered_list_items_stay_separate_paragraphs(self):
-        for items in (["1 Flour", "2 Sugar", "3 Butter"], ["1. Pack", "2. Leave"]):
+        for items in (
+            ["1 Flour", "2 Sugar", "3 Butter"],
+            ["1. Pack", "2. Leave"],
+            ["1 Flour", "3 Butter", "7 Eggs"],
+        ):
             with self.subTest(items=items):
                 def draw(page, items=items):
                     for index, line in enumerate(items):

@@ -526,7 +526,7 @@ def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     height = max(5.0, prev_box[3] - prev_box[1], box[3] - box[1])
     vertical_gap = box[1] - prev_box[3]
     left_gap = abs(box[0] - prev_box[0])
-    if _consecutive_list_number(previous, current):
+    if _both_numbered_items(previous, current):
         return False
     if not _continues_running_paragraph(previous, current) and (
         _is_heading_like_line(previous) or _is_heading_like_line(current)
@@ -545,18 +545,18 @@ def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     return vertical_gap <= height * 1.15 and left_gap <= height * 2.5
 
 
-def _consecutive_list_number(
+def _both_numbered_items(
     previous: dict[str, Any], current: dict[str, Any]
 ) -> bool:
-    """Whether two equally wide lines begin consecutive numbered list items."""
-    first = re.match(r"^\s*(\d{1,4})(?:[.)])?(?=\s|\S)", str(previous.get("text") or ""))
-    second = re.match(r"^\s*(\d{1,4})(?:[.)])?(?=\s|\S)", str(current.get("text") or ""))
-    if not first or not second:
-        return False
-    try:
-        return int(second.group(1)) == int(first.group(1)) + 1
-    except ValueError:
-        return False
+    """Whether two lines in a row each begin an item of a numbered list.
+
+    The numbers need not follow each other: a list may skip some. A year has
+    four digits, so a sentence that wraps onto one is not taken for a list.
+    """
+    return all(
+        re.match(r"^\s*\d{1,3}(?:[.)]|\s)", str(line.get("text") or ""))
+        for line in (previous, current)
+    )
 
 
 def _continues_running_paragraph(
@@ -579,6 +579,10 @@ def _continues_running_paragraph(
         return False
     previous_text = _normalize_space(previous.get("text") or "")
     if re.search(r"[.!?…:]$", previous_text):
+        return False
+    current_text = _normalize_space(current.get("text") or "")
+    if _is_major_section_heading_text(previous_text) and not current_text[:1].islower():
+        # A chapter or section heading above its first sentence.
         return False
     previous_width = float(previous["bbox"][2]) - float(previous["bbox"][0])
     current_width = float(current["bbox"][2]) - float(current["bbox"][0])

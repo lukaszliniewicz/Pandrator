@@ -6,6 +6,7 @@ import io
 import posixpath
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from urllib.parse import unquote
 from xml.etree import ElementTree
@@ -20,6 +21,8 @@ _OPF = "{http://www.idpf.org/2007/opf}"
 _TEXT_LIMIT = 8 * 1024 * 1024
 _COVER_LIMIT = 20 * 1024 * 1024
 _COVER_PIXELS = 40_000_000
+# An entry that is missing, too large or does not unpack.
+_UNREADABLE = (KeyError, ValueError, OSError, EOFError, zipfile.BadZipFile, zlib.error)
 _COVER_SUFFIXES = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}
 
 _IMAGE_IN_PAGE = re.compile(
@@ -96,7 +99,7 @@ class _Package:
         """The pictures a page of the book shows, in their order."""
         try:
             text = self.read(page, _TEXT_LIMIT).decode("utf-8", errors="replace")
-        except (KeyError, ValueError):
+        except _UNREADABLE:
             return []
         folder = posixpath.dirname(page)
         return [_path(folder, address) for address in _IMAGE_IN_PAGE.findall(text)]
@@ -133,7 +136,7 @@ class _Package:
                         continue
                     image.load()
                 return content, suffix
-            except (KeyError, OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+            except (*_UNREADABLE, SyntaxError, Image.DecompressionBombError):
                 # Named and missing, damaged, or no picture at all.
                 continue
         return None, ""

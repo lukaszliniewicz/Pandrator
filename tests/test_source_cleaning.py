@@ -3741,6 +3741,14 @@ class SourceCleaningGuardTests(unittest.TestCase):
         self.assertIn("Invalid API key provided", str(raised.exception))
         self.assertEqual(401, raised.exception.status_code)
 
+    def test_a_saved_choice_of_phases_is_read_without_the_retired_one(self):
+        chosen = ["metadata", "navigation", "boilerplate", "repeated_elements"]
+
+        budgets = resolve_phase_max_iterations({}, total=13, phase_names=chosen)
+
+        self.assertEqual(chosen[1:], list(budgets))
+        self.assertEqual(13, sum(budgets.values()), budgets)
+
     def test_phase_budget_of_an_empty_mapping_is_the_legacy_total(self):
         self.assertEqual(
             resolve_phase_max_iterations(total=10),

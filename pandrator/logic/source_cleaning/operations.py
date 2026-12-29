@@ -3,20 +3,20 @@ from __future__ import annotations
 import difflib
 import json
 import os
-import re
 from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .left_out import (
-    BEFORE_CHARS,
     LeftOut,
     cleaned_paragraphs,
     counts_by_reason,
     finalize_left_out,
-    human_place,
     reason_code,
     slot_before,
     word_share_left_out,
+    word_tokens,
     write_left_out,
 )
 from .models import CleaningResult, SourceBlock, SourceDocument
@@ -56,6 +56,8 @@ def apply_cleaning_operations(
     delete_reasons: dict[str, str] = {}
     chapter_marks: dict[str, str] = {}
     replacements: dict[str, str] = {}
+    # The other blocks of a repaired range, each with the block that holds its text.
+    range_heads: dict[str, str] = {}
     applied: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -374,6 +376,11 @@ def apply_cleaning_operations(
                 delete_reasons[first.block_id] = code
                 replacements[first.block_id] = replacement.strip()
                 for target_block in range_targets[1:]:
+                    if target_block.block_id in deleted_block_ids:
+                        # A page number between two lines keeps its own reason.
+                        continue
+                    if first.block_id not in deleted_block_ids:
+                        range_heads[target_block.block_id] = first.block_id
                     deleted_block_ids.add(target_block.block_id)
                     delete_reasons[target_block.block_id] = code
                 applied.append(
@@ -451,103 +458,24 @@ def apply_cleaning_operations(
                 }
             )
 
-    cleaned_lines: list[str] = []
-    paragraph_by_block_id: dict[str, int] = {}
-    last_output_block_id = ""
-    last_output_was_chapter = False
-    joined_page_continuations = 0
-    joined_layout_continuations = 0
-    for block in document.blocks:
-        if block.block_id in deleted_block_ids:
-            continue
-        text = replacements.get(block.block_id, block.text).strip()
-        if not text:
-            continue
-        is_chapter = block.block_id in chapter_marks
-        if is_chapter:
-            title = chapter_marks[block.block_id].strip() or text
-            text = title if title.startswith("[[Chapter]]") else f"[[Chapter]]{title}"
-        continuation_from = str(
-            block.attributes.get("continuation_from_block_id") or ""
-        )
-        continuation_mode = str(block.attributes.get("continuation_join") or "")
-        layout_continuation_from = str(
-            block.attributes.get("layout_continuation_from_block_id") or ""
-        )
-        layout_continuation_mode = str(
-            block.attributes.get("layout_continuation_join") or ""
-        )
-        if (
-            not is_chapter
-            and not last_output_was_chapter
-            and continuation_from
-            and continuation_from == last_output_block_id
-            and cleaned_lines
-        ):
-            cleaned_lines[-1] = _join_page_continuation(
-                cleaned_lines[-1], text, continuation_mode
-            )
-            joined_page_continuations += 1
-            paragraph_by_block_id[block.block_id] = len(cleaned_lines) - 1
-        elif (
-            not is_chapter
-            and not last_output_was_chapter
-            and layout_continuation_from
-            and layout_continuation_from == last_output_block_id
-            and cleaned_lines
-        ):
-            cleaned_lines[-1] = _join_page_continuation(
-                cleaned_lines[-1], text, layout_continuation_mode
-            )
-            joined_layout_continuations += 1
-            paragraph_by_block_id[block.block_id] = len(cleaned_lines) - 1
-        else:
-            cleaned_lines.append(text)
-            paragraph_by_block_id[block.block_id] = len(cleaned_lines) - 1
-        last_output_block_id = block.block_id
-        last_output_was_chapter = is_chapter
-
-    original_lines = document.plain_lines()
-    cleaned_text = "\n\n".join(cleaned_lines)
-    paragraphs = cleaned_paragraphs(cleaned_text)
-    kept_paragraph = {
-        position: paragraph_by_block_id[block.block_id]
-        for position, block in enumerate(document.blocks)
-        if block.block_id in paragraph_by_block_id
-    }
-    slot_before_index = slot_before(list(range(len(document.blocks))), kept_paragraph)
-
-    def place_for_index(index: int | None, page: int | None, *, chapter: str = "") -> str:
-        if index is not None and index < len(paragraphs):
-            if paragraphs[index].startswith("[[Chapter]]"):
-                return human_place(
-                    chapter_title="before " + paragraphs[index].removeprefix("[[Chapter]]").strip(),
-                    page=page,
-                )
-            for pos in range(index - 1, -1, -1):
-                if paragraphs[pos].startswith("[[Chapter]]"):
-                    return human_place(
-                        chapter_title=paragraphs[pos].removeprefix("[[Chapter]]").strip(),
-                        page=page,
-                    )
-            return human_place(at_start=True, page=page)
-        if chapter:
-            return human_place(chapter_title=chapter, page=page)
-        return human_place(at_end=True, page=page)
-
-    left_out_entries = _collect_left_out(
-        document,
-        deleted_block_ids,
-        delete_reasons,
+    passages, joins = _passages(
+        (block for block in document.blocks if block.block_id not in deleted_block_ids),
         replacements,
         chapter_marks,
-        slot_before_index,
-        kept_paragraph,
-        paragraphs,
-        place_for_index,
+    )
+    original_lines = document.plain_lines()
+    cleaned_lines = [passage.text for passage in passages]
+    cleaned_text = "\n\n".join(cleaned_lines)
+    left_out_entries = _collect_left_out(
+        document,
+        passages,
+        delete_reasons,
+        replacements,
+        range_heads,
+        cleaned_text,
     )
     left_out_counts = counts_by_reason(left_out_entries)
-    left_out_share = word_share_left_out(document.plain_text(), left_out_entries)
+    left_out_share = word_share_left_out(document.source_word_count(), left_out_entries)
     if left_out_share > 0.15:
         warnings.append(
             f"About {round(left_out_share * 100)}% of the words of {document.filename} "
@@ -563,8 +491,8 @@ def apply_cleaning_operations(
         "chapter_count": sum(
             1 for line in cleaned_lines if line.startswith("[[Chapter]]")
         ),
-        "page_continuation_join_count": joined_page_continuations,
-        "layout_continuation_join_count": joined_layout_continuations,
+        "page_continuation_join_count": joins["continuation"],
+        "layout_continuation_join_count": joins["layout_continuation"],
         "applied_operation_count": len(applied),
         "skipped_operation_count": len(skipped),
         "left_out_counts": left_out_counts,
@@ -625,73 +553,180 @@ def write_cleaning_artifacts(
     return paths
 
 
-def _collect_left_out(
-    document: SourceDocument,
-    deleted_block_ids: set[str],
-    delete_reasons: dict[str, str],
+@dataclass
+class _Passage:
+    """One piece of the cleaned text and the source blocks it was made of."""
+
+    text: str
+    blocks: list[SourceBlock]
+    is_chapter: bool
+
+
+def _passages(
+    blocks: Iterable[SourceBlock],
     replacements: dict[str, str],
     chapter_marks: dict[str, str],
-    slot_before_index: dict[int, int | None],
-    kept_paragraph: dict[int, int],
-    paragraphs: list[str],
-    place_for_index,
+) -> tuple[list[_Passage], Counter[str]]:
+    """Set blocks one after another, joining those that continue a paragraph."""
+    passages: list[_Passage] = []
+    joins: Counter[str] = Counter()
+    for block in blocks:
+        text = replacements.get(block.block_id, block.text).strip()
+        if not text:
+            continue
+        is_chapter = block.block_id in chapter_marks
+        if is_chapter:
+            title = chapter_marks[block.block_id].strip() or text
+            text = title if title.startswith("[[Chapter]]") else f"[[Chapter]]{title}"
+        elif passages and not passages[-1].is_chapter:
+            last = passages[-1]
+            kind = next(
+                (
+                    kind
+                    for kind in ("continuation", "layout_continuation")
+                    if last.blocks[-1].block_id
+                    == str(block.attributes.get(f"{kind}_from_block_id") or "")
+                ),
+                "",
+            )
+            if kind:
+                last.text = _join_page_continuation(
+                    last.text, text, str(block.attributes.get(f"{kind}_join") or "")
+                )
+                last.blocks.append(block)
+                joins[kind] += 1
+                continue
+        passages.append(_Passage(text, [block], is_chapter))
+    return passages, joins
+
+
+def _collect_left_out(
+    document: SourceDocument,
+    passages: list[_Passage],
+    delete_reasons: dict[str, str],
+    replacements: dict[str, str],
+    range_heads: dict[str, str],
+    cleaned_text: str,
 ) -> list[LeftOut]:
-    """Build one entry for each passage removed by the operations."""
+    """List each block that has gone, and each passage that has lost words.
+
+    A passage is compared as a whole: a page join or a repaired range makes one
+    paragraph of several blocks, a repair can make several of one. Its entry
+    exchanges what stands there now for all of what stood there in the source.
+    """
+    position = {block.block_id: number for number, block in enumerate(document.blocks)}
+    standing = {block.block_id for passage in passages for block in passage.blocks}
+    gone: dict[int, SourceBlock] = {}
+    repaired: dict[str, list[SourceBlock]] = {}
+    for number, block in enumerate(document.blocks):
+        head = block.block_id
+        while head not in standing and head in range_heads:
+            head = range_heads[head]
+        if head not in standing:
+            gone[number] = block
+        elif head != block.block_id:
+            repaired.setdefault(head, []).append(block)
+
     entries: list[LeftOut] = []
-    chapter = ""
-    blocks = document.blocks
-    for position, block in enumerate(blocks):
-        if block.block_id in chapter_marks:
-            chapter = (
-                chapter_marks[block.block_id].strip().removeprefix("[[Chapter]]").strip()
-            )
-        file_name = str(block.href or document.filename or "the source")
-        page = block.page
-        if block.block_id in deleted_block_ids:
-            text = block.text.strip()
-            if text:
-                index = slot_before_index.get(position)
+    kept_paragraph: dict[int, int] = {}
+    start = 0
+    for passage in passages:
+        count = len(cleaned_paragraphs(passage.text))
+        for block in passage.blocks:
+            kept_paragraph[position[block.block_id]] = start
+        if passage.is_chapter or any(block.block_id in replacements for block in passage.blocks):
+            own = [
+                part
+                for block in passage.blocks
+                for part in (block, *repaired.get(block.block_id, []))
+            ]
+            now = Counter(word_tokens(passage.text))
+            more = now - Counter(word_tokens(_source_text(own, passage)))
+            for number in _gone_beside(gone, own, position) if more else ():
+                # Its words may stand in the replacement: a title and the line
+                # below it became one, or two halves of a broken paragraph.
+                words = Counter(word_tokens(gone[number].text))
+                if words and not words - more:
+                    more -= words
+                    own.append(gone.pop(number))
+            own.sort(key=lambda block: position[block.block_id])
+            source = _source_text(own, passage)
+            lost = Counter(word_tokens(source)) - now
+            if lost:
+                first = passage.blocks[0]
                 entries.append(
                     LeftOut(
-                        text=text,
-                        reason=delete_reasons.get(block.block_id, "model_left_out"),
-                        place=place_for_index(index, page, chapter=chapter),
-                        page=page,
-                        file=file_name,
-                        before=paragraphs[index][:BEFORE_CHARS]
-                        if index is not None and index < len(paragraphs)
-                        else "",
-                        before_index=index,
-                        block_index=position,
+                        text=source,
+                        reason=next(
+                            (
+                                delete_reasons[block.block_id]
+                                for block in own
+                                if block.block_id in delete_reasons
+                            ),
+                            "model_left_out",
+                        ),
+                        place="",
+                        page=first.page,
+                        file=str(first.href or document.filename or "the source"),
+                        before_index=start,
+                        replaces=count,
+                        word_count=sum(lost.values()),
+                        block_index=position[first.block_id],
                     )
                 )
-        elif block.block_id in replacements:
-            original = block.text.strip()
-            shorter = replacements[block.block_id].strip()
-            removed_words = len(
-                Counter(_word_tokens(original)) - Counter(_word_tokens(shorter))
+        start += count
+
+    slots = slot_before(list(range(len(document.blocks))), kept_paragraph)
+    # What was left out before these blocks were made stands in front of them.
+    passed_over = [
+        *document.left_out,
+        *(
+            LeftOut(
+                text=block.text,
+                reason=delete_reasons.get(block.block_id, "model_left_out"),
+                place="",
+                page=block.page,
+                file=str(block.href or document.filename or "the source"),
+                block_index=number,
             )
-            if removed_words:
-                index = kept_paragraph.get(position, slot_before_index.get(position))
-                entries.append(
-                    LeftOut(
-                        text=original,
-                        reason=delete_reasons.get(block.block_id, "model_left_out"),
-                        place=place_for_index(index, page, chapter=chapter),
-                        page=page,
-                        file=file_name,
-                        before=shorter[:BEFORE_CHARS],
-                        before_index=index,
-                        replaces=True,
-                        word_count=removed_words,
-                        block_index=position,
-                    )
-                )
-    return finalize_left_out(entries, "\n\n".join(paragraphs))
+            for number, block in gone.items()
+            if block.text.strip()
+        ),
+    ]
+    entries = [
+        *(
+            replace(
+                entry,
+                before_index=kept_paragraph.get(
+                    entry.block_index or 0, slots.get(entry.block_index or 0)
+                ),
+            )
+            for entry in passed_over
+        ),
+        *entries,
+    ]
+    entries.sort(key=lambda entry: entry.block_index or 0)
+    return finalize_left_out(entries, cleaned_text)
 
 
-def _word_tokens(text: str) -> list[str]:
-    return re.findall(r"[^\W\d_]+", str(text or "").lower(), re.UNICODE)
+def _source_text(blocks: list[SourceBlock], passage: _Passage) -> str:
+    """The words of these blocks as they stood before anything was changed."""
+    first = passage.blocks[0]
+    marks = {first.block_id: first.text} if passage.is_chapter else {}
+    return "\n\n".join(part.text for part in _passages(blocks, {}, marks)[0])
+
+
+def _gone_beside(
+    gone: dict[int, SourceBlock], own: list[SourceBlock], position: dict[str, int]
+) -> list[int]:
+    """The blocks that have gone right before these ones, between or after them."""
+    numbers = [position[block.block_id] for block in own]
+    first, last = min(numbers), max(numbers)
+    while first - 1 in gone:
+        first -= 1
+    while last + 1 in gone:
+        last += 1
+    return [number for number in range(first, last + 1) if number in gone]
 
 
 def _word_count(block: SourceBlock, replacements: dict[str, str]) -> int:

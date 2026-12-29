@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func, or_, select, true
+from sqlalchemy import and_, case, false, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
@@ -25,6 +25,7 @@ from .models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 
 
 class GenerationActivitySummary(BaseModel):
@@ -195,8 +196,9 @@ def _generation_run_usage(db: Session, session_id: str, generation_run_id: str) 
 def _changed_after_recording(db: Session, plan_revision_id: str | None) -> int:
     """Count passages changed since their active take was made, in one SQL query.
 
-    An edit marks the passage as stale. The words are compared too, for a take that was
-    chosen again after its passage had changed (``take_words_match``).
+    A take that records its words is judged by them (``take_words_match``): a passage
+    marked stale for another voice still says the same. Only an older take without that
+    record is judged by the passage's status.
     """
 
     if not plan_revision_id:
@@ -227,13 +229,35 @@ def _changed_after_recording(db: Session, plan_revision_id: str | None) -> int:
                 generation_revision_blocks_table.c.revision_id == plan_revision_id,
                 generation_revision_blocks_table.c.removed.is_(False),
                 or_(
-                    generation_blocks_table.c.status == "stale",
+                    and_(
+                        generation_blocks_table.c.status == "stale",
+                        func.coalesce(
+                            func.json_type(Artifact.metadata_json, "$.synthesized_text") != "text",
+                            true(),
+                        ),
+                    ),
                     and_(
                         func.json_type(Artifact.metadata_json, "$.synthesized_text") == "text",
                         func.json_extract(Artifact.metadata_json, "$.synthesized_text") != spoken,
-                        func.coalesce(
-                            func.json_extract(Artifact.metadata_json, "$.source_text") != spoken,
-                            true(),
+                        # The text the take was made from stands in for its words
+                        # only where the program worked out the spoken form.
+                        ~and_(
+                            func.coalesce(
+                                func.json_extract(Artifact.metadata_json, "$.source_text")
+                                == spoken,
+                                false(),
+                            ),
+                            or_(
+                                func.coalesce(
+                                    func.json_type(
+                                        Artifact.metadata_json, f"$.{PRONUNCIATION_MARK_KEY}"
+                                    ) == "array",
+                                    false(),
+                                ),
+                                func.coalesce(
+                                    func.json_extract(Artifact.metadata_json, "$.llm_model"), ""
+                                ) != "",
+                            ),
                         ),
                     ),
                 ),
@@ -323,7 +347,7 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
         ).one_or_none()
         active_run = None
         if run is not None:
-            from .generation_failure_reads import run_failure_fields
+            from .generation_failure_reads import receipt_failures, run_failure_fields
 
             active_run = _activity(
                 *run[:4],
@@ -331,9 +355,7 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
                 usage=_generation_run_usage(db, session_id, run[0]),
             ).model_copy(update=run_failure_fields(
                 db,
-                (run[5] or {}).get("failed_segments")
-                if isinstance(run[5], dict)
-                else None,
+                receipt_failures(run[5]),
                 plan_revision_id=plan_revision_id,
                 run_status=run[1],
                 job_error_message=run[6],

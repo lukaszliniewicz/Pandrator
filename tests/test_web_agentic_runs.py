@@ -210,6 +210,7 @@ class AgenticRunStoreTests(unittest.TestCase):
             )
             self.assertTrue(worker.run_once())
 
+        self.assertEqual(2, len(reasons))
         with self.database.session() as session:
             for run_id, reason in reasons.items():
                 run = session.get_one(AgentRun, run_id)

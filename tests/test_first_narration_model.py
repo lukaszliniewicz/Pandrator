@@ -634,3 +634,37 @@ def test_a_narration_in_its_own_language_asks_nothing(studio, dub):
         f"/sessions/{session_id}/stages/generate_audio/run", {"ask_about_voice": True}
     )
     assert answer.get_json().get("error", {}).get("code") != "speech_voice_not_confirmed"
+
+
+def test_a_voice_chosen_for_this_run_is_not_asked_about(studio):
+    route = {
+        "service": "vertex_ai",
+        "model": "gemini-2.5-flash-preview-tts",
+        "voice": "Algenib",
+    }
+    _defaults(studio, **route)
+    path = f"/sessions/{_dub(studio)}/stages/generate_audio/run"
+
+    answer = studio.post(path, {"ask_about_voice": True, "tts": route})
+
+    assert answer.status_code == 202, answer.get_json()
+
+
+def test_a_narration_with_an_unset_source_language_asks_nothing(studio):
+    _defaults(
+        studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib"
+    )
+    session_id = studio.post(
+        "/sessions",
+        {"name": "Auto", "workflow_kind": "voiceover", "source_language": "auto"},
+    ).get_json()["id"]
+    captions = b"1\n00:00:01,000 --> 00:00:03,000\nA short sentence.\n"
+    studio.client.post(
+        "/api/v1/uploads",
+        data={"session_id": session_id, "file": (io.BytesIO(captions), "a.srt")},
+        headers=studio.headers,
+    )
+    answer = studio.post(
+        f"/sessions/{session_id}/stages/generate_audio/run", {"ask_about_voice": True}
+    )
+    assert answer.get_json().get("error", {}).get("code") != "speech_voice_not_confirmed"

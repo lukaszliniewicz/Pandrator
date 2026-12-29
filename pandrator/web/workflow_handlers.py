@@ -110,7 +110,7 @@ from .workflow_generation_execution import GenerationExecutionContext
 from .workflow_generation_execution import run_generation as _execution_run_generation
 from .workflow_generation_finalization import finalize_run_audio_verification
 from .workflow_generation_protocols import Progress
-from .workflow_generation_start import GenerationStartContext
+from .workflow_generation_start import GenerationStartContext, count_recorded_with_other_settings
 from .workflow_generation_start import run_reviewable_generation as _start_run_reviewable_generation
 from .workflow_inputs import workflow_transformations
 from .workflow_media_edit_render import MediaEditRenderContext
@@ -238,7 +238,10 @@ def _source_cleaning_progress_callback(
     phase_budgets: dict[str, int],
 ):
     """Turn phase/LLM-turn messages into progress across the full agent budget."""
-    names = list(phase_names)
+    from pandrator.logic.source_cleaning import current_phase_names
+
+    # The pipeline counts its phases without a retired one, so this does too.
+    names = current_phase_names(phase_names)
     budgets = [max(1, int(phase_budgets.get(name, 1))) for name in names]
     total_budget = max(1, sum(budgets))
     mapped = _scaled_progress_callback(progress, start, end)
@@ -938,7 +941,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         if target_key == "export":
             from .export_contract import export_uses_generated_audio
 
-            export_settings = dict(direct_settings)
+            export_settings: dict[str, Any] = {}
             resolved_settings_snapshot = payload.get("resolved_settings_snapshot")
             if isinstance(resolved_settings_snapshot, dict):
                 export_settings.update(
@@ -950,6 +953,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 )
                 if isinstance(resolved_settings_snapshot.get("output"), dict):
                     export_settings.update(resolved_settings_snapshot["output"])
+            # The flat values are the effective ones: the plan and the export
+            # read them, saved settings with this run's own over them.
+            export_settings.update(direct_settings)
             try:
                 uses_generated_audio = export_uses_generated_audio(
                     workflow_kind=str(record.workflow_kind or "voiceover"),
@@ -1163,12 +1169,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             if expected_speech_revision and definition.key == "prepare_text":
                 # Segment narration stores a new plan revision; later stages of
                 # this same continuation guard on the revision it stored.
-                with self.database.session() as session:
-                    plan = session.scalar(
-                        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-                    )
-                    if plan is not None and plan.active_revision_id:
-                        expected_speech_revision = plan.active_revision_id
+                # Not the plan's active one by now: an edit made meanwhile must
+                # still stop this continuation.
+                expected_speech_revision = str(
+                    (result or {}).get("generation_plan_revision_id")
+                    or expected_speech_revision
+                )
             completed_weight += weights[index]
             if definition.key == "generate_audio" and str(
                 (result or {}).get("status") or ""
@@ -2964,6 +2970,44 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             _store_generation_plan=self._store_generation_plan,
             run_generation=self.run_generation,
             _secret_free_tts_settings=_secret_free_tts_settings,
+        )
+
+    def continuation_records_again(
+        self,
+        payload: dict[str, Any],
+        *,
+        source_artifact_id: str,
+        plan_revision_id: str,
+        preserve_take_ids: dict[str, str],
+        stopped_run_id: str,
+    ) -> int:
+        """Count the recordings a queued continuation would make again.
+
+        It reads the audio stage's settings as ``run_continue_workflow`` does.
+        """
+
+        stage_settings = (
+            stage_settings_from_input(payload["stage_settings"])
+            if isinstance(payload.get("stage_settings"), dict)
+            else {}
+        )
+        settings = {
+            **dict(stage_settings.get("generate_audio") or {}),
+            **dict(payload.get("settings") or {}),
+        }
+        artifact, _path = self._resolve_input(source_artifact_id)
+        language = self._generation_language(
+            str(payload.get("session_id") or ""), artifact, settings
+        )
+        return count_recorded_with_other_settings(
+            self.database,
+            _secret_free_tts_settings,
+            {**settings, "language": language, "target_language": language},
+            payload.get("resolved_settings_snapshot"),
+            source_artifact=artifact,
+            plan_revision_id=plan_revision_id,
+            preserve_take_ids=preserve_take_ids,
+            stopped_run_id=stopped_run_id,
         )
 
     def _run_reviewable_generation(

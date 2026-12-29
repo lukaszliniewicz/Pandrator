@@ -145,6 +145,12 @@ def _step_will_run(step: dict[str, Any]) -> bool:
     return str(step.get("decision") or "") in _RUN_DECISIONS
 
 
+def _cleans_source(steps: list[dict[str, Any]]) -> bool:
+    """Return whether the plan cleans the book, and so uses what was put back."""
+
+    return any(step.get("stage") == "clean_source" and _step_will_run(step) for step in steps)
+
+
 # The step that writes the text which speech reads.
 _SPEECH_INPUT_STAGES = {
     "source": "transcribe",
@@ -411,6 +417,7 @@ class WorkflowExecutionPlanService:
         session_id: str,
         *,
         fingerprint_variant: str = FINGERPRINT_FULL,
+        left_out_choices: bool = False,
     ) -> dict[str, Any]:
         record = db_session.get(SessionRecord, session_id)
         if record is None:
@@ -472,7 +479,8 @@ class WorkflowExecutionPlanService:
                 select(SessionSetting)
                 .where(
                     SessionSetting.session_id == session_id,
-                    SessionSetting.section != "left_out_choices",
+                    # Only a cleaning reads which passages were put back.
+                    SessionSetting.section != ("" if left_out_choices else "left_out_choices"),
                 )
                 .order_by(SessionSetting.section)
             ).all()
@@ -694,10 +702,14 @@ class WorkflowExecutionPlanService:
         session_id: str,
         *,
         fingerprint_variant: str = FINGERPRINT_FULL,
+        left_out_choices: bool = False,
     ) -> str:
         return canonical_digest(
             cls._state_snapshot(
-                db_session, session_id, fingerprint_variant=fingerprint_variant
+                db_session,
+                session_id,
+                fingerprint_variant=fingerprint_variant,
+                left_out_choices=left_out_choices,
             )
         )
 
@@ -2066,8 +2078,12 @@ class WorkflowExecutionPlanService:
         requested_reuse_stages = {
             stage_key_from_input(str(value)) for value in (reuse_stages or []) if str(value)
         }
+        # A rerun written among the overrides is planned like one given on its own:
+        # the run would honour it, so the plan has to show it.
         requested_rerun_stages = {
-            stage_key_from_input(str(value)) for value in (rerun_stages or []) if str(value)
+            stage_key_from_input(str(value))
+            for value in (*(rerun_stages or ()), *(supplied.pop("rerun_stages", None) or ()))
+            if str(value)
         }
         if not continuation and (requested_reuse_stages or requested_rerun_stages):
             raise WorkflowPlanError(
@@ -2619,6 +2635,7 @@ class WorkflowExecutionPlanService:
                 readiness = withhold_downloads(readiness)
             public_plan["transcription_readiness"] = readiness
             warnings.extend(transcription_readiness_warnings(readiness))
+        unfinished: dict[str, Any] = {}
         if continuation and target_stage == "generate_audio" and not planned_rerun_stages:
             from .generation_completion import interrupted_run_to_complete
             from .generation_selection import compute_selection
@@ -2637,33 +2654,67 @@ class WorkflowExecutionPlanService:
                 completes = interrupted_run_to_complete(
                     db_session, session_id, revision_id
                 )
-                missing = (
-                    compute_selection(db_session, revision_id, {}, "missing")[
-                        "generate_count"
-                    ]
+                selection = (
+                    compute_selection(db_session, revision_id, {}, "missing")
                     if completes
-                    else 0
+                    else None
                 )
-            if completes:
-                public_plan["completes_generation_run_id"] = completes
-                # Nothing is synthesised again here, whatever the plan could reuse.
+                # A run of an earlier revision cannot take these takes: the
+                # continuation then has a run of its own.
+                same_revision = completes and revision_id == db_session.scalar(
+                    select(GenerationRun.plan_revision_id).where(
+                        GenerationRun.id == completes
+                    )
+                )
+            if completes and selection is not None:
+                unfinished["missing_only"] = True
+                if same_revision:
+                    unfinished["completes_generation_run_id"] = completes
+                    public_plan["completes_generation_run_id"] = completes
+                again = 0
+                if self.handlers is not None and resolved.source_artifact_id:
+                    try:
+                        again = self.handlers.continuation_records_again(
+                            resolved.payload,
+                            source_artifact_id=str(resolved.source_artifact_id),
+                            plan_revision_id=revision_id,
+                            preserve_take_ids=selection["preserve_take_ids"],
+                            stopped_run_id=str(
+                                unfinished.get("completes_generation_run_id") or ""
+                            ),
+                        )
+                    except ValueError:
+                        # The run is refused for the same reason, and says it.
+                        logger.warning(
+                            "Could not compare the recordings of %s with the settings "
+                            "of its continuation.", session_id, exc_info=True,
+                        )
+                # Nothing else is synthesised again, whatever the plan could reuse.
                 warnings[:] = [item for item in warnings if item not in reusable_takes]
-                warnings.append(
-                    "Continuing unfinished audio: only the missing passages "
-                    "will be spoken. Use 'Replace all' to record everything again."
-                    if missing
-                    else "Continuing unfinished audio: every passage has its recording "
-                    "by now, so the voiceover is finished without speaking anything. "
-                    "Use 'Replace all' to record everything again."
-                )
-        execution_payload = dict(resolved.payload)
-        if continuation and target_stage == "generate_audio" and (
-            public_plan.get("completes_generation_run_id")
-        ):
-            execution_payload["missing_only"] = True
-            execution_payload["completes_generation_run_id"] = public_plan[
-                "completes_generation_run_id"
-            ]
+                missing = selection["generate_count"]
+                if again:
+                    warnings.append(
+                        "Continuing unfinished audio: "
+                        + (
+                            "the missing passages will be spoken, and "
+                            if missing
+                            else ""
+                        )
+                        + f"{again} recorded passage{'s' if again != 1 else ''} will be "
+                        f"spoken again because {'their' if again != 1 else 'its'} voice "
+                        "or speech settings differ from the ones chosen now. Use 'Replace all' to record "
+                        "everything again."
+                    )
+                else:
+                    warnings.append(
+                        "Continuing unfinished audio: only the missing passages "
+                        "will be spoken. Use 'Replace all' to record everything again."
+                        if missing
+                        else "Continuing unfinished audio: every passage has its recording "
+                        "by now, so the voiceover is finished without speaking anything. "
+                        "Use 'Replace all' to record everything again."
+                    )
+        execution_payload = {**resolved.payload, **unfinished}
         planned_settings = execution_payload.get("settings")
         # The direct resolution binds what it reads; this plan decides again
         # from its own reads, so a binding it does not stand behind is dropped.
@@ -2714,6 +2765,13 @@ class WorkflowExecutionPlanService:
                     "planning_conflict",
                     "The workflow changed while its plan was being created.",
                     retryable=True,
+                )
+            if _cleans_source(steps):
+                after = self._state_fingerprint(
+                    db_session,
+                    session_id,
+                    fingerprint_variant=fingerprint_variant,
+                    left_out_choices=True,
                 )
             db_session.add(
                 WorkflowExecutionPlan(
@@ -2834,6 +2892,9 @@ class WorkflowExecutionPlanService:
                 record.session_id,
                 fingerprint_variant=self._plan_fingerprint_variant(
                     str(record.plan_json.get("target_stage") or "")
+                ),
+                left_out_choices=_cleans_source(
+                    record.plan_json.get("ordered_steps") or []
                 ),
             )
             if not hmac.compare_digest(
