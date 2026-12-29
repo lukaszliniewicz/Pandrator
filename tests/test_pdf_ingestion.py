@@ -1100,6 +1100,29 @@ class PDFIngestionTests(unittest.TestCase):
             "4 Understanding a Command the Condition for Our Being Able to Obey It.",
         )
 
+    def test_a_quantity_at_the_start_of_two_lines_is_no_list(self):
+        def blocks(*texts):
+            return _lines_to_blocks(
+                [
+                    {
+                        "text": text,
+                        "bbox": [80, 100 + 14 * index, 440, 112 + 14 * index],
+                        "block_index": 1,
+                        "direction": [1.0, 0.0],
+                        "font_size": 11.0,
+                        "font": "Fixture",
+                        "confidence": None,
+                    }
+                    for index, text in enumerate(texts)
+                ],
+                fitz.Rect(0, 0, 520, 700),
+                "native",
+            )
+
+        self.assertEqual(
+            len(blocks("3.14 was the first value, followed by", "3.15 as the next value.")), 1
+        )
+        self.assertEqual(len(blocks("3. The first of the two items", "5. The second item")), 2)
 
     def test_rotated_edge_text_is_kept_separate_and_removed_as_a_marginal(self):
         with tempfile.TemporaryDirectory() as directory:

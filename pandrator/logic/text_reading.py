@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from codecs import getincrementaldecoder
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -242,19 +243,40 @@ def _choose_code_page(raw: bytes) -> tuple[str, str, int] | None:
     return encoding, raw.decode(encoding, errors="replace"), damaged
 
 
+# What a file may begin with to say its encoding, the longer ones first.
+_MARKS = (
+    (b"\xef\xbb\xbf", "utf-8-sig"),
+    (b"\xff\xfe\x00\x00", "utf-32"),
+    (b"\x00\x00\xfe\xff", "utf-32"),
+    (b"\xff\xfe", "utf-16"),
+    (b"\xfe\xff", "utf-16"),
+)
+
+
+def _whole_characters(raw: bytes) -> bytes:
+    """The beginning of a file, cut after its last line break and never inside a character."""
+    encoding = next((name for mark, name in _MARKS if raw.startswith(mark)), "")
+    width = {"utf-32": 4, "utf-16": 2}.get(encoding, 1)
+    raw = raw[: len(raw) - len(raw) % width]
+    end = raw.rfind(b"\n") + 1
+    if end:
+        return raw[: end + -end % width]
+    # One long line. In UTF-8 it may end inside a letter, which is left out.
+    decoder = getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(raw)
+    except UnicodeDecodeError:
+        return raw
+    return raw[: len(raw) - len(decoder.getstate()[0])]
+
+
 def decode_text_bytes(raw: bytes, filename: str = "the file") -> TextRead:
     """Decode text bytes by BOM, strict UTF-8, charset_normalizer or code page.
 
     A file nobody can read is refused with a sentence telling the person to
     save it as UTF-8, rather than a codec traceback or garbled narration.
     """
-    for bom, encoding in (
-        (b"\xef\xbb\xbf", "utf-8-sig"),
-        (b"\xff\xfe\x00\x00", "utf-32"),
-        (b"\x00\x00\xfe\xff", "utf-32"),
-        (b"\xff\xfe", "utf-16"),
-        (b"\xfe\xff", "utf-16"),
-    ):
+    for bom, encoding in _MARKS:
         if raw.startswith(bom):
             text = raw.decode(encoding, errors="replace")
             damaged = text.count("\ufffd") - raw.decode(encoding, errors="ignore").count("\ufffd")
@@ -321,5 +343,5 @@ def validate_text_source(path: str | Path, name: str) -> TextRead:
     with Path(path).open("rb") as stream:
         raw = stream.read(_UPLOAD_CHECK_BYTES + 1)
     if len(raw) > _UPLOAD_CHECK_BYTES:
-        raw = raw[: raw.rfind(b"\n") + 1] or raw
+        raw = _whole_characters(raw)
     return decode_text_bytes(raw, name)

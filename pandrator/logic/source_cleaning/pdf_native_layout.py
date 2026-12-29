@@ -552,10 +552,10 @@ def _both_numbered_items(
 
     The numbers need not follow each other: a list may skip some. A year has
     four digits, so a sentence that wraps onto one is not taken for a list
-    unless a full stop or bracket follows the number.
+    unless a full stop or bracket follows the number. ``3.14`` is a quantity.
     """
     return all(
-        re.match(r"^\s*(?:\d{1,4}[.)]|\d{1,3}\s)", str(line.get("text") or ""))
+        re.match(r"^\s*(?:\d{1,4}[.)](?!\d)|\d{1,3}\s)", str(line.get("text") or ""))
         for line in (previous, current)
     )
 

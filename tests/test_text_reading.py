@@ -208,6 +208,21 @@ def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
         text_reading.validate_text_source(book, "large.txt")
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
+@pytest.mark.parametrize("ending", ["\n", " "], ids=["lines", "one-line"])
+def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
+    tmp_path, monkeypatch, encoding, ending
+):
+    book = tmp_path / "upload.part"
+    book.write_bytes((("Zażółć gęślą 謝謝." + ending) * 200).encode(encoding))
+    for limit in range(1_000, 1_009):
+        monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
+
+        read = text_reading.validate_text_source(book, "large.txt")
+
+        assert (read.encoding, read.damaged) == (encoding, 0)
+
+
 def test_a_file_of_all_byte_values_is_refused():
     with pytest.raises(ValueError, match="Save the file as UTF-8"):
         decode_text_bytes(bytes(range(256)), "binary.txt")
