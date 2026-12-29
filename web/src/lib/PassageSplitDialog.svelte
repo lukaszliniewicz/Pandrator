@@ -65,12 +65,12 @@
   >
     <header class="flex items-start justify-between gap-4">
       <div>
-        <p class="section-label">
-          Block {item.ordinal + 1} · Passages {boundary.left_reference} / {boundary.right_reference}
-        </p>
-        <h3 id="passage-split-title" class="mt-1 text-xl font-semibold">
+        <h3 id="passage-split-title" class="text-xl font-semibold">
           Inspect passage boundary
         </h3>
+        <p class="muted mt-1 text-sm">
+          Block {item.ordinal + 1} · Passages {boundary.left_reference} / {boundary.right_reference}
+        </p>
       </div>
       <button
         type="button"

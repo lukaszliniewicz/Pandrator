@@ -98,7 +98,7 @@
 <div class="mt-3 grid grid-cols-2 items-end gap-3 text-xs lg:grid-cols-4">
   <label class="font-semibold"
     >I want
-    <select class="field" bind:value={filters.purpose}>
+    <select class="input mt-1.5 w-full" bind:value={filters.purpose}>
       {#each PURPOSES as option (option.id)}<option value={option.id}
           >{option.label}</option
         >{/each}
@@ -106,7 +106,7 @@
   </label>
   <label class="font-semibold"
     >Language
-    <select class="field" bind:value={filters.language}>
+    <select class="input mt-1.5 w-full" bind:value={filters.language}>
       <option value="">Any language</option>
       {#each languages as option (option.code)}<option value={option.code}
           >{option.label}</option
@@ -115,7 +115,7 @@
   </label>
   <label class="font-semibold"
     >On this computer
-    <select class="field" bind:value={filters.runs}>
+    <select class="input mt-1.5 w-full" bind:value={filters.runs}>
       <option value="well">Runs well</option>
       <option value="slow">Runs, even slowly</option>
       <option value="all">All models</option>
@@ -123,7 +123,7 @@
   </label>
   <label class="font-semibold"
     >Graphics memory
-    <select class="field" bind:value={memory}>
+    <select class="input mt-1.5 w-full" bind:value={memory}>
       <option value="">As detected</option>
       <option value="0">No graphics card</option>
       {#each CARD_SIZES.filter((gb) => gb <= 24) as gb (gb)}<option
@@ -134,7 +134,7 @@
   <label class="col-span-2 font-semibold lg:col-span-3"
     >Search all models
     <input
-      class="field"
+      class="input mt-1.5 w-full"
       type="search"
       bind:value={filters.search}
       placeholder="Name, language, licence, music…"
@@ -227,7 +227,7 @@
           {#if row.versions.length > 1}<label class="block max-w-md"
               >Version
               <select
-                class="field"
+                class="input mt-1.5 w-full"
                 value={chosen.id}
                 {disabled}
                 onchange={(event) =>
@@ -266,17 +266,3 @@
     onclick={() => (showEvery = true)}
     >Show {result.rows.length - shown.length} more</button
   >{/if}
-
-<style>
-  .field {
-    display: block;
-    width: 100%;
-    margin-top: 0.25rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0.55rem 0.65rem;
-    font-weight: 400;
-  }
-</style>

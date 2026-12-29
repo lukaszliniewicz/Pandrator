@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { choose } from './stored-choice';
   import {
     Check,
     ChevronDown,
@@ -43,7 +44,7 @@
     loadingMore?: boolean;
     selectedArtifactId?: string | null;
     canPreview: boolean;
-    onselect: (artifactId: string) => void;
+    onselect: (artifactId: string) => unknown;
     onpreview: () => void;
     onclear: () => void;
     onfork?: () => void;
@@ -70,9 +71,10 @@
         Selected version
         <select
           value={selectedArtifactId ?? ''}
-          onchange={(event) => onselect(event.currentTarget.value)}
+          onchange={(event) =>
+            choose(event.currentTarget, onselect, () => selectedArtifactId)}
           title={selectedArtifact ? artifactOptionLabel(selectedArtifact) : ''}
-          class="version-select ml-1 max-w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5 font-normal"
+          class="input input-sm version-select ml-1 max-w-full"
         >
           {#if !selectedArtifactId}<option value="">No result selected</option
             >{/if}
@@ -154,18 +156,18 @@
                           : `Version ${artifact.version}`}</strong
                       >
                       {#if selected}<span
-                          class="selected-chip inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[.65rem] font-bold uppercase tracking-wide"
+                          class="selected-chip inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold"
                           ><Check size={10} /> Selected</span
                         >{/if}
                       {#if artifact.state && artifact.state !== 'current'}<span
-                          class="muted rounded-full bg-[var(--paper-strong)] px-2 py-0.5 text-[.65rem] font-semibold"
+                          class="muted rounded-full bg-[var(--paper-strong)] px-2 py-0.5 text-xs font-semibold"
                           >{artifact.state === 'stale'
                             ? 'Earlier path'
                             : artifact.state}</span
                         >{/if}
                     </div>
                     <div
-                      class="muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[.7rem]"
+                      class="muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
                     >
                       <span class="inline-flex items-center gap-1"
                         ><Clock3 size={11} />{formatArtifactDate(
@@ -180,7 +182,7 @@
                       <dl class="mt-2 flex flex-wrap gap-1.5">
                         {#each details as detail}
                           <div
-                            class="rounded-lg bg-[var(--paper-strong)] px-2 py-1 text-[.68rem]"
+                            class="rounded-lg bg-[var(--paper-strong)] px-2 py-1 text-xs"
                           >
                             <dt class="muted inline">{detail.label}</dt>
                             <dd class="ml-1 inline font-semibold">
@@ -190,7 +192,7 @@
                         {/each}
                       </dl>
                     {:else}
-                      <p class="muted mt-2 text-[.7rem]">
+                      <p class="muted mt-2 text-xs">
                         No run metadata was recorded for this version.
                       </p>
                     {/if}
@@ -312,15 +314,15 @@
     border: 1px solid var(--line);
     border-radius: 0.6rem;
     padding: 0.45rem 0.65rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .history-delete {
     color: var(--muted);
   }
   .history-delete:not(:disabled):hover {
-    border-color: color-mix(in srgb, #ef4444 45%, var(--line));
-    color: #ef4444;
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+    color: var(--danger);
   }
   .history-delete:disabled {
     cursor: not-allowed;

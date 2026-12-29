@@ -275,7 +275,8 @@ def register_account_tools(
         name="pandrator_issue_user_password_reset",
         title="Create password setup link",
         description=(
-            "Create a secret, one-use password setup link valid for 30 minutes. Reissuing "
+            "Create a secret, one-use password setup link. It works for a day for a first "
+            "password and for 30 minutes afterwards. Reissuing "
             "replaces earlier links. Return it to the operator for private manual delivery; "
             "do not send it automatically. Requires an Administrator credential. The recipient "
             "chooses their password in the browser."

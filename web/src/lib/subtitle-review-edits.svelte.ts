@@ -12,7 +12,7 @@ import {
 } from './subtitle-review-drafts';
 import { carryActiveRevisionIds } from './subtitle-review-selection';
 
-const MAX_UNDO = 20;
+const MAX_UNDO = 100;
 
 type ReviewSnapshot = {
   /** Shares its parts with other snapshots: clone it before editing it. */
@@ -52,6 +52,8 @@ export class SubtitleReviewEdits {
   #payload = $state<SubtitleReviewPayload | null>(null);
   baseline = $state.raw<ReviewContent | null>(null);
   #history = $state.raw<ReviewSnapshot[]>([]);
+  /** The review as it was when the field in use was entered. */
+  #visit = $state.raw<ReviewSnapshot | null>(null);
   #copies = new WeakMap<object, { readonly value: unknown }>();
   #snapshot = $derived.by(() => this.#takeSnapshot());
   readonly dirty = $derived(
@@ -71,31 +73,63 @@ export class SubtitleReviewEdits {
     this.#keepCopies();
   }
 
+  /** The columns as they stand, for reading without following each record. */
+  get current() {
+    return this.#snapshot?.payload ?? null;
+  }
+
   get canUndo() {
-    return this.#history.length > 0;
+    return this.#history.length > 0 || this.#visitChanged();
+  }
+
+  /** A field was entered: what is typed until it is left is one step. */
+  enterField() {
+    this.#endVisit();
+    this.#visit = this.#snapshot;
   }
 
   /** Remember the current state for Undo, unless it is already the last one. */
   checkpoint() {
-    const snapshot = this.#snapshot;
-    if (!snapshot) return;
-    const last = this.#history.at(-1);
-    if (last && sameReviewContent(last.content, snapshot.content)) return;
-    this.#history = [...this.#history.slice(1 - MAX_UNDO), snapshot];
+    this.#endVisit();
+    this.#remember(this.#snapshot);
   }
 
   undo() {
-    const previous = this.#history.at(-1);
+    const visit = this.#visit;
+    const previous =
+      visit && this.#visitChanged() ? visit : this.#history.at(-1);
     if (!previous) return false;
+    if (previous !== visit) this.#history = this.#history.slice(0, -1);
     const restored = cloneReview(previous.payload);
     carryActiveRevisionIds(restored.columns, this.payload?.columns ?? []);
     this.payload = restored;
-    this.#history = this.#history.slice(0, -1);
+    // The field may still be in use: typing on in it is a step of its own.
+    if (visit) this.#visit = this.#snapshot;
     return true;
   }
 
   forgetUndo() {
     this.#history = [];
+    if (this.#visit) this.#visit = this.#snapshot;
+  }
+
+  #visitChanged() {
+    const now = this.#snapshot;
+    return Boolean(
+      this.#visit && now && !sameReviewContent(this.#visit.content, now.content)
+    );
+  }
+
+  #endVisit() {
+    if (this.#visitChanged()) this.#remember(this.#visit);
+    this.#visit = null;
+  }
+
+  #remember(snapshot: ReviewSnapshot | null) {
+    if (!snapshot) return;
+    const last = this.#history.at(-1);
+    if (last && sameReviewContent(last.content, snapshot.content)) return;
+    this.#history = [...this.#history.slice(1 - MAX_UNDO), snapshot];
   }
 
   /**

@@ -774,12 +774,40 @@ class SessionViewPerformanceTests(unittest.TestCase):
         reader = GenerationHistoryReader(self.database)
         for include_repairs in (True, False):
             all_items = reader.list_runs(session_id, include_repairs=include_repairs)
+            by_id = {item["id"]: item for item in all_items}
+
+            def root_id(item, by_id=by_id):
+                parent = item.get("output_generation_run_id")
+                if parent and parent in by_id:
+                    return parent
+                early = item.get("early_repair_parent_run_id")
+                if early and early in by_id:
+                    return early
+                return item["id"]
+
+            roots = [item for item in all_items if root_id(item) == item["id"]]
             for limit in (0, 1, 3, 13, 30):
                 with self.subTest(include_repairs=include_repairs, limit=limit):
+                    newest = {item["id"] for item in roots[:limit]}
+                    # Work that goes on is listed however old its recording is.
+                    working = {root_id(item) for item in all_items if item["status"] == "running"}
+                    chosen = newest | working
+                    expected = [item for item in all_items if root_id(item) in chosen]
+                    self.assertEqual(
+                        [item["id"] for item in expected],
+                        [item["id"] for item in reader.list_runs(
+                            session_id, include_repairs=include_repairs, limit=limit,
+                            view="compact",
+                        )],
+                    )
+                    # A full run can be large, so there the limit counts runs.
                     self.assertEqual(
                         all_items[:limit],
                         reader.list_runs(session_id, include_repairs=include_repairs, limit=limit),
                     )
+                    self.assertEqual(len(chosen), sum(
+                        1 for item in expected if root_id(item) == item["id"]
+                    ))
         full = reader.list_runs(session_id)
         root_payload = next(item for item in full if item["id"] == run_ids[0])
         self.assertEqual(run_ids[2], root_payload["result_generation_run_id"])
@@ -789,6 +817,48 @@ class SessionViewPerformanceTests(unittest.TestCase):
         expected_latest = next(item for item in full if item["id"] == run_ids[14])
         self.assertEqual(expected_latest, reader.latest_run(session_id))
         self.assertEqual(foreign_runs[0], reader.latest_run(other_id)["id"])
+
+    def test_the_short_list_holds_work_on_old_recordings_and_children_of_children(self):
+        session_id, run_ids = self._run_history_fixture(
+            8, run_status="completed", job_status="succeeded"
+        )
+        oldest, repair, again = run_ids[0], run_ids[1], run_ids[7]
+        with self.database.session() as session:
+            root = session.get(GenerationRun, oldest)
+            child = session.get(GenerationRun, repair)
+            child.source_generation_run_id = root.id
+            child.settings_snapshot_json = {"early_repair_parent_run_id": root.id}
+            base = session.get(GenerationPlanRevision, root.plan_revision_id)
+            revision = GenerationPlanRevision(
+                plan_id=base.plan_id,
+                revision_number=base.revision_number + 1,
+                content_hash="repair-of-the-oldest",
+                settings_json={},
+                operation_json={
+                    "reason": "early_timing_repair",
+                    "source_generation_run_id": root.id,
+                    "repair_status": "applied",
+                },
+            )
+            session.add(revision)
+            session.flush()
+            child.plan_revision_id = revision.id
+            # Recorded again, into what the repair had made.
+            session.get(GenerationRun, again).output_generation_run_id = child.id
+
+        def listed(limit):
+            return [
+                item["id"]
+                for item in GenerationHistoryReader(self.database).list_runs(
+                    session_id, limit=limit, view="compact"
+                )
+            ]
+
+        self.assertEqual([run_ids[6], run_ids[5]], listed(2))
+        self.assertEqual(set(run_ids), set(listed(6)))
+        with self.database.session() as session:
+            session.get(GenerationRun, again).status = "running"
+        self.assertEqual([again, run_ids[6], run_ids[5], repair, oldest], listed(2))
 
     def _compact_history_fixture(self):
         session_id, run_ids = self._run_history_fixture(
@@ -969,18 +1039,19 @@ class SessionViewPerformanceTests(unittest.TestCase):
         reader = GenerationHistoryReader(self.database)
         for include_repairs in (True, False):
             for limit in (None, 2, 25):
-                expected = [
-                    project_generation_run(item, view="compact")
-                    for item in reader.list_runs(
-                        session_id, include_repairs=include_repairs, limit=limit
-                    )
-                ]
                 actual = [
                     project_generation_run(item, view="compact")
                     for item in reader.list_runs(
                         session_id, include_repairs=include_repairs, limit=limit,
                         view="compact",
                     )
+                ]
+                # The limit counts something else in the full view.
+                listed = {item["id"] for item in actual}
+                expected = [
+                    project_generation_run(item, view="compact")
+                    for item in reader.list_runs(session_id, include_repairs=include_repairs)
+                    if item["id"] in listed
                 ]
                 yield include_repairs, limit, expected, actual
 
@@ -1022,6 +1093,90 @@ class SessionViewPerformanceTests(unittest.TestCase):
     def test_unknown_run_list_view_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown run list view"):
             self.generation.list_runs("no-such-session", view="compact ")
+
+    def test_run_window_limits_roots_and_keeps_their_children(self):
+        """The 25-run window holds visible runs, not hidden regeneration children."""
+        session_id, run_ids = self._run_history_fixture(
+            27, run_status="completed", job_status="succeeded"
+        )
+        with self.database.session() as session:
+            root = session.get(GenerationRun, run_ids[0])
+            for number, run_id in enumerate(run_ids, start=1):
+                run = session.get(GenerationRun, run_id)
+                run.sequence_number = number
+                if run is not root:
+                    run.operation = "regenerate"
+                    run.plan_revision_id = root.plan_revision_id
+                    run.source_generation_run_id = root.id
+                    run.output_generation_run_id = root.id
+        items = self.generation.list_runs(session_id, limit=25, view="compact")
+        self.assertEqual(27, len(items))
+        self.assertEqual(1, sum(1 for item in items if not item.get("output_generation_run_id")))
+        self.assertIn(run_ids[0], {item["id"] for item in items})
+        self.assertEqual(
+            self.generation.list_runs(session_id, view="compact"),
+            items,
+        )
+
+    def test_run_window_pages_follow_root_ordinals_without_overlap(self):
+        session_id, run_ids = self._run_history_fixture(
+            60, run_status="completed", job_status="succeeded"
+        )
+        with self.database.session() as session:
+            ordered = sorted(
+                (session.get(GenerationRun, run_id) for run_id in run_ids),
+                key=lambda run: run.sequence_number,
+            )
+            # The 30 newer runs are roots; each older run is one root's
+            # hidden regeneration child.
+            for index, run in enumerate(ordered[:30]):
+                run.output_generation_run_id = ordered[30 + index].id
+                run.operation = "regenerate"
+        first = self.generation.list_runs(session_id, limit=25, view="compact")
+        roots = [item for item in first if not item.get("output_generation_run_id")]
+        children = [item for item in first if item.get("output_generation_run_id")]
+        self.assertEqual(25, len(roots))
+        self.assertEqual(25, len(children))
+        self.assertEqual({item["output_generation_run_id"] for item in children},
+                         {item["id"] for item in roots})
+        older_roots = [
+            item for item in self.generation.list_runs(session_id, view="compact")
+            if not item.get("output_generation_run_id")
+            and item["id"] not in {root["id"] for root in roots}
+        ]
+        self.assertEqual(5, len(older_roots))
+        self.assertFalse({item["id"] for item in older_roots} & {item["id"] for item in first})
+
+    def test_early_repair_children_stay_in_the_window(self):
+        repair_session_id = self._compact_history_fixture()
+        repair_items = self.generation.list_runs(repair_session_id, limit=5, view="compact")
+        repair_children = [
+            item for item in repair_items if item.get("early_repair_parent_run_id")
+        ]
+        self.assertEqual(9, len(repair_items))
+        self.assertEqual(4, len(repair_children))
+        self.assertEqual(1, len({item["early_repair_parent_run_id"] for item in repair_children}))
+
+    def test_compact_run_keeps_three_tts_labels(self):
+        payload = {
+            "id": "run-1",
+            "settings_snapshot": {
+                "tts": {
+                    "service": "openai",
+                    "model": "gpt-4o-mini-tts",
+                    "voice": "coral",
+                    "speed": 1.2,
+                    "api_key": "sk-secret",
+                },
+                "rvc": {"model": "hidden"},
+            },
+        }
+        compact = project_generation_run(payload, view="compact")
+        self.assertNotIn("settings_snapshot", compact)
+        self.assertEqual(
+            {"service": "openai", "model": "gpt-4o-mini-tts", "voice": "coral"},
+            compact["speech_settings"],
+        )
 
     # A whole settings column as a select-list item. Key extracts and JSON
     # probes pass the column as a function argument, after "(" instead.

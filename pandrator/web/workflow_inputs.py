@@ -183,7 +183,6 @@ def _resolve_consumer_input(
     record: SessionRecord,
     consumer: str,
     role: str,
-    translation_settings: SessionSetting | None,
 ) -> tuple[dict[str, Any], list[str]]:
     reasons: list[str] = []
     effective_role = _external_input_role(record.workflow_kind, role)
@@ -191,37 +190,19 @@ def _resolve_consumer_input(
     stage_key: str | None = None
     artifact: Artifact | None = None
 
-    explicit_translation_id = ""
-    if consumer == "translation" and translation_settings is not None:
-        value = translation_settings.value_json
-        if isinstance(value, dict):
-            explicit_translation_id = str(value.get("source_artifact_id") or "").strip()
-    if explicit_translation_id:
-        candidate = session.get(Artifact, explicit_translation_id)
-        if candidate is None:
-            reasons.append("The persisted translation source is unavailable.")
-        elif candidate.role not in actual_roles:
-            reasons.append(
-                "The persisted translation source does not match the selected input role."
+    stage_key = _producer_stage(effective_role, record.workflow_kind)
+    if effective_role == "source" and record.workflow_kind != "media_edit":
+        selections = selected_artifacts(session, record.id)
+        artifact = selections.get("transcribe")
+        if artifact is None:
+            primary = resolve_primary_source(session, record.id)
+            artifact = (
+                primary.artifact
+                if primary.artifact and primary.artifact.role == "upload"
+                else None
             )
-        else:
-            artifact = candidate
-            stage_key = ROLE_TO_STAGE.get(candidate.role)
-
-    if not explicit_translation_id:
-        stage_key = _producer_stage(effective_role, record.workflow_kind)
-        if effective_role == "source" and record.workflow_kind != "media_edit":
-            selections = selected_artifacts(session, record.id)
-            artifact = selections.get("transcribe")
-            if artifact is None:
-                primary = resolve_primary_source(session, record.id)
-                artifact = (
-                    primary.artifact
-                    if primary.artifact and primary.artifact.role == "upload"
-                    else None
-                )
-        elif stage_key is not None:
-            artifact = selected_artifacts(session, record.id).get(stage_key)
+    elif stage_key is not None:
+        artifact = selected_artifacts(session, record.id).get(stage_key)
 
     if artifact is not None:
         stage_key = ROLE_TO_STAGE.get(artifact.role)
@@ -327,7 +308,7 @@ def _workflow_inputs_manifest_in_session(
         )
         if applicable:
             result, reasons = _resolve_consumer_input(
-                session, services, record, consumer, public_role, translation_settings
+                session, services, record, consumer, public_role
             )
         else:
             reasons = []
@@ -617,14 +598,6 @@ def select_workflow_input_in_session(
         outcome_value,
         preserve_input_selections=audiobook_generation,
     )
-    if consumer == "translation":
-        _service(services, "workspace_settings").patch_in_session(
-            session,
-            session_id,
-            "translation",
-            current_translation_revision,
-            {"source_artifact_id": artifact.id},
-        )
 
     manifest = _workflow_inputs_manifest_in_session(session, services, session_id)
     manifest["selected"] = {

@@ -12,6 +12,7 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import Artifact, Project, ProjectSpeechReference, SessionRecord
 from .project_cast_settings import write_project_cast_settings
 from .project_speech_references import speech_reference_selector_hash
+from .request_errors import error_message, not_found_response
 from .settings_policy import RevisionConflict
 
 
@@ -58,14 +59,14 @@ def register_generation_control_routes(app, context):
 
     def failure(error):
         if isinstance(error, KeyError):
-            return guards.error_response(
-                "not_found", "Session or voice not found.", 404
+            return not_found_response(
+                error, "Project or voice not found.", guards.error_response
             )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
             return guards.error_response(error.code, str(error), 409)
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     @app.get(path, endpoint="get_generation_controls")
     @guards.require_scope("app.read")

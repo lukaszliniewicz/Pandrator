@@ -14,7 +14,7 @@
       const next = event.currentTarget.value;
       value = next === 'custom' ? (custom ? value : '') : next;
     }}
-    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+    class="input mt-1 w-full"
   >
     <option value="silero">Silero · recommended</option>
     <option value="firered">FireRedVAD · robust</option>
@@ -36,7 +36,7 @@
     <input
       type="text"
       bind:value
-      class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+      class="input mt-1 w-full"
       placeholder="Full path to an existing VAD model"
     />
     <span class="muted mt-1 block text-xs font-normal"

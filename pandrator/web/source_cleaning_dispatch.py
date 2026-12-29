@@ -32,9 +32,11 @@ from .accounts.job_authorization import require_current_job_actor_lease
 from .artifacts import ArtifactService, sha256_file
 from .database import Database
 from .dispatch import DispatchError
+from .dispatch_termination import require_active_editing_run
 from .job_execution import current_job_lease
 from .jobs import JobQueue
 from .models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     Artifact,
     Job,
     SessionRecord,
@@ -71,7 +73,7 @@ _DISPATCH_PHASE_HELP = {
     ),
 }
 _PACKET_VERSION = 4
-_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+_TERMINAL_STATUSES = FINAL_DISPATCH_RUN_STATUSES
 _INSPECTION_ACTIONS = frozenset(
     {
         "inspect_document_structure",
@@ -724,7 +726,7 @@ class SourceCleaningDispatchRunService:
     ) -> tuple[Artifact, Path, str]:
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
-            raise DispatchError("not_found", "Session not found.", 404)
+            raise DispatchError("not_found", "Project not found.", 404)
         if source_artifact_id:
             _require_source_input_access(session, session_id, source_artifact_id)
             source = session.get(Artifact, source_artifact_id)
@@ -733,7 +735,7 @@ class SourceCleaningDispatchRunService:
         if source is None:
             raise DispatchError(
                 "source_not_found",
-                "No current source is attached to this session.",
+                "No current source is attached to this project.",
                 422,
             )
         attached = self._artifact_attached(session, session_id, source.id)
@@ -748,7 +750,7 @@ class SourceCleaningDispatchRunService:
         if not attached and (source.session_id != session_id or has_source_asset):
             raise DispatchError(
                 "source_session_mismatch",
-                "Source artifact is not currently attached to this session.",
+                "Source artifact is not currently attached to this project.",
                 409,
             )
         if source.state == "deleted":
@@ -1067,6 +1069,8 @@ class SourceCleaningDispatchRunService:
                     raise DispatchError(
                         "not_found", "Source-cleaning dispatch run not found.", 404
                     )
+                # It may have been ended while the text was read.
+                require_active_editing_run(run, "source-cleaning")
                 source, _source_path = self._verify_pinned_source(session, run)
                 existing_count = int(
                     session.scalar(
@@ -1312,6 +1316,7 @@ class SourceCleaningDispatchRunService:
         ):
             return self._claim_response(run, replayed)
         if run.status in _TERMINAL_STATUSES:
+            require_active_editing_run(run, "source-cleaning")
             raise DispatchError(
                 "run_not_claimable",
                 "Source-cleaning dispatch run is no longer claimable.",
@@ -1385,6 +1390,10 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "not_found", "Source-cleaning dispatch batch not found.", 404
             )
+        require_active_editing_run(
+            session.get(SourceCleaningDispatchRun, batch.dispatch_run_id),
+            "source-cleaning",
+        )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(
@@ -1416,6 +1425,10 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "not_found", "Source-cleaning dispatch batch not found.", 404
             )
+        require_active_editing_run(
+            session.get(SourceCleaningDispatchRun, batch.dispatch_run_id),
+            "source-cleaning",
+        )
         if batch.lease_token != lease_token:
             raise DispatchError(
                 "lease_conflict", "The lease token is not current.", 409
@@ -1898,6 +1911,7 @@ class SourceCleaningDispatchRunService:
                 "not_found", "Source-cleaning dispatch run not found.", 404
             )
         require_no_live_review_holds(session, run.session_id)
+        require_active_editing_run(run, "source-cleaning")
         raw_hash = _canonical_hash(result)
         if batch.status == "completed":
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
@@ -2127,7 +2141,7 @@ class SourceCleaningDispatchRunService:
         if (current_head.id if current_head else None) != run.output_head_artifact_id:
             raise DispatchError(
                 "finalization_conflict",
-                "A newer cleaned source already exists for this session.",
+                "A newer cleaned source already exists for this project.",
                 409,
             )
         batches = list(

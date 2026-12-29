@@ -1131,6 +1131,32 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             [item for item in requested["warnings"] if "soundtrack" in item]
         )
 
+    def test_export_plan_refuses_a_no_run_export_with_another_format(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="audiobook", suffix="txt"
+        )
+        path = Path(self.temporary.name) / "narration.m4b"
+        path.write_bytes(b"synthetic narration")
+        ArtifactService(
+            self.extension["database"], self.extension["paths"]
+        ).register(
+            path,
+            kind="audio",
+            role="assembled_audio",
+            session_id=session_id,
+            metadata={},
+        )
+        error = self._plan_error(
+            session_id,
+            target_stage="export",
+            overrides={"output": {"format": "mp3"}},
+            continuation=False,
+        )
+        self.assertIn(
+            "This narration was assembled as M4B. Assemble it again to export it as MP3.",
+            str(error),
+        )
+
     def test_export_plan_warns_about_rushed_synchronization_speed(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
             workflow_kind="voiceover",
@@ -2163,7 +2189,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             )
             return {**contract, "source_artifact_id": edited.id}
 
-        def probe(path):
+        def probe(path, **_kwargs):
             edited_render = Path(path).read_bytes() == b"edited render fixture"
             seconds = 1.5 if edited_render else 2.0
             return {"video_duration": seconds, "duration": seconds, "fps": 25.0}

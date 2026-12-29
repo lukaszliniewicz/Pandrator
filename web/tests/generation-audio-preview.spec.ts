@@ -1,6 +1,6 @@
-import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { silentWav } from './helpers/silent-wav';
 
 const source = (path: string) =>
   readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
@@ -31,25 +31,6 @@ async function createAudiobookSession(page: Page) {
 
 // Minimal valid WAV (8000 Hz mono 16-bit, 3 s of silence) so the mounted
 // preview is still playing when the test observes it.
-function silentWav() {
-  const samples = 24000;
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + samples * 2, 4);
-  header.write('WAVE', 8);
-  header.write('fmt ', 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(8000, 24);
-  header.writeUInt32LE(16000, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(samples * 2, 40);
-  return Buffer.concat([header, Buffer.alloc(samples * 2)]);
-}
-
 function trackPageErrors(page: Page) {
   const errors: Error[] = [];
   page.on('pageerror', (error) => errors.push(error));

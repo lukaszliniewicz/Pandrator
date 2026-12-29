@@ -20,6 +20,7 @@ from ..schemas.speech_optimization_dispatch import (
     SpeechOptimizationDispatchResultInput,
     SubmitSpeechOptimizationDispatchBatchInput,
 )
+from ..schemas.workflow_controls import TerminateSpeechOptimizationDispatchRunInput
 from ..tools.speech_optimization_dispatch import (
     claim_speech_optimization_dispatch_batch,
     create_speech_optimization_dispatch_run,
@@ -29,6 +30,7 @@ from ..tools.speech_optimization_dispatch import (
     renew_speech_optimization_dispatch_batch,
     submit_speech_optimization_dispatch_batch,
 )
+from ..tools.workflow_controls import terminate_speech_optimization_dispatch_run
 
 
 def register_speech_optimization_dispatch_tools(
@@ -270,5 +272,41 @@ def register_speech_optimization_dispatch_tools(
                 "character_proposals": character_proposals or [],
                 "context_delta": context_delta or DelegationContextDeltaInput(),
                 "idempotency_key": idempotency_key,
+            },
+        )
+
+    @server.tool(
+        name="pandrator_terminate_speech_optimization_dispatch_run",
+        title="Cancel or supersede a passive speech-optimisation run",
+        annotations=write_action,
+    )
+    def speech_optimization_dispatch_terminate_tool(
+        run_id: str,
+        idempotency_key: Annotated[
+            str,
+            Field(
+                min_length=8,
+                max_length=200,
+                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
+            ),
+        ],
+        expected_status: NativeNullableString = None,
+        action: Literal["cancelled", "superseded"] = "cancelled",
+        reason: str = "Cancelled.",
+        replacement_run_id: NativeNullableString = None,
+    ) -> dict[str, Any]:
+        """Terminate an open speech-optimisation run, releasing its leased batches."""
+
+        return _call_with_validated_input(
+            terminate_speech_optimization_dispatch_run,
+            runtime,
+            TerminateSpeechOptimizationDispatchRunInput,
+            {
+                "run_id": run_id,
+                "idempotency_key": idempotency_key,
+                **({"expected_status": expected_status} if expected_status is not None else {}),
+                **({"action": action} if action != "cancelled" else {}),
+                **({"reason": reason} if reason != "Cancelled." else {}),
+                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
             },
         )

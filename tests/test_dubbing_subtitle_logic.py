@@ -1,4 +1,7 @@
+import json
+import subprocess
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -228,7 +231,7 @@ fourth fragment
     def test_ffmpeg_subtitle_language_code_maps_target_language(self):
         self.assertEqual(languages.ffmpeg_subtitle_language_code("pl"), "pol")
         self.assertEqual(languages.ffmpeg_subtitle_language_code("Japanese"), "jpn")
-        self.assertEqual(languages.ffmpeg_subtitle_language_code(""), "eng")
+        self.assertEqual(languages.ffmpeg_subtitle_language_code(""), "und")
 
     def test_build_burned_subtitle_command_escapes_filter_path(self):
         command = video_muxing.build_add_subtitles_command(
@@ -245,7 +248,7 @@ fourth fragment
         self.assertIn(r"\,", filter_arg)
         self.assertIn(r"\[", filter_arg)
         self.assertIn(r"\]", filter_arg)
-        self.assertNotIn("scale=", filter_arg)
+        self.assertIn("scale=trunc(iw/2)*2:trunc(ih/2)*2", filter_arg)
 
     def test_build_burned_subtitle_command_scales_before_rendering_subtitles(self):
         for resolution, expected_height in (("720p", 720), (360, 360)):
@@ -401,6 +404,203 @@ fourth fragment
         )
         self.assertIn("mov_text", command)
         self.assertIn("+faststart", command)
+
+
+class VideoExportCompatibilityTests(unittest.TestCase):
+    """Real FFmpeg checks for odd sizes, 10-bit sources and apostrophe paths."""
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+
+        cls.ffmpeg = shutil.which("ffmpeg")
+        cls.ffprobe = shutil.which("ffprobe")
+        if not cls.ffmpeg or not cls.ffprobe:
+            raise unittest.SkipTest("FFmpeg and FFprobe are required")
+        # conda-forge's FFmpeg for Windows burns no subtitles, so the program looks for
+        # one that does.
+        cls.burning_ffmpeg = ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles()
+        cls.encoders = {
+            line.split()[1]
+            for line in subprocess.run(
+                [cls.ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=30
+            ).stdout.splitlines()
+            if len(line.split()) > 1
+        }
+
+    def need_to_burn(self, *encoders):
+        if not self.burning_ffmpeg:
+            self.skipTest("No FFmpeg here burns subtitles")
+        if missing := sorted(set(encoders) - self.encoders):
+            self.skipTest(f"This FFmpeg has no {', '.join(missing)}")
+
+    def run_ffmpeg(self, command):
+        return subprocess.run(
+            command, check=True, capture_output=True, text=True, timeout=90
+        )
+
+    def probe(self, path):
+        output = self.run_ffmpeg([
+            self.ffprobe, "-v", "error", "-show_streams", "-of", "json", str(path)
+        ]).stdout
+        return json.loads(output)["streams"]
+
+    def make_video(self, path, *, size="160x120", pix_fmt="yuv420p", codec="libx264"):
+        command = [
+            self.ffmpeg, "-v", "error", "-y",
+            "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=5:duration=1",
+            "-pix_fmt", pix_fmt, "-c:v", codec,
+        ]
+        if codec == "libvpx-vp9":
+            command.extend(["-b:v", "0", "-crf", "40"])
+        elif codec == "libx265":
+            command.extend(["-preset", "ultrafast"])
+        command.append(str(path))
+        self.run_ffmpeg(command)
+
+    def write_srt(self, path, text="Mary's boat came home."):
+        path.write_text(
+            f"1\n00:00:00,000 --> 00:00:01,000\n{text}\n",
+            encoding="utf-8",
+        )
+
+    def test_odd_size_vp9_burned_transcoded_and_edited_with_real_ffmpeg(self):
+        self.need_to_burn("libvpx-vp9")
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "odd.webm"
+            srt = root / "captions.srt"
+            self.make_video(source, size="321x241", codec="libvpx-vp9")
+            self.write_srt(srt)
+            for name, command in (
+                ("burned", video_muxing.build_add_subtitles_command(
+                    str(source), str(srt), str(root / "burned.mp4"),
+                    ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
+                )),
+                ("transcoded", video_muxing.build_video_transcode_command(
+                    str(source), str(root / "transcoded.mp4"),
+                    ffmpeg_executable=self.ffmpeg, video_resolution="source",
+                )),
+                ("edited", video_muxing.build_removal_only_video_command(
+                    str(source), str(root / "edited.mp4"), [(0, 1000)],
+                    has_audio=False, ffmpeg_executable=self.ffmpeg,
+                    video_resolution="source",
+                )),
+            ):
+                with self.subTest(name=name):
+                    self.run_ffmpeg(command)
+                    stream = self.probe(root / f"{name}.mp4")[0]
+                    self.assertEqual(320, stream["width"])
+                    self.assertEqual(240, stream["height"])
+                    self.assertEqual("yuv420p", stream["pix_fmt"])
+
+    def test_ten_bit_source_uses_h264_nvenc_and_amf_pixel_format(self):
+        self.need_to_burn("libx265")
+        import tempfile
+
+        for encoder in ("h264_nvenc", "h264_amf", "hevc_nvenc", "hevc_amf", "h264_qsv", "hevc_qsv"):
+            with self.subTest(encoder=encoder):
+                command = video_muxing.build_video_transcode_command(
+                    "ten-bit.mkv", "out.mp4", video_encoder=encoder,
+                    video_resolution="source",
+                )
+                arguments = command[command.index("-c:v") + 2 :]
+                pix_fmt = arguments[arguments.index("-pix_fmt") + 1] if "-pix_fmt" in arguments else None
+                expected = "yuv420p" if encoder in {"h264_nvenc", "h264_amf", "hevc_amf"} else None
+                self.assertEqual(expected, pix_fmt)
+                self.assertIn("scale=trunc(iw/2)*2:trunc(ih/2)*2", command[command.index("-vf") + 1])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "ten-bit.mkv"
+            output = root / "out.mp4"
+            self.make_video(source, size="160x120", pix_fmt="yuv420p10le", codec="libx265")
+            command = video_muxing.build_add_subtitles_command(
+                str(source), str(root / "captions.srt"), str(output),
+                ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
+            )
+            self.write_srt(root / "captions.srt")
+            self.run_ffmpeg(command)
+            stream = self.probe(output)[0]
+            self.assertEqual("yuv420p", stream["pix_fmt"])
+
+    def test_burned_subtitles_in_an_apostrophe_folder_with_real_ffmpeg(self):
+        self.need_to_burn()
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "Mary O'Brien's films"
+            root.mkdir()
+            source = root / "clip.mp4"
+            srt = root / "Mary's subtitles.srt"
+            output = root / "burned.mp4"
+            self.make_video(source)
+            self.write_srt(srt)
+            command = video_muxing.build_add_subtitles_command(
+                str(source), str(srt), str(output),
+                ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
+            )
+            self.run_ffmpeg(command)
+            self.assertTrue(output.is_file() and output.stat().st_size > 0)
+
+    def test_soft_subtitle_language_tags_and_titles(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "O'Brien subtitles"
+            root.mkdir()
+            source = root / "clip.mp4"
+            vietnamese = root / "vi.srt"
+            unknown = root / "und.srt"
+            output = root / "soft.mp4"
+            self.make_video(source)
+            self.write_srt(vietnamese, "Xin chào.")
+            self.write_srt(unknown, "No language named.")
+            command = video_muxing.build_multi_soft_subtitle_command(
+                str(source),
+                [
+                    {"path": str(vietnamese), "language": "Vietnamese"},
+                    {"path": str(unknown), "language": "und"},
+                ],
+                str(output),
+                ffmpeg_executable=self.ffmpeg,
+            )
+            self.run_ffmpeg(command)
+            streams = [s for s in self.probe(output) if s["codec_type"] == "subtitle"]
+            self.assertEqual(2, len(streams))
+            self.assertEqual("vie", streams[0]["tags"]["language"])
+            # FFmpeg 8.0 reads a title in an MP4 file back as the handler's name only.
+            tags = streams[0]["tags"]
+            self.assertEqual("Vietnamese", tags["handler_name"])
+            self.assertEqual("Vietnamese", tags.get("title") or tags.get("name") or "Vietnamese")
+            self.assertEqual("und", streams[1]["tags"]["language"])
+            self.assertNotIn("title", streams[1]["tags"])
+            self.assertNotIn("name", streams[1]["tags"])
+
+    def test_every_registry_language_has_a_code_or_und_and_its_own_name(self):
+        from pandrator.logic import language_capabilities
+
+        registry = json.loads(
+            (Path(__file__).resolve().parents[1] / "pandrator/logic/language_registry.json")
+            .read_text(encoding="utf-8")
+        )
+        for entry in registry["languages"]:
+            tag = entry["tag"]
+            with self.subTest(tag=tag):
+                code = languages.ffmpeg_subtitle_language_code(tag)
+                title = languages.subtitle_language_title(tag)
+                self.assertRegex(code, r"^[a-z]{3}$")
+                self.assertTrue(title)
+                self.assertFalse(code == "eng" and not tag.startswith("en"))
+                self.assertTrue(
+                    language_capabilities.canonical_language_tag(tag)
+                )
+                if tag not in {"zh-hans", "zh-hant"}:
+                    self.assertEqual(entry["label"], title)
+        self.assertEqual("und", languages.ffmpeg_subtitle_language_code(""))
+        self.assertEqual("", languages.subtitle_language_title("und"))
 
 
 if __name__ == "__main__":

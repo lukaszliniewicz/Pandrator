@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from werkzeug.utils import secure_filename
 
 from pandrator.web import (
     export_video,
@@ -36,7 +35,9 @@ def output_storage_database(tmp_path):
 def test_audiobook_video_export_passes_mix_to_book_caption_and_codec_stage(
     tmp_path, monkeypatch
 ):
-    dry_audio = SimpleNamespace(id="dry-audio", role="assembled_audio")
+    dry_audio = SimpleNamespace(
+        id="dry-audio", role="assembled_audio", relative_path="sessions/one/book.wav"
+    )
     mixed_audio = SimpleNamespace(id="mixed-audio", role="sound_mix.audio")
     record = SimpleNamespace(
         workflow_kind="audiobook", name="Test book", storage_key="test-book"
@@ -95,7 +96,7 @@ def test_timed_video_mixes_effects_after_the_voice_soundtrack_master(
     tmp_path, monkeypatch, output_storage_database
 ):
     upload_media = SimpleNamespace(id="source-video")
-    voice_audio = SimpleNamespace(id="voice-audio")
+    voice_audio = SimpleNamespace(id="voice-audio", metadata_json={})
     master_audio = SimpleNamespace(id="soundtrack-master")
     mixed_audio = SimpleNamespace(id="mixed-audio")
     voice_path = tmp_path / "voice.wav"
@@ -156,7 +157,7 @@ def test_timed_video_mixes_effects_after_the_voice_soundtrack_master(
     monkeypatch.setattr(
         soundtrack_export,
         "probe_soundtrack_media",
-        lambda _path: {"duration": 1.0, "video_duration": 1.0, "has_video": False},
+        lambda _path, **_kwargs: {"duration": 1.0, "video_duration": 1.0, "has_video": False},
     )
     monkeypatch.setattr(soundtrack_export, "ensure_soundtrack_master", ensure_master)
     monkeypatch.setattr(sound_workflow_outputs, "has_output_sounds", lambda *_args: True)
@@ -281,7 +282,7 @@ def test_source_only_video_mixes_effects_over_the_source_master(
 
 
 class TestExportFileStem:
-    """The export stem stays well inside file-name and path limits."""
+    """The export stem keeps letters of every script and stays within limits."""
 
     def test_short_name_is_unchanged(self):
         assert export_file_stem("My_Book-01", "fallback") == "My_Book-01"
@@ -289,10 +290,10 @@ class TestExportFileStem:
     def test_longest_project_name_is_capped(self):
         stem = export_file_stem("x" * 255, "fallback")
 
-        assert len(stem) == 80
+        # Windows counts the whole path against 260 characters.
         assert stem == "x" * 80
 
-    @pytest.mark.parametrize("separator", [".", "_", "-"])
+    @pytest.mark.parametrize("separator", [".", "_", "-", " "])
     def test_cap_never_leaves_a_trailing_separator(self, separator):
         stem = export_file_stem("x" * 79 + separator + "tail", "fallback")
 
@@ -301,27 +302,28 @@ class TestExportFileStem:
 
     def test_name_without_printable_characters_uses_the_fallback(self):
         assert export_file_stem("...", "storage-key") == "storage-key"
-        assert export_file_stem("!!!", "storage-key") == "storage-key"
+        assert export_file_stem("\x00\x07\x1f", "storage-key") == "storage-key"
 
     @pytest.mark.parametrize(
-        "name",
+        ("name", "expected"),
         [
-            "Ordinary project",
-            "  leading and trailing  ",
-            "dots.and_underscores-and-dashes",
-            "ünïcode ïn ä näme",
-            "a/b\\c:d*e?f",
-            "x" * 255,
-            "x" * 79 + ".y",
-            "...",
-            "!!!",
+            ("Łódź — opowieść", "Łódź_—_opowieść"),
+            ("Der Prozeß", "Der_Prozeß"),
+            ("Война и мир", "Война_и_мир"),
+            ("日本語のタイトル", "日本語のタイトル"),
+            ("Ordinary project", "Ordinary_project"),
+            ("a/b\\c:d*e?f<g>h|i", "abcdefghi"),
         ],
     )
-    def test_result_is_already_a_secure_filename(self, name):
+    def test_letters_of_every_script_stay_and_forbidden_characters_go(self, name, expected):
+        assert export_file_stem(name, "fallback") == expected
+
+    def test_byte_cap_cuts_at_a_whole_character(self):
+        name = "日" * 100
         stem = export_file_stem(name, "fallback")
 
-        assert stem == secure_filename(stem)
-        assert len(stem) <= 80
+        assert stem == "日" * 60
+        assert len(stem.encode("utf-8")) == 180
 
     @pytest.mark.parametrize(
         ("name", "expected"),
@@ -330,17 +332,13 @@ class TestExportFileStem:
             ("nul--", "_nul"),
             ("COM1" + "-" * 120, "_COM1"),
             ("CON", "_CON"),
+            ("CONIN$", "_CONIN$"),
             ("Ordinary project", "Ordinary_project"),
             ("x" * 255, "x" * 80),
         ],
     )
     def test_trimming_never_leaves_a_windows_device_name(self, name, expected):
-        # Werkzeug prefixes device names only on Windows; the stem is pure
-        # string work, so the platform can be simulated.
         with patch.object(os, "name", "nt"):
             stem = export_file_stem(name, "fallback")
-            again = secure_filename(stem)
 
         assert stem == expected
-        assert stem == again
-        assert len(stem) <= 80

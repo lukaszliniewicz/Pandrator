@@ -234,13 +234,15 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
     root, _ = artifact(case, parents=[parent.id])
     artifact(case, parents=[root.id])
     audio, _ = artifact(case)
-    preview = derived(audio.id, "source_audio_preview", kind="audio")
+    preview = derived(
+        audio.id, "source_audio_preview", kind="audio", metadata={"timeline": 2}
+    )
     waveform_source, _ = artifact(case)
     derived(
         waveform_source.id,
         "waveform_peaks",
         kind="waveform",
-        metadata={"max_points": 1600, "start_ms": 0},
+        metadata={"max_points": 1600, "start_ms": 0, "timeline": 2},
     )
     video, _ = artifact(case)
 

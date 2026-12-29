@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.media_process import MediaProcessError
 from pandrator.web.models import ApiIdempotency, Job, SessionSource, SourceAsset
 from pandrator.web.settings_policy import stable_hash
 
@@ -400,6 +401,68 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                     self.assertEqual("authentication_required", response.get_json()["error"]["code"])
             begin.assert_not_called()
             prepare.assert_not_called()
+
+    def test_prepare_reports_no_sound_track_as_422_and_logs_unexpected_errors(self):
+        from tests import test_web_media_edit as _media_edit_fixture
+
+        fixture = _media_edit_fixture.MediaEditServiceTests()
+        fixture.setUp()
+        # The application opens the same file. Windows removes none that is open.
+        fixture.database.dispose()
+        bootstrap = BootstrapTokenStore()
+        app = create_app(
+            data_root=str(fixture.paths.root),
+            testing=True,
+            bootstrap_tokens=bootstrap,
+        )
+        try:
+            client = app.test_client()
+            csrf = client.post(
+                "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
+            ).get_json()["csrf_token"]
+            services = app.extensions["pandrator"]
+            fixture.database = services["database"]
+            fixture.artifacts = services["artifacts"]
+            fixture.session_id = services["sessions"].create(
+                "Silent recording", workflow_kind="media_edit"
+            ).id
+            fixture._seed_external()
+            endpoint = f"/api/v1/sessions/{fixture.session_id}/media-edit/prepare"
+            with patch.object(
+                services["media_edit"],
+                "duration_probe",
+                side_effect=MediaProcessError(
+                    "No usable audio stream metadata was found for silent.mp4."
+                ),
+            ):
+                response = client.post(
+                    endpoint, json={}, headers={"X-CSRF-Token": csrf}
+                )
+            self.assertEqual(422, response.status_code, response.get_json())
+            self.assertEqual(
+                "media_process_failed", response.get_json()["error"]["code"]
+            )
+            self.assertIn(
+                "no sound track", response.get_json()["error"]["message"].lower()
+            )
+
+            with (
+                patch.object(
+                    services["media_edit"],
+                    "duration_probe",
+                    side_effect=RuntimeError("probe exploded"),
+                ),
+                patch("pandrator.web.media_edit_routes.logger.exception") as logged,
+            ):
+                unexpected = client.post(
+                    endpoint, json={}, headers={"X-CSRF-Token": csrf}
+                )
+            self.assertEqual(500, unexpected.status_code)
+            self.assertEqual("media_edit_error", unexpected.get_json()["error"]["code"])
+            logged.assert_called_once()
+        finally:
+            app.extensions["pandrator"]["database"].dispose()
+            fixture.tearDown()
 
 
 if __name__ == "__main__":

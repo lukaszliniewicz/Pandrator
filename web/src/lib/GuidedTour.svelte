@@ -33,12 +33,12 @@
     >
       <div class="flex items-start justify-between gap-4">
         <div>
-          <div class="section-label">
-            {current.section ?? 'Guided tour'} · {index + 1}/{steps.length}
-          </div>
-          <h2 id={`${tourId}-tour-title`} class="mt-2 text-xl font-semibold">
+          <h2 id={`${tourId}-tour-title`} class="text-xl font-semibold">
             {current.title}
           </h2>
+          <p class="muted mt-1 text-sm">
+            {current.section ?? 'Guided tour'}, {index + 1} of {steps.length}
+          </p>
         </div>
         <button
           onclick={() => close()}
@@ -62,7 +62,7 @@
           ><ArrowLeft size={15} /> Back</button
         ><button
           onclick={next}
-          class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white"
+          class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white"
           >{index + 1 === steps.length
             ? 'Finish'
             : 'Next'}{#if index + 1 === steps.length}<Check

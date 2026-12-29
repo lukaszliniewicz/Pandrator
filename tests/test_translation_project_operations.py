@@ -930,7 +930,9 @@ def test_translation_operation_refuses_a_target_equal_to_the_source(case):
     assert jobs(case) == []
 
 
-def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_language(case):
+def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_language(
+    case, monkeypatch
+):
     _add_project_branches(case, ["es", "it"])
     assert len(case.branches) == 5
     started = execute(case, preview(case))
@@ -972,6 +974,25 @@ def test_edited_translations_stay_completed_and_retry_offers_only_the_failed_lan
         "existing",
         "existing",
     ]
+    # Somebody else changes one of the finished languages before the others are started.
+    looked = []
+
+    def first_one_conflicts(capture, _principal):
+        looked.append(capture)
+        if len(looked) == 1:
+            raise RevisionConflict("The speech plan changed.")
+        return False
+
+    monkeypatch.setattr(case.operations, "_recording_is_missing", first_one_conflicts)
+    executed = execute(case, retried, key="execute-retry-after-edits")
+    assert [child["state"] for child in executed["children"]] == [
+        "blocked",
+        "existing",
+        "queued",
+        "existing",
+        "existing",
+    ]
+    assert executed["children"][0]["reason"] == "The speech plan changed."
 
 
 def test_superseded_agent_run_does_not_block_the_next_translation(case):
@@ -4355,6 +4376,137 @@ def test_stage_snapshot_merges_overrides_like_live_resolution():
     }
     assert settings_hash == stable_hash(resolved)
     assert snapshot["source_cleaning"]["phase_max_iterations"]["second"] == 3
+
+
+def test_generate_preview_counts_missing_blocks_and_all_mode_rebuilds(case):
+    from pandrator.web import plan_blocks
+
+    branch = case.branches[0]
+    revision_id, _translated = reviewed_plan(case, branch, reviewed=True)
+    with case.database.session() as db:
+        segment = db.scalar(
+            select(m.GenerationSegment).where(
+                m.GenerationSegment.plan_revision_id == revision_id
+            )
+        )
+        assert segment is not None
+        segment_id = segment.id
+        record = db.get(m.SessionRecord, branch["session_id"])
+        session_dir = case.services.paths.sessions / record.storage_key
+        take_metadata = _reusable_take_metadata(
+            case, db, branch, segment, duration_ms=5_000
+        )
+    session_dir.mkdir(parents=True, exist_ok=True)
+    take_path = session_dir / "existing-take.wav"
+    take_path.write_bytes(b"RIFF existing take")
+    take_artifact = case.services.artifacts.register(
+        take_path,
+        kind="audio",
+        role="generation_take",
+        session_id=branch["session_id"],
+        metadata=take_metadata,
+    )
+    with case.database.immediate_session() as db:
+        plan_blocks.block_by_id(db, segment_id).status = "completed"
+        db.add(
+            m.AudioTake(
+                generation_segment_id=segment_id,
+                artifact_id=take_artifact.id,
+                kind="tts",
+                status="completed",
+                duration_ms=5_000,
+                is_active=True,
+                revision=1,
+            )
+        )
+
+    with patch.object(case.services.generation, "prepare_start", side_effect=AssertionError("No provider call")):
+        finished = preview(case, "generate", branches=[branch], key="generate-finished")
+        assert finished["eligible_count"] == 0
+        assert finished["children"][0]["state"] == "existing"
+        assert finished["children"][0]["preview"]["blocks_total"] == 1
+        assert finished["children"][0]["preview"]["blocks_to_generate"] == 0
+        assert execute(case, finished, key="generate-finished-execute")["children"][0]["state"] == "existing"
+    assert jobs(case) == []
+
+    all_again = preview(
+        case, "generate", branches=[branch], mode="all", key="generate-all"
+    )
+    assert all_again["eligible_count"] == 1
+    assert all_again["children"][0]["preview"]["mode"] == "all"
+    assert all_again["children"][0]["preview"]["blocks_to_generate"] == 1
+    assert all_again["children"][0]["preview"]["blocks_total"] == 1
+
+    # Trying a failed run again keeps "everything", and with it the finished recording.
+    started = execute(case, all_again, key="generate-all-execute")
+    with case.database.immediate_session() as db:
+        child = started["children"][0]
+        db.get(m.Job, child["job_id"]).status = "failed"
+        db.get(m.GenerationRun, child["generation_run_id"]).status = "failed"
+    again = case.operations.retry_preview(
+        all_again["id"],
+        principal=case.principal,
+        target_identity=case.target,
+        expected_project_revision=case.project["revision"],
+        idempotency_key="generate-all-retry",
+    )
+    assert again["children"][0]["preview"]["mode"] == "all"
+    assert again["children"][0]["preview"]["blocks_to_generate"] == 1
+
+
+def test_a_recording_removed_after_the_look_is_noticed_at_the_start(case):
+    branch = case.branches[0]
+    revision_id, _translation = reviewed_plan(case, branch, reviewed=True)
+    finished = preview(case, "generate", branches=[branch], key="removed-later")
+    with case.database.immediate_session() as db:
+        row = db.get(m.TranslationProjectOperation, finished["id"])
+        children = [dict(child) for child in row.children_json]
+        children[0].update(state="existing", eligible=False)
+        row.children_json = children
+    with patch.object(
+        case.services.generation,
+        "preview_selection",
+        return_value={"generate_count": 1, "total_count": 1, "selection_hash": "later"},
+    ) as looked:
+        result = execute(case, finished, key="removed-later-execute")
+    looked.assert_called_once_with(
+        branch["session_id"], speech_plan_revision_id=revision_id, stale_only=True
+    )
+    assert result["children"][0]["state"] == "blocked"
+    assert "Look again" in result["children"][0]["reason"]
+    assert jobs(case) == []
+
+
+def test_preview_storage_keeps_hashes_once_and_refuses_old_previews(case):
+    branch = case.branches[0]
+    reviewed_plan(case, branch, reviewed=True)
+    operation = preview(case, "generate", branches=[branch], key="compact-preview")
+    child = operation["children"][0]
+    assert child["preview"]["blocks_to_generate"] == 1
+    with case.database.session() as db:
+        row = db.get(m.TranslationProjectOperation, operation["id"])
+        stored = row.preview_json
+        assert stored["capture_version"] == 2
+        assert "children" not in stored
+        assert all("preview" not in item for item in row.children_json)
+        capture = stored["captures"][branch["id"]]
+        assert "prepared" not in capture
+        assert "generation_guard" in capture
+        assert "snapshot_guard" in capture["generation_guard"]
+        assert len(json.dumps(stored).encode("utf-8")) < 20_000
+        # Simulate an operation preview stored before the compact contract.
+        row.preview_json = {**stored, "capture_version": 1}
+    from pandrator.web.project_operations import ProjectOperationError
+
+    with pytest.raises(ProjectOperationError, match="Make a new preview"):
+        execute(case, operation, key="compact-preview-execute")
+
+    with case.database.immediate_session() as db:
+        row = db.get(m.TranslationProjectOperation, operation["id"])
+        row.expires_at = m.utcnow() - timedelta(seconds=1)
+    preview(case, "generate", branches=[branch], key="compact-preview-next")
+    with case.database.session() as db:
+        assert db.get(m.TranslationProjectOperation, operation["id"]) is None
 
 
 @pytest.mark.parametrize("section", ["tts", "stt"])

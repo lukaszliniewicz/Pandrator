@@ -318,13 +318,13 @@
     flex: 1;
     background: transparent;
     padding: 0.3rem 0.25rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     outline: none;
   }
   .count {
     min-width: 4.5rem;
     text-align: right;
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
     color: var(--muted);
     white-space: nowrap;
   }
@@ -334,7 +334,7 @@
     justify-content: center;
     border-radius: 0.45rem;
     padding: 0.35rem 0.5rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     white-space: nowrap;
   }
@@ -369,7 +369,7 @@
     overflow-wrap: anywhere;
     flex-basis: 100%;
     padding: 0.1rem 0.35rem;
-    font-size: 0.68rem;
-    color: #ef4444;
+    font-size: 0.8125rem;
+    color: var(--danger);
   }
 </style>

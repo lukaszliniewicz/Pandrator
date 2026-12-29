@@ -29,10 +29,10 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.0/PandratorManager-0.9.42-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.0/PandratorManager-0.9.42-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.1/PandratorManager-0.9.43-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.1/PandratorManager-0.9.43-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.22.0 / Manager 0.9.42
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.22.1 / Manager 0.9.43
 
 Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NVIDIA card Ubuntu 22.04 and Debian 12 also work. Reserve about 5 GB of free disk space for a first setup; a graphics card is optional.
 
@@ -40,17 +40,16 @@ Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NV
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.22.0
+## New in 0.22.1
 
-- **A first voice in one go.** The Manager asks what you want to do, suggests a model that suits the computer and ends with a spoken sentence.
-- **Easier to open.** Pandrator is in the Start menu or the application menu, and opens at once after a restart.
-- **Plain words when something fails**, and nothing you typed is lost while Pandrator is away.
-- **Speech servers of your own** show what they offer and speak a sentence before you save them.
-- **Safer updates.** A library that cannot be upgraded brings the previous version back.
-- **Video on Windows.** Burned-in subtitles and video books work in every installation.
-- **Smaller.** XTTS training and the old command line installer are gone. **If you use XTTS v2, update it too.**
+- **Sound, captions and picture stay in step**, also when the sound starts late, has gaps or was cut hundreds of times.
+- **Voices are told apart** in transcriptions with Whisper, Parakeet and Qwen.
+- **Subtitles.** Captions that are too fast, too long or too short are marked, and a translation opens beside its source.
+- **Long books.** Go to a passage by its number, find words in it, and let the page follow the voice.
+- **Nothing lost by accident.** Settings keep only what you changed, and a project moved to the trash comes back with one click.
+- **Several languages at once** make only the recordings that are missing or changed.
 
-The database does not change if you come from 0.21. See the [0.22.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.0) and [detailed changes](docs/release-changes-0.22.0.md). [0.21.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.3) gave chapters their pauses and kept interrupted work. [0.21.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.1) corrected faults that lost text, edits or work: **if an audiobook made before it lacks a passage, clean the source again.** [0.21.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) shows which voice models suit your computer and brings in translations you have already approved; its first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead.
+The database does not change if you come from 0.21 or 0.22. See the [0.22.1 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.1) and [detailed changes](docs/release-changes-0.22.1.md). [0.22.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.0) made the first installation end with a spoken sentence and updates safer. **If your XTTS v2 is older than that, update it too.** [0.21.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.3) gave chapters their pauses and kept interrupted work. [0.21.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.1) corrected faults that lost text, edits or work: **if an audiobook made before it lacks a passage, clean the source again.** [0.21.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) shows which voice models suit your computer and brings in translations you have already approved; its first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead.
 
 ## Try your first workflow
 
@@ -166,8 +165,8 @@ to your host.
 
 ### Audiobooks and narration
 
-- Import TXT, PDF, EPUB, DOCX, MOBI, or pasted text. MOBI conversion needs
-  optional Calibre.
+- Import TXT, PDF, EPUB, DOCX, MOBI, or pasted text. DOCX and MOBI conversion
+  needs optional Calibre from calibre-ebook.com.
 - Prepare documents with extraction, OCR, chapter detection, text cleanup,
   and optional AI assistance.
 - Adjust pronunciation and speech text, generate in segments, compare takes,

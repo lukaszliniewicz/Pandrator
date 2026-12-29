@@ -16,7 +16,7 @@
 
 <section class="space-y-3 text-sm" aria-label="Take settings">
   {#if candidate.provenance.operation === 'import'}
-    <p class="muted">Imported audio · no generation settings.</p>
+    <p class="muted">Imported from a file, so there are no settings.</p>
   {:else}
     <dl class="settings-grid">
       <div>
@@ -84,7 +84,7 @@
   }
   dt {
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
   }
   dd {
     overflow-wrap: anywhere;

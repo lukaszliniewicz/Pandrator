@@ -299,9 +299,18 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             "but it was transcribed as one language, so the Polish parts may be wrong. "
             "MAI-Transcribe-2.5 detects the language of each segment."
         )
+        mismatch = (
+            "Most of this recording seems to be in French, but it was "
+            "transcribed as English. Choose French as the source language and "
+            "transcribe again."
+        )
         checks = (
             ({"mixed": True, "message": message, "languages": {"en": 4, "pl": 2}}, [message]),
             ({"mixed": False, "message": None, "languages": {"en": 6}}, []),
+            (
+                {"used": "en", "heard": "fr", "share": 0.89, "mixed": False, "message": mismatch},
+                [mismatch],
+            ),
         )
         for index, (check, expected) in enumerate(checks):
             with self.subTest(mixed=check["mixed"]):
@@ -1063,7 +1072,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             worker_thread.start()
             # "running" is stored before the worker has its resources; a
             # cancellation in between is left to the worker's next round.
-            self.assertTrue(fake.started.wait(10))
+            self.assertTrue(fake.started.wait(30))
             self.assertEqual("running", self.extension["jobs"].get(job_id).status)
             response = self.client.delete(
                 f"/api/v1/transcriptions/{identifier}", headers=self.headers

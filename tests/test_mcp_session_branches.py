@@ -647,6 +647,7 @@ def test_refresh_operation_inputs_and_client_forward_override_fields(tmp_path):
         "outputs": ["dub_audio", "subtitles"],
         "override_hold_ids": ["hold-1"],
         "override_note": "Reviewed head.",
+        "mode": "missing",
         "idempotency_key": "refresh-project-operation-001",
     }
 
@@ -757,6 +758,16 @@ def test_operation_client_uses_fixed_http_paths_and_idempotency_headers():
         },
         "idempotency_key": "preview-project-operation-001",
     }
+    client.preview_translation_project_operation(
+        "project/a",
+        selected_branch_ids=["branch-1", "branch-2"],
+        expected_project_revision=4,
+        action="generate",
+        export_kind="configured",
+        mode="all",
+        idempotency_key="preview-project-operation-002",
+    )
+    assert client._request_json.call_args.kwargs["body"]["mode"] == "all"
 
     client.get_translation_project_operation("operation/a")
     assert client._request_json.call_args.args == (

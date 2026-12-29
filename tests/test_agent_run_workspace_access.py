@@ -154,7 +154,7 @@ def test_run_policy_hides_foreign_private_roots_even_from_unrelated_admin(librar
     event.listen(f.case.database.engine, "before_cursor_execute", capture)
     try:
         with execution_actor_scope(actor), f.case.database.snapshot_session() as unit:
-            with pytest.raises(SessionNotFound, match="Session not found\\."):
+            with pytest.raises(SessionNotFound, match="Project not found\\."):
                 require_current_agent_run_access(unit, run_id, ProjectAction.READ)
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", capture)
@@ -292,7 +292,7 @@ def test_loss_between_snapshot_and_writer_denies_without_new_rows(library, monke
     before = _counts(f)
     with execution_actor_scope(actor):
         expected = (
-            "Source artifact not found\\." if loss == "detached_input" else "Session not found\\."
+            "Source artifact not found\\." if loss == "detached_input" else "Project not found\\."
         )
         with pytest.raises(KeyError, match=expected):
             f.services.agent_runs.create(target["id"], source.id, {})

@@ -50,6 +50,7 @@
   let {
     initialService = '',
     initialModel = '',
+    currentModel = '',
     initialVoice = '',
     initialView,
     embedded = false,
@@ -60,13 +61,18 @@
   }: {
     initialService?: string;
     initialModel?: string;
+    /** The model in use where the voice is chosen, not a filter. */
+    currentModel?: string;
     initialVoice?: string;
     initialView?: 'references' | 'prebuilt';
     embedded?: boolean;
     workspaceId?: string;
     sessionId?: string;
     onselect?: (voice: CatalogVoice) => void;
-    onvoicepublished?: (providerVoiceId: string) => void;
+    onvoicepublished?: (
+      providerVoiceId: string,
+      from?: { service_id: string; model?: string | null }
+    ) => void;
   } = $props();
   let query = $state('');
   let language = $state('');
@@ -566,13 +572,17 @@
       onselect(voice);
       return;
     }
-    const registration = voice.compatibility.find(
+    const prepared = voice.compatibility.filter(
       (c) =>
         (!service || c.service_id === (selectedService?.id ?? service)) &&
         (!model || c.model === model) &&
         (c.prepared ?? c.ready)
     );
-    if (registration?.voice) onvoicepublished?.(registration.voice);
+    // Choosing a voice changes the model only where the chosen one lacks the voice.
+    const registration =
+      prepared.find((c) => c.model === currentModel) ?? prepared[0];
+    if (registration?.voice)
+      onvoicepublished?.(registration.voice, registration);
     else
       error =
         'Choose a compatible renderer and prepare this voice before assigning it.';
@@ -670,7 +680,7 @@
   {/if}
   {#if error}<p
       role="alert"
-      class="mb-4 rounded-xl border border-red-400/40 bg-red-500/10 p-4 text-sm"
+      class="mb-4 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-4 text-sm"
     >
       {error}
     </p>{/if}
@@ -927,8 +937,8 @@
           detailOnly
           profileManaged
           referencesOnly
-          onvoicepublished={async (id) => {
-            onvoicepublished?.(id);
+          onvoicepublished={async (id, from) => {
+            onvoicepublished?.(id, from);
             await refreshDetail();
           }}
         />
@@ -995,7 +1005,7 @@
       </p>{/if}
     <div class="catalog-toolbar mb-4">
       <label
-        class="search-field flex min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-3"
+        class="search-field flex min-w-0 items-center gap-2 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-3"
         ><Search size={17} class="muted" /><input
           class="min-h-12 min-w-0 flex-1 bg-transparent text-sm outline-none"
           type="search"
@@ -1642,7 +1652,7 @@
   }
   .filter-label {
     display: block;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .catalog-chip {
@@ -1652,7 +1662,7 @@
     border-radius: 0.5rem;
     background: var(--accent-soft);
     color: var(--ink);
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     overflow-wrap: anywhere;
   }
   @media (max-width: 1023px) {

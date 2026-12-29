@@ -78,6 +78,11 @@
   let outputProfile = $state<SettingsPayload | null>(null);
   let liveExportProfile = $state<ExportProfile | null>(null);
   let selectedRunId = $state('');
+  let runChosen = false;
+  let listCut = $state(false);
+  let settingsFailure = $state<{ reason: string; again: () => void } | null>(
+    null
+  );
   let selectedRunVersionId = $state('');
   let audioVersionSide = $state<'before' | 'after'>('after');
   const historyRuns = $derived(visibleGenerationRuns(runs));
@@ -338,17 +343,21 @@
       ...newerJobs,
       ...snapshotJobs.filter((job) => !newerJobIds.has(job.id))
     ].slice(0, 8);
+    listCut = artifactPayload.items.length >= 300;
     session = sessionPayload;
     outputProfile = settingsPayload;
+    // Chosen once, and again only if the chosen one is gone: "none" is a choice.
     if (
-      !selectedRunId ||
-      !historyRuns.some((item) => item.id === selectedRunId)
+      selectedRunId
+        ? !historyRuns.some((item) => item.id === selectedRunId)
+        : !runChosen
     ) {
       selectedRunId =
         historyRuns.find(
           (item) => item.status === 'completed' || item.audio_version
         )?.id ?? '';
       selectedRunVersionId = '';
+      runChosen = Boolean(selectedRunId);
     }
   }
   async function assemble() {
@@ -520,7 +529,7 @@
   }
   async function removeExport(artifact: ArtifactRecord) {
     const assembly = isAssemblyArtifact(artifact);
-    const filename = artifact.relative_path.split('/').at(-1) ?? 'this output';
+    const filename = outputName(artifact);
     if (
       deleting[artifact.id] ||
       !window.confirm(
@@ -597,6 +606,18 @@
     } finally {
       busy = false;
     }
+  }
+  function captionIssues(job: JobRecord) {
+    const issues = job.result_json?.subtitle_issues as
+      { issues_total?: number } | undefined;
+    return job.status === 'succeeded' ? Number(issues?.issues_total ?? 0) : 0;
+  }
+  /** What the finished file is like and was not asked for. */
+  function exportNotes(job: JobRecord): string[] {
+    const notes = job.result_json?.warnings;
+    return job.status === 'succeeded' && Array.isArray(notes)
+      ? notes.map(String)
+      : [];
   }
   function jobLabel(job: JobRecord) {
     if (isVideoTailWarning(job)) {
@@ -718,7 +739,13 @@
     }, 5000);
     const changed = (batch: InvalidationBatch) => {
       patchExportProgress(batch);
-      if (invalidates(batch, 'output', sessionId)) refresh();
+      // "sessions" comes with the end of a job: a run has finished.
+      if (
+        invalidates(batch, 'output', sessionId) ||
+        (invalidates(batch, 'generation', sessionId) &&
+          invalidates(batch, 'sessions', sessionId))
+      )
+        refresh();
     };
     const unsubscribe = invalidationBus.subscribe(changed);
     return () => {
@@ -762,10 +789,11 @@
             bind:value={selectedRunId}
             disabled={busy}
             onchange={() => {
+              runChosen = true;
               selectedRunVersionId = '';
               audioVersionSide = 'after';
             }}
-            class="mt-1 block max-w-sm rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 block max-w-sm"
             ><option value="">Do not select generated audio</option
             >{#each selectableRuns as item}<option value={item.id}
                 >{item.label}{item.timing_repair || item.second_pass_skip_reason
@@ -802,7 +830,7 @@
           !session ||
           !outputProfile ||
           Boolean(subtitleChoiceIssue)}
-        class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+        class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
         >{#if busy}<LoaderCircle
             class="animate-spin"
             size={16}
@@ -813,9 +841,26 @@
       >
     </div>
   </div>
+  {#if settingsFailure}<div
+      role="alert"
+      class="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-4 text-sm"
+    >
+      <span class="min-w-0 flex-1 basis-60"
+        >The export settings could not be read. {settingsFailure.reason}</span
+      >
+      <button
+        class="btn btn-sm btn-secondary"
+        onclick={() => {
+          settingsFailure?.again();
+          // The page itself may have missed them too.
+          if (!outputProfile)
+            void load().catch((caught) => (error = errorMessage(caught)));
+        }}>Try again</button
+      >
+    </div>{/if}
   {#if subtitleChoiceIssue}<p
       role="alert"
-      class="rounded-xl border border-amber-400/50 bg-amber-500/10 p-4 text-sm"
+      class="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4 text-sm"
     >
       {subtitleChoiceIssue}
     </p>{/if}
@@ -942,7 +987,7 @@
             {:else if exportAudioHint && intendedExport.usesGeneratedAudio}
               <dd
                 class="mt-1 text-xs"
-                class:text-amber-600={exportAudioHint.status !== 'named'}
+                class:text-[var(--warning)]={exportAudioHint.status !== 'named'}
                 data-testid="export-audio-version"
               >
                 {exportAudioHint.headline}
@@ -979,7 +1024,7 @@
   {#if message}<p class="rounded-xl bg-[var(--accent-soft)] p-3 text-sm">
       {message}
     </p>{/if}{#if error}<p
-      class="rounded-xl bg-red-500/10 p-3 text-sm text-[var(--danger)]"
+      class="rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]"
     >
       {error}
     </p>{/if}
@@ -1038,6 +1083,20 @@
                 >
                   <FailureText text={job.error_message} />
                 </div>{/if}
+              {#each exportNotes(job) as note (note)}<p class="mt-1 text-xs">
+                  {note}
+                </p>{/each}
+              {#if captionIssues(job)}
+                <p class="mt-1 text-xs">
+                  {captionIssues(job) === 1
+                    ? '1 caption in this export is'
+                    : `${captionIssues(job).toLocaleString()} captions in this export are`}
+                  over the limits for reading speed, length or timing.
+                  <a class="underline" href={`/sessions/${sessionId}/text`}
+                    >Look at the captions</a
+                  >
+                </p>
+              {/if}
               {#if isStorageWait(job) && job.available_at}
                 <p class="muted mt-2 text-xs">
                   Next check <time datetime={job.available_at}
@@ -1056,7 +1115,7 @@
                   <button
                     onclick={() => decideVideoTail(job, 'extend')}
                     disabled={busy}
-                    class="rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    class="rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                     >Freeze last frame and continue</button
                   >
                 </div>
@@ -1102,18 +1161,22 @@
         {audioVersionSide}
         onSaveForExportReady={(save) => {
           saveOutputProfile = save;
+          settingsFailure = null;
         }}
+        onloadfailed={(reason, again) => (settingsFailure = { reason, again })}
       />
     </div>
   </details>
   <section class="surface rounded-2xl p-5">
     <div class="section-label">Completed outputs</div>
+    {#if listCut}<p class="muted mt-1 text-sm">
+        The newest 300 exports are listed. Older ones are in the project's
+        output folder.
+      </p>{/if}
     {#if artifacts.length}<div class="mt-4 space-y-5">
         {#each outputGroups as group}
           {#if group.items.length}<div>
-              <h3
-                class="muted mb-2 text-xs font-semibold uppercase tracking-wide"
-              >
+              <h3 class="muted mb-2 text-xs font-semibold">
                 {group.label}
               </h3>
               {#if group.description}<p class="muted mb-3 text-xs">
@@ -1168,7 +1231,7 @@
                             >{/if}
                         </div>
                         {#if exportAudioCandidates.has(artifact.id)}<div
-                            class="mt-1 text-xs text-amber-600"
+                            class="mt-1 text-xs text-[var(--warning)]"
                             data-testid="export-audio-candidate"
                           >
                             Export candidate: {exportAudioCandidates.get(
@@ -1212,7 +1275,7 @@
                             title={isAssemblyArtifact(artifact)
                               ? 'Remove intermediate assembly'
                               : 'Remove export'}
-                            class="grid min-h-11 min-w-11 place-items-center rounded-lg p-2 text-[var(--danger)] hover:bg-red-500/10 disabled:opacity-50"
+                            class="grid min-h-11 min-w-11 place-items-center rounded-lg p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
                             >{#if deleting[artifact.id]}<LoaderCircle
                                 class="animate-spin"
                                 size={16}

@@ -16,6 +16,8 @@ from typing import Any, Callable
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.srt_utils import read_caption_text
+
 from . import models as m
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
@@ -36,16 +38,6 @@ from .source_resolution import (
 )
 from .subtitle_sources import parse_subtitle_source, subtitle_source_status_in_session
 
-TERMINAL = {
-    "completed",
-    "failed",
-    "cancelled",
-    "canceled",
-    "expired",
-    "deleted",
-    "done",
-    "superseded",
-}
 ACTIVE_JOB = {"queued", "running", "cancel_requested"}
 DISPATCH_MODELS = (
     m.DispatchRun,
@@ -107,7 +99,10 @@ def assert_session_idle(session, session_id: str, *, include_editing_dispatches:
     for model in DISPATCH_MODELS if include_editing_dispatches else ():
         if session.scalar(
             select(model.id)
-            .where(model.session_id == session_id, model.status.not_in(TERMINAL))
+            .where(
+                model.session_id == session_id,
+                model.status.not_in(m.FINAL_DISPATCH_RUN_STATUSES),
+            )
             .limit(1)
         ):
             raise RevisionConflict(
@@ -402,7 +397,7 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
         if path.stat().st_size > 32 * 1024 * 1024:
             raise ValueError("Subtitle sources must be 32 MiB or smaller.")
         parse_subtitle_source(
-            path.read_text(encoding="utf-8-sig"), asset.kind.lower().lstrip(".")
+            read_caption_text(path), asset.kind.lower().lstrip(".")
         )
     return asset
 

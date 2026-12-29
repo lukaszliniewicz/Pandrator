@@ -30,6 +30,7 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import TranslationBranchHold, TranslationProjectBranch
 from .project_readiness import enrich_project_payload
 from .project_settings_policy import public_project_settings
+from .request_errors import error_message, not_found_response
 from .review_holds import (
     HoldRevisionConflict,
     ReviewHoldLimit,
@@ -870,7 +871,9 @@ def register_translation_project_routes(
         if isinstance(error, SessionIdGivenForProject):
             return error_response("not_found", error.message, 404)
         if isinstance(error, KeyError):
-            return error_response("not_found", "Session, correction, or project not found.", 404)
+            return not_found_response(
+                error, "Project, correction or file not found.", error_response
+            )
         if isinstance(
             error,
             (
@@ -884,7 +887,7 @@ def register_translation_project_routes(
             return error_response("revision_conflict", str(error), 409)
         if isinstance(error, (FileNotFoundError, OSError)):
             return error_response("checkpoint_missing", str(error), 409)
-        return error_response("validation_error", str(error), 422)
+        return error_response("validation_error", error_message(error), 422)
 
     def parsed(model):
         try:

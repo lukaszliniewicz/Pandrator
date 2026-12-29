@@ -708,6 +708,45 @@ test('a recording can be discarded on leaving', async ({ page }) => {
   await expect(page).not.toHaveURL(/\/transcribe/);
 });
 
+test('a new file puts the earlier transcript aside, and the same file can be done again', async ({
+  page
+}) => {
+  const mock = await mockTranscription(page);
+  const keys: string[] = [];
+  await page.route('**/api/v1/transcriptions', (route) => {
+    if (route.request().method() === 'POST')
+      keys.push(route.request().headers()['idempotency-key'] ?? '');
+    return route.fallback();
+  });
+  await signIn(page);
+  const source = page.getByLabel('Audio or video file', { exact: true });
+  const pick = (name: string) =>
+    source.setInputFiles({
+      name,
+      mimeType: 'audio/wav',
+      buffer: Buffer.from('fixture audio')
+    });
+  const transcribe = page.getByRole('button', {
+    name: 'Transcribe',
+    exact: true
+  });
+  const transcript = page.getByLabel('Transcript', { exact: true });
+  await pick('first.wav');
+  await transcribe.click();
+  await expect(transcript).toHaveValue('Hello from a temporary transcription.');
+  await transcribe.click();
+  await expect.poll(() => mock.starts()).toBe(2);
+  await expect(transcript).toHaveValue('Hello from a temporary transcription.');
+  expect(keys[1]).not.toBe(keys[0]);
+
+  await pick('second.wav');
+  await expect(transcript).toHaveCount(0);
+  await expect(page.getByText('second.wav')).toBeVisible();
+  await page.getByRole('button', { name: 'Open it' }).click();
+  await expect(transcript).toHaveValue('Hello from a temporary transcription.');
+  await expect(page.getByText('second.wav')).toHaveCount(0);
+});
+
 test('an earlier transcript does not count as the one of a new recording', async ({
   page
 }) => {
@@ -733,9 +772,8 @@ test('an earlier transcript does not count as the one of a new recording', async
   await page.waitForTimeout(400);
   await page.getByRole('button', { name: 'Stop recording' }).click();
   await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
-  const refreshed = page.waitForResponse('**/transcriptions/quick-ui-test?*');
-  await page.getByRole('button', { name: 'Check again' }).click();
-  await refreshed;
+  await expect(page.getByRole('alert')).toContainText('Retry with the same');
+  await expect(page.getByText('Your earlier transcript')).toHaveCount(0);
   await page.getByRole('link', { name: 'Home', exact: true }).first().click();
   await expect(
     page.getByRole('alertdialog', { name: 'Discard this recording?' })

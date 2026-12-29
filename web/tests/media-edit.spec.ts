@@ -4,7 +4,15 @@ async function editor(
   page: Page,
   action: 'render' | 'propose',
   failed = false,
-  options: { timingWarnings?: boolean; startAction?: boolean } = {}
+  options: {
+    timingWarnings?: boolean;
+    startAction?: boolean;
+    wordless?: boolean;
+    /** The recording has an address, which answers 404. */
+    recording?: boolean;
+    /** The job already runs when the page is opened. */
+    resumed?: boolean;
+  } = {}
 ) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
@@ -30,7 +38,10 @@ async function editor(
     id: 'completion-video',
     role: 'source',
     kind: 'video',
-    filename: 'recording.mp4'
+    filename: 'recording.mp4',
+    ...(options.recording && {
+      content_url: '/api/v1/artifacts/completion-video/content'
+    })
   };
   let revision = 1;
   let stateReads = 0;
@@ -70,7 +81,9 @@ async function editor(
           timing_confidence: null,
           timing_flags: options.timingWarnings
             ? ['cue_overlap', 'word_overlap', 'word_order_conflict']
-            : []
+            : options.wordless
+              ? ['incomplete_word_coverage']
+              : []
         },
         ...(options.timingWarnings
           ? [
@@ -109,7 +122,27 @@ async function editor(
       reviewed: false,
       content_hash: 'completion-hash',
       created_at: new Date().toISOString()
-    }
+    },
+    rendered:
+      action === 'render' && allowCompletion && !failed
+        ? {
+            media: {
+              ...artifact,
+              id: 'rendered-video',
+              filename: 'media-edit-r2.mp4',
+              mime_type: 'video/mp4',
+              size_bytes: 1_500_000
+            },
+            subtitles: {
+              ...artifact,
+              id: 'rendered-captions',
+              kind: 'srt',
+              filename: 'media-edit-r2.srt',
+              content_url: '/api/v1/artifacts/rendered-captions/content'
+            },
+            duration_ms: 45_000
+          }
+        : null
   });
   await page.route(
     `**/api/v1/sessions/${session.id}/media-edit`,
@@ -173,6 +206,8 @@ async function editor(
   );
   await page.route('**/api/v1/jobs/completion-job', async (route) => {
     jobReads++;
+    if (options.resumed && jobReads === 2)
+      return route.fulfill({ status: 502, body: 'Bad gateway' });
     await route.fulfill({
       json: {
         ...job,
@@ -192,10 +227,29 @@ async function editor(
       }
     });
   });
+  if (options.resumed)
+    await page.route('**/api/v1/jobs?**', async (route) => {
+      const kind = new URL(route.request().url()).searchParams.get('kind');
+      if (!kind?.startsWith('media_edit.')) return route.fallback();
+      await route.fulfill({
+        json: {
+          items: kind === job.kind ? [{ ...job, status: 'running' }] : []
+        }
+      });
+    });
   await page.goto(`/sessions/${session.id}/edit`);
   await expect(
     page.getByRole('button', { name: 'Render', exact: true })
   ).toBeVisible({ timeout: 20_000 });
+  if (options.resumed) {
+    await expect.poll(() => jobReads).toBeGreaterThanOrEqual(3);
+    return {
+      stateReads: () => stateReads,
+      jobReads: () => jobReads,
+      finish: () => (allowCompletion = true),
+      errors
+    };
+  }
   if (options.startAction === false)
     return { stateReads: () => stateReads, errors };
   if (action === 'render') {
@@ -205,7 +259,7 @@ async function editor(
       .click();
   } else {
     await page.getByRole('button', { name: 'Process', exact: true }).click();
-    await page.getByRole('button', { name: /Configured LLM/ }).click();
+    await page.getByRole('button', { name: /A language model/ }).click();
     await page
       .getByRole('button', { name: 'Generate proposal', exact: true })
       .click();
@@ -286,12 +340,11 @@ for (const action of ['render', 'propose'] as const) {
     page
   }, testInfo) => {
     const observed = await editor(page, action);
+    const finished = page.getByRole('region', { name: 'Your video is ready' });
     await expect(
-      page.getByText(
-        action === 'render'
-          ? /Rendered media is ready\./
-          : /The agent proposal is ready\./
-      )
+      action === 'render'
+        ? finished
+        : page.getByText(/The agent proposal is ready\./)
     ).toBeVisible();
     await expect.poll(observed.stateReads).toBe(2);
     await expect(
@@ -302,12 +355,18 @@ for (const action of ['render', 'propose'] as const) {
     ).toBeEnabled();
     await expect(page.getByRole('alert')).toHaveCount(0);
     if (action === 'render') {
-      await expect(
-        page.getByRole('heading', { name: 'Latest rendered edit' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: 'Media', exact: true })
-      ).toHaveAttribute('href', '/api/v1/artifacts/rendered-video/content');
+      await expect(finished).toContainText(
+        'recording (edited).mp4 · 0:45 · 1.4 MB'
+      );
+      const download = finished.getByRole('link', { name: 'Download' });
+      await expect(download).toHaveAttribute(
+        'href',
+        '/api/v1/artifacts/rendered-video/content'
+      );
+      await expect(download).toHaveAttribute(
+        'download',
+        'recording (edited).mp4'
+      );
       await expect(
         page.getByRole('link', { name: 'Subtitles', exact: true })
       ).toHaveAttribute('href', '/api/v1/artifacts/rendered-captions/content');
@@ -360,9 +419,53 @@ test('failed media-edit render keeps its error and does not refresh the plan', a
   ).toBeEnabled();
   expect(observed.stateReads()).toBe(1);
   await expect(
-    page.getByRole('heading', { name: 'Latest rendered edit' })
+    page.getByRole('region', { name: 'Your video is ready' })
   ).toHaveCount(0);
   expect(observed.errors).toEqual([]);
+});
+
+test('a render that runs when the page is opened is followed to its end', async ({
+  page
+}) => {
+  const observed = await editor(page, 'render', false, { resumed: true });
+  // One of the requests failed on the way; the progress goes on.
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true })
+  ).toBeDisabled();
+  observed.finish!();
+  await expect(
+    page.getByRole('region', { name: 'Your video is ready' })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true })
+  ).toBeEnabled();
+  expect(observed.errors).toEqual([]);
+});
+
+test('nothing is asked for after the page is left', async ({ page }) => {
+  const observed = await editor(page, 'render', false, { resumed: true });
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Render', exact: true })
+  ).toBeHidden();
+  const reads = observed.jobReads!();
+  await page.waitForTimeout(3_000);
+  expect(observed.jobReads!()).toBe(reads);
+});
+
+test('captions without word times give a quiet note and no warnings', async ({
+  page
+}) => {
+  await editor(page, 'render', false, { wordless: true, startAction: false });
+  await expect(
+    page.getByText('No word times: cuts fall between captions.')
+  ).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Timing warnings' })
+  ).toHaveCount(0);
+  await expect(page.locator('.transcript .cue')).toHaveCount(1);
+  await expect(page.getByText('Caption timing overlaps')).toHaveCount(0);
 });
 
 type Range = { id?: string; start_ms: number; end_ms: number; label?: string };
@@ -629,4 +732,89 @@ test('a cut that overlaps another one becomes one cut with it', async ({
   const first = cuts.first().getByRole('spinbutton');
   await expect(first.first()).toHaveValue('0');
   await expect(first.nth(1)).toHaveValue('9000');
+});
+
+test('a recording the browser cannot play gets a playable preview', async ({
+  page
+}) => {
+  // The stand-in's recording answers 404, as good as a format nobody knows.
+  let prepared = false;
+  await page.route(
+    '**/api/v1/artifacts/completion-video/video-preview',
+    async (route) => {
+      if (route.request().method() === 'GET' && !prepared)
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'preview_preparation_required',
+              message: 'A preview has to be prepared.',
+              details: { can_prepare: true },
+              request_id: 'test'
+            }
+          }
+        });
+      await route.fulfill({
+        status: prepared ? 200 : 202,
+        json: prepared
+          ? {
+              status: 'ready',
+              content_url: '/api/v1/artifacts/completion-preview/content'
+            }
+          : { status: 'preparing', job_id: 'preview-job' }
+      });
+    }
+  );
+  await page.route('**/api/v1/jobs/preview-job', async (route) => {
+    prepared = true;
+    await route.fulfill({
+      json: {
+        id: 'preview-job',
+        kind: 'artifact.preview',
+        status: 'succeeded',
+        progress: 1,
+        created_at: new Date().toISOString()
+      }
+    });
+  });
+  await editor(page, 'render', false, { startAction: false, recording: true });
+  await expect(
+    page.getByText('Your browser cannot play this recording.')
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Prepare a playable preview' })
+    .click();
+  await expect(page.locator('video')).toHaveAttribute(
+    'src',
+    '/api/v1/artifacts/completion-preview/content'
+  );
+  // One preview is enough: the offer does not come back.
+  await expect(
+    page.getByRole('button', { name: 'Prepare a playable preview' })
+  ).toHaveCount(0);
+});
+
+test('a task that waits for an assistant can be cancelled', async ({
+  page
+}) => {
+  const { server, url } = await cutEditor(page);
+  server.run = { id: 'waiting-task', status: 'ready' };
+  await page.route(
+    '**/api/v1/media-edit-dispatch-runs/waiting-task/terminate',
+    async (route) => {
+      expect(route.request().headers()['idempotency-key']).toBeTruthy();
+      server.run!.status = 'cancelled';
+      await route.fulfill({ json: server.run });
+    }
+  );
+  await page.goto(url);
+  await expect(page.getByText('Waiting for your assistant')).toBeVisible();
+  await button(page, 'Cancel task').click();
+  await expect(page.getByText('The task was cancelled')).toBeVisible();
+  await expect(button(page, 'Cancel task')).toHaveCount(0);
+
+  // It has been said, so the next visit does not say it again.
+  await page.goto(url);
+  await expect(button(page, 'Save')).toBeVisible();
+  await expect(page.getByText('The task was cancelled')).toHaveCount(0);
 });

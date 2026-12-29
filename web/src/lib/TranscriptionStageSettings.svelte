@@ -8,6 +8,8 @@
   import VadModelSelect from './VadModelSelect.svelte';
   import { type StageSettingsDraft } from './stage-settings-draft.svelte';
   import {
+    hasConnection,
+    isCloudEngine,
     sttLanguageProblem,
     sttLanguageOptions
   } from './stt-language-policy';
@@ -45,13 +47,9 @@
     (capabilities?.stt?.compute_backends ?? []).includes(name);
 
   const hasSttConnection = (engine: string) =>
-    sttCatalogue.services.some(
-      (service) =>
-        service.id.replaceAll('-', '_') === engine.replaceAll('-', '_')
-    );
+    hasConnection(engine, sttCatalogue);
 
-  const isCloudStt = (engine: string) =>
-    engine.startsWith('azure_mai_transcribe_') || hasSttConnection(engine);
+  const isCloudStt = (engine: string) => isCloudEngine(engine, sttCatalogue);
 
   const sttOptionLabel = (engineId: string, label: string, timing: string) => {
     const info = capabilities?.stt?.models?.[engineId] ?? {};
@@ -68,6 +66,8 @@
     crispasr_vad_model: draft.vadModel,
     moss_vad_enabled: draft.mossVadEnabled,
     moss_ctc_alignment_enabled: draft.mossCtcAlignmentEnabled,
+    moss_ctc_aligner_model: draft.mossCtcAlignerModel,
+    diarization_enabled: draft.tellSpeakersApart,
     qwen_asr_model: draft.qwenAsrModel,
     qwen_asr_chunk_mode: draft.qwenChunkMode
   });
@@ -106,7 +106,7 @@
       label="Caption alignment method"
     /><select
       bind:value={draft.captionAlignmentMethod}
-      class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+      class="input mt-2 w-full"
       ><option value="ctc">Local CTC forced alignment · recommended</option
       ><option value="ctc_asr_fallback"
         >Local CTC, then ASR if coverage is low</option
@@ -142,7 +142,7 @@
             compact
           /><select
             bind:value={draft.captionAlignmentCtcModel}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
             ><option value="auto">Automatic · source language</option><option
               value="canary-ctc-aligner">Canary CTC · European languages</option
             ><option value="qwen3-forced-aligner"
@@ -161,7 +161,7 @@
             max="5000"
             step="50"
             bind:value={draft.captionAlignmentPaddingMs}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         ><label class="text-xs font-semibold"
           ><ParameterLabel
@@ -175,7 +175,7 @@
             max="60"
             step="1"
             bind:value={draft.captionAlignmentBatchSeconds}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         ><label class="text-xs font-semibold"
           ><ParameterLabel
@@ -241,7 +241,7 @@
             compact
           /><select
             bind:value={draft.sttComputeBackend}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
             ><option value="auto">Automatic</option><option
               value="cpu"
               disabled={!supportsSttCompute('cpu')}>CPU</option
@@ -264,7 +264,7 @@
             min="0"
             disabled={['auto', 'cpu'].includes(draft.sttComputeBackend)}
             bind:value={draft.sttDevice}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal disabled:opacity-40"
+            class="input mt-1 w-full"
           /></label
         ><label class="flex items-center gap-3 text-xs font-semibold"
           ><input
@@ -327,7 +327,7 @@
         (draft.sttQuantization = String(
           capabilities?.stt?.models?.[draft.sttEngine]?.precision ?? 'f16'
         ))}
-      class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+      class="input mt-2 w-full"
       ><option value="auto"
         >Automatic · Parakeet, then eligible Qwen, then Whisper</option
       ><option
@@ -394,6 +394,25 @@
       {sttLanguageIssue}
     </p>{/if}
 
+  {#if !isCloudStt(draft.sttEngine) && draft.sttEngine !== 'moss' && !hasAttachedCaptions}
+    <label class="flex items-start gap-3 text-sm font-semibold"
+      ><input
+        type="checkbox"
+        bind:checked={draft.tellSpeakersApart}
+        class="mt-0.5 size-4 accent-[var(--accent)]"
+      /><span
+        ><ParameterLabel
+          section="stt"
+          name="diarization_enabled"
+          label="Tell speakers apart"
+        /><span class="muted mt-1 block text-xs font-normal"
+          >Numbers the speakers in the order they are first heard. Give them
+          their names in the transcript.</span
+        ></span
+      ></label
+    >
+  {/if}
+
   {#if isCloudStt(draft.sttEngine)}
     <div
       class="rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] p-4"
@@ -427,7 +446,7 @@
           label="Transcript style"
         /><select
           bind:value={draft.sttTranscribeStyle}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+          class="input mt-2 w-full"
           ><option value="readability">Readable transcript</option><option
             value="verbatim">Verbatim · preserve fillers</option
           ></select
@@ -438,15 +457,14 @@
       ><ParameterLabel
         section="stt"
         name="stt_hotwords"
-        label="Phrase hints"
+        label="Names and terms"
       /><textarea
         rows="2"
         bind:value={draft.sttHotwords}
-        placeholder="Names and terminology, comma-separated"
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-      ></textarea><span class="muted mt-1 block text-xs font-normal"
-        >Sent as the provider's phrase list; useful for names and specialist
-        terms.</span
+        placeholder="Separated by commas"
+        class="input mt-2 w-full"></textarea><span
+        class="muted mt-1 block text-xs font-normal"
+        >Sent to the service, so that it spells them right.</span
       ></label
     >
   {:else if draft.sttEngine === 'qwen3'}
@@ -458,10 +476,7 @@
     />
     <label class="text-sm font-semibold"
       >Speech chunking
-      <select
-        bind:value={draft.qwenChunkMode}
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-      >
+      <select bind:value={draft.qwenChunkMode} class="input mt-2 w-full">
         <option value="auto">Automatic · follow voice detection setting</option>
         <option value="vad">Always detect speech with Silero</option>
         <option value="fixed">Fixed windows without voice detection</option>
@@ -490,9 +505,7 @@
         section="stt"
         name="stt_model_quantization"
         label="Model precision"
-      /><select
-        bind:value={draft.sttQuantization}
-        class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+      /><select bind:value={draft.sttQuantization} class="input mt-2 w-full"
         ><option value="f16">Full F16</option
         >{#if draft.sttEngine === 'whisper'}<option value="q5_0"
             >Q5_0 · 1.08 GB</option
@@ -513,9 +526,7 @@
           section="stt"
           name="stt_compute_backend"
           label="Compute backend"
-        /><select
-          bind:value={draft.sttComputeBackend}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+        /><select bind:value={draft.sttComputeBackend} class="input mt-2 w-full"
           ><option value="auto">Automatic</option><option
             value="cpu"
             disabled={!supportsSttCompute('cpu')}>CPU</option
@@ -540,7 +551,7 @@
           min="0"
           disabled={['auto', 'cpu'].includes(draft.sttComputeBackend)}
           bind:value={draft.sttDevice}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal disabled:opacity-40"
+          class="input mt-2 w-full"
         /></label
       >
     </div>
@@ -574,7 +585,7 @@
             <select
               bind:value={draft.mossCtcAlignerModel}
               disabled={!draft.mossCtcAlignmentEnabled}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+              class="input mt-1 w-full"
             >
               <option value="auto">Automatic · source language</option>
               <option value="canary-ctc-aligner"
@@ -597,7 +608,7 @@
               step="0.1"
               disabled={!draft.mossCtcAlignmentEnabled}
               bind:value={draft.mossCtcPaddingSeconds}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal disabled:opacity-40"
+              class="input mt-1 w-full"
             /></label
           >
         </div>
@@ -622,9 +633,7 @@
               section="stt"
               name="stt_lid_backend"
               label="Language detector"
-            /><select
-              bind:value={draft.sttLidBackend}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+            /><select bind:value={draft.sttLidBackend} class="input mt-2 w-full"
               ><option value="whisper">Whisper tiny</option><option
                 value="ecapa">ECAPA (recommended)</option
               ><option value="silero">Silero</option><option value="off"
@@ -696,7 +705,7 @@
             type="number"
             min="0"
             bind:value={draft.vadMinSpeech}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         ><label class="text-xs font-semibold"
           ><ParameterLabel
@@ -708,7 +717,7 @@
             type="number"
             min="0"
             bind:value={draft.vadMinSilence}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         ><label class="text-xs font-semibold"
           ><ParameterLabel
@@ -720,7 +729,7 @@
             type="number"
             min="1"
             bind:value={draft.vadMaxSpeech}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         ><label class="text-xs font-semibold"
           ><ParameterLabel
@@ -732,7 +741,7 @@
             type="number"
             min="0"
             bind:value={draft.vadSpeechPad}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         >
       </div>{/if}
@@ -751,7 +760,7 @@
             type="number"
             min="0"
             bind:value={draft.sttThreads}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         ><label class="text-xs font-semibold"
           ><ParameterLabel
@@ -764,7 +773,7 @@
             min="1"
             max="16"
             bind:value={draft.sttBeamSize}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+            class="input mt-1 w-full"
           /></label
         >{#if draft.sttEngine === 'parakeet'}<label
             class="text-xs font-semibold"
@@ -775,7 +784,7 @@
               compact
             /><select
               bind:value={draft.parakeetDecoder}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+              class="input mt-1 w-full"
               ><option value="tdt">TDT greedy / beam</option><option
                 value="maes">MAES beam</option
               ><option value="ctc">CTC greedy</option></select
@@ -793,7 +802,7 @@
               max="120"
               step="1"
               bind:value={draft.mossMaxChunkSeconds}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+              class="input mt-1 w-full"
             /></label
           >{:else}<label class="text-xs font-semibold"
             ><ParameterLabel
@@ -806,7 +815,7 @@
               min="0"
               step="1"
               bind:value={draft.sttChunkSeconds}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+              class="input mt-1 w-full"
             /></label
           >{/if}{#if draft.sttEngine === 'moss'}<label
             class="text-xs font-semibold"
@@ -820,7 +829,7 @@
               min="0"
               step="0.5"
               bind:value={draft.mossChunkOverlap}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+              class="input mt-1 w-full"
             /><span class="muted mt-1 block font-normal"
               >0 prevents duplicated speech and conflicting speaker IDs at chunk
               seams.</span
@@ -836,21 +845,20 @@
               min="0"
               step="0.5"
               bind:value={draft.sttChunkOverlap}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+              class="input mt-1 w-full"
             /></label
           >{/if}
         ><label class="col-span-2 text-xs font-semibold"
           ><ParameterLabel
             section="stt"
             name="stt_hotwords"
-            label="Hotwords"
+            label="Names and terms"
             compact
           /><textarea
             rows="2"
             bind:value={draft.sttHotwords}
-            placeholder="Names and terminology, comma-separated"
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
-          ></textarea></label
+            placeholder="Separated by commas"
+            class="input mt-1 w-full"></textarea></label
         >
       </div>
       {#if draft.sttEngine === 'moss'}<p class="muted mt-3 text-xs">
@@ -896,7 +904,7 @@
           min="8"
           max="100"
           bind:value={draft.subtitleChars}
-          class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+          class="input mt-1 w-full"
         /></label
       >{/if}<label class="text-xs font-semibold"
       ><ParameterLabel
@@ -909,7 +917,7 @@
         min="1"
         max="3"
         bind:value={draft.subtitleLines}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     ><label class="text-xs font-semibold"
       ><ParameterLabel
@@ -921,7 +929,7 @@
         type="number"
         min="250"
         bind:value={draft.subtitleMinDuration}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     ><label class="text-xs font-semibold"
       ><ParameterLabel
@@ -933,7 +941,7 @@
         type="number"
         min="1000"
         bind:value={draft.subtitleMaxDuration}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     >{#if !draft.subtitleLanguageDefaults}<label class="text-xs font-semibold"
         ><ParameterLabel
@@ -947,7 +955,7 @@
           max="40"
           step="0.5"
           bind:value={draft.subtitleCps}
-          class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+          class="input mt-1 w-full"
         /></label
       >{/if}<label class="text-xs font-semibold"
       ><ParameterLabel
@@ -960,7 +968,7 @@
         min="0"
         max="500"
         bind:value={draft.subtitleMinGap}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     ><label class="text-xs font-semibold"
       ><ParameterLabel
@@ -973,7 +981,7 @@
         min="100"
         max="3000"
         bind:value={draft.subtitlePhraseGap}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     ><label class="text-xs font-semibold"
       ><ParameterLabel
@@ -986,7 +994,7 @@
         min="250"
         max="5000"
         bind:value={draft.subtitleHardGap}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     ><label class="text-xs font-semibold"
       ><ParameterLabel
@@ -1000,7 +1008,7 @@
         max="0.99"
         step="0.01"
         bind:value={draft.subtitleSentenceBoundaryThreshold}
-        class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 font-normal"
+        class="input mt-1 w-full"
       /></label
     >
   </div>

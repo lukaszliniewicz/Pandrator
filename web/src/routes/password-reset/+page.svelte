@@ -2,10 +2,14 @@
   import { onMount } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
   import { KeyRound } from '@lucide/svelte';
-  import { accountApi } from '$lib/account-api';
+  import { ApiError } from '$lib/api';
+  import { accountApi, type PasswordLinkAccount } from '$lib/account-api';
   import { errorMessage } from '$lib/errors';
 
   let token = $state('');
+  let account = $state<PasswordLinkAccount | null>(null);
+  let checking = $state(false);
+  let unusable = $state(false);
   let ready = $state(false);
   let password = $state('');
   let confirmation = $state('');
@@ -27,6 +31,8 @@
     lastFragment = fragment;
     linkRevision += 1;
     token = new URLSearchParams(fragment.slice(1)).get('token') ?? '';
+    account = null;
+    unusable = false;
     password = '';
     confirmation = '';
     error = '';
@@ -40,6 +46,25 @@
     }).catch((caught) => {
       if (active) error = errorMessage(caught);
     });
+    if (token) void check();
+  }
+
+  /** Asks whose link this is, which also finds one that was used or is too old. */
+  async function check() {
+    const revision = linkRevision;
+    checking = true;
+    error = '';
+    try {
+      const found = await accountApi.checkReset(token);
+      if (active && revision === linkRevision) account = found;
+    } catch (caught) {
+      if (!active || revision !== linkRevision) return;
+      if (caught instanceof ApiError && caught.code === 'invalid_reset')
+        unusable = true;
+      else error = errorMessage(caught);
+    } finally {
+      if (active && revision === linkRevision) checking = false;
+    }
   }
 
   afterNavigate(consumeResetLink);
@@ -73,7 +98,10 @@
       confirmation = '';
       complete = true;
     } catch (caught) {
-      if (active && revision === linkRevision) error = errorMessage(caught);
+      if (!active || revision !== linkRevision) return;
+      if (caught instanceof ApiError && caught.code === 'invalid_reset')
+        unusable = true;
+      else error = errorMessage(caught);
     } finally {
       if (active && revision === linkRevision) saving = false;
     }
@@ -89,22 +117,42 @@
   >
     <KeyRound class="text-[var(--accent)]" size={28} />
     <h1 id="password-title" class="mt-5 text-2xl font-semibold">
-      Set your Pandrator password
+      {account?.first_password
+        ? 'Choose a password for Pandrator'
+        : 'Set a new password'}
     </h1>
     {#if complete}
       <p class="muted mt-4" role="status">
-        Your password is saved. Existing sessions for this account have been
-        signed out.
+        Your password is saved. Sign in as <strong
+          class="text-[var(--ink)] [overflow-wrap:anywhere]"
+          >{account?.login_name}</strong
+        >
+        with it.{account?.first_password
+          ? ''
+          : ' Wherever this account was signed in, it has been signed out.'}
       </p>
-      <a class="btn btn-primary mt-6" href="/" data-sveltekit-reload
-        >Return to Pandrator</a
-      >
+      <a class="btn btn-primary mt-6" href="/" data-sveltekit-reload>Sign in</a>
     {:else if ready && !token}
       <p class="muted mt-4" role="alert">
-        This link has no password reset token. Ask an Administrator for a new
-        link.
+        The address is not complete. Open the whole link that you were sent, or
+        ask an Administrator for a new one.
       </p>
-    {:else if ready}
+    {:else if unusable}
+      <p class="muted mt-4" role="alert">
+        This link has been used already, or it is too old. Ask an Administrator
+        for a new one. If you have set your password, sign in with it.
+      </p>
+      <a class="btn btn-secondary mt-6" href="/" data-sveltekit-reload
+        >Sign in</a
+      >
+    {:else if checking}
+      <p class="muted mt-4" role="status">Checking the link…</p>
+    {:else if ready && !account}
+      <p class="mt-4 text-sm text-[var(--danger)]" role="alert">{error}</p>
+      <button class="btn btn-secondary mt-6" onclick={() => void check()}
+        >Try again</button
+      >
+    {:else if account}
       <p class="muted mt-3 text-sm">
         Use at least 15 characters. A few unrelated words work well.
       </p>
@@ -116,9 +164,19 @@
         }}
       >
         <label class="block text-sm font-semibold"
+          >Your login name
+          <input
+            class="input mt-2 w-full"
+            type="text"
+            value={account.login_name}
+            autocomplete="username"
+            readonly
+          />
+        </label>
+        <label class="block text-sm font-semibold"
           >New password
           <input
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+            class="input mt-2 w-full"
             type="password"
             bind:value={password}
             minlength="15"
@@ -129,9 +187,9 @@
           />
         </label>
         <label class="block text-sm font-semibold"
-          >Confirm new password
+          >The same password again
           <input
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+            class="input mt-2 w-full"
             type="password"
             bind:value={confirmation}
             minlength="15"

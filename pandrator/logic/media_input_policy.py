@@ -9,7 +9,7 @@ import math
 
 LOCAL_MEDIA_DEMUXERS = (
     "mov,matroska,webm,wav,mp3,ogg,flac,aac,aiff,asf,avi,mpeg,mpegts,m4v,"
-    "subrip,srt,webvtt,ass,ffmetadata"
+    "flv,amr,subrip,srt,webvtt,ass,ffmetadata"
 )
 
 LOCAL_MEDIA_INPUT_OPTIONS = (

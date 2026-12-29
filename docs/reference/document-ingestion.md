@@ -49,7 +49,7 @@ downstream result stale, but does not rewrite the original upload.
 | Entry path | What Pandrator stores |
 | --- | --- |
 | Upload | The original file becomes a managed upload artifact and a reusable source-library asset. |
-| Paste | The browser creates a UTF-8 TXT upload from the pasted text; the remaining pipeline is the TXT path. |
+| Paste | The browser creates a UTF-8 TXT upload from the pasted text; the remaining pipeline is the TXT path. Pasted subtitles with their times become an SRT or WebVTT file for a subtitle or voiceover project. |
 | Reuse | An existing source-library asset is attached to the new session without duplicating its conceptual source record. |
 | Add later | The session is created first; a source can be attached from its Sources view. |
 

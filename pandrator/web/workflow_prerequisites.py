@@ -134,12 +134,12 @@ class WorkflowPrerequisiteService:
                 session.expunge(result)
             return result
 
-    def _persisted_translation_input(
+    def _requested_translation_input(
         self, session_id: str, artifact_id: str, *,
         authorization_guard: Callable[[Session], None] | None = None,
         authorize_input: Callable[[Session, str], None] | None = None,
     ) -> Artifact | None:
-        """Return a safe persisted translation input, never a foreign artifact.
+        """Return the translation input a run names, never a foreign artifact.
 
         Forked sessions may use a source attached from the source library, but
         no other cross-session artifact is a valid workflow input.  Invalid
@@ -324,6 +324,7 @@ class WorkflowPrerequisiteService:
             existing.settings_hash == expected_settings_hash
             or str(metadata.get("requested_settings_hash") or "") == expected_settings_hash
         )
+        hydrated = None
         if not raw_settings_match and stage_key in {"correct", "translate"}:
             stage_alias = "correction" if stage_key == "correct" else "translation"
             try:
@@ -334,9 +335,16 @@ class WorkflowPrerequisiteService:
                 hydrated = None
             if hydrated is not None:
                 expected_hashes.add(_settings_hash(hydrated))
+        if stage_key == "translate" and source is not None:
+            # Up to 0.22.0 the settings named the input as well.
+            expected_hashes |= {
+                _settings_hash({**known, "source_artifact_id": source.id})
+                for known in (settings, hydrated)
+                if known is not None
+            }
         fallback = bool(
             existing.settings_hash in expected_hashes
-            or str(metadata.get("requested_settings_hash") or "") == expected_settings_hash
+            or str(metadata.get("requested_settings_hash") or "") in expected_hashes
         )
         stored = metadata.get("settings_fingerprint")
         current = None
@@ -756,16 +764,6 @@ class WorkflowPrerequisiteService:
             outcome_value = dict(outcome.value_json or {}) if outcome else {}
             transformations = workflow_transformations(session, session_id, outcome, self.database)
             selected = selected_artifacts(session, session_id)
-            translation_setting = session.get(
-                SessionSetting,
-                (session_id, "translation"),
-            )
-            persisted_translation_settings = (
-                dict(translation_setting.value_json or {})
-                if translation_setting is not None
-                and isinstance(translation_setting.value_json, dict)
-                else {}
-            )
         raw_input_choices = outcome_value.get("inputs")
         input_choices = raw_input_choices if isinstance(raw_input_choices, dict) else {}
         required = self._continuation_required_stages(
@@ -803,19 +801,7 @@ class WorkflowPrerequisiteService:
                 input_choices,
                 transformations,
             )
-            source = None
-            if definition.key == "translate":
-                for persisted_source_id in (
-                    str(stage_settings.get("source_artifact_id") or ""),
-                    str(persisted_translation_settings.get("source_artifact_id") or ""),
-                ):
-                    if source is None and persisted_source_id:
-                        source = self._persisted_translation_input(
-                            session_id,
-                            persisted_source_id,
-                        )
-            if source is None:
-                source = self._latest_stage_input(session_id, input_roles)
+            source = self._latest_stage_input(session_id, input_roles)
             existing = selected.get(definition.key)
             if existing is None:
                 continue

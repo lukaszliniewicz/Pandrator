@@ -102,7 +102,7 @@ test('saving or reverting the output profile keeps what the page does not show',
   browserName
 }, info) => {
   const { read } = await outputProject(page);
-  await page.getByRole('button', { name: 'Save output profile' }).click();
+  await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Output settings saved')).toBeVisible();
   expect((await read('audio')).override).toMatchObject(hiddenAudio);
   expect((await read('output')).override).toEqual({
@@ -112,7 +112,7 @@ test('saving or reverting the output profile keeps what the page does not show',
 
   const loudness = loudnessField(page);
   await typeNegativeLevel(page, loudness, browserName);
-  await page.getByRole('button', { name: 'Save output profile' }).click();
+  await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Output settings saved')).toBeVisible();
   expect((await read('audio')).override).toMatchObject(hiddenAudio);
   expect((await read('output')).override).toMatchObject({
@@ -154,7 +154,7 @@ test('a negative level typed over an existing one is stored as typed', async ({
   const loudness = loudnessField(page);
   await typeNegativeLevel(page, loudness, browserName);
   await expect(loudness).toHaveValue('-18');
-  await page.getByRole('button', { name: 'Save output profile' }).click();
+  await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Output settings saved')).toBeVisible();
   const saved = (await read('output')).override.mix_voice_lufs;
   expect(saved).toBe(-18);

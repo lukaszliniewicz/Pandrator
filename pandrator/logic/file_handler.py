@@ -1,4 +1,18 @@
+"""Reading book files that Pandrator handles outside its native parsers."""
+
+from __future__ import annotations
+
+import re
 import subprocess
+import threading
+from pathlib import Path
+from typing import Any
+
+from .cancellable_process import ProcessCancelled, run_cancellable
+
+CALIBRE_URL = "https://calibre-ebook.com"
+CONVERSION_TIMEOUT_SECONDS = 1800.0
+_PATH_TOKEN = re.compile(r"(?:[A-Za-z]:[\\/]|[/\\~])[^\s'\"]+")
 
 
 def extract_text_from_epub(
@@ -16,20 +30,58 @@ def extract_text_from_epub(
         epub_image_mode=epub_image_mode,
     ).require_text()
 
-def convert_doc_to_text(doc_path: str, output_txt_path: str) -> bool:
-    """Converts a document (e.g., .docx, .mobi) to a text file using ebook-convert."""
-    def run_ebook_convert(command):
-        try:
-            subprocess.run(
-                command,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-            return True
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            return False
 
-    return run_ebook_convert(["ebook-convert", doc_path, output_txt_path])
+def _converter_detail(text: str | None) -> str:
+    """The end of the converter's own message, without folders of this computer."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    detail = " ".join(lines[-3:])
+    detail = _PATH_TOKEN.sub("", detail)
+    detail = " ".join(detail.split())
+    return detail[:300]
+
+
+def convert_doc_to_text(
+    doc_path: str,
+    output_txt_path: str,
+    *,
+    cancel_event: threading.Event | Any | None = None,
+    timeout: float = CONVERSION_TIMEOUT_SECONDS,
+) -> str | None:
+    """Convert a DOCX or MOBI file with Calibre's ebook-convert.
+
+    Returns None on success, or a sentence for the person explaining what went
+    wrong and what to do. Cancellation raises InterruptedError.
+    """
+    name = Path(doc_path).name
+    try:
+        run_cancellable(
+            ["ebook-convert", doc_path, output_txt_path],
+            cancel_event=cancel_event,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except ProcessCancelled:
+        raise InterruptedError("Reading the file was canceled.") from None
+    except FileNotFoundError:
+        return (
+            "Pandrator needs Calibre to read DOCX and MOBI files. "
+            f"Install it from {CALIBRE_URL} and try again."
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            f"Calibre took more than 30 minutes to read {name}. "
+            "Try again with a smaller file."
+        )
+    except subprocess.CalledProcessError as error:
+        detail = _converter_detail(error.stderr or error.stdout)
+        if detail:
+            return (
+                f"Calibre could not read {name}: {detail} "
+                f"Check the file, or update Calibre from {CALIBRE_URL} and try again."
+            )
+        return f"Calibre could not read {name}. Check the file and try again."
+    return None

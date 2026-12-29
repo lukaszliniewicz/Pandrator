@@ -10,6 +10,7 @@ from ..accounts.models import Workspace, WorkspaceMembership
 from ..accounts.private_work_models import QuickTranscriptionOwner
 from ..models import Job, QuickTranscription
 from .contracts import AccessContext
+from .not_found import NotFound
 from .private_workspace_policy import (
     PrivateWorkAction,
     _fresh_actor,
@@ -18,7 +19,7 @@ from .private_workspace_policy import (
 )
 
 
-class PrivateTranscriptionNotFound(KeyError):
+class PrivateTranscriptionNotFound(NotFound):
     def __init__(self) -> None:
         super().__init__("Transcription not found.")
 

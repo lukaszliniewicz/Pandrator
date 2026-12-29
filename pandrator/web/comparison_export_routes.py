@@ -16,19 +16,24 @@ from .comparison_exports import (
 from .domain_blueprints import DomainBlueprints
 from .http_idempotency import MutationIdempotency
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .request_errors import not_found_response, validation_error_message
 from .route_context import RouteContext
 
 
 def _failure(context: RouteContext, retry: MutationIdempotency, error: Exception):
     if isinstance(error, KeyError):
-        return context.guards.error_response(
-            "not_found",
-            "The session, generation run, segment, or audio artifact was not found.",
-            404,
+        return not_found_response(
+            error,
+            "The project, generation run, segment, or audio artifact was not found.",
+            context.guards.error_response,
         )
     if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
         return retry.failure(error)
-    if isinstance(error, (ValueError, OSError, ValidationError)):
+    if isinstance(error, ValidationError):
+        return context.guards.error_response(
+            "validation_error", validation_error_message(error), 422
+        )
+    if isinstance(error, (ValueError, OSError)):
         return context.guards.error_response("validation_error", str(error), 422)
     raise error
 

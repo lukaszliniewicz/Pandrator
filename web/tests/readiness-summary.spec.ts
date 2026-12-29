@@ -280,7 +280,7 @@ test('a new project and its overview offer an engine that is ready', async ({
   await page.getByRole('button', { name: /^Create subtitles/ }).click();
   const wizard = page.getByRole('dialog');
   await expect(
-    wizard.getByText(/A subtitle file \(SRT\) needs none/)
+    wizard.getByText(/A subtitle file \(SRT or WebVTT\) needs none/)
   ).toBeVisible();
   await wizard.getByRole('button', { name: /Use Azure Speech/ }).click();
   await expect(

@@ -343,7 +343,7 @@ def test_cached_file_body_etag_and_conditional_native_http(
             role="waveform_peaks",
             session_id=harness.session_id,
             parent_ids=[source.id],
-            metadata={"max_points": 128, "start_ms": 0},
+            metadata={"max_points": 128, "start_ms": 0, "timeline": 2},
         )
         body = PEAKS
         mime_type = "application/json"

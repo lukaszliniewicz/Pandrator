@@ -1,5 +1,7 @@
 """Real FFmpeg regressions for standalone soundtrack export from video sources."""
 
+import hashlib
+import json
 import math
 import shutil
 import struct
@@ -370,6 +372,26 @@ class SoundtrackExportTests(unittest.TestCase):
         real_video = probe_soundtrack_media(self.original)
         self.assertTrue(real_video["has_video"])
         self.assertTrue(real_video["has_audio"])
+        self.assertFalse(real_video["hdr"])
+
+    def test_probe_marks_hdr_video_for_the_standard_colour_depth_notice(self):
+        from pandrator.web.export_video import HDR_STANDARD_DEPTH_NOTE
+
+        path = Path(self.temp.name) / "hdr.mkv"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=black:s=64x64:r=5:d=1",
+                "-color_primaries", "bt2020", "-color_trc", "smpte2084",
+                "-colorspace", "bt2020nc", "-pix_fmt", "yuv420p10le",
+                "-c:v", "libx265", "-preset", "ultrafast", str(path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        info = probe_soundtrack_media(path)
+        self.assertTrue(info["hdr"])
+        self.assertIn("standard colour depth", HDR_STANDARD_DEPTH_NOTE)
 
     def test_audio_only_settings_survive_saving_with_a_video_source(self):
         endpoint = f"/api/v1/sessions/{self.sid}/settings/output"
@@ -397,8 +419,10 @@ class SoundtrackExportTests(unittest.TestCase):
                 self.assertEqual(saved["effective"]["format"], audio_format)
                 self.assertEqual(saved["effective"]["audio_mode"], "mixed")
                 self.assertFalse(saved["effective"]["audio_match_source_duration"])
-                self.assertNotIn("subtitle_mode", saved["override"])
-                self.assertNotIn("video_transcode", saved["override"])
+                # Kept for the video, without a use in an export of the sound.
+                self.assertEqual(saved["override"]["subtitle_mode"], "burned")
+                self.assertEqual(saved["effective"]["subtitle_mode"], "none")
+                self.assertFalse(saved["effective"]["video_transcode"])
 
     def test_video_source_produces_only_audio_with_full_timeline_and_silence(self):
         master = self.master()
@@ -500,6 +524,24 @@ class SoundtrackExportTests(unittest.TestCase):
         self.assertAlmostEqual(info["duration"], 3, places=3)
         self.assertEqual(result.metadata_json["soundtrack_master_id"], master.id)
 
+    def test_the_language_is_the_one_spoken_and_not_what_an_old_master_says(self):
+        master = self.master()
+        with self.services.database.session() as session:
+            speech_id = master.metadata_json["soundtrack"]["speech_id"]
+            speech = session.get(Artifact, speech_id)
+            speech.metadata_json = {**(speech.metadata_json or {}), "speech_language": "pl"}
+        master.metadata_json = {**master.metadata_json, "language": "en"}
+        result = export_soundtrack_file(
+            self.handlers,
+            session_id=self.sid,
+            master=master,
+            destination=self.services.paths.uploads / "spoken.flac",
+            settings={**self.settings, "format": "flac"},
+            cancel_event=threading.Event(),
+        )
+        self.assertEqual("pl", result.metadata_json["audio_language"])
+        self.assertEqual("generated_text", result.metadata_json["audio_language_origin"])
+
     def test_cancellation_does_not_publish_partial_soundtrack(self):
         event = threading.Event()
         event.set()
@@ -544,6 +586,81 @@ class SoundtrackExportTests(unittest.TestCase):
                 self.assertEqual(144000, definition["samples"])
         self.assertEqual(masters[0].id, masters[1].id)
         self._assert_source_soundtrack(self.services.paths.managed_path(masters[0].relative_path))
+
+    def test_legacy_master_key_is_not_reused_for_source_but_is_for_mixed_mp4(self):
+        from pandrator.web.soundtrack_export import MIX_KEYS, SAMPLE_RATE
+
+        samples = 3 * SAMPLE_RATE
+        for mode in ("source", "mixed"):
+            definition = {
+                "version": 4,
+                "source_id": self.source.id,
+                "source_hash": self.source.content_hash,
+                "speech_id": self.speech.id if mode == "mixed" else None,
+                "speech_hash": self.speech.content_hash if mode == "mixed" else None,
+                "audio_mode": mode,
+                "samples": samples,
+                "sample_rate": SAMPLE_RATE,
+                "match_reference": True,
+                "tail_extension_ms": 0,
+                "mix": {key: self.settings.get(key) for key in MIX_KEYS}
+                if mode == "mixed" else {},
+            }
+            legacy_key = hashlib.sha256(
+                json.dumps(definition, sort_keys=True).encode()
+            ).hexdigest()
+            legacy_path = self.services.paths.uploads / f"legacy-{mode}.wav"
+            legacy_path.write_bytes(b"legacy master")
+            legacy = self.services.artifacts.register(
+                legacy_path, kind="audio", role="soundtrack_master",
+                session_id=self.sid, metadata={"soundtrack_key": legacy_key},
+            )
+            with self.subTest(audio_mode=mode):
+                master = ensure_soundtrack_master(
+                    self.handlers,
+                    session_id=self.sid, source=self.source,
+                    speech=self.speech if mode == "mixed" else None,
+                    audio_mode=mode, settings=self.settings,
+                    cancel_event=threading.Event(),
+                )
+                if mode == "source":
+                    self.assertNotEqual(legacy.id, master.id)
+                else:
+                    self.assertEqual(legacy.id, master.id)
+
+    def test_source_master_keeps_a_late_audio_start_on_the_picture_timeline(self):
+        late_path = self.services.paths.uploads / "late.mkv"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=6",
+                "-f", "lavfi", "-i", "sine=f=440:d=2",
+                "-filter_complex", "[1:a]asetpts=PTS+3/TB[a]",
+                "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac",
+                str(late_path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        late_source = self.services.artifacts.register(
+            late_path, kind="mkv", role="upload", session_id=self.sid
+        )
+        master = ensure_soundtrack_master(
+            self.handlers, session_id=self.sid, source=late_source, speech=None,
+            audio_mode="source", settings={}, cancel_event=threading.Event(),
+        )
+        path = self.services.paths.managed_path(master.relative_path)
+        decoded = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(path),
+             "-f", "f32le", "-ac", "1", "-ar", "48000", "-"],
+            check=True, capture_output=True,
+        ).stdout
+        onset = next(
+            (index / 48000 for index, (sample,) in enumerate(struct.iter_unpack("<f", decoded))
+             if abs(sample) > 0.01),
+            None,
+        )
+        self.assertAlmostEqual(3.0, onset, delta=0.1)
 
     def test_source_only_handler_exports_recording_without_video_or_generated_speech(self):
         settings = {**self.settings, "audio_mode": "preserve"}

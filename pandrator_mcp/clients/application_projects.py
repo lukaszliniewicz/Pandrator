@@ -95,6 +95,7 @@ class ApplicationProjectMethods(ApplicationRequests):
         outputs: list[str] | None = None,
         override_hold_ids: list[str] | None = None,
         override_note: str | None = None,
+        mode: str = "missing",
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "selected_branch_ids": selected_branch_ids,
@@ -102,6 +103,9 @@ class ApplicationProjectMethods(ApplicationRequests):
             "action": action,
             "export_kind": export_kind,
         }
+        if mode != "missing":
+            # The default is left out: a Pandrator older than 0.22.1 refuses the field.
+            body["mode"] = mode
         if expected_translation_artifact_ids is not None:
             body["expected_translation_artifact_ids"] = expected_translation_artifact_ids
         if outputs is not None:

@@ -124,7 +124,7 @@
         those exports separately if you also want to remove these copies.
       </p>{/if}
     {#if preview.blockers.length}<ul
-        class="mt-4 list-disc space-y-2 pl-5 text-sm text-amber-700"
+        class="mt-4 list-disc space-y-2 pl-5 text-sm text-[var(--warning)]"
       >
         {#each [...new Set(preview.blockers.map(blockerLabel))] as blocker}<li>
             {blocker}

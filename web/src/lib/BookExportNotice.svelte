@@ -14,7 +14,7 @@
 
 {#if count}
   <p
-    class="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+    class="mt-3 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-sm"
     role="status"
   >
     {count}

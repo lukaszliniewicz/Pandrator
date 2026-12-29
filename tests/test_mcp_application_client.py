@@ -293,6 +293,34 @@ class ApplicationClientTests(unittest.TestCase):
         )
         self.assertEqual(400, caught.exception.details["status"])
 
+    def test_http_422_passes_the_validation_message_to_the_assistant(self):
+        response = FakeResponse(
+            422,
+            {
+                "error": {
+                    "code": "validation_error",
+                    "message": "name: should have at most 255 characters",
+                    "details": [{"loc": ["name"], "msg": "String should have at most 255 characters"}],
+                }
+            },
+        )
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=FakeSession([response]),
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+
+        with self.assertRaises(PandratorMcpError) as caught:
+            client.health()
+
+        self.assertEqual("validation_error", caught.exception.code)
+        self.assertEqual(
+            "name: should have at most 255 characters",
+            str(caught.exception),
+        )
+        self.assertEqual(422, caught.exception.details["status"])
+
     def test_generation_history_limit_and_grouping_reach_the_http_request(self):
         session = FakeSession([FakeResponse(200, {"items": []}) for _ in range(3)])
         client = ApplicationClient(

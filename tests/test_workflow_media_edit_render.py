@@ -18,18 +18,26 @@ from pandrator.logic.dubbing.audio_sync import media_has_audio_stream
 from pandrator.web.artifact_selection import selected_artifacts
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
-from pandrator.web.media_process import MediaProcessTimeout, run_media_process
+from pandrator.web.media_edit_renders import settle_renders
+from pandrator.web.media_process import (
+    MediaProcessResult,
+    MediaProcessTimeout,
+    run_media_process,
+)
 from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
     Document,
     DocumentRevision,
+    MediaEditPlan,
+    MediaEditPlanRevision,
     Segment,
     SessionStageSelection,
     TimedWord,
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow_stages import matches_active_media_edit_revision
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -267,11 +275,25 @@ def _run(
 
     case.encode = Mock(side_effect=encode or default_encode)
 
+    def default_probe(command, **kwargs):
+        del kwargs
+        assert "v:0" in command
+        return MediaProcessResult(
+            0,
+            json.dumps({
+                "streams": [{"duration": "5.0", "avg_frame_rate": "30/1", "disposition": {}}],
+                "format": {"duration": "5.0"},
+            }),
+        )
+
     def process(command, **kwargs):
         if command[0] == "fixture-ffmpeg":
             return case.encode(command, **kwargs)
-        assert probe_process is not None, "Unexpected process outside the fake encode"
-        return probe_process(command, **kwargs)
+        if probe_process is not None:
+            return probe_process(command, **kwargs)
+        if "v:0" in command:
+            return default_probe(command, **kwargs)
+        raise AssertionError("Unexpected process outside the fake encode")
 
     with ExitStack() as stack:
         stack.enter_context(
@@ -585,10 +607,11 @@ def test_audio_probe_adapter_uses_cancellation_capture_and_watchdog(case):
     with pytest.raises(ValueError, match="could not be inspected for audio") as caught:
         _run(case, event=event, predicate=predicate, probe_process=boundary)
     assert caught.value.__cause__ is failure
-    assert len(calls) == 1
-    assert calls[0][1]["capture_stdout"] is True
-    assert calls[0][1]["timeout_seconds"] == 30.0
-    assert calls[0][1]["cancel_event"] is event
+    audio_calls = [entry for entry in calls if "a:0" in entry[0]]
+    assert len(audio_calls) == 1
+    assert audio_calls[0][1]["capture_stdout"] is True
+    assert audio_calls[0][1]["timeout_seconds"] == 30.0
+    assert audio_calls[0][1]["cancel_event"] is event
     case.encode.assert_not_called()
     _assert_pair(case)
     with case.database.session() as session:
@@ -653,3 +676,46 @@ def test_render_facade_recaptures_ports_and_preserves_result_and_error_identity(
             handlers.media_edit_render(payload, progress, event)
     assert caught.value is failure
     assert len({id(context) for context in contexts}) == 3
+
+
+def test_a_render_that_finishes_after_new_instructions_belongs_to_them(case):
+    def revision(number, identifier, instructions):
+        return MediaEditPlanRevision(
+            id=identifier,
+            plan_id="fixture-plan",
+            revision_number=number,
+            source_media_artifact_id=case.source.id,
+            editorial_transcript_artifact_id=case.previous.id,
+            duration_ms=5_000,
+            instructions=instructions,
+            keep_ranges_json=case.revision["keep_ranges"],
+            cues_json=case.revision["cues"],
+            content_hash=f"hash of {instructions}",
+        )
+
+    with case.database.session() as session:
+        session.add(MediaEditPlan(id="fixture-plan", session_id=case.session.id))
+        session.flush()
+        session.add(revision(1, "fixture-revision", "first"))
+        session.flush()
+        session.get(MediaEditPlan, "fixture-plan").active_revision_id = "fixture-revision"
+    case.revision["content_hash"] = "hash of first"
+
+    def encode(command, **_kwargs):
+        # Somebody writes new instructions while the long encode runs.
+        with case.database.session() as session:
+            newer = revision(2, "newer-revision", "second")
+            session.add(newer)
+            session.flush()
+            settle_renders(session, case.session.id, newer)
+            session.get(MediaEditPlan, "fixture-plan").active_revision_id = newer.id
+        Path(command[-1]).write_bytes(b"Encoded fixture video")
+
+    result = _run(case, encode=encode)
+    with case.database.session() as session:
+        active = session.get(MediaEditPlanRevision, "newer-revision")
+        for key in ("media_artifact_id", "subtitle_artifact_id", "word_timestamps_artifact_id"):
+            artifact = session.get(Artifact, result[key])
+            assert artifact.state == "current"
+            assert artifact.metadata_json["media_edit_revision_id"] == active.id
+            assert matches_active_media_edit_revision(artifact, active)

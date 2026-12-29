@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,6 +23,11 @@ from pandrator.logic.dubbing.audio_sync import (
 )
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.timeline_audio import (
+    needs_picture_in_use,
+    timeline_audio_filter,
+    timeline_video_null_output,
+)
 
 from .models import Artifact, new_id
 from .video_tail_fast import rotation_degrees
@@ -62,10 +68,14 @@ def _executable(name: str) -> str:
 
 
 def probe_soundtrack_media(
-    path: Path, *, before_io: Callable[[], None] | None = None
+    path: Path, *, before_io: Callable[[], None] | None = None,
+    progress: Callable[[float | None, str | None], None] | None = None,
+    detail: str = "Measuring the loudness",
 ) -> dict[str, Any]:
     if before_io is not None:
         before_io()
+    if progress is not None:
+        progress(None, detail)
     result = subprocess.run(
         [
             _executable("ffprobe"),
@@ -143,6 +153,8 @@ def probe_soundtrack_media(
         container_duration = 0
     if not math.isfinite(container_duration) or container_duration <= 0:
         container_duration = None
+    from .video_tail_fast import _has_hdr_signals
+
     width = video.get("width") if video else None
     height = video.get("height") if video else None
     if video is not None and round(abs(rotation_degrees(video))) % 180 == 90:
@@ -153,6 +165,7 @@ def probe_soundtrack_media(
         "duration": duration,
         "has_audio": audio is not None,
         "has_video": video is not None,
+        "hdr": bool(video is not None and _has_hdr_signals(video)),
         "fps": fps,
         "width": width,
         "height": height,
@@ -321,6 +334,7 @@ def ensure_soundtrack_master(
     settings: dict[str, Any],
     cancel_event: threading.Event,
     tail_extension_ms: int = 0,
+    progress: Callable[[float, str | None], None] | None = None,
 ) -> Artifact:
     """Use the same canonical WAV master for a soundtrack file or a video mux.
 
@@ -336,6 +350,9 @@ def ensure_soundtrack_master(
         raise ValueError("Choose mixed, original or voiceover-only audio.")
     if audio_mode == "source":
         speech = None
+    from .step_progress import StepProgress, heartbeat_progress
+
+    step = StepProgress(progress) if progress is not None else None
     source_path = handler._resolve_input(source.id)[1] if source is not None else None
     speech_path = handler._resolve_input(speech.id)[1] if speech is not None else None
     if audio_mode in {"mixed", "source"} and source_path is None:
@@ -345,10 +362,10 @@ def ensure_soundtrack_master(
             "Assemble the selected generated speech before exporting its soundtrack."
         )
     reference = probe_soundtrack_media(
-        source_path, **output_io_options(handler)
+        source_path, progress=step, **output_io_options(handler)
     ) if source_path is not None else None
     generated = probe_soundtrack_media(
-        speech_path, **output_io_options(handler)
+        speech_path, progress=step, **output_io_options(handler)
     ) if speech_path is not None else None
     generated_duration = generated["duration"] if generated is not None else 0
     if audio_mode in {"mixed", "source"}:
@@ -434,6 +451,12 @@ def ensure_soundtrack_master(
             else {}
         ),
     }
+    if audio_mode == "source" or (
+        audio_mode == "mixed" and source_path is not None and needs_picture_in_use(source_path)
+    ):
+        # A master made before the timeline fix can have its original sound
+        # seconds early; only these two modes read the recording itself.
+        definition["timeline"] = 2
     key = hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
     with handler.database.session() as session:
         require_output_access(handler, session)
@@ -483,6 +506,11 @@ def ensure_soundtrack_master(
     else:
         command += [*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path if audio_mode == "source" else speech_path)]
         graph = f"[0:a:0]aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}[soundtrack]"
+        if audio_mode == "source":
+            graph = (
+                f"[0:a:0]{timeline_audio_filter(f'aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}')}"
+                "[soundtrack]"
+            )
     command += [
         "-filter_complex",
         graph,
@@ -498,9 +526,16 @@ def ensure_soundtrack_master(
         "-c:a",
         "pcm_s24le",
         str(temporary),
+        *(timeline_video_null_output(source_path)
+          if source_path is not None and audio_mode != "dubbed" else []),
     ]
     try:
-        run_audio_command(command, cancel_event, **output_io_options(handler))
+        if step is not None:
+            step(0.2, "Mixing the soundtrack")
+            with heartbeat_progress(step, "Mixing the soundtrack", ceiling=0.98):
+                run_audio_command(command, cancel_event, **output_io_options(handler))
+        else:
+            run_audio_command(command, cancel_event, **output_io_options(handler))
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)
@@ -516,7 +551,11 @@ def ensure_soundtrack_master(
                 "soundtrack": definition,
                 "duration_ms": samples * 1000 / SAMPLE_RATE,
                 "tail_extension_ms": tail_extension_ms,
-                "language": settings.get("target_language") or settings.get("language"),
+                "language": (
+                    (speech.metadata_json or {}).get("speech_language") if speech is not None else None
+                )
+                or settings.get("target_language")
+                or settings.get("language"),
                 # The speech carries the translation; the recording gives only
                 # the timeline or the original bed, so a soundtrack with speech
                 # takes the speech's lineage or none, never the recording's.
@@ -539,7 +578,11 @@ def export_soundtrack_file(
     destination: Path,
     settings: dict[str, Any],
     cancel_event: threading.Event,
+    progress: Callable[[float, str | None], None] | None = None,
 ) -> Artifact:
+    from .step_progress import StepProgress, heartbeat_progress
+
+    step = StepProgress(progress, value=0.9) if progress is not None else None
     source_path = handler._resolve_input(master.id)[1]
     format_name = str(settings.get("format") or "wav").lower()
     codecs = {name: list(AUDIO_CODECS[name]) for name in ("wav", "flac", "mp3", "opus")}
@@ -562,8 +605,17 @@ def export_soundtrack_file(
     metadata = dict(master.metadata_json or {})
     from .output_storage import reserve_output_space
 
-    audio_language = str(metadata.get("language") or "")
-    audio_language_origin = "soundtrack_master" if audio_language else "none"
+    # The speech says itself what it is spoken in. A master made by an older version
+    # took it from the settings, and is still used when nothing else has changed.
+    made_of = metadata.get("soundtrack") or {}
+    speech_id = made_of.get("speech_id") if made_of.get("audio_mode") != "source" else None
+    with handler.database.session() as session:
+        speech = session.get(Artifact, speech_id) if speech_id else None
+        spoken = (speech.metadata_json or {}).get("speech_language") if speech else None
+    audio_language = str(spoken or metadata.get("language") or "")
+    audio_language_origin = (
+        "generated_text" if spoken else "soundtrack_master" if audio_language else "none"
+    )
     if not audio_language and (metadata.get("soundtrack") or {}).get("audio_mode") in {"dubbed", "mixed"}:
         # A translation branch keeps the speech language on the session record,
         # so the master's settings-derived tag is often empty there.
@@ -579,7 +631,7 @@ def export_soundtrack_file(
     # without sounds is the original recording, which stays as it is.
     needs_limit = with_sounds or soundtrack_mode == "dubbed"
     finished = with_sounds or soundtrack_mode != "source"
-    language = metadata.get("language") or audio_language
+    language = audio_language or metadata.get("language")
 
     def encode(target: Path, *, limit: bool, gain_db: float = 0.0) -> None:
         command = [
@@ -602,7 +654,11 @@ def export_soundtrack_file(
         if language:
             command += ["-metadata:s:a:0", f"language={language}"]
         command += [str(target)]
-        run_audio_command(command, cancel_event, **output_io_options(handler))
+        if step is not None:
+            with heartbeat_progress(step, "Encoding the audio", ceiling=0.96):
+                run_audio_command(command, cancel_event, **output_io_options(handler))
+        else:
+            run_audio_command(command, cancel_event, **output_io_options(handler))
 
     check_output_io(handler)
     # Encoded audio may be slightly larger than PCM for very short inputs;
@@ -617,14 +673,15 @@ def export_soundtrack_file(
             shutil.copyfile(source_path, temporary)
         else:
             encode(temporary, limit=needs_limit)
-        levels = finish_peak_levels(
-            temporary, cancel_event,
-            encode_again=(
-                (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
-                if format_name in {"mp3", "opus"} else None
-            ),
-            **output_io_options(handler),
-        ) if finished else {}
+        with heartbeat_progress(step, "Measuring the loudness", ceiling=0.98) if step is not None else nullcontext():
+            levels = finish_peak_levels(
+                temporary, cancel_event,
+                encode_again=(
+                    (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
+                    if format_name in {"mp3", "opus"} else None
+                ),
+                **output_io_options(handler),
+            ) if finished else {}
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)

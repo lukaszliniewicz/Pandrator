@@ -287,19 +287,20 @@
           placeholder="Search written or phonetic form"
         /></label
       >
-      <select bind:value={status} aria-label="Status filter"
+      <select class="input" bind:value={status} aria-label="Status filter"
         ><option value="">All statuses</option><option value="proposed"
           >Needs review</option
         ><option value="reviewed">Reviewed</option><option value="disabled"
           >Disabled</option
         ></select
       >
-      <select bind:value={scope} aria-label="Scope filter"
+      <select class="input" bind:value={scope} aria-label="Scope filter"
         ><option value="">All scopes</option><option value="global"
           >Global</option
         ><option value="session">Project</option></select
       >
       <input
+        class="input"
         bind:value={language}
         placeholder="Language, e.g. en"
         aria-label="Language filter"
@@ -309,7 +310,7 @@
 
     {#if error}
       <div
-        class="flex items-start gap-2 border-b border-red-400/30 bg-red-500/10 px-5 py-3 text-sm text-[var(--danger)]"
+        class="flex items-start gap-2 border-b border-[var(--danger)]/40 bg-[var(--danger-soft)] px-5 py-3 text-sm text-[var(--danger)]"
       >
         <CircleAlert class="mt-0.5 shrink-0" size={16} />{error}
       </div>
@@ -317,7 +318,7 @@
 
     {#if loading}
       <div class="grid min-h-64 place-items-center">
-        <span class="section-label animate-pulse">Loading pronunciations…</span>
+        <span class="section-label">Loading pronunciations…</span>
       </div>
     {:else if !items.length}
       <div class="grid min-h-72 place-items-center px-6 text-center">
@@ -456,6 +457,7 @@
         <div class="modal-scroll grid gap-5 p-6 sm:grid-cols-2">
           <label class="field sm:col-span-2"
             ><span>Written form</span><input
+              class="input"
               bind:value={form.source_form}
               required
               placeholder="Imaoka"
@@ -463,6 +465,7 @@
           >
           <label class="field sm:col-span-2"
             ><span>Structured pronunciation</span><input
+              class="input"
               bind:value={form.phonetic}
               required
               placeholder="ee-mah-oh-kah or łys-kon-syn"
@@ -479,25 +482,30 @@
           </div>
           <label class="field"
             ><span>Language</span><input
+              class="input"
               bind:value={form.language}
               placeholder="und"
             /></label
           >
           <label class="field"
             ><span>TTS backend</span><input
+              class="input"
               bind:value={form.backend}
               placeholder="*"
             /><small>Use * for every backend.</small></label
           >
           <label class="field"
-            ><span>Scope</span><select bind:value={form.scope}
+            ><span>Scope</span><select class="input" bind:value={form.scope}
               ><option value="global">Global</option><option value="session"
                 >One project</option
               ></select
             ></label
           >
           {#if form.scope === 'session'}<label class="field"
-              ><span>Project</span><select bind:value={form.session_id} required
+              ><span>Project</span><select
+                class="input"
+                bind:value={form.session_id}
+                required
                 ><option value="">Choose a project</option
                 >{#each sessions as session}<option value={session.id}
                     >{session.name}</option
@@ -505,7 +513,7 @@
               ></label
             >{/if}
           <label class="field"
-            ><span>Status</span><select bind:value={form.status}
+            ><span>Status</span><select class="input" bind:value={form.status}
               ><option value="reviewed">Reviewed</option><option
                 value="proposed">Needs review</option
               ><option value="disabled">Disabled</option></select
@@ -513,6 +521,7 @@
           >
           <label class="field sm:col-span-2"
             ><span>Notes</span><textarea
+              class="input"
               bind:value={form.notes}
               rows="3"
               placeholder="Language, source, or voice-specific guidance"
@@ -558,10 +567,8 @@
     padding: 1rem 1.1rem;
   }
   .metric-card span {
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
     color: var(--muted);
   }
   .metric-card strong {
@@ -571,32 +578,29 @@
     color: var(--accent);
   }
   .metric-card small {
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     color: var(--muted);
-  }
-  input,
-  select,
-  textarea {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
-    padding: 0.68rem 0.8rem;
-    font-size: 0.82rem;
   }
   .search-field {
     display: flex;
     align-items: center;
     gap: 0.55rem;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
+    border: 1px solid var(--field-line);
+    border-radius: 0.5rem;
+    background: var(--paper-strong);
     padding: 0 0.75rem;
   }
+  .search-field:focus-within {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   .search-field input {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.6rem;
     border: 0;
     background: transparent;
-    padding-left: 0;
     outline: 0;
   }
   .entry-row.inactive {
@@ -605,14 +609,12 @@
   .state {
     border-radius: 999px;
     padding: 0.2rem 0.48rem;
-    font-size: 0.58rem;
+    font-size: 0.8125rem;
     font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .state.proposed {
     background: rgba(245, 158, 11, 0.15);
-    color: #a16207;
+    color: var(--warning);
   }
   .state.reviewed {
     background: color-mix(in srgb, var(--success) 15%, transparent);
@@ -624,7 +626,7 @@
   }
   .danger:hover {
     border-color: rgba(239, 68, 68, 0.35);
-    color: #dc2626;
+    color: var(--danger);
   }
   .field {
     display: flex;
@@ -632,12 +634,12 @@
     gap: 0.45rem;
   }
   .field > span {
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 750;
   }
   .field small {
     color: var(--muted);
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   .preview {
     display: flex;
@@ -649,6 +651,6 @@
     padding: 0.8rem 1rem;
     color: var(--accent);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
   }
 </style>

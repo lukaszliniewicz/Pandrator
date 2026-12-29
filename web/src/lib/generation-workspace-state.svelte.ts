@@ -47,6 +47,7 @@ export class GenerationWorkspaceState {
   items: QueuedAudio[] = [];
   loadFromView: (() => Promise<void>) | null = null;
   private query: URLSearchParams | null = null;
+  private detached = false;
   private scope = '';
   private selection: TakeSelection = {
     historical: false,
@@ -76,6 +77,9 @@ export class GenerationWorkspaceState {
     this.summary = new GenerationSummaryStore(sessionId);
   }
 
+  /** The list on the screen, also while something from another place is played. */
+  private shown?: [GenerationSegmentPage, URLSearchParams, TakeSelection];
+
   sync(
     page: GenerationSegmentPage,
     query: URLSearchParams,
@@ -85,10 +89,20 @@ export class GenerationWorkspaceState {
     scopeQuery.delete('cursor');
     const scope = scopeQuery.toString();
     if (this.scope && this.scope !== scope) this.playback.stop();
+    // The list was moved to another place while something is played. What is
+    // played goes on from where it is, page by page, without the list.
+    const playing = this.playback.activePlayingId;
+    this.detached =
+      Boolean(playing) &&
+      this.items.some((item) => item.id === playing) &&
+      !page.items.some((item) => item.id === playing);
+    this.shown = [page, query, selection];
+    if (this.detached) return;
     this.scope = scope;
     this.selection = selection;
     this.items = page.items.map((item) => ({
       id: item.id,
+      ordinal: item.ordinal,
       removed: item.removed,
       silence_after_ms: item.silence_after_ms,
       assembly_silence_after_ms: item.assembly_silence_after_ms,
@@ -100,8 +114,17 @@ export class GenerationWorkspaceState {
     this.query?.set('cursor', String(page.next_cursor));
   }
 
+  /** Before something is played that the person chose from the list on the screen. */
+  playFromList() {
+    if (!this.detached || !this.shown) return;
+    this.playback.stop();
+    // The old place may still be asking for its next page.
+    this.controller?.abort();
+    this.sync(...this.shown);
+  }
+
   private async loadMore() {
-    if (this.loadFromView) return this.loadFromView();
+    if (this.loadFromView && !this.detached) return this.loadFromView();
     if (!this.query) return;
     const query = new URLSearchParams(this.query);
     query.set(
@@ -125,6 +148,7 @@ export class GenerationWorkspaceState {
           .filter((item) => !known.has(item.id))
           .map((item) => ({
             id: item.id,
+            ordinal: item.ordinal,
             removed: item.removed,
             silence_after_ms: item.silence_after_ms,
             assembly_silence_after_ms: item.assembly_silence_after_ms,

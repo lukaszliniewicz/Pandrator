@@ -118,7 +118,7 @@
   .preview-label {
     min-width: 0;
     overflow: hidden;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;

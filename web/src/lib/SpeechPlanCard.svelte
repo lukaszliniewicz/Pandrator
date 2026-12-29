@@ -61,7 +61,7 @@
           section="speech"
           name="plan"
           label="Speech plan"
-          description="A version of your text divided into editable narration blocks. Preparing a plan does not record audio. Use the annotation workspace for speakers and delivery, then Generation to record and listen."
+          description="A version of your text divided into editable narration blocks. Preparing a plan does not record audio. Label speakers and add directions under Speakers & delivery, then record and listen under Generation."
         />
       </h2>
       <p class="muted mt-1 text-sm">
@@ -100,12 +100,20 @@
             Plan reviewed. Check the generation step below for any remaining
             requirements.
           {:else}
-            Open Generation to check the spoken wording and delivery, then mark
-            the plan reviewed from Speech plans.
+            <a
+              class="font-semibold underline"
+              href={`/sessions/${encodeURIComponent(sessionId)}/generation`}
+              onclick={(event) => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                // The page would open with the audio version looked at last.
+                event.preventDefault();
+                openSpeechPlanEditor(sessionId);
+              }}>Check the spoken wording and delivery</a
+            >, then choose Mark reviewed.
           {/if}
         </p>
         {#if notCarried}<p
-            class="text-sm text-amber-700"
+            class="text-sm text-[var(--warning)]"
             role="status"
             data-testid="speech-plan-not-carried"
           >
@@ -136,7 +144,7 @@
           />
         </div>
       </details>{/if}
-    {#if plan?.warning}<p class="text-sm text-amber-700" role="status">
+    {#if plan?.warning}<p class="text-sm text-[var(--warning)]" role="status">
         {plan.warning}
       </p>{/if}
     {#if plan?.blocked_reason}<p class="muted text-sm">
@@ -230,7 +238,7 @@
         <a
           class="btn btn-secondary"
           href={`/sessions/${encodeURIComponent(sessionId)}/speech`}
-          >Annotate &amp; review</a
+          >Speakers &amp; delivery</a
         >
       </section>
     {/if}

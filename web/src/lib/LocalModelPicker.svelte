@@ -266,7 +266,7 @@
         bind:this={searchEl}
         bind:value={query}
         type="search"
-        class="picker-search"
+        class="input input-sm w-full"
         placeholder={searchPlaceholder}
         aria-label="Search models"
       />
@@ -370,8 +370,7 @@
                                 >{model.label}</span
                               >
                             {/if}
-                            <span
-                              class="muted block truncate font-mono text-[.68rem]"
+                            <span class="muted block truncate font-mono text-xs"
                               >{model.id}</span
                             >
                           </span>
@@ -401,7 +400,7 @@
   }
   .picker-label {
     display: block;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .picker-trigger {
@@ -447,18 +446,9 @@
     min-width: 18rem;
     max-height: 24rem;
   }
-  .picker-search {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0.55rem 0.65rem;
-    font-size: 0.82rem;
-  }
   .picker-count {
     margin: 0.45rem 0.25rem 0.1rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
   }
   .picker-list {
     display: grid;
@@ -489,7 +479,7 @@
     margin: 0.15rem 0.15rem 0.3rem 0.9rem;
   }
   .picker-subgroup-toggle {
-    font-size: 0.76rem;
+    font-size: 0.8125rem;
   }
   .picker-options {
     display: grid;
@@ -504,7 +494,7 @@
     align-items: flex-start;
     border-radius: 0.55rem;
     padding: 0.45rem 0.55rem;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     cursor: pointer;
   }
   .picker-option:hover,
@@ -519,7 +509,7 @@
     border: 1px solid var(--line);
     border-radius: 999px;
     padding: 0.05rem 0.45rem;
-    font-size: 0.64rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     white-space: nowrap;
   }
@@ -539,7 +529,7 @@
     background: var(--accent-soft);
     color: var(--accent);
     padding: 0.05rem 0.45rem;
-    font-size: 0.64rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     white-space: nowrap;
   }

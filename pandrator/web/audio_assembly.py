@@ -181,7 +181,7 @@ def preferred_pcm_format(
     cancel_event: threading.Event | None = None,
     before_io: Callable[[], None] | None = None,
 ) -> tuple[int, int]:
-    """Choose a stable PCM target from the first take without decoding it."""
+    """Choose a stable PCM target for one take without decoding it."""
 
     source = Path(path)
     if before_io is not None:
@@ -206,6 +206,36 @@ def preferred_pcm_format(
         min(192000, max(8000, info.sample_rate_hz)),
         1 if info.channels <= 1 else 2,
     )
+
+
+def highest_pcm_format(
+    paths: Iterable[str | os.PathLike[str]],
+    *,
+    ffprobe_executable: str | None = None,
+    cancel_event: threading.Event | None = None,
+    before_io: Callable[[], None] | None = None,
+) -> tuple[int, int]:
+    """Choose the highest sample rate and channel count among all inputs.
+
+    A cast can mix voices from engines with different PCM formats. Reading the
+    header of every take keeps the best quality instead of reducing the whole
+    output to the first take's rate and channel count.
+    """
+
+    rate = 0
+    channels = 0
+    for path in paths:
+        if cancel_event is not None and cancel_event.is_set():
+            raise AudioAssemblyCancelled("Audio assembly was canceled.")
+        part_rate, part_channels = preferred_pcm_format(
+            path,
+            ffprobe_executable=ffprobe_executable,
+            cancel_event=cancel_event,
+            before_io=before_io,
+        )
+        rate = max(rate, part_rate)
+        channels = max(channels, part_channels)
+    return rate or 24000, channels or 1
 
 
 def build_audio_assembly_plan(

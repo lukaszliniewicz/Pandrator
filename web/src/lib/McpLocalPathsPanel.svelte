@@ -134,7 +134,7 @@
           <label class="text-xs font-semibold">
             Name
             <input
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+              class="input mt-1 w-full"
               bind:value={root.name}
               disabled={!appState.isAdministrator}
               placeholder="home"
@@ -143,7 +143,7 @@
           <label class="text-xs font-semibold">
             Absolute path
             <input
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+              class="input mt-1 w-full"
               bind:value={root.path}
               disabled={!appState.isAdministrator}
               placeholder="/home/me or C:\\Users\\me"
@@ -162,7 +162,7 @@
     <label class="mt-6 block text-sm font-semibold">
       Artifact output directory
       <input
-        class="mt-2 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+        class="input mt-2 w-full"
         bind:value={outputRoot}
         disabled={!appState.isAdministrator}
         placeholder="/path/to/Pandrator/exports or C:\\Users\\me\\Pandrator\\exports"

@@ -908,7 +908,7 @@ def register_service_routes(
         )
 
         if "session_id" in request.args:
-            return error_response("validation_error", "Session scope is not available for this preview.", 422)
+            return error_response("validation_error", "Project scope is not available for this preview.", 422)
         try:
             preview_workspace = scope_identifier(request.args.get("workspace_id"))
         except ValueError as error:

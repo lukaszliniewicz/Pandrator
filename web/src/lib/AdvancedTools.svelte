@@ -200,7 +200,7 @@
     >
   </header>
   {#if error}<div
-      class="mb-5 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+      class="mb-5 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
     >
       {error}
     </div>{/if}
@@ -252,7 +252,7 @@
             ><button
               onclick={uploadModel}
               disabled={busy || !rvc.available || !weights || !index}
-              class="flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 font-semibold text-white disabled:opacity-40"
+              class="flex items-center justify-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 font-semibold text-white disabled:opacity-40"
               >{#if busy}<LoaderCircle
                   class="animate-spin"
                   size={16}
@@ -269,7 +269,7 @@
         <div class="mb-4 grid gap-3 sm:grid-cols-2">
           <label class="text-sm font-semibold"
             >Project<select
-              class="field"
+              class="input mt-1.5 w-full"
               bind:value={candidateProject}
               onchange={() => void loadCandidates()}
               ><option value="">All projects</option
@@ -280,7 +280,7 @@
           >
           <label class="text-sm font-semibold"
             >Find audio<input
-              class="field"
+              class="input mt-1.5 w-full"
               type="search"
               bind:value={audioSearch}
               placeholder="Project, output, speaker or passage…"
@@ -307,7 +307,7 @@
           <label class="text-sm font-semibold sm:col-span-2"
             >Audio recording<select
               bind:value={sourceArtifact}
-              class="field"
+              class="input mt-1.5 w-full"
               disabled={candidatesLoading}
               ><option value=""
                 >{candidatesLoading ? 'Loading audio…' : 'Choose audio'}</option
@@ -316,7 +316,7 @@
                 >{/each}</select
             ></label
           ><label class="text-sm font-semibold"
-            >RVC model<select bind:value={rvcModel} class="field"
+            >RVC model<select bind:value={rvcModel} class="input mt-1.5 w-full"
               >{#each rvc.items as item}<option value={item}>{item}</option
                 >{/each}</select
             ></label
@@ -326,7 +326,7 @@
               bind:value={pitch}
               min="-24"
               max="24"
-              class="field"
+              class="input mt-1.5 w-full"
             /></label
           >
         </div>
@@ -356,7 +356,9 @@
           >
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
             <label class="text-sm font-semibold"
-              >Pitch detector<select bind:value={f0Method} class="field"
+              >Pitch detector<select
+                bind:value={f0Method}
+                class="input mt-1.5 w-full"
                 ><option value="rmvpe">RMVPE</option><option value="harvest"
                   >Harvest</option
                 ><option value="crepe">CREPE</option><option value="pm"
@@ -365,7 +367,7 @@
               ></label
             ><label class="text-sm font-semibold"
               >Filter radius<input
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 bind:value={filterRadius}
                 min="0"
@@ -373,7 +375,7 @@
               /></label
             ><label class="text-sm font-semibold"
               >Index rate<input
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 bind:value={indexRate}
                 min="0"
@@ -382,7 +384,7 @@
               /></label
             ><label class="text-sm font-semibold"
               >Volume envelope<input
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 bind:value={volumeEnvelope}
                 min="0"
@@ -391,7 +393,7 @@
               /></label
             ><label class="text-sm font-semibold"
               >Protect unvoiced sounds<input
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 bind:value={protect}
                 min="0"
@@ -420,17 +422,6 @@
 </div>
 
 <style>
-  .field {
-    margin-top: 0.35rem;
-    min-width: 0;
-    max-width: 100%;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: var(--paper);
-    padding: 0.6rem 0.7rem;
-    font-weight: 400;
-  }
   label {
     min-width: 0;
   }

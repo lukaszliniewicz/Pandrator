@@ -143,6 +143,7 @@ def build_source_document(
     artifact_dir: str | None = None,
     progress_callback: ProgressCallback | None = None,
     ocr_engine: Any | None = None,
+    stop_event: Any | None = None,
 ) -> SourceDocument:
     import pymupdf as fitz
 
@@ -192,10 +193,14 @@ def build_source_document(
     source_index = 0
     try:
         for page_index, page in enumerate(pdf.pages()):
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError("PDF extraction was canceled.")
             _emit(
                 progress_callback,
                 f"Ingesting PDF page {page_index + 1}/{pdf.page_count}...",
             )
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError("PDF extraction was canceled.")
             native_lines = _extract_native_lines(page)
             diagnostics = _native_diagnostics(page, native_lines)
             horizontal_rules = _extract_horizontal_rules(page)
@@ -241,6 +246,8 @@ def build_source_document(
                     source_method = "native_fallback"
                     lines = native_lines
                     ocr_report = {"error": f"{type(error).__name__}: {error}"}
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError("PDF extraction was canceled.")
 
             page_blocks = _lines_to_blocks(lines, page.rect, source_method)
             for page_block_index, payload in enumerate(page_blocks, start=1):

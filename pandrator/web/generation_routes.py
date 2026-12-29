@@ -99,7 +99,7 @@ def register_generation_routes(
         try:
             return public_response(get_generation_summary(database, session_id))
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan")
     @require_auth
@@ -124,7 +124,7 @@ def register_generation_routes(
                 settings=payload.settings,
             )
         except KeyError:
-            return error_response("not_found", "Session or source revision not found.", 404)
+            return error_response("not_found", "Project, source or speech plan not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         return public_response(result), 201
@@ -199,7 +199,7 @@ def register_generation_routes(
         except KeyError:
             return error_response(
                 "not_found",
-                "Session, generation plan revision, or segment not found.",
+                "Project, generation plan or passage not found.",
                 404,
             )
         response = public_response(result)
@@ -227,7 +227,7 @@ def register_generation_routes(
             )
         except KeyError:
             return error_response(
-                "not_found", "Session or generation run not found.", 404
+                "not_found", "Project or generation run not found.", 404
             )
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
@@ -242,7 +242,7 @@ def register_generation_routes(
         try:
             return public_response(revision_detail(database, session_id, revision_id))
         except KeyError:
-            return error_response("not_found", "Session or speech-plan revision not found.", 404)
+            return error_response("not_found", "Project, source or speech plan not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
 
@@ -310,7 +310,7 @@ def register_generation_routes(
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             return idempotency_failure(error)
         except KeyError:
-            return error_response("not_found", "Session, revision, or segment not found.", 404)
+            return error_response("not_found", "Project, generation plan or passage not found.", 404)
         response = public_response(result)
         response.status_code = 201
         response.headers["ETag"] = f'"{result["plan_revision_id"]}"'
@@ -364,7 +364,7 @@ def register_generation_routes(
         except KeyError:
             return error_response(
                 "not_found",
-                "Session or generation run not found.",
+                "Project or generation run not found.",
                 404,
             )
         except ValueError as error:
@@ -428,7 +428,7 @@ def register_generation_routes(
         except KeyError:
             return error_response(
                 "not_found",
-                "Session or generation segment not found.",
+                "Project or generation passage not found.",
                 404,
             )
         response = public_response(result.value)
@@ -583,14 +583,14 @@ def register_generation_routes(
         try:
             sessions.get(session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         requested_run_id = request.args.get("generation_run_id")
         if requested_run_id is not None:
             with database.snapshot_session() as db_session:
                 require_generation_resource_access(db_session, "session", session_id, ProjectAction.READ)
                 run = db_session.get(GenerationRun, requested_run_id)
                 if run is None or run.session_id != session_id:
-                    return error_response("not_found", "Generation run not found in this session.", 404)
+                    return error_response("not_found", "Generation run not found in this project.", 404)
                 result = generation._run_payload(db_session, run)
             return public_response({"items": [services.redactor.redact_value(project_generation_run(result, view=view))]})
         raw_limit = request.args.get("limit")
@@ -720,7 +720,7 @@ def register_generation_routes(
                 )
             except KeyError:
                 abandon_generation_reservation()
-                return error_response("not_found", "Session not found.", 404)
+                return error_response("not_found", "Project not found.", 404)
             except ValueError as error:
                 abandon_generation_reservation()
                 return generation_failure(error)
@@ -747,7 +747,7 @@ def register_generation_routes(
                 return idempotency_failure(error)
             except KeyError:
                 abandon_generation_reservation()
-                return error_response("not_found", "Session not found.", 404)
+                return error_response("not_found", "Project not found.", 404)
             except ValueError as error:
                 abandon_generation_reservation()
                 return generation_failure(error)
@@ -774,7 +774,7 @@ def register_generation_routes(
                 allow_without_speaker_plan=payload.allow_without_speaker_plan,
             )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return generation_failure(error)
         return public_response(project_generation_run(result, view=view)), 202
@@ -862,7 +862,7 @@ def register_generation_routes(
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return idempotency_failure(error)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except GenerationAdmissionStaleInputs as error:
             return error_response("generation_admission_stale_inputs", str(error), 409)
         except ValueError as error:
@@ -907,7 +907,7 @@ def register_generation_routes(
                 missing_only=payload.missing_only,
             )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return generation_failure(error)
         return public_response(result), 200
@@ -1031,7 +1031,7 @@ def register_generation_routes(
         try:
             sessions.get(session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         return public_response({"item": generation.latest_assembly(session_id)})
 
     @app.get("/api/v1/sessions/<session_id>/export-audio")
@@ -1041,7 +1041,7 @@ def register_generation_routes(
         try:
             sessions.get(session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         with database.snapshot_session() as db_session:
             return public_response(describe_export_audio(db_session, session_id))
 
@@ -1128,7 +1128,7 @@ def register_generation_routes(
                 return idempotency_failure(error)
             except KeyError:
                 abandon_assembly_reservation()
-                return error_response("not_found", "Session or generation run not found.", 404)
+                return error_response("not_found", "Project or generation run not found.", 404)
             except ValueError as error:
                 abandon_assembly_reservation()
                 return error_response("assembly_unavailable", str(error), 409)
@@ -1144,7 +1144,7 @@ def register_generation_routes(
                 run_override=payload.run_override,
             )
         except KeyError:
-            return error_response("not_found", "Session or generation run not found.", 404)
+            return error_response("not_found", "Project or generation run not found.", 404)
         except ValueError as error:
             return error_response("assembly_unavailable", str(error), 409)
         return public_response(result), 202
@@ -1177,11 +1177,11 @@ def register_generation_routes(
                 )
                 record = db_session.get(SessionRecord, session_id)
                 if record is None:
-                    return error_response("not_found", "Session not found.", 404)
+                    return error_response("not_found", "Project not found.", 404)
                 if record.workflow_kind != "voiceover":
                     return error_response(
                         "mix_preview_unavailable",
-                        "Soundtrack mix previews are available for voiceover sessions.",
+                        "Soundtrack mix previews are available for voiceover projects.",
                         409,
                     )
                 try:

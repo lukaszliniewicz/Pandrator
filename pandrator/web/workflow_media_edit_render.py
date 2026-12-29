@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .media_edit_renders import settle_finished_render
 from .workflow_text_protocols import StoreSrtDocumentProtocol, StoreTimedWordsProtocol
 
 if TYPE_CHECKING:
@@ -53,12 +55,14 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
         caption_to_srt,
         media_cues_to_transcript,
         retime_cues,
+        snap_keep_ranges_to_frames,
     )
     from pandrator.web.capabilities import ffmpeg_video_encoder_ids
 
     from .media_process import (
         MediaProcessCancelled,
         MediaProcessError,
+        probe_media_timeline,
         resolve_ffmpeg_executable,
         resolve_ffprobe_executable,
         run_media_process,
@@ -103,7 +107,36 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
     )
     if not keep_ranges:
         raise ValueError("The selected media-edit revision has no retained ranges.")
-    retimed_cues = retime_cues(cues, keep_ranges)
+    ffprobe_executable = resolve_ffprobe_executable(
+        str(settings.get("ffprobe_executable") or "") or None
+    )
+    evidence = revision.get("evidence") or {}
+    try:
+        frame_rate = float(evidence.get("source_frame_rate") or 0)
+    except (AttributeError, TypeError, ValueError):
+        frame_rate = 0.0
+    variable_frame_rate = bool(evidence.get("source_frame_rate_varies"))
+    if not math.isfinite(frame_rate) or frame_rate <= 0:
+        # Revisions made before frame-rate storage probe the pinned source now.
+        try:
+            timeline = probe_media_timeline(
+                source_path,
+                ffprobe_executable=ffprobe_executable,
+                cancel_event=cancel_event,
+            )
+            frame_rate = timeline.frame_rate or 0.0
+            variable_frame_rate = timeline.variable_frame_rate
+        except MediaProcessCancelled:
+            return {}
+        except (OSError, subprocess.SubprocessError, MediaProcessError, ValueError):
+            frame_rate = 0.0
+            variable_frame_rate = False
+    whole_frames = math.isfinite(frame_rate) and frame_rate > 0
+    retimed_cues = retime_cues(
+        cues, keep_ranges, frame_rate=frame_rate if whole_frames else None
+    )
+    if whole_frames:
+        keep_ranges = snap_keep_ranges_to_frames(keep_ranges, frame_rate)
     fallback_ids = [cue.id for cue in retimed_cues if not cue.words]
     fallback_metadata = {
         "cue_timing_fallback_count": len(fallback_ids),
@@ -114,9 +147,9 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
     plan_id = str(revision.get("plan_id") or "")
     revision_id = str(revision.get("revision_id") or "")
     revision_tag = f"{plan_id}-r{revision_number}-{revision_id}"
-    subtitle_path = operation_dir / f"media-edit-{revision_tag}.srt"
-    word_timestamps_path = operation_dir / f"media-edit-{revision_tag}.json"
-    output_path = operation_dir / f"media-edit-{revision_tag}.mp4"
+    subtitle_path = operation_dir / f"edit-{revision_tag}.srt"
+    word_timestamps_path = operation_dir / f"edit-{revision_tag}.json"
+    output_path = operation_dir / f"edit-{revision_tag}.mp4"
     word_count = sum(len(cue.words) for cue in retimed_cues)
     word_timestamps_path.write_text(
         json.dumps(
@@ -288,6 +321,8 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
     }
 
     if payload.get("subtitles_only") is True:
+        with context.database.session() as session:
+            settle_finished_render(session, session_id, revision_id)
         progress(1.0, "Resegmented subtitles and timed words ready")
         return {**result, "subtitles_only": True}
 
@@ -310,9 +345,7 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
     try:
         has_audio = media_has_audio_stream(
             source_path,
-            ffprobe_executable=resolve_ffprobe_executable(
-                str(settings.get("ffprobe_executable") or "") or None
-            ),
+            ffprobe_executable=ffprobe_executable,
             run_func=run_audio_probe,
         )
     except MediaProcessCancelled:
@@ -337,6 +370,9 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
         ),
         video_resolution=resolution,
         include_progress=True,
+        filter_script_path=operation_dir / f"media-edit-{revision_tag}.ffgraph",
+        frame_rate=frame_rate if math.isfinite(frame_rate) and frame_rate > 0 else None,
+        variable_frame_rate=variable_frame_rate,
     )
     progress(0.2, "Subtitle revision and timed words ready; rendering edited media")
     if cancel_event.is_set():
@@ -415,7 +451,9 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
         session_id=session_id,
         parent_ids=parent_ids,
         settings=settings,
-        metadata=metadata,
+        metadata={**metadata, "duration_ms": duration_ms},
     )
+    with context.database.session() as session:
+        settle_finished_render(session, session_id, revision_id)
     progress(1.0, "Edited media ready")
     return {**result, "media_artifact_id": media_artifact.id}

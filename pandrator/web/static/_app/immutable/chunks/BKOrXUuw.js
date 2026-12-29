@@ -1,0 +1,1 @@
+const o="3gp avi flv m2ts m4v mkv mov mp4 mpeg mpg ogv ts webm wmv".split(" "),a="aac aif aiff amr flac m4a mka mp3 oga ogg opus wav wma".split(" "),i=s=>s.trim().toLowerCase().split(".").at(-1)??"",n=s=>o.includes(i(s)),p=s=>a.includes(i(s)),m=(s,t)=>[`${s}/*`,...t.map(e=>`.${e}`)].join(","),c=m("video",o),v=`${m("audio",a)},${c}`;export{c as A,n as a,v as b,p as i};

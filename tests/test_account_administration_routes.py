@@ -685,7 +685,8 @@ def test_reset_issue_reissues_expires_and_keeps_bearer_secret_out_of_storage(
     first_grant_id = first_payload["grant_id"]
     first_expiry = datetime.fromisoformat(first_payload["expires_at"])
     expiry_seconds = (first_expiry - datetime.now(UTC)).total_seconds()
-    assert 29 * 60 <= expiry_seconds <= 31 * 60
+    # Nobody has set a password for this account yet.
+    assert 23 * 3600 < expiry_seconds <= 24 * 3600
 
     second = client.post(
         f"/api/v1/admin/users/{target_id}/password-reset",
@@ -857,3 +858,101 @@ def test_a_refused_sign_in_remembers_no_more_than_a_name_can_have() -> None:
 
     assert outcome.account is None
     assert [len(key) for key in account_throttle._states] == [65]
+
+
+def test_a_password_link_says_whose_it_is_until_it_has_been_used(
+    account_application: tuple[Flask, ApplicationServices],
+) -> None:
+    flask_app, services = account_application
+    client = flask_app.test_client()
+    token = _api_token(services)
+    created = client.post(
+        "/api/v1/admin/users",
+        headers=_headers(token, "first-password-user"),
+        json={"login_name": "ola", "display_name": "Ola"},
+    )
+    assert created.status_code in {200, 201}, created.get_data(as_text=True)
+    user_id = created.get_json()["user_id"]
+
+    def link(revision: int) -> tuple[str, float]:
+        issued = client.post(
+            f"/api/v1/admin/users/{user_id}/password-reset",
+            headers=_headers(token),
+            json={"expected_auth_revision": revision},
+        ).get_json()
+        seconds = (datetime.fromisoformat(issued["expires_at"]) - datetime.now(UTC)).total_seconds()
+        return unquote(issued["reset_path"].split("#token=", 1)[1]), seconds
+
+    def check(raw_token: str) -> Any:
+        # A browser that has never been here: no session and no CSRF cookie.
+        return flask_app.test_client().post(
+            "/api/v1/auth/password-reset/check", json={"token": raw_token}
+        )
+
+    first, seconds = link(1)
+    assert 23 * 3600 < seconds <= 24 * 3600
+    for _ in range(2):  # Looking uses nothing up.
+        answer = check(first)
+        assert answer.status_code == 200
+        assert answer.headers.get("Set-Cookie") is None
+        described = answer.get_json()
+        assert (described["login_name"], described["first_password"]) == ("ola", True)
+
+    redeemed = client.post(
+        "/api/v1/auth/password-reset", json={"token": first, "new_password": _NEW_PASSWORD}
+    )
+    assert redeemed.status_code == 204
+    used = check(first)
+    assert used.status_code == 400
+    assert _error(used)["code"] == "invalid_reset"
+    assert "ola" not in used.get_data(as_text=True)
+
+    second, seconds = link(2)
+    assert 29 * 60 <= seconds <= 31 * 60
+    assert check(second).get_json()["first_password"] is False
+
+
+def test_guessing_password_links_is_slowed_down_at_the_check_as_well(
+    account_application: tuple[Flask, ApplicationServices],
+) -> None:
+    flask_app, services = account_application
+    services.login_throttle = LoginThrottle(max_attempts=2, initial_block_seconds=30)
+    client = flask_app.test_client()
+    answers = [
+        client.post(path, json=body).status_code
+        for path, body in (
+            ("/api/v1/auth/password-reset/check", {"token": "guess-one"}),
+            ("/api/v1/auth/password-reset/check", {"token": "guess-two"}),
+            ("/api/v1/auth/password-reset/check", {"token": "guess-three"}),
+            (
+                "/api/v1/auth/password-reset",
+                {"token": "guess-four", "new_password": _NEW_PASSWORD},
+            ),
+        )
+    ]
+    assert answers == [400, 400, 429, 429]
+
+
+def test_looking_at_a_link_that_works_does_not_clear_the_guesses(
+    account_application: tuple[Flask, ApplicationServices],
+) -> None:
+    flask_app, services = account_application
+    services.login_throttle = LoginThrottle(max_attempts=2, initial_block_seconds=30)
+    client = flask_app.test_client()
+    token = _api_token(services)
+    created = client.post(
+        "/api/v1/admin/users",
+        headers=_headers(token, "guesser-user"),
+        json={"login_name": "guesser", "display_name": "Guesser"},
+    ).get_json()
+    issued = client.post(
+        f"/api/v1/admin/users/{created['user_id']}/password-reset",
+        headers=_headers(token),
+        json={"expected_auth_revision": 1},
+    ).get_json()
+    own = unquote(issued["reset_path"].split("#token=", 1)[1])
+    answers = [
+        client.post("/api/v1/auth/password-reset/check", json={"token": value}).status_code
+        for value in ("guess-one", own, "guess-two", own)
+    ]
+    assert answers == [400, 200, 400, 429]

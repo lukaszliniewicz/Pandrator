@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
+from .access.not_found import NotFound
 from .access.session_policy import require_session_access
 from .accounts.execution_actor import UserActor
 from .knowledge import KnowledgeLedgerStore, _empty_payload
@@ -27,7 +28,7 @@ _MAX_KIND_LENGTH = 32
 _MAX_LANGUAGE_LENGTH = 40
 
 
-class KnowledgeLedgerNotFound(KeyError):
+class KnowledgeLedgerNotFound(NotFound):
     """A stored ledger identifier is absent."""
 
     def __init__(self) -> None:

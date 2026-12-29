@@ -170,7 +170,7 @@
     border-radius: 0.4rem;
     padding: 0.65rem 0.5rem;
     text-align: left;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     line-height: 1.35;
   }

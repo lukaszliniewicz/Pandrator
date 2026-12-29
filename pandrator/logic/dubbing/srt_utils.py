@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from pandrator.logic.speaker_labels import (
@@ -28,6 +30,92 @@ _SPEAKER_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _EMPTY_LINE_RUN = re.compile(r"\n(?:[ \t]*\n)+")
+
+_WEBVTT_KNOWN_TAGS = frozenset(
+    {"b", "br", "c", "font", "i", "lang", "rt", "ruby", "s", "span", "strike", "u", "v"}
+)
+_WEBVTT_KEEP_TAGS = frozenset({"b", "i", "u"})
+_WEBVTT_MARKUP_RE = re.compile(
+    r"<(?P<time>(?:\d{2,}:)?\d{2}:\d{2}[.,]\d{1,3})>"
+    r"|</?(?P<name>[A-Za-z][\w-]*)(?P<attributes>(?=[\s./>])[^>]*)>",
+    re.IGNORECASE,
+)
+# The reading printed over a character says the same word once more.
+_RUBY_READING_RE = re.compile(r"<rt(?:\.[^>]*)?>.*?(?:</rt>|(?=</ruby>)|$)", re.IGNORECASE | re.DOTALL)
+_VOICE_TAG_RE = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
+_VTT_ALLOWED_TAG_RE = re.compile(
+    r"</?(?:i|b|u|c|v|lang|ruby)(?=[\s./>])[^>]*>", re.IGNORECASE
+)
+
+
+def read_caption_text(path: str | Path) -> str:
+    """Read a caption file as UTF-8, accepting UTF-16 only with its byte order mark.
+
+    Newlines are returned as they are in the file. An unsupported encoding gets
+    a sentence that says what to do instead of a codec traceback.
+    """
+
+    source = Path(path)
+    raw = source.read_bytes()
+    try:
+        if raw.startswith(b"\xef\xbb\xbf"):
+            return raw.decode("utf-8-sig")
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")) and not raw.startswith(
+            (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
+        ):
+            return raw.decode("utf-16")
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(
+            f"{source.name} is not UTF-8 text. Save it as UTF-8 and try again."
+        ) from None
+
+
+def clean_caption_markup(payload: str) -> tuple[str | None, str]:
+    """Clean WebVTT markup from one cue, returning its first voice and text.
+
+    Styling tags, voice tags and inline timestamps come off, and entities become
+    letters. Italic, bold and underline marks stay because burned-in captions
+    render them. Angle-bracket text that is not a WebVTT tag, such as
+    ``<Music>``, stays as the caption says it.
+    """
+
+    payload = _RUBY_READING_RE.sub("", payload)
+    voice = _VOICE_TAG_RE.search(payload)
+    speaker = voice.group(1).strip() if voice is not None else None
+    parts: list[str] = []
+    last = 0
+    for match in _WEBVTT_MARKUP_RE.finditer(payload):
+        parts.append(payload[last : match.start()])
+        if match.group("time") is None:
+            name = match.group("name").lower()
+            if name in _WEBVTT_KEEP_TAGS:
+                # Without its classes: <i.foreign> is <i> to everything that reads it.
+                parts.append(f"</{name}>" if match.group(0)[1] == "/" else f"<{name}>")
+            elif name == "br":
+                parts.append("\n")
+            elif name not in _WEBVTT_KNOWN_TAGS:
+                parts.append(match.group(0))
+        last = match.end()
+    parts.append(payload[last:])
+    return speaker, html.unescape("".join(parts))
+
+
+def escape_vtt_text(text: str) -> str:
+    """Escape ampersands and angle brackets that do not open a WebVTT tag."""
+
+    def escaped(part: str) -> str:
+        # An arrow in the text would start a new caption.
+        part = part.replace("&", "&amp;").replace("<", "&lt;")
+        return part.replace("-->", "--&gt;")
+
+    parts: list[str] = []
+    last = 0
+    for match in _VTT_ALLOWED_TAG_RE.finditer(text):
+        parts += [escaped(text[last : match.start()]), match.group(0)]
+        last = match.end()
+    return "".join((*parts, escaped(text[last:])))
+
 
 TimingContextMode = Literal["full", "overlap_only", "none"]
 TIMING_CONTEXT_MODES: tuple[TimingContextMode, ...] = (
@@ -260,7 +348,9 @@ def compose_vtt(segments: list[SubtitleSegment]) -> str:
 
     blocks = []
     for segment in segments:
-        text = close_empty_lines(split_speaker_label(str(segment.text or ""))[1])
+        text = escape_vtt_text(
+            close_empty_lines(split_speaker_label(str(segment.text or ""))[1])
+        )
         if not text:
             continue
         blocks.append(

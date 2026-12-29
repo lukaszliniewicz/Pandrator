@@ -24,7 +24,7 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
         try:
             return jsonify(service.preview(session_id))
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("unsafe_storage", str(error), 409)
 
@@ -42,7 +42,7 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
         try:
             result = service.purge(session_id, revision, token)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except PurgeBlocked as error:

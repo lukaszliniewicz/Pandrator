@@ -44,9 +44,14 @@
   let url = $state('');
   let busy = $state(false);
   let loading = $state(true);
-  let requestKey = createId();
+  // The same request sent again after a lost answer must name the same link.
+  let request = { body: '', key: '' };
+  // The link whose revocation waits for a second press.
+  let revoking = $state('');
+  let loads = 0;
   const decision = new ApiMutationAttempt();
   async function load() {
+    const current = ++loads;
     loading = true;
     error = '';
     try {
@@ -56,12 +61,13 @@
           : Promise.resolve({ items: [] }),
         publicLinkApi.submissions(projectId, status, offset)
       ]);
+      if (current !== loads) return;
       links = access.items;
       submissions = reviews.items;
     } catch (caught) {
-      error = errorMessage(caught);
+      if (current === loads) error = errorMessage(caught);
     } finally {
-      loading = false;
+      if (current === loads) loading = false;
     }
   }
   async function loadTranslation() {
@@ -85,20 +91,25 @@
     notice = '';
     url = '';
     try {
-      const result = await publicLinkApi.create(projectId, {
+      const body = {
         label: label.trim(),
         mode,
         expires_in_days: days,
         ...(mode === 'review_translation'
           ? { target_artifact_id: translation }
-          : {}),
-        request_key: requestKey
+          : {})
+      };
+      if (request.body !== JSON.stringify(body))
+        request = { body: JSON.stringify(body), key: createId() };
+      const result = await publicLinkApi.create(projectId, {
+        ...body,
+        request_key: request.key
       });
       url = result.url ?? '';
       notice = url
         ? 'Copy this link now. Its secret is shown only once.'
         : 'This request already created a link. Its secret cannot be recovered; revoke it and create a new one if necessary.';
-      requestKey = createId();
+      request = { body: '', key: '' };
       await load();
     } catch (caught) {
       error = errorMessage(caught);
@@ -109,6 +120,7 @@
   async function revoke(link: ProjectLink) {
     busy = true;
     error = '';
+    revoking = '';
     try {
       await publicLinkApi.revoke(link);
       await load();
@@ -283,8 +295,12 @@
         </form>{:else}<p
           class="mt-4 rounded-xl border border-[var(--line)] p-3 text-sm"
         >
-          New links are disabled in General settings. Existing submissions
-          remain reviewable.
+          New links are off. {#if appState.isAdministrator}Turn them on in <a
+              class="font-semibold underline"
+              href="/settings">Application settings</a
+            >, under Web hosting and public sharing.{:else}An administrator can
+            turn them on in Application settings.{/if} What was sent in before can
+          still be reviewed.
         </p>{/if}
       {#if url}<div class="mt-4 rounded-xl bg-[var(--accent-soft)] p-4">
           <label class="block text-sm font-semibold"
@@ -317,11 +333,26 @@
                     : `Expires ${new Date(link.expires_at).toLocaleString()}`}
               </p>
             </div>
-            <button
-              class="btn btn-secondary"
-              disabled={busy || Boolean(link.revoked_at)}
-              onclick={() => void revoke(link)}>Revoke</button
-            >
+            {#if revoking === link.id}<div
+                class="flex flex-wrap items-center gap-2 text-sm"
+              >
+                <span>Nobody can open this link afterwards.</span>
+                <button
+                  class="btn btn-secondary"
+                  disabled={busy}
+                  onclick={() => void revoke(link)}>Revoke link</button
+                ><button
+                  class="btn btn-quiet"
+                  disabled={busy}
+                  onclick={() => (revoking = '')}>Keep it</button
+                >
+              </div>{:else}<button
+                class="btn btn-secondary"
+                disabled={busy || Boolean(link.revoked_at)}
+                onclick={() => (revoking = link.id)}
+                aria-label={`Revoke the link for ${link.label}`}
+                >{link.revoked_at ? 'Revoked' : 'Revoke'}</button
+              >{/if}
           </li>{/each}
       </ul>
     {:else if detail}

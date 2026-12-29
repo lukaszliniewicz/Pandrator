@@ -10,6 +10,7 @@ from .access.purge_policy import require_purge_deletion_access, require_purge_in
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import SessionRecord
 from .projects.identity import session_project
+from .request_errors import error_message
 from .route_context import RouteContext
 from .session_purge_job_schemas import PurgeAdmissionRequest, PurgeInspectionRequest
 from .session_purge_jobs import INSPECTION_KIND, PURGE_KIND
@@ -24,13 +25,13 @@ def register_session_purge_job_routes(app, context: RouteContext) -> None:
             with services.database.snapshot_session() as session:
                 authorize(session, session_id)
         except KeyError:
-            return guards.error_response("not_found", "Session not found.", 404)
+            return guards.error_response("not_found", "Project not found.", 404)
         raw = request.get_json(silent=True)
         try:
             body = schema.model_validate(raw if raw is not None else {}).model_dump(mode="json")
             key = services.idempotency.validate_key(request.headers.get("Idempotency-Key"))
         except (ValidationError, ValueError) as error:
-            return guards.error_response("invalid_request", str(error), 400)
+            return guards.error_response("invalid_request", error_message(error), 400)
         principal = guards.principal()
         if principal is None:
             return guards.error_response("authentication_required", "Authentication is required.", 401)
@@ -79,7 +80,7 @@ def register_session_purge_job_routes(app, context: RouteContext) -> None:
                 )
             return jsonify(result), 202
         except KeyError:
-            return guards.error_response("not_found", "Session not found.", 404)
+            return guards.error_response("not_found", "Project not found.", 404)
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return guards.error_response(error.code, str(error), 409, {"retryable": error.retryable})
         except ValueError as error:

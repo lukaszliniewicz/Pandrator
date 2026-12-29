@@ -236,7 +236,7 @@
   {@render children()}
 {:else if appState.loading}
   <main class="grid min-h-screen place-items-center">
-    <div class="section-label animate-pulse">Preparing Pandrator…</div>
+    <div class="section-label">Preparing Pandrator…</div>
   </main>
 {:else if appState.unreachable}
   <main class="grid min-h-screen place-items-center p-6">
@@ -289,7 +289,7 @@
       </div>
       {#if appState.securityWarning}<div
           role="alert"
-          class="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"
+          class="mb-5 flex items-start gap-2 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-xs leading-relaxed"
         >
           <ShieldAlert class="mt-0.5 shrink-0" size={16} /><span
             >{appState.securityWarning}</span
@@ -301,7 +301,7 @@
             bind:value={loginName}
             autocomplete="username"
             required
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+            class="input mt-2 w-full"
           /></label
         >{/if}
       <label class="text-sm font-semibold"
@@ -309,7 +309,7 @@
           bind:value={password}
           type="password"
           autocomplete="current-password"
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+          class="input mt-2 w-full"
         /></label
       >
       {#if loginError || appState.error}<p
@@ -318,7 +318,7 @@
           {loginError || appState.error}
         </p>{/if}
       <button
-        class="mt-6 w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-semibold text-white"
+        class="mt-6 w-full rounded-xl bg-[var(--action-bg)] px-4 py-3 font-semibold text-white"
         >Sign in</button
       >
     </form>
@@ -495,7 +495,7 @@
         <ConnectionBar />
         {#if appState.securityWarning}<div
             role="alert"
-            class="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"
+            class="mb-5 flex items-start gap-2 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-xs leading-relaxed"
           >
             <ShieldAlert class="mt-0.5 shrink-0" size={16} /><span
               >{appState.securityWarning}</span

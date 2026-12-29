@@ -168,6 +168,7 @@ def _cached_child(case, preview, source, *, scope="a", bounded=False):
             suffix=".mp3",
             role="source_audio_preview",
             content=b"synthetic cached audio preview",
+            metadata={"timeline": 2},
             parent_ids=[source.id],
         )
     if preview["name"] == "video":
@@ -197,6 +198,7 @@ def _cached_child(case, preview, source, *, scope="a", bounded=False):
         metadata={
             "max_points": 1600,
             "start_ms": 0,
+            "timeline": 2,
             **({"end_ms": 1000} if bounded else {}),
         },
         parent_ids=[source.id],
@@ -547,7 +549,7 @@ def test_bounded_waveform_inline_runs_after_writer_closes_with_actual_user(case,
                 session_id=source.session_id,
                 parent_ids=[source.id],
                 settings={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
-                metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
+                metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000, "timeline": 2},
             )
             child_id = child.id
         assert payload == _payload(PREVIEWS[2], source, bounded=True)

@@ -11,6 +11,7 @@ from .access.generation_resource_policy import (
     GenerationResource,
     require_generation_resource_access,
 )
+from .request_errors import not_found_response
 from .route_context import RouteContext
 
 P = ParamSpec("P")
@@ -34,8 +35,10 @@ def require_session_action(
             try:
                 with context.services.database.snapshot_session() as session:
                     require_generation_resource_access(session, resource, identifier, action)
-            except KeyError:
-                return context.guards.error_response("not_found", "Session not found.", 404)
+            except KeyError as error:
+                return not_found_response(
+                    error, "Project not found.", context.guards.error_response
+                )
             return view(*args, **kwargs)
 
         return guarded

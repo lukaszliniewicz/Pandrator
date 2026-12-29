@@ -368,7 +368,7 @@ def test_attached_foreign_translation_input_is_safe(owner: Any, graph: Graph) ->
         session.add(artifact(session, "foreign-input", "upload", session_id="foreign"))
         session.flush()
     with graph.unmodified():
-        assert owner._persisted_translation_input("voice", "foreign-input") is None
+        assert owner._requested_translation_input("voice", "foreign-input") is None
     with graph.database.session() as session:
         session.add(
             SourceAsset(
@@ -379,9 +379,9 @@ def test_attached_foreign_translation_input_is_safe(owner: Any, graph: Graph) ->
         session.flush()
         session.add(SessionSource(session_id="voice", source_asset_id="attached"))
     with graph.unmodified():
-        attached = owner._persisted_translation_input("voice", "foreign-input")
+        attached = owner._requested_translation_input("voice", "foreign-input")
         assert attached is not None and attached.id == "foreign-input"
-        assert owner._persisted_translation_input("voice", "missing") is None
+        assert owner._requested_translation_input("voice", "missing") is None
 
 
 def test_audiobook_historical_selection_is_read_without_files(owner: Any, graph: Graph) -> None:

@@ -12,8 +12,12 @@ from .database import Database
 from .models import KnowledgeLedger, utcnow
 
 
+def _words(value: object) -> str:
+    return " ".join(str(value or "").split())
+
+
 def _normalized(value: object) -> str:
-    return " ".join(str(value or "").split()).casefold()
+    return _words(value).casefold()
 
 
 def _empty_payload(kind: str) -> dict[str, Any]:
@@ -200,6 +204,26 @@ class KnowledgeLedgerStore:
             payload["summary"] = " ".join(str(summary).split())
         return self.replace(current["id"], current["revision"], payload)
 
+    def learned_glossary(
+        self, session_id: str, *, source_language: str, target_language: str
+    ) -> list[dict[str, str]]:
+        """Terms that earlier runs found, without the person's own list."""
+        payload = self.get(
+            session_id,
+            "glossary",
+            source_language=source_language,
+            target_language=target_language,
+        )["payload"]
+        return [
+            {"source": str(item["source"]), "target": str(item["target"])}
+            for item in payload.get("entries", [])
+            if isinstance(item, Mapping)
+            and item.get("source")
+            and item.get("target")
+            and item.get("origin") != "manual"
+            and item.get("status", "active") != "disabled"
+        ]
+
     def merge_glossary(
         self,
         session_id: str,
@@ -209,7 +233,17 @@ class KnowledgeLedgerStore:
         entries: Iterable[Mapping[str, Any]],
         origin: str,
         locked: bool = False,
+        replace_origin: str | None = None,
+        given: Iterable[Mapping[str, Any]] = (),
     ) -> dict[str, Any]:
+        """Write what a run found, or a person's own list, into the glossary.
+
+        ``given`` are the terms the run was started with. One that it only gives back
+        says nothing new, and one that was changed, switched off or removed while it
+        worked stays as the person left it.
+        """
+        # Of a translation the capitals count: "Gift" may well be the correction of "gift".
+        known = {_normalized(item.get("source")): _words(item.get("target")) for item in given}
         current = self.get(
             session_id,
             "glossary",
@@ -221,13 +255,13 @@ class KnowledgeLedgerStore:
             dict(item)
             for item in payload.get("entries", [])
             if isinstance(item, Mapping)
+            and not (replace_origin and item.get("origin") == replace_origin)
         ]
         positions = {
             _normalized(item.get("source")): index for index, item in enumerate(records)
         }
         for raw in entries:
-            source = " ".join(str(raw.get("source") or "").split())
-            target = " ".join(str(raw.get("target") or "").split())
+            source, target = _words(raw.get("source")), _words(raw.get("target"))
             if not source or not target:
                 continue
             key = _normalized(source)
@@ -240,11 +274,17 @@ class KnowledgeLedgerStore:
                 "status": str(raw.get("status") or "active"),
             }
             position = positions.get(key)
+            if key in known:
+                now = records[position] if position is not None else {}
+                if known[key] == target or known[key] != _words(now.get("target")):
+                    continue
             if position is None:
                 positions[key] = len(records)
                 records.append(proposed)
                 continue
             current_entry = records[position]
+            if current_entry.get("status") == "disabled" and not proposed["locked"]:
+                continue
             if current_entry.get("locked") and not proposed["locked"]:
                 if _normalized(current_entry.get("target")) != _normalized(target):
                     payload.setdefault("conflicts", []).append(

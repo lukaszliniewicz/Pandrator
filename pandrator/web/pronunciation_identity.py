@@ -27,7 +27,7 @@ class PronunciationOwnership:
 class PronunciationScopeInvalid(ValueError):
     def __init__(self) -> None:
         super().__init__(
-            "Choose a valid pronunciation workspace or session scope."
+            "Choose a valid pronunciation workspace or project scope."
         )
 
 

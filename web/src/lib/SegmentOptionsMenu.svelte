@@ -99,7 +99,7 @@
   .segment-options :global(label) {
     display: grid;
     gap: 0.25rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .segment-options :global(select) {

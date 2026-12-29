@@ -4,16 +4,38 @@ from __future__ import annotations
 
 TEXT_SOURCE_EXTENSIONS = frozenset({".txt", ".pdf", ".epub", ".docx", ".mobi"})
 SUBTITLE_SOURCE_EXTENSIONS = frozenset({".srt"})
-VIDEO_SOURCE_EXTENSIONS = frozenset({".mp4", ".mkv", ".webm", ".avi", ".mov"})
+#: One set of media types for uploads, source classification and transcription.
+#: Every entry is readable by the local FFmpeg whitelist in
+#: ``pandrator.logic.media_input_policy``.
+VIDEO_SOURCE_EXTENSIONS = frozenset(
+    {
+        ".3gp",
+        ".avi",
+        ".flv",
+        ".m2ts",
+        ".m4v",
+        ".mkv",
+        ".mov",
+        ".mp4",
+        ".mpeg",
+        ".mpg",
+        ".ogv",
+        ".ts",
+        ".webm",
+        ".wmv",
+    }
+)
 AUDIO_SOURCE_EXTENSIONS = frozenset(
     {
         ".aac",
         ".aif",
         ".aiff",
+        ".amr",
         ".flac",
         ".m4a",
         ".mka",
         ".mp3",
+        ".oga",
         ".ogg",
         ".opus",
         ".wav",

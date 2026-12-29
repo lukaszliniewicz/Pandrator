@@ -440,6 +440,7 @@ test('a discovery response from a closed settings dialog cannot modify its repla
     await data.dialog
       .getByRole('button', { name: 'Close stage settings' })
       .click();
+    await page.getByRole('button', { name: 'Discard changes' }).click();
     const reopened = await data.open();
     await expect(reopened.getByLabel('TTS service')).toHaveValue('provider_b');
     await data.releaseDiscovery();

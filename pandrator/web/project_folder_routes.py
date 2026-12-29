@@ -32,6 +32,7 @@ from .project_folders import (
     set_session_project_folders,
     update_project_folder,
 )
+from .request_errors import error_message, not_found_response
 from .settings_policy import RevisionConflict
 
 FolderId = Annotated[str, Field(min_length=1, max_length=80)]
@@ -197,7 +198,9 @@ def register_project_folder_routes(app, context) -> None:
 
     def failure(error: Exception):
         if isinstance(error, KeyError):
-            return guards.error_response("not_found", "Folder or session not found.", 404)
+            return not_found_response(
+                error, "Folder or project not found.", guards.error_response
+            )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, FolderPromotionConflict):
@@ -206,7 +209,7 @@ def register_project_folder_routes(app, context) -> None:
             return guards.error_response(error.code, str(error), 409)
         if isinstance(error, IntegrityError):
             return guards.error_response("folder_conflict", str(error), 409)
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     def parse(model: type[BaseModel]):
         try:

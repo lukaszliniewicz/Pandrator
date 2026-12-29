@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, load_only
 from .access.artifact_policy import ArtifactNotFound, require_artifact_access
 from .access.artifact_visibility import resource_visibility_clause
 from .access.contracts import AccessContext, AccessDenied, ProjectAccess, ProjectAction
+from .access.not_found import NotFound
 from .access.session_policy import require_session_access
 from .access.workspace_policy import require_workspace_access
 from .accounts.execution_actor import UserActor
@@ -31,7 +32,7 @@ from .subtitle_evidence import SubtitleEvidenceService
 from .subtitle_media import resolve_subtitle_media
 
 
-class SubtitleEvidenceNotFound(KeyError):
+class SubtitleEvidenceNotFound(NotFound):
     def __init__(self):
         super().__init__("Subtitle evidence not found.")
 

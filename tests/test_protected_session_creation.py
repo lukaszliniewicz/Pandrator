@@ -932,7 +932,7 @@ def test_team_member_creation_inherits_shared_access_without_project_grants(
     assert _error_signature(departed_creator_read) == (
         404,
         "not_found",
-        "Session not found.",
+        "Project not found.",
     )
     remaining_manager_read = manager.client.get(
         f"/api/v1/sessions/{created_id}", headers=manager.headers
@@ -1158,7 +1158,7 @@ def test_missing_overwrite_revision_returns_fixed_428_before_resource_lookup(
     assert _error_signature(response) == (
         428,
         "precondition_required",
-        "The current overwrite_revision is required to replace a session.",
+        "The current overwrite_revision is required to replace a project.",
     )
 
 
@@ -1238,7 +1238,7 @@ def test_missing_invisible_and_cross_workspace_replacements_share_session_404(
             },
             idempotency_key=key,
         )
-        assert _error_signature(response) == (404, "not_found", "Session not found.")
+        assert _error_signature(response) == (404, "not_found", "Project not found.")
         assert _catalog(creation_case) == before
         assert _receipt(creation_case, subject=credential.subject, key=key) is None
 
@@ -1284,7 +1284,7 @@ def test_stale_revision_and_busy_replacement_preserve_state(
         assert _error_signature(response) == (
             409,
             "session_busy",
-            "Stop or cancel active work before replacing this session.",
+            "Stop or cancel active work before replacing this project.",
         )
     assert _catalog(creation_case) == before
     assert _storage_snapshot(creation_case) == before_storage
@@ -1365,7 +1365,7 @@ def test_replacement_requires_target_to_remain_newest_visible_name(
     assert _error_signature(response) == (
         409,
         "overwrite_conflict",
-        "The session selected for replacement no longer matches this name.",
+        "The project selected for replacement no longer matches this name. Reload the page and try again.",
     )
     assert _catalog(creation_case) == before
     assert _receipt(creation_case, subject=credential.subject, key=key) is None
@@ -1429,7 +1429,7 @@ def test_replay_rejects_mismatched_resource_without_changing_receipt(
 
     replay = _create(credential, payload, idempotency_key=key)
 
-    assert _error_signature(replay) == (404, "not_found", "Session not found.")
+    assert _error_signature(replay) == (404, "not_found", "Project not found.")
     assert _catalog(creation_case) == before_catalog
     assert _receipt(creation_case, subject=credential.subject, key=key) == receipt_before
 

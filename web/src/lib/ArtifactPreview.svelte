@@ -324,8 +324,7 @@
         >{#if usageSummary.total_tokens}<small
             >{usageSummary.input_tokens?.toLocaleString() ?? 0} in ·
             {usageSummary.output_tokens?.toLocaleString() ?? 0} out</small
-          >{/if}
-        >{#if usageSummary.has_unpriced_usage}<small>partial</small>{/if}
+          >{/if}{#if usageSummary.has_unpriced_usage}<small>partial</small>{/if}
       </div>{/if}
     {#if isText && comparisonCandidates.length}<div
         class="mt-5 flex flex-col gap-3"
@@ -336,7 +335,7 @@
           <select
             bind:value={comparisonChoice}
             disabled={comparisonLoading}
-            class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal disabled:opacity-50"
+            class="input mt-1 w-full"
           >
             <option value="">Choose an asset…</option>
             {#each comparisonCandidates as candidate (candidate.id)}
@@ -389,7 +388,7 @@
             {#if research.glossary?.length}
               <div class="mt-3">
                 <div
-                  class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
+                  class="flex items-center gap-2 text-xs font-bold text-[var(--muted)]"
                 >
                   <BookOpenCheck size={14} /> Terminology ledger
                 </div>
@@ -402,7 +401,7 @@
             {/if}
             {#if research.warnings?.length}
               <div
-                class="mt-3 rounded-xl bg-amber-500/10 p-3 text-xs text-amber-700"
+                class="mt-3 rounded-xl bg-[var(--warning-soft)] p-3 text-xs text-[var(--warning)]"
               >
                 {#each research.warnings as warning}<p class="flex gap-2">
                     <TriangleAlert class="mt-0.5 shrink-0" size={13} />{warning}
@@ -411,11 +410,7 @@
             {/if}
           </div>
           <div>
-            <div
-              class="text-xs font-bold uppercase tracking-wider text-[var(--muted)]"
-            >
-              Sources
-            </div>
+            <div class="text-xs font-bold text-[var(--muted)]">Sources</div>
             {#if research.sources?.length}<div class="mt-2 space-y-2">
                 {#each research.sources as source}<a
                     href={source.url}
@@ -438,7 +433,7 @@
     <BookExportNotice metadata={artifact.metadata_json} />
     {#if truncated || comparisonTruncated}<p
         role="status"
-        class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs"
+        class="border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-2 text-xs"
       >
         Preview limited to 2 MiB{comparisonTruncated
           ? ' (including the compared file)'
@@ -453,7 +448,7 @@
       </p>{/if}
     {#if comparisonError}<p
         role="alert"
-        class="border-b border-red-500/30 px-4 py-2 text-sm text-[var(--danger)]"
+        class="border-b border-[var(--danger)]/40 px-4 py-2 text-sm text-[var(--danger)]"
       >
         {comparisonError}
       </p>{/if}
@@ -559,7 +554,7 @@
     border: 1px solid var(--line);
     border-radius: 0.7rem;
     padding: 0.55rem 0.75rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .tool.active {
@@ -573,7 +568,7 @@
     border: 1px solid var(--line);
     border-radius: 0.7rem;
     padding: 0.4rem 0.65rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     color: var(--muted);
   }
   .cost-badge strong {
@@ -581,8 +576,8 @@
     color: var(--ink);
   }
   .cost-badge small {
-    font-size: 0.58rem;
-    color: #b45309;
+    font-size: 0.8125rem;
+    color: var(--warning);
   }
   .research-ledger {
     overflow: hidden;
@@ -603,13 +598,13 @@
   }
   .research-ledger summary strong {
     display: block;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
   }
   .research-ledger summary small {
     display: block;
     margin-top: 0.15rem;
     color: var(--muted);
-    font-size: 0.67rem;
+    font-size: 0.8125rem;
   }
   .source-link {
     display: flex;
@@ -620,7 +615,7 @@
     background: var(--paper);
     padding: 0.55rem 0.65rem;
     color: var(--accent);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .source-link:hover {
@@ -633,7 +628,7 @@
     border-radius: 999px;
     background: var(--accent-soft);
     padding: 0.35rem 0.6rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .glossary-chip span {
@@ -660,7 +655,7 @@
     border-radius: 0.7rem;
     background: var(--paper-strong);
     padding: 0.65rem 0.8rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 750;
     color: var(--muted);
   }

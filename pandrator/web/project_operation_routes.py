@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, Validat
 
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .project_operations import ProjectOperationError, TranslationProjectOperationService
+from .request_errors import error_message, not_found_response, validation_error_message
 from .settings_policy import RevisionConflict
 from .workflow_plans import WorkflowPlanError
 
@@ -28,6 +29,7 @@ class OperationPreviewRequest(BaseModel):
     )
     override_hold_ids: list[StrictStr] | None = Field(default=None, max_length=50)
     override_note: StrictStr | None = None
+    mode: Literal["missing", "all"] = "missing"
 
 
 class OperationExecuteRequest(BaseModel):
@@ -170,9 +172,9 @@ def register_project_operation_routes(app, context) -> None:
                 mode="json"
             )
             result = callback(payload, principal, target)
-        except ValidationError:
+        except ValidationError as error:
             return context.guards.error_response(
-                "validation_error", "Invalid project operation request.", 422
+                "validation_error", validation_error_message(error), 422
             )
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return context.guards.error_response(error.code, services.redactor.redact(error), 409)
@@ -188,8 +190,10 @@ def register_project_operation_routes(app, context) -> None:
             return context.guards.error_response(
                 "revision_conflict", services.redactor.redact(error), 409
             )
-        except KeyError:
-            return context.guards.error_response("not_found", "Project or branch not found.", 404)
+        except KeyError as error:
+            return not_found_response(
+                error, "Project or branch not found.", context.guards.error_response
+            )
         except ValueError as error:
             code = (
                 "idempotency_key_required"
@@ -198,7 +202,7 @@ def register_project_operation_routes(app, context) -> None:
             )
             return context.guards.error_response(
                 code,
-                services.redactor.redact(error),
+                services.redactor.redact(error_message(error)),
                 400 if code == "idempotency_key_required" else 422,
             )
         return jsonify(result), status
@@ -218,6 +222,7 @@ def register_project_operation_routes(app, context) -> None:
                 outputs=body.outputs,
                 override_hold_ids=body.override_hold_ids or [],
                 override_note=body.override_note or "",
+                mode=body.mode,
                 principal=principal,
                 target_identity=target,
                 idempotency_key=request.headers.get("Idempotency-Key"),

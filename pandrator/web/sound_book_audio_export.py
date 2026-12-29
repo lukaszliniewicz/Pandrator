@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy import select
-from werkzeug.utils import secure_filename
 
 from .artifacts import sha256_file
 from .audio_assembly import (
@@ -20,6 +19,7 @@ from .audio_assembly import (
     build_audio_assembly_plan,
     preferred_pcm_format,
 )
+from .export_names import export_file_stem
 from .export_publication import publish_video_export
 from .job_execution import current_job_lease
 from .media_process import MediaProcessCancelled
@@ -254,7 +254,7 @@ def export_mixed_book_audio(
     output_format = str(settings.get("format") or "wav").strip().lower()
     if output_format not in _FORMATS:
         raise ValueError(f"Unsupported audiobook output format: {output_format}.")
-    filename = secure_filename(export_name)
+    filename = export_file_stem(export_name, "")
     if not filename or filename != export_name:
         raise ValueError("The audiobook export name must be a safe filename stem.")
     cover_artifact, cover_path = _cover_path(context, session_id, settings)

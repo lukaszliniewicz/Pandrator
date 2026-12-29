@@ -94,7 +94,7 @@ def register_workflow_plan_routes(
         except KeyError:
             return error_response(
                 "not_found",
-                "Session not found.",
+                "Project not found.",
                 404,
             )
         except WorkflowPlanError as error:

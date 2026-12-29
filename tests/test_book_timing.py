@@ -437,3 +437,57 @@ def test_custom_qwen_model_does_not_claim_the_bundled_pin(tmp_path):
     assert identity["model_revision"] == "custom"
     assert identity["model_sha256"] is None
     assert identity["model_file"]["path"] == str(model)
+
+
+@pytest.mark.parametrize(
+    "spoken,display,expected",
+    [
+        (
+            "In nineteen eighty four the two brothers left the town.",
+            "In 1984 the 2 brothers left the town.",
+            "In 1984 the 2 brothers left the town.",
+        ),
+        (
+            "From nineteen fourteen to nineteen eighteen he wrote to his wife.",
+            "From 1914 to 1918 he wrote to his wife.",
+            "From 1914 to 1918 he wrote to his wife.",
+        ),
+    ],
+)
+def test_repeated_short_anchor_between_two_replacements_keeps_original_spelling(
+    spoken, display, expected
+):
+    words = [
+        {"word": surface, "start": index * 0.4, "end": index * 0.4 + 0.3}
+        for index, surface in enumerate(spoken.split())
+    ]
+    original = aligned(spoken, words)
+    mapped = map_original_text(original, display)
+    assert mapped is not None
+    assert mapped.text == expected
+    assert mapped.words[0].start_ms == original.words[0].start_ms
+    assert mapped.words[-1].end_ms == original.words[-1].end_ms
+    assert all(
+        display[word.start_char : word.end_char] == word.text
+        for word in mapped.words
+    )
+
+
+@pytest.mark.parametrize(
+    "spoken,display",
+    [
+        ("one the two the three", "1 the 3"),
+        ("one the the two", "1 the 2"),
+        ("five to six to seven", "5 to 7"),
+        (
+            "3 one two 1 one one three and to 1 one 2 and",
+            "3 one 2 1 1 one 3 and to 1 1 2 and",
+        ),
+    ],
+)
+def test_a_repeated_word_that_could_be_either_is_refused(spoken, display):
+    words = [
+        {"word": surface, "start": index * 0.4, "end": index * 0.4 + 0.3}
+        for index, surface in enumerate(spoken.split())
+    ]
+    assert map_original_text(aligned(spoken, words), display) is None

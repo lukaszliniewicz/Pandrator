@@ -268,6 +268,53 @@
   });
 </script>
 
+{#snippet actions(item: GenerationSegment)}
+  <span
+    class="reading-actions"
+    aria-label={`Actions for segment ${item.ordinal + 1}`}
+  >
+    <button
+      onclick={(event) => {
+        event.stopPropagation();
+        onplay(item);
+      }}
+      disabled={!onhasaudio(item) || item.removed}
+      title="Play segment"
+      aria-label={`Play segment ${item.ordinal + 1}`}><Play size={13} /></button
+    >
+    <SegmentRegenerationMenu
+      segmentNumber={item.ordinal + 1}
+      disabled={loading || item.removed}
+      compact
+      onregenerate={() => onregenerate(item)}
+      onregeneratewith={() => onregeneratewith(item)}
+    />
+    <button
+      onclick={(event) => {
+        event.stopPropagation();
+        onpatch(item, { marked: !item.marked });
+      }}
+      class:active={item.marked}
+      title={item.marked ? 'Unmark segment' : 'Mark for bulk regeneration'}
+      aria-label={item.marked
+        ? `Unmark segment ${item.ordinal + 1}`
+        : `Mark segment ${item.ordinal + 1}`}><Flag size={13} /></button
+    >
+    <button
+      onclick={(event) => {
+        event.stopPropagation();
+        onpatch(item, { removed: !item.removed });
+      }}
+      title={item.removed ? 'Restore segment' : 'Remove segment'}
+      aria-label={item.removed
+        ? `Restore segment ${item.ordinal + 1}`
+        : `Remove segment ${item.ordinal + 1}`}
+    >
+      {#if item.removed}<RotateCcw size={13} />{:else}<Trash2 size={13} />{/if}
+    </button>
+  </span>
+{/snippet}
+
 <div
   class="reading-view mx-auto max-w-4xl px-5 py-7 sm:px-8"
   data-testid="generation-reading-view"
@@ -335,11 +382,14 @@
             class="reading-heading"
           >
             {#each block.items as item}
-              <button
-                data-segment-id={item.id}
-                onclick={(event) => onactivate(event, item)}
-                class:removed={item.removed}>{item.text}</button
-              >
+              <span class="reading-segment" data-segment-id={item.id}>
+                <button
+                  onclick={(event) => onactivate(event, item)}
+                  class="reading-title"
+                  class:removed={item.removed}>{item.text}</button
+                >
+                {@render actions(item)}
+              </span>
             {/each}
           </h4>
         {:else}
@@ -385,56 +435,7 @@
                       : 'Select segment actions'}>{ontext(item)}</span
                   >
                 {/if}
-                <span
-                  class="reading-actions"
-                  aria-label={`Actions for segment ${item.ordinal + 1}`}
-                >
-                  <button
-                    onclick={(event) => {
-                      event.stopPropagation();
-                      onplay(item);
-                    }}
-                    disabled={!onhasaudio(item) || item.removed}
-                    title="Play segment"
-                    aria-label={`Play segment ${item.ordinal + 1}`}
-                    ><Play size={13} /></button
-                  >
-                  <SegmentRegenerationMenu
-                    segmentNumber={item.ordinal + 1}
-                    disabled={loading || item.removed}
-                    compact
-                    onregenerate={() => onregenerate(item)}
-                    onregeneratewith={() => onregeneratewith(item)}
-                  />
-                  <button
-                    onclick={(event) => {
-                      event.stopPropagation();
-                      onpatch(item, { marked: !item.marked });
-                    }}
-                    class:active={item.marked}
-                    title={item.marked
-                      ? 'Unmark segment'
-                      : 'Mark for bulk regeneration'}
-                    aria-label={item.marked
-                      ? `Unmark segment ${item.ordinal + 1}`
-                      : `Mark segment ${item.ordinal + 1}`}
-                    ><Flag size={13} /></button
-                  >
-                  <button
-                    onclick={(event) => {
-                      event.stopPropagation();
-                      onpatch(item, { removed: !item.removed });
-                    }}
-                    title={item.removed ? 'Restore segment' : 'Remove segment'}
-                    aria-label={item.removed
-                      ? `Restore segment ${item.ordinal + 1}`
-                      : `Remove segment ${item.ordinal + 1}`}
-                  >
-                    {#if item.removed}<RotateCcw size={13} />{:else}<Trash2
-                        size={13}
-                      />{/if}
-                  </button>
-                </span>
+                {@render actions(item)}
               </span>{#if index < block.items.length - 1}
                 <SpeechBoundaryMarker
                   left={item}
@@ -475,7 +476,7 @@
     gap: 0.3rem;
     border-radius: 0.45rem;
     padding: 0.3rem 0.5rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     color: var(--muted);
   }
@@ -492,17 +493,17 @@
     font-weight: 700;
     line-height: 1.35;
   }
-  .reading-heading button {
+  .reading-title {
     border-radius: 0.3rem;
     text-align: left;
   }
-  .reading-heading.selected-heading button {
+  .reading-heading.selected-heading .reading-title {
     background: var(--accent-soft);
   }
-  .reading-heading.now-playing button {
+  .reading-heading.now-playing .reading-title {
     color: var(--accent);
   }
-  .reading-heading button.removed {
+  .reading-title.removed {
     text-decoration: line-through;
     opacity: 0.42;
   }

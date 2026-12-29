@@ -467,6 +467,36 @@ def test_plain_asr_reports_the_composition_overlap_counts(case):
     assert result["overlaps_unresolved"] == 2
 
 
+@pytest.mark.parametrize("case", ["plain-asr"], indirect=True)
+def test_plain_asr_reports_the_language_check_in_its_result(case):
+    case.result = SimpleNamespace(
+        srt_path=case.result.srt_path,
+        word_timestamps_path=case.result.word_timestamps_path,
+        engine="fixture-asr",
+        compute_backend="cpu",
+        resolved_language="en",
+        routing={
+            "language_check": {
+                "used": "en",
+                "heard": "fr",
+                "share": 0.8889,
+                "message": "Most of this recording seems to be in French, but it was transcribed as English.",
+            }
+        },
+        overlaps_clamped=0,
+        overlaps_unresolved=0,
+    )
+
+    result = _run(case)
+
+    assert result["language_check"] == {
+        "used": "en",
+        "heard": "fr",
+        "share": 0.8889,
+        "message": "Most of this recording seems to be in French, but it was transcribed as English.",
+    }
+
+
 def test_caption_native_moss_list_boundary_preserves_raw_bytes(case):
     """Exercise an injected/native result boundary, without a live-provider claim."""
     raw = json.dumps(

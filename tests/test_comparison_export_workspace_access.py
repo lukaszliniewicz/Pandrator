@@ -676,9 +676,9 @@ def test_none_has_zero_policy_sql_and_original_media_kwargs(comparison, monkeypa
         assert require_comparison_export_access(unit, "ignored") is None
         assert not unit.mock_calls
         prepared = prepare_comparison_export(f.database, f.paths, f.target.id, _request(g))
-        preferred = Mock(wraps=render_module.preferred_pcm_format)
+        preferred = Mock(wraps=render_module.highest_pcm_format)
         assemble = Mock(wraps=render_module.assemble_audio_plan)
-        monkeypatch.setattr(render_module, "preferred_pcm_format", preferred)
+        monkeypatch.setattr(render_module, "highest_pcm_format", preferred)
         monkeypatch.setattr(render_module, "assemble_audio_plan", assemble)
         result = render_comparison_export(
             f.context, prepared.job_payload(), lambda *_args: None, threading.Event()

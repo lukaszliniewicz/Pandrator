@@ -674,3 +674,88 @@ class ApplicationDispatchMethods(ApplicationRequests):
             idempotency_key=idempotency_key,
             maximum_body_bytes=4 * 1024 * 1024,
         )
+
+    @staticmethod
+    def _termination_body(
+        *,
+        expected_status: str | None = None,
+        action: str = "cancelled",
+        reason: str = "Cancelled.",
+        replacement_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if expected_status is not None:
+            body["expected_status"] = expected_status
+        if action != "cancelled":
+            body["action"] = action
+        if reason != "Cancelled.":
+            body["reason"] = reason
+        if replacement_run_id is not None:
+            body["replacement_run_id"] = replacement_run_id
+        return body
+
+    def terminate_media_edit_dispatch_run(
+        self,
+        run_id: str,
+        *,
+        expected_status: str | None = None,
+        action: str = "cancelled",
+        reason: str = "Cancelled.",
+        replacement_run_id: str | None = None,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/media-edit-dispatch-runs/{quote(run_id, safe='')}/terminate",
+            method="POST",
+            body=self._termination_body(
+                expected_status=expected_status,
+                action=action,
+                reason=reason,
+                replacement_run_id=replacement_run_id,
+            ),
+            idempotency_key=idempotency_key,
+        )
+
+    def terminate_source_cleaning_dispatch_run(
+        self,
+        run_id: str,
+        *,
+        expected_status: str | None = None,
+        action: str = "cancelled",
+        reason: str = "Cancelled.",
+        replacement_run_id: str | None = None,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/source-cleaning-dispatch-runs/{quote(run_id, safe='')}/terminate",
+            method="POST",
+            body=self._termination_body(
+                expected_status=expected_status,
+                action=action,
+                reason=reason,
+                replacement_run_id=replacement_run_id,
+            ),
+            idempotency_key=idempotency_key,
+        )
+
+    def terminate_speech_optimization_dispatch_run(
+        self,
+        run_id: str,
+        *,
+        expected_status: str | None = None,
+        action: str = "cancelled",
+        reason: str = "Cancelled.",
+        replacement_run_id: str | None = None,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/speech-optimization-dispatch-runs/{quote(run_id, safe='')}/terminate",
+            method="POST",
+            body=self._termination_body(
+                expected_status=expected_status,
+                action=action,
+                reason=reason,
+                replacement_run_id=replacement_run_id,
+            ),
+            idempotency_key=idempotency_key,
+        )

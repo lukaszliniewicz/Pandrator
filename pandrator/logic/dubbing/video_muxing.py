@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from ..media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
-from .languages import ffmpeg_subtitle_language_code, subtitle_language_title
+from ..timeline_audio import timeline_audio_filter, timeline_video_null_output
+from .languages import (
+    ffmpeg_subtitle_language_code,
+    subtitle_language_title,
+)
 
 
 class _KeepRangeBounds(Protocol):
@@ -119,6 +123,10 @@ def _video_transcode_arguments(
     target_height = VIDEO_RESOLUTION_HEIGHTS[normalized_resolution]
     if target_height is not None:
         filters.append(f"scale=-2:{target_height}:flags=lanczos")
+    else:
+        # libx264/libx265 in yuv420p (and hardware encoders that expect 4:2:0)
+        # refuse odd frame sizes, which browser recordings and phone video have.
+        filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
     filters.extend(extra_filters)
     if normalized_encoder.endswith("_vaapi"):
         resolved_device = str(
@@ -163,6 +171,8 @@ def _video_transcode_arguments(
                 "0",
             ]
         )
+        if normalized_encoder == "h264_nvenc":
+            arguments.extend(["-pix_fmt", "yuv420p"])
     elif normalized_encoder.endswith("_amf"):
         arguments.extend(
             [
@@ -180,6 +190,8 @@ def _video_transcode_arguments(
                 str(normalized_quality),
             ]
         )
+        # HEVC could keep 10 bits, but older AMD cards and drivers refuse that.
+        arguments.extend(["-pix_fmt", "yuv420p"])
     elif normalized_encoder.endswith("_qsv"):
         arguments.extend(
             [
@@ -317,6 +329,14 @@ def _format_filter_time(milliseconds: int) -> str:
     return f"{int(milliseconds) / 1000:.3f}"
 
 
+def _format_frame_time(milliseconds: int, frame_rate: float) -> str:
+    """Format a frame-index boundary from a snapped millisecond value."""
+
+    frame_ms = 1000.0 / frame_rate
+    frame_index = round(milliseconds / frame_ms)
+    return f"{frame_index * frame_ms / 1000:.6f}"
+
+
 def build_removal_only_video_command(
     video_path: str,
     output_path: str,
@@ -331,6 +351,9 @@ def build_removal_only_video_command(
     hardware_device: str | None = None,
     video_resolution: str | int | None = "source",
     include_progress: bool = False,
+    filter_script_path: str | os.PathLike[str] | None = None,
+    frame_rate: float | None = None,
+    variable_frame_rate: bool = False,
 ) -> list[str]:
     """Build a removal-only trim/concat command for a source video.
 
@@ -378,20 +401,34 @@ def build_removal_only_video_command(
         output_video_filter = transcode_arguments[filter_index + 1]
         del transcode_arguments[filter_index : filter_index + 2]
 
+    has_grid = frame_rate is not None and math.isfinite(frame_rate) and frame_rate > 0
+    format_time = (
+        (lambda value: _format_frame_time(value, frame_rate))
+        if has_grid and frame_rate is not None else _format_filter_time
+    )
+    # A variable frame rate has pictures of different lengths, so trim alone
+    # cannot land on one grid. Normalising the picture to the chosen grid first
+    # makes every concat part as long as its snapped range.
+    video_prefix = (
+        f"[0:v]fps={frame_rate:.6f}," if has_grid and variable_frame_rate else "[0:v]"
+    )
     filter_parts: list[str] = []
     concat_inputs: list[str] = []
     for index, (start_ms, end_ms) in enumerate(normalized_ranges):
         video_label = f"v{index}"
         filter_parts.append(
-            f"[0:v]trim=start={_format_filter_time(start_ms)}:"
-            f"end={_format_filter_time(end_ms)},setpts=PTS-STARTPTS[{video_label}]"
+            f"{video_prefix}trim=start={format_time(start_ms)}:"
+            f"end={format_time(end_ms)},setpts=PTS-STARTPTS[{video_label}]"
         )
         concat_inputs.append(f"[{video_label}]")
         if has_audio:
             audio_label = f"a{index}"
+            audio_trim = (
+                f"atrim=start={format_time(start_ms)}:"
+                f"end={format_time(end_ms)},asetpts=PTS-STARTPTS"
+            )
             filter_parts.append(
-                f"[0:a]atrim=start={_format_filter_time(start_ms)}:"
-                f"end={_format_filter_time(end_ms)},asetpts=PTS-STARTPTS[{audio_label}]"
+                f"[0:a:0]{timeline_audio_filter(audio_trim)}[{audio_label}]"
             )
             concat_inputs.append(f"[{audio_label}]")
     output_video_label = "vout"
@@ -409,6 +446,12 @@ def build_removal_only_video_command(
         filter_parts.append(
             f"[{concat_video_label}]{output_video_filter}[{output_video_label}]"
         )
+    filter_arguments = ["-filter_complex", ";".join(filter_parts)]
+    if filter_script_path is not None:
+        Path(filter_script_path).write_text(";".join(filter_parts), encoding="utf-8")
+        # Long edit graphs exceed Windows' command-line limit; FFmpeg 8 reads
+        # the graph from a file with -/filter_complex.
+        filter_arguments = ["-/filter_complex", os.fspath(filter_script_path)]
     command = [
         ffmpeg_executable,
         "-y",
@@ -417,8 +460,7 @@ def build_removal_only_video_command(
         *LOCAL_MEDIA_INPUT_OPTIONS,
         "-i",
         video_path,
-        "-filter_complex",
-        ";".join(filter_parts),
+        *filter_arguments,
         "-map",
         f"[{output_video_label}]",
     ]
@@ -432,6 +474,7 @@ def build_removal_only_video_command(
             "-movflags",
             "+faststart",
             output_path,
+            *timeline_video_null_output(video_path),
         ]
     )
     return command
@@ -693,17 +736,26 @@ def build_multi_soft_subtitle_command(
             command.extend(["-b:a", str(audio_bitrate or "192k")])
     command.extend(["-c:s", "mov_text"])
     for index, track in enumerate(subtitle_tracks):
-        language = ffmpeg_subtitle_language_code(str(track.get("language") or "und"))
-        title = str(track.get("title") or language)
+        track_language = str(track.get("language") or "und")
+        language = ffmpeg_subtitle_language_code(track_language)
+        title = str(
+            track.get("title") or subtitle_language_title(track_language)
+        )
         disposition = "default" if bool(track.get("default")) else "0"
         command.extend(
             [
                 f"-metadata:s:s:{index}",
                 f"language={language}",
-                f"-metadata:s:s:{index}",
-                f"title={title}",
-                f"-metadata:s:s:{index}",
-                f"handler_name={title}",
+                *(
+                    [
+                        f"-metadata:s:s:{index}",
+                        f"title={title}",
+                        f"-metadata:s:s:{index}",
+                        f"handler_name={title}",
+                    ]
+                    if title
+                    else []
+                ),
                 f"-disposition:s:{index}",
                 disposition,
             ]

@@ -63,7 +63,7 @@
       {disabled}
       aria-label={`Search ${label.toLowerCase()}`}
       placeholder="Search name or code…"
-      class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+      class="input mt-2 w-full"
     />
   </label>
   <select
@@ -71,7 +71,7 @@
     {value}
     onchange={(event) => choose(event.currentTarget.value)}
     aria-label={label}
-    class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-sm"
+    class="input mt-2 w-full"
   >
     {#if !value}<option value="">Choose a language</option>{/if}
     {#each choices as option (option.value)}<option value={option.value}

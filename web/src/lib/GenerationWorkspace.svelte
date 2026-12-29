@@ -59,7 +59,7 @@
     WandSparkles
   } from '@lucide/svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { beforeNavigate, goto } from '$app/navigation';
+  import { beforeNavigate, goto, replaceState } from '$app/navigation';
   import { page } from '$app/state';
   import { appState } from './app-state.svelte';
   import {
@@ -75,8 +75,10 @@
   } from './api-models';
   import {
     GenerationStore,
+    NEWEST_RUNS,
     SEGMENT_FILTER_OPTIONS,
     type GenerationLoadResult,
+    type GenerationPlace,
     type SegmentFilter
   } from './generation-store.svelte';
   import TtsServicesModal from './TtsServicesModal.svelte';
@@ -138,7 +140,24 @@
   const simpleMode = $derived(projectInterface?.mode === 'simple');
   const isVoiceover = $derived(workflowKind === 'voiceover');
   const workspaceState = useGenerationWorkspace(untrack(() => sessionId));
-  const preferences = workspaceState.preferences;
+  /** A segment named in the address, counted from 0. */
+  const addressOrdinal = untrack(() => {
+    const number = Number(page.url.searchParams.get('segment'));
+    return Number.isInteger(number) && number > 0 ? number - 1 : null;
+  });
+  // The address comes before the place, the filter and the search of the last visit.
+  const preferences: typeof workspaceState.preferences =
+    workspaceState.preferences && addressOrdinal !== null
+      ? {
+          ...workspaceState.preferences,
+          filter: 'all',
+          searchQuery: '',
+          selectedRow: '',
+          selectedRows: [],
+          anchorId: '',
+          startOrdinal: Math.max(0, addressOrdinal - 10)
+        }
+      : workspaceState.preferences;
   const editingEntry = untrack(
     () =>
       page.url.searchParams.get('mode') === 'editing' ||
@@ -165,6 +184,9 @@
     payload.plan_revision_id ?? summary?.plan_revision_id
   );
   const runs = $derived(visibleGenerationRuns(generationStore.runs));
+  const olderRuns = $derived(
+    !generationStore.historyComplete && runs.length >= NEWEST_RUNS
+  );
   const takeNumbers = $derived.by(() => {
     const numbers = new Map<string, number>();
     for (const item of payload.items) {
@@ -272,6 +294,7 @@
     ordinal: (preferences?.startOrdinal ?? 0) + 10
   };
   let segmentTable = $state<{
+    stopReveal: () => void;
     restoreSegment: (id: string) => void;
     editSegmentText: (
       id: string,
@@ -467,7 +490,15 @@
   async function speechChanged() {
     speechPreviews = {};
     soundControls?.refresh();
-    await load(true, false);
+    // A direction can change other passages too: they are read when they are
+    // scrolled to, and the edited one now, wherever it is.
+    generationStore.reconcileActivity();
+    await load();
+    const edited = inspectorTarget?.item;
+    if (edited && !visibleRows().some((item) => item.id === edited.id))
+      await generationStore
+        .refreshSegment(edited, loadOptions())
+        .catch(() => undefined);
     if (inspectorTarget) {
       const updated = payload.items.find(
         (item) => item.id === inspectorTarget?.item.id
@@ -571,7 +602,7 @@
       )
     )
       return 'The text or passage mapping changed. Close this preview and inspect it again.';
-    return error || '';
+    return '';
   }
   const passageDisabledReason = $derived(
     passageTargetDisabledReason(passagePreview)
@@ -1324,55 +1355,75 @@
             visibleOrdinals: {
               start: rows[0].ordinal,
               end: rows.at(-1)!.ordinal
-            }
+            },
+            place: { ordinal: rows[0].ordinal, top: topOf(rows[0].id) ?? 0 }
           }
         : {}),
-      ...(generationStore.status === 'idle' && preferences
-        ? { startOrdinal: preferences.startOrdinal }
+      ...(generationStore.status === 'idle' && firstOrdinal
+        ? { startOrdinal: firstOrdinal }
         : {})
     };
   }
 
-  async function load(reset = true, preserveLoaded = reset) {
+  function topOf(id: string) {
+    const row = segmentScrollRoot?.querySelector<HTMLElement>(
+      `[data-segment-id="${CSS.escape(id)}"]`
+    );
+    if (!row || !segmentScrollRoot) return undefined;
+    return (
+      row.getBoundingClientRect().top -
+      segmentScrollRoot.getBoundingClientRect().top
+    );
+  }
+
+  /** Show a passage as far below the edge of the list as it was before. */
+  async function showPlace(place: GenerationPlace) {
+    const row =
+      payload.items.find((item) => item.ordinal >= place.ordinal) ??
+      payload.items.at(-1);
+    if (!row || !segmentScrollRoot) return;
+    await revealSegment(row.id, 'start');
+    const now = topOf(row.id);
+    if (now !== undefined) segmentScrollRoot.scrollTop += now - place.top;
+  }
+
+  /** The next page below. An error stays in the store until the next try. */
+  async function loadNext() {
+    await generationStore
+      .loadNext(loadOptions())
+      .then(applyLoadResult)
+      .catch(() => undefined);
+  }
+
+  /**
+   * Read what is chosen: view, filter, search. The place in the list is kept.
+   * An error stays in the store until the next try.
+   */
+  async function load() {
     try {
-      applyLoadResult(
-        await generationStore.load({ ...loadOptions(), reset, preserveLoaded })
-      );
-      if (!restoredPosition && preferences && payload.items.length) {
+      await applyLoadResult(await generationStore.load(loadOptions()));
+      if (!restoredPosition && payload.items.length) {
         restoredPosition = true;
         await tick();
-        if (preferences.anchorId)
+        if (preferences?.anchorId)
           await revealSegment(preferences.anchorId, 'start');
+        else if (addressOrdinal) await readFrom(addressOrdinal);
       }
-    } catch (caught) {
-      error = errorMessage(caught);
+    } catch {
+      /* The list shows it, with a button to try again. */
     }
   }
 
   async function loadPrevious() {
-    const rows = visibleRows();
-    const anchor = rows[0]?.id;
-    const element = anchor
-      ? segmentScrollRoot?.querySelector<HTMLElement>(
-          `[data-segment-id="${CSS.escape(anchor)}"]`
-        )
-      : null;
-    const before = element?.getBoundingClientRect().top;
+    const first = visibleRows()[0];
+    const before = first && topOf(first.id);
     try {
       await generationStore.loadPrevious(loadOptions());
-      await tick();
-      if (anchor && before != null && segmentScrollRoot) {
-        await revealSegment(anchor);
-        const after = segmentScrollRoot
-          .querySelector<HTMLElement>(
-            `[data-segment-id="${CSS.escape(anchor)}"]`
-          )
-          ?.getBoundingClientRect().top;
-        if (after != null) segmentScrollRoot.scrollTop += after - before;
-      }
-    } catch (caught) {
-      error = errorMessage(caught);
+    } catch {
+      return;
     }
+    if (first && before !== undefined)
+      await showPlace({ ordinal: first.ordinal, top: before });
   }
 
   function onSegmentScroll() {
@@ -1386,7 +1437,7 @@
         ) &&
         !generationStore.paging
       )
-        void load(true, true);
+        void load();
     }, 200);
   }
 
@@ -1398,9 +1449,15 @@
     }
   }
 
-  function applyLoadResult(result: GenerationLoadResult) {
+  const firstOrdinal =
+    preferences?.startOrdinal ?? Math.max(0, (addressOrdinal ?? 0) - 10);
+
+  async function applyLoadResult(result: GenerationLoadResult) {
     if (result.discarded) return;
     selectedRunId = result.selectedRunId;
+    if (!result.place) return;
+    await tick();
+    await showPlace(result.place);
   }
 
   async function patchSegment(
@@ -1491,7 +1548,7 @@
         );
         if (fresh) savedEditRows.set(id, fresh);
       } catch {
-        await load(true, true);
+        await load();
       }
       await patchSegment(edit.item, edit.changes, account);
     } finally {
@@ -1547,14 +1604,14 @@
           await generationStore.refreshSegment(updated, loadOptions());
         } catch {
           // The edit is saved either way; a full reload settles the row.
-          await load(true, true);
+          await load();
         }
       } else if (updated.id !== item.id) {
         selectedRunId = '';
         selectedRow = '';
         selectedRows = [];
         filter = 'all';
-        await load(true, true);
+        await load();
         const byOrdinal = new Map(
           payload.items.map((row) => [row.ordinal, row])
         );
@@ -1640,12 +1697,12 @@
       selectedRows = [];
       selectionAnchor = '';
       notifySessionFlowChange(sessionId);
-      await load(true, false);
+      await load();
       await refreshAssembly();
       return true;
     } catch (caught) {
       error = errorMessage(caught);
-      await load(true, true);
+      await load();
     } finally {
       topologyBusy = false;
     }
@@ -1692,11 +1749,19 @@
   }
 
   async function selectTake(item: GenerationSegment, takeId: string) {
-    await generationStore.selectTake(item, takeId);
+    error = '';
+    try {
+      await generationStore.selectTake(item, takeId);
+    } catch (caught) {
+      error = `The recording of segment ${item.ordinal + 1} was not changed. ${errorMessage(caught)}`;
+      await load();
+      return false;
+    }
     // Take selection is a current mix edit, never a request to preview the
     // run that originally produced the selected take.
     selectedRunId = '';
-    await load(true, false);
+    await load();
+    return true;
   }
 
   function waitForStartedRunReconciliation(
@@ -1729,7 +1794,7 @@
       // A terminal event can arrive immediately after the first running
       // snapshot. Do one prompt authoritative refresh so status-filtered rows
       // return without waiting for the long-lived SSE safety interval.
-      await load(true, true);
+      await load();
     } finally {
       if (startedRunReconciliation === controller)
         startedRunReconciliation = undefined;
@@ -1839,10 +1904,14 @@
         selectedRunId && ids.length ? null : payload.plan_revision_id || null,
         staleOnly,
         settingsSourceRunId || null,
-        attempt
+        attempt,
+        ({ detail }) => (regenerationNotice = detail)
       );
       // Acceptance survives a later refresh error; retrying would create another take.
       accepted = true;
+      // The page was left meanwhile: the run is shown when it is opened again.
+      if (disposed) return accepted;
+      regenerationNotice = '';
       generationStore.upsertRun(started);
       if (operation === 'regenerate') {
         regenerationNotice = started.resume_source_on_completion
@@ -1856,6 +1925,7 @@
       await load();
       void reconcileStartedRun();
     } catch (caught) {
+      regenerationNotice = '';
       error = errorMessage(caught);
     } finally {
       loading = false;
@@ -1896,7 +1966,7 @@
       (summary?.plan_revision_id &&
         summary.plan_revision_id !== payload.plan_revision_id)
     ) {
-      await load(true, false);
+      await load();
       if (generationStore.error) return;
     }
     if (selectedRun) settingsSourceRunId = selectedRun.id;
@@ -1981,10 +2051,21 @@
     ]);
   }
 
+  let disposed = false;
+  let runActionBusy = $state(false);
   async function action(name: 'pause' | 'resume' | 'cancel') {
-    if (!run) return;
-    generationStore.upsertRun(await generationApi.runAction(run.id, name));
-    await load();
+    if (!run || runActionBusy) return;
+    runActionBusy = true;
+    error = '';
+    try {
+      await generationApi.runAction(run.id, name);
+      generationStore.reconcileActivity();
+      await load();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      runActionBusy = false;
+    }
   }
 
   async function continueTimingRepair() {
@@ -2065,6 +2146,93 @@
   $effect(() => {
     if (playback.activePlayingId) selectedRow = playback.activePlayingId;
   });
+  // The page goes along with what is read until the person scrolls away.
+  const SCROLL_KEYS = new Set([
+    'ArrowUp',
+    'ArrowDown',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'End',
+    ' '
+  ]);
+  let followPlayback = $state(true);
+  $effect(() => {
+    if (!playback.active) followPlayback = true;
+  });
+  const playingHere = $derived(
+    payload.items.some((item) => item.id === playback.activePlayingId)
+  );
+  $effect(() => {
+    const id = playback.activePlayingId;
+    if (id && playingHere && followPlayback)
+      untrack(() => void revealSegment(id));
+  });
+  $effect(() => {
+    const root = segmentScrollRoot;
+    if (!root || !playback.active) return;
+    const byHand = (event: Event) => {
+      if (event instanceof KeyboardEvent && !SCROLL_KEYS.has(event.key)) return;
+      // A press counts on the scroll bar itself only.
+      if (event.type === 'pointerdown' && event.target !== root) return;
+      followPlayback = false;
+      segmentTable?.stopReveal();
+    };
+    const signs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+    for (const sign of signs)
+      root.addEventListener(sign, byHand, { passive: true });
+    return () => {
+      for (const sign of signs) root.removeEventListener(sign, byHand);
+    };
+  });
+  /** Read the list from a passage on and show that passage, or the next one. */
+  async function readFrom(ordinal: number) {
+    if (!payload.items.some((item) => item.ordinal === ordinal)) {
+      const result = await generationStore
+        .load({
+          ...loadOptions(),
+          startOrdinal: Math.max(0, ordinal - 10)
+        })
+        .catch(() => undefined);
+      if (!result || result.discarded) return;
+      await applyLoadResult(result);
+    }
+    const row =
+      payload.items.find((item) => item.ordinal >= ordinal) ??
+      payload.items.at(-1);
+    if (row) await revealSegment(row.id, 'center');
+    return row;
+  }
+
+  async function backToVoice() {
+    followPlayback = true;
+    const playing = workspaceState.items.find(
+      (item) => item.id === playback.activePlayingId
+    );
+    if (playing?.ordinal !== undefined) await readFrom(playing.ordinal);
+  }
+
+  let wantedNumber = $state<number | null>(null);
+  function goToSegment(event: SubmitEvent) {
+    event.preventDefault();
+    if (!wantedNumber) return;
+    const wanted = Math.max(1, Math.trunc(wantedNumber));
+    const number =
+      filter === 'all' && !searchQuery
+        ? Math.min(wanted, payload.total)
+        : wanted;
+    afterDraft(() => {
+      followPlayback = false;
+      void readFrom(number - 1).then((row) => {
+        if (!row) return;
+        selectedRow = row.id;
+        wantedNumber = row.ordinal + 1;
+        const address = new URL(page.url);
+        address.searchParams.set('segment', String(row.ordinal + 1));
+        replaceState(address, page.state);
+      });
+    });
+  }
   const playlistActive = $derived(playback.active);
   const playlistPaused = $derived(playback.paused);
   const activePlayingId = $derived(playback.activePlayingId);
@@ -2075,12 +2243,15 @@
 
   async function togglePlaylistPlayback() {
     if (generationStore.status === 'idle') {
-      await load(true, false);
+      await load();
       if (generationStore.error) return;
     }
     // Starting the playlist takes over audibility: drop any mounted row
     // preview so the previous take stops with its unmounted element.
-    if (!playback.active) previewSegmentId = '';
+    if (!playback.active) {
+      previewSegmentId = '';
+      workspaceState.playFromList();
+    }
     playback.toggle(selectedRow);
   }
 
@@ -2088,6 +2259,7 @@
     // Controller playback (keyboard shortcut, reading view, popovers) also
     // takes over: unmount the row preview so it stops.
     previewSegmentId = '';
+    workspaceState.playFromList();
     const queued = workspaceState.items.find(
       (candidate) => candidate.id === item.id
     );
@@ -2118,7 +2290,7 @@
     const task = generationStore.runs.find(
       (item) => item.id === take.generation_task_run_id
     );
-    const tts = task?.settings_snapshot?.tts as
+    const tts = (task?.settings_snapshot?.tts ?? task?.speech_settings) as
       Record<string, unknown> | undefined;
     const alternate = tts
       ? [...new Set([tts.service, tts.model, tts.voice].filter(Boolean))].join(
@@ -2201,7 +2373,7 @@
       generationStore.removeRun(selectedHistoryRun.id);
       settingsSourceRunId = '';
       selectedRunId = '';
-      await load(true, false);
+      await load();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -2234,16 +2406,12 @@
 
   async function searchAllMatches(controller: AbortController) {
     searchItems = [];
-    if (!searchQuery) {
-      searchLoading = false;
-      await load(true, false);
-      return;
-    }
     // The full-plan scan below only runs for a live query. A hidden panel
     // always clears its query on close, so it never triggers this path.
-    if (!searchOpen) {
+    // Opening the panel or showing the other text changes no rows.
+    if (!searchQuery || !searchOpen) {
       searchLoading = false;
-      await load(true, false);
+      if (!generationStore.shows(loadOptions())) await load();
       return;
     }
     searchLoading = true;
@@ -2283,7 +2451,7 @@
         if (page.next_cursor == null) break;
         query.set('cursor', String(page.next_cursor));
       } while (!controller.signal.aborted);
-      await load(true, false);
+      await load();
       if (!controller.signal.aborted) searchItems = items;
     } catch (caught) {
       if (!controller.signal.aborted) error = errorMessage(caught);
@@ -2314,7 +2482,7 @@
     selectedRows = [];
     selectionAnchor = '';
     stopPlayback();
-    await load(true, false);
+    await load();
     if (selectedRun) settingsSourceRunId = selectedRun.id;
   }
 
@@ -2336,7 +2504,7 @@
     selectedRows = [];
     selectionAnchor = '';
     stopPlayback();
-    await load(true, false);
+    await load();
   }
 
   // Adopt an edit-copy (R1 -> R2) returned by a bulk save: remap
@@ -2374,9 +2542,9 @@
           ? { ...item, ...fresh, id: idMap.get(item.id) ?? item.id }
           : item;
       });
-      await load(true, true);
+      await load();
       if (copiedRevision && payload.plan_revision_id !== copiedRevision) {
-        await load(true, true);
+        await load();
       }
       if (copiedRevision && payload.plan_revision_id !== copiedRevision) {
         throw new Error(
@@ -2454,15 +2622,9 @@
     const item = searchItems[match.itemIndex];
     if (!item) return;
     if (!payload.items.some((row) => row.id === item.id)) {
-      applyLoadResult(
+      await applyLoadResult(
         await generationStore.load({
-          filter,
-          selectedRunId,
-          selectedRunVersionId,
-          search: searchParams,
-          audioVersionSide,
-          reset: true,
-          preserveLoaded: false,
+          ...loadOptions(),
           startOrdinal: item.ordinal
         })
       );
@@ -2770,7 +2932,7 @@
 
   onMount(() => {
     workspaceState.loadFromView = async () => {
-      await Promise.all([load(false), speechOptions.refreshSettings()]);
+      await Promise.all([loadNext(), speechOptions.refreshSettings()]);
       await tick();
     };
     if (settingsSourceRunId)
@@ -2794,7 +2956,7 @@
     const visible = () => {
       if (document.visibilityState === 'visible') {
         generationStore.reconcileActivity();
-        void load(true, true);
+        void load();
         void speechOptions.refreshSettings();
       }
     };
@@ -2817,6 +2979,7 @@
       () => document.visibilityState !== 'hidden'
     );
     return () => {
+      disposed = true;
       rememberView();
       workspaceState.loadFromView = null;
       // The project retains only the compact audio queue while it is playing.
@@ -2849,7 +3012,7 @@
           entries.some((entry) => entry.isIntersecting) &&
           !generationStore.paging
         )
-          void load(false);
+          void loadNext();
       },
       { root: segmentScrollRoot, rootMargin: '0px 0px 400px 0px' }
     );
@@ -2948,7 +3111,7 @@
         () => {
           if (document.visibilityState !== 'hidden') {
             generationStore.reconcileActivity();
-            void load(true, true);
+            void load();
           }
         },
         appState.eventsHealthy ? 10_000 : 2_500
@@ -3030,7 +3193,7 @@
       <a
         class="btn btn-sm btn-secondary"
         href={`/sessions/${encodeURIComponent(sessionId)}/speech`}
-        >Annotate &amp; review</a
+        >Speakers &amp; delivery</a
       >
       <span
         class="drawer-summary muted min-w-0 whitespace-nowrap text-xs"
@@ -3041,6 +3204,16 @@
             'Active mix'}{#if headerAssembly}
             · output {headerAssembly.status}{/if}{/if}</span
       >
+      {#if headerTotal > 20}<form onsubmit={goToSegment}>
+          <label class="muted flex items-center gap-2 text-xs whitespace-nowrap"
+            >Go to segment <input
+              type="number"
+              min="1"
+              bind:value={wantedNumber}
+              class="input input-sm w-20"
+            /></label
+          >
+        </form>{/if}
       {#if selectedRunUsage?.commercial}<span class="cost-pill"
           >{selectedRunUsage.estimated ? 'Est.' : ''}
           {selectedRunCost}{selectedRunUsage.has_unpriced_usage
@@ -3060,12 +3233,12 @@
         >
           <span style={`width:${progressPercent(headerRun.progress)}%`}></span>
         </div>
-        <span class="muted text-[.65rem] tabular-nums"
+        <span class="muted text-xs tabular-nums"
           >{progressPercent(headerRun.progress)}%</span
         >
         {#if headerRun.progress_detail || ['queued', 'running'].includes(headerRun.status)}
           <span
-            class="activity-detail muted text-[.65rem]"
+            class="activity-detail muted text-xs"
             title={headerRun.progress_detail ?? ''}
             >{headerRun.progress_detail ??
               (headerRun.status === 'queued'
@@ -3086,12 +3259,12 @@
           <span style={`width:${progressPercent(headerAssembly.progress)}%`}
           ></span>
         </div>
-        <span class="muted text-[.65rem] tabular-nums"
+        <span class="muted text-xs tabular-nums"
           >{progressPercent(headerAssembly.progress)}%</span
         >
         {#if headerAssembly.progress_detail || headerAssembly.status === 'queued'}
           <span
-            class="activity-detail muted text-[.65rem]"
+            class="activity-detail muted text-xs"
             title={headerAssembly.progress_detail ?? ''}
             >{headerAssembly.progress_detail ??
               'Waiting for an available worker'}</span
@@ -3100,7 +3273,7 @@
       {/if}
       {#if !simpleMode && boundaryRiskCount > 0}
         <button
-          class="boundary-flags inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/25 bg-amber-500/12 px-2.5 py-1 text-[.62rem] font-semibold text-[var(--ink)] hover:bg-amber-500/20"
+          class="boundary-flags inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--warning-soft)]"
           aria-pressed={filter === 'boundary_flags'}
           aria-label={`Show ${boundaryRiskCount} flagged speech blocks`}
           onclick={() =>
@@ -3153,6 +3326,12 @@
             title="Stop playlist"
             aria-label="Stop playlist"><Square size={14} /></button
           >
+          {#if !followPlayback || !playingHere}<button
+              onclick={() => void backToVoice()}
+              class="action"
+              title="Show what is being read and go along with it"
+              >Back to the voice</button
+            >{/if}
         {/if}
       </div>
       <ProjectSoundControls
@@ -3384,7 +3563,7 @@
                         'cancel_requested'
                       ].includes(run?.status ?? '')}
                     beforeReview={settlePlanReviewEdits}
-                    onrefresh={() => load(true, false)}
+                    onrefresh={() => load()}
                   />{/key}{/if}
               <button
                 type="button"
@@ -3426,7 +3605,7 @@
             });
             selectedRunId = '';
             settingsSourceRunId = '';
-            await load(true, false);
+            await load();
           }}
           onrestore={(revisionId) =>
             reviseSpeechBlocks({
@@ -3471,6 +3650,7 @@
         {#if run?.status === 'paused'}
           <button
             onclick={() => action('resume')}
+            disabled={runActionBusy}
             class="action"
             title="Continue the paused run with its saved voice and settings"
             ><Play size={14} /> Resume previous run</button
@@ -3478,6 +3658,7 @@
         {:else if run && ['queued', 'running'].includes(run.status)}
           <button
             onclick={() => action('pause')}
+            disabled={runActionBusy}
             class="action icon-action"
             title="Stop safely after the current segment"
             aria-label="Stop safely after the current segment"
@@ -3485,6 +3666,7 @@
           >
           <button
             onclick={() => action('cancel')}
+            disabled={runActionBusy}
             class="action icon-action text-[var(--danger)]"
             title="Cancel generation run immediately"
             aria-label="Cancel generation run immediately"
@@ -3534,7 +3716,7 @@
             <select
               value={selectedRunId}
               onchange={changeSelectedRun}
-              class="mini max-w-[22rem]"
+              class="input input-sm max-w-[22rem]"
             >
               <option value="">Active mix · current selections</option>
               {#each runs as item}<option value={item.id}
@@ -3544,6 +3726,14 @@
                 >{/each}
             </select>
           </label>
+          {#if olderRuns}<button
+              class="action"
+              disabled={generationStore.historyLoading}
+              onclick={() => void generationStore.loadHistory()}
+              >{generationStore.historyLoading
+                ? 'Reading older runs…'
+                : 'Older runs'}</button
+            >{/if}
           <button
             onclick={deleteSelectedRun}
             disabled={loading ||
@@ -3723,14 +3913,14 @@
             onchoose={(side) => {
               audioVersionSide = side;
               stopPlayback();
-              void load(true, false);
+              void load();
             }}
             onundone={(updated) => {
               generationStore.upsertRun(updated);
               selectedRunId = '';
               selectedRunVersionId = '';
               audioVersionSide = 'after';
-              void load(true, false);
+              void load();
             }}
           />
         </div>
@@ -3768,10 +3958,7 @@
             }))
           )}
         />
-        {#if searchQuery}<p
-            class="muted mt-1 px-1 text-[.65rem]"
-            aria-live="polite"
-          >
+        {#if searchQuery}<p class="muted mt-1 px-1 text-xs" aria-live="polite">
             {searchLoading
               ? 'Searching the complete plan…'
               : `${searchItems.length} matching segments across the complete plan · ${isVoiceover ? (searchField === 'spoken' ? 'TTS text' : 'Cue text') : searchField === 'spoken' ? 'spoken overrides' : 'script text'}`}
@@ -3809,14 +3996,14 @@
       </div>
     {:else if selectedAssembly?.status === 'stale'}
       <div
-        class="border-b border-amber-400/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700"
+        class="border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-2 text-xs text-[var(--warning)]"
       >
         The output is out of date because segment order, chapter boundaries,
         silence, or selected takes changed. Reassemble to apply the changes.
       </div>
     {:else if selectedAssembly?.status === 'failed'}
       <div
-        class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-[var(--danger)]"
+        class="border-b border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
       >
         <FailureText
           text={`Assembly failed: ${selectedAssembly.error_message}`}
@@ -3826,7 +4013,7 @@
 
     {#if run?.status === 'failed' || latestFailure}
       <div
-        class="border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs text-[var(--danger)]"
+        class="border-b border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
       >
         <FailureText
           text={`Generation failed: ${
@@ -3884,12 +4071,40 @@
         >
       </div>
     {/each}
-    {#if error && !failedEdits.some((edit) => edit.message === error)}<p
-        class="p-3 text-sm text-[var(--danger)]"
+    {#if error && !failedEdits.some((edit) => edit.message === error)}<div
+        class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
         role="alert"
       >
-        {error}
-      </p>{/if}
+        <p class="min-w-0 flex-1">{error}</p>
+        <button type="button" class="action" onclick={() => (error = '')}
+          >Dismiss</button
+        >
+      </div>{/if}
+    {#if workspaceState.error}<div
+        class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
+        role="alert"
+      >
+        <p class="min-w-0 flex-1">{workspaceState.error}</p>
+        <button
+          type="button"
+          class="action"
+          onclick={() => (workspaceState.error = '')}>Dismiss</button
+        >
+      </div>{/if}
+    {#if generationStore.error}<div
+        class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
+        role="alert"
+      >
+        <p class="min-w-0 flex-1">
+          The passages could not be read. {generationStore.error}
+        </p>
+        <button
+          type="button"
+          class="action"
+          disabled={generationStore.loading || generationStore.paging}
+          onclick={() => load()}>Try again</button
+        >
+      </div>{/if}
     {#if speechOptions.error || speakerNamesError}
       <div
         class="flex flex-wrap items-center gap-3 p-3 text-sm text-[var(--danger)]"
@@ -4004,6 +4219,7 @@
               showPassageBoundaries={!simpleMode && showPassageBoundaries}
               onpassage={inspectPassage}
               items={payload.items}
+              {activePlayingId}
               {pendingGeneration}
               {selectedRows}
               loading={loading || inspectorDirty || inspectorPending}
@@ -4093,13 +4309,9 @@
             <button
               class="btn btn-secondary"
               disabled={generationStore.paging}
-              onclick={() => load(false)}
+              onclick={() => loadNext()}
             >
-              {generationStore.paging
-                ? 'Loading segments…'
-                : generationStore.error
-                  ? 'Retry loading segments'
-                  : 'Load more'}
+              {generationStore.paging ? 'Loading segments…' : 'Load more'}
             </button>
           </div>
         {/if}
@@ -4199,7 +4411,7 @@
       <div class="mt-5 grid gap-4 sm:grid-cols-2">
         <label class="text-sm font-semibold"
           >Model
-          <select bind:value={rvcModel} class="field mt-1 w-full"
+          <select bind:value={rvcModel} class="input mt-1 w-full"
             ><option value="">Choose a model</option
             >{#each rvcModels as item}<option value={item}>{item}</option
               >{/each}</select
@@ -4212,12 +4424,12 @@
             min="-24"
             max="24"
             bind:value={rvcPitch}
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
           /></label
         >
         <label class="text-sm font-semibold"
           >Pitch detector
-          <select bind:value={rvcF0} class="field mt-1 w-full"
+          <select bind:value={rvcF0} class="input mt-1 w-full"
             ><option value="rmvpe">RMVPE</option><option value="harvest"
               >Harvest</option
             ><option value="crepe">CREPE</option><option value="pm">PM</option
@@ -4232,7 +4444,7 @@
             max="1"
             step="0.05"
             bind:value={rvcIndexRate}
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
           /></label
         >
       </div>
@@ -4348,7 +4560,7 @@
       min-height: max(2.75rem, 44px);
       min-width: max(2.75rem, 44px);
     }
-    .run-picker .mini {
+    .run-picker select {
       max-width: calc(100vw - 8rem);
     }
   }
@@ -4402,7 +4614,7 @@
     border-radius: 999px;
     background: var(--accent-soft);
     padding: 0.28rem 0.55rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 700;
     color: var(--ink);
   }
@@ -4413,7 +4625,7 @@
     border: 1px solid var(--line);
     border-radius: 0.55rem;
     padding: 0.4rem 0.6rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .action.primary {
@@ -4469,7 +4681,7 @@
     gap: 0.5rem;
     padding: 0.4rem 0.6rem;
     border-radius: 0.45rem;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--ink);
     text-align: left;
@@ -4489,11 +4701,9 @@
   }
   .dropdown-section-title {
     padding: 0.25rem 0.5rem 0.15rem;
-    font-size: 0.6rem;
+    font-size: 0.8125rem;
     font-weight: 700;
-    text-transform: uppercase;
     color: var(--muted);
-    letter-spacing: 0.04em;
   }
   .dropdown-divider {
     height: 1px;
@@ -4505,7 +4715,7 @@
     border-radius: 0.45rem;
     background: var(--paper);
     padding: 0.3rem 0.45rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   @media (prefers-reduced-motion: reduce) {
     .generation-workspace {

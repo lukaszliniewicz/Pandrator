@@ -105,9 +105,9 @@ test('tts save adopts the edit-copy revision before first regenerate', async ({
   };
 
   let patchSeen = false;
-  // The drawer retries the authoritative reload once, so the first two
-  // list GETs after the save answer with the delayed stale R1 payload.
-  let staleListsRemaining = 2;
+  // Until the page says so, lists read after the save answer with the
+  // delayed stale R1 payload, however often the page tries again.
+  let staleLists = true;
   await page.route(
     '**/api/v1/sessions/*/generation-segments*',
     async (route) => {
@@ -145,10 +145,8 @@ test('tts save adopts the edit-copy revision before first regenerate', async ({
         text: string;
         optimized_text: string | null;
       }) => (field === 'spoken' ? item.optimized_text || item.text : item.text);
-      if (!url.searchParams.has('fields') && staleListsRemaining > 0) {
-        // Delayed stale R1 response racing the authoritative post-save reload
-        // (and its single retry).
-        staleListsRemaining -= 1;
+      if (!url.searchParams.has('fields') && staleLists) {
+        // Delayed stale R1 response racing the authoritative post-save reload.
         await new Promise((resolve) => setTimeout(resolve, 700));
         await route.fulfill({
           contentType: 'application/json',
@@ -214,6 +212,7 @@ test('tts save adopts the edit-copy revision before first regenerate', async ({
   await expect(
     page.getByText('The speech plan changed during save.').first()
   ).toBeVisible();
+  staleLists = false;
 
   // Recover on the authoritative R2 revision, then regenerate first try.
   await page.getByRole('button', { name: 'Search and replace' }).click();

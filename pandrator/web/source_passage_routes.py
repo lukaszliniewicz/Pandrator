@@ -15,6 +15,7 @@ from .logical_passages import (
     rebuild_source_passages_branch,
 )
 from .models import SessionRecord
+from .request_errors import error_message
 from .route_context import RouteContext
 from .schemas import SourcePassagePreviewRequest, SourcePassageRebuildRequest
 from .settings_policy import RevisionConflict
@@ -48,7 +49,7 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
                     passage_status(session, session_id, artifact_id)
                 )
         except KeyError:
-            return error_response("not_found", "Session or source not found.", 404)
+            return error_response("not_found", "Project or source not found.", 404)
         except PassageIneligibleSource as error:
             return error_response("ineligible_source", str(error), 422)
 
@@ -62,7 +63,7 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
                 request.get_json(silent=True) or {}
             )
         except ValueError as error:
-            return error_response("validation_error", str(error), 422)
+            return error_response("validation_error", error_message(error), 422)
         try:
             with database.session() as session:
                 record = session.get(SessionRecord, session_id)
@@ -77,11 +78,11 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
                     )
                 )
         except KeyError:
-            return error_response("not_found", "Session or source not found.", 404)
+            return error_response("not_found", "Project or source not found.", 404)
         except PassageIneligibleSource as error:
             return error_response("ineligible_source", str(error), 422)
         except (TypeError, ValueError) as error:
-            return error_response("validation_error", str(error), 422)
+            return error_response("validation_error", error_message(error), 422)
 
     @app.post(
         "/api/v1/sessions/<session_id>/sources/<artifact_id>/passages/rebuild"
@@ -93,7 +94,7 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
                 request.get_json(silent=True) or {}
             )
         except ValueError as error:
-            return error_response("validation_error", str(error), 422)
+            return error_response("validation_error", error_message(error), 422)
         raw_key = str(request.headers.get("Idempotency-Key") or "").strip()
         body = payload.model_dump(mode="json")
         try:
@@ -162,12 +163,12 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
             response.status_code = 201
             return response
         except KeyError:
-            return error_response("not_found", "Session or source not found.", 404)
+            return error_response("not_found", "Project or source not found.", 404)
         except PassageIneligibleSource as error:
             return error_response("ineligible_source", str(error), 422)
         except (PassageRevisionConflict, RevisionConflict) as error:
             return error_response("revision_conflict", str(error), 409)
         except (TypeError, ValueError) as error:
-            return error_response("validation_error", str(error), 422)
+            return error_response("validation_error", error_message(error), 422)
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return idempotency_error(error)

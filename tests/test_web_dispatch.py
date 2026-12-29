@@ -1769,7 +1769,7 @@ class DispatchWebTests(unittest.TestCase):
             json={
                 "lease_token": claim["lease_token"],
                 "response_text": json.dumps(
-                    {"operations": [{"action": "delete", "ids": [1, 2], "texts": []}]}
+                    {"operations": [{"action": "delete", "cue_ids": [1, 2], "texts": []}]}
                 ),
             },
             headers=self._headers("remove-all-submit-key"),

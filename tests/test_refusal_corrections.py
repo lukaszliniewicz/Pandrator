@@ -467,3 +467,55 @@ def test_rate_limit_wait_sentence_covers_minutes_hours_and_singular():
         "The provider's rate limit ends in about 3 hours, and Pandrator "
         "waits at most 5 minutes. Continue the run after that."
     )
+
+
+@pytest.mark.parametrize("stage", ["correction", "translation"])
+@pytest.mark.parametrize("finish_reason", ["stop", "length"])
+def test_unusable_answers_leave_what_they_cost(stage, finish_reason):
+    from pandrator.logic.dubbing import llm_correction, llm_translation
+    from pandrator.logic.llm_handler import ChatCompletionResult
+
+    calls = []
+
+    def completion(**_kwargs):
+        calls.append(1)
+        return ChatCompletionResult(
+            content="not json",
+            finish_reason=finish_reason,
+            usage={"prompt_tokens": 4, "completion_tokens": 2, "provider_response_count": 1},
+            cost=0.03,
+            cost_source="fixture",
+        )
+
+    run, model = (
+        (llm_correction.correct_srt_content, "correction_model")
+        if stage == "correction"
+        else (llm_translation.translate_srt_content, "translation_model")
+    )
+    with pytest.raises(ValueError) as raised:
+        run(
+            "1\n00:00:01,000 --> 00:00:02,000\nHello world.\n",
+            {
+                model: "custom:lm/m",
+                "original_language": "English",
+                "target_language": "de",
+                "translation_backend": "llm",
+                "llm_provider_configs": [
+                    {
+                        "id": "lm",
+                        "name": "lm",
+                        "provider": "openai",
+                        "api_base": "http://127.0.0.1:9/v1",
+                        "is_custom": True,
+                        "models": ["m"],
+                    }
+                ],
+            },
+            completion_func=completion,
+        )
+
+    # A cut-off answer would be cut off again, so it is asked for only once.
+    assert len(calls) == (1 if finish_reason == "length" else 3)
+    spent = raised.value.result
+    assert spent.cost == pytest.approx(0.03 * len(calls))
+    assert spent.usage["provider_response_count"] == len(calls)

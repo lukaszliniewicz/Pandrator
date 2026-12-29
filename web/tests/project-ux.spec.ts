@@ -459,3 +459,95 @@ test('mobile project tools and the annotation workspace remain usable at 390 and
     fullPage: true
   });
 });
+
+test('the workflow dialog saves again after half a save and after somebody else saved', async ({
+  page
+}) => {
+  const { id, headers } = await project(page);
+  const outcomeUrl = `/api/v1/sessions/${id}/outcome-plan`;
+  type Outcome = {
+    workflow_kind: string;
+    transformations: Record<string, boolean>;
+    inputs: Record<string, string>;
+  };
+  const outcome = async (): Promise<{ revision: number; value: Outcome }> =>
+    (await page.request.get(outcomeUrl)).json();
+  const change = async (edit: (value: Outcome) => void) => {
+    const plan = await outcome();
+    edit(plan.value);
+    const saved = await page.request.put(outcomeUrl, {
+      headers: { ...headers, 'If-Match': `"${plan.revision}"` },
+      data: { value: plan.value }
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+  };
+  await change((value) => {
+    value.transformations.correct = true;
+    value.transformations.generate_audio = true;
+    value.inputs = { ...value.inputs, generation: 'source' };
+  });
+  let failures = 1;
+  await page.route(`**/api/v1/sessions/${id}/settings/text`, (route) =>
+    route.request().method() === 'PATCH' && failures-- > 0
+      ? route.fulfill({
+          status: 503,
+          json: { error: { code: 'busy', message: 'The disk is busy.' } }
+        })
+      : route.fallback()
+  );
+  await page.goto(`/sessions/${id}`);
+  const open = page.getByRole('button', { name: 'Customize workflow' }).first();
+  const dialog = page.getByRole('dialog', {
+    name: 'Choose transformations and deliverables'
+  });
+  const save = dialog.getByRole('button', { name: 'Save workflow' });
+  await expect(async () => {
+    await open.click();
+    await expect(save).toBeEnabled({ timeout: 2000 });
+  }).toPass();
+
+  // The workflow is stored, the length of the passages is not.
+  await dialog.getByRole('checkbox', { name: 'Create RVC variants' }).uncheck();
+  await dialog
+    .getByRole('combobox', { name: /Length policy/ })
+    .selectOption('manual');
+  await save.click();
+  await expect(dialog.getByRole('alert').last()).toContainText('busy');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+
+  // Correction is switched off here while somebody else chooses to work from it.
+  await open.click();
+  await dialog
+    .getByRole('checkbox', { name: 'Correct same-language subtitles' })
+    .uncheck();
+  await change((value) => {
+    value.inputs.generation = 'correction';
+  });
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('changed elsewhere');
+  await expect(
+    dialog.getByRole('combobox', { name: 'Generation input' })
+  ).toHaveValue('source');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  const { value } = await outcome();
+  expect(value.transformations.correct).toBe(false);
+  expect(value.inputs.generation).toBe('source');
+
+  // A voiceover becomes subtitles elsewhere: nothing for speech stays on unseen.
+  await open.click();
+  await dialog.getByRole('checkbox', { name: 'Create RVC variants' }).check();
+  await change((next) => {
+    next.workflow_kind = 'subtitles';
+    next.transformations.generate_audio = false;
+  });
+  await save.click();
+  // Beside the notice that there is no RVC on this computer.
+  await expect(
+    dialog.getByRole('alert').filter({ hasText: 'changed elsewhere' })
+  ).toBeVisible();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect((await outcome()).value.transformations.rvc).toBe(false);
+});

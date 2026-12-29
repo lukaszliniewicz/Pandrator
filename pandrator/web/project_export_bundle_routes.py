@@ -12,6 +12,7 @@ from .project_export_bundles import (
     ProjectExportBundleService,
 )
 from .project_operations import ProjectOperationError
+from .request_errors import error_message, not_found_response, validation_error_message
 from .settings_policy import RevisionConflict
 
 
@@ -124,9 +125,9 @@ def register_project_export_bundle_routes(app, context) -> None:
                 )
             payload = model.model_validate(request.get_json(silent=True) or {}) if model else None
             result = callback(payload, principal, target)
-        except ValidationError:
+        except ValidationError as error:
             return context.guards.error_response(
-                "validation_error", "Invalid project export bundle request.", 422
+                "validation_error", validation_error_message(error), 422
             )
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return context.guards.error_response(error.code, services.redactor.redact(error), 409)
@@ -148,8 +149,10 @@ def register_project_export_bundle_routes(app, context) -> None:
             return context.guards.error_response(
                 "revision_conflict", services.redactor.redact(error), 409
             )
-        except KeyError:
-            return context.guards.error_response("not_found", "Project operation not found.", 404)
+        except KeyError as error:
+            return not_found_response(
+                error, "Project operation not found.", context.guards.error_response
+            )
         except ValueError as error:
             code = (
                 "idempotency_key_required"
@@ -158,7 +161,7 @@ def register_project_export_bundle_routes(app, context) -> None:
             )
             return context.guards.error_response(
                 code,
-                services.redactor.redact(error),
+                services.redactor.redact(error_message(error)),
                 400 if code == "idempotency_key_required" else 422,
             )
         if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], int):

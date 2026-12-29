@@ -86,7 +86,7 @@
         skipKindStep = false;
         wizard = true;
       }}
-      class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-white"
+      class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-3 text-sm font-semibold text-white"
       ><CirclePlus size={18} /> New project</button
     >
   </header>
@@ -107,15 +107,7 @@
           Administrator can add one under Providers &amp; services.
         </p>
       {/if}
-    </section>{:else if transcriptionMissing}<p
-      class="surface mt-8 rounded-2xl p-5 text-sm"
-    >
-      Nothing here can transcribe yet, which projects from a recording or a
-      video need.
-      <a class="font-semibold text-[var(--accent)]" href="/?setup=1"
-        >Choose who transcribes</a
-      >
-    </p>{/if}
+    </section>{/if}
   <section class="mt-9 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
     <button onclick={() => start('audiobook')} class="task"
       ><BookOpenText size={26} />
@@ -140,20 +132,30 @@
       </p></button
     >
   </section>
-  <a
-    href="/transcribe"
-    class="surface mt-5 flex items-center gap-4 rounded-xl p-5 hover:bg-[var(--accent-soft)]"
+  <div
+    class="surface mt-5 flex flex-wrap items-center gap-x-4 rounded-xl hover:bg-[var(--accent-soft)]"
   >
-    <AudioLines size={24} />
-    <span
-      ><strong class="block">Quick Transcribe</strong><span
-        class="muted text-sm"
-        >Upload or record audio. Get text or subtitles without creating a
-        project.</span
-      ></span
+    <a
+      href="/transcribe"
+      class="flex min-w-0 flex-1 basis-60 items-center gap-4 p-5"
     >
-    <ChevronRight size={18} class="ml-auto shrink-0" />
-  </a>
+      <AudioLines size={24} class="shrink-0" />
+      <!-- Known a moment after the page: the same lines, so nothing moves. -->
+      <span
+        ><strong class="block">Quick Transcribe</strong><span
+          class="muted text-sm"
+          >{transcriptionMissing && !speechMissing
+            ? 'Nothing here can transcribe yet. Projects from a recording or a video need it too.'
+            : 'Upload or record audio. Get text or subtitles without creating a project.'}</span
+        ></span
+      >
+      <ChevronRight size={18} class="ml-auto shrink-0" />
+    </a>
+    {#if transcriptionMissing && !speechMissing}<a
+        class="px-5 pb-5 text-sm font-semibold text-[var(--accent)] sm:pb-0"
+        href="/?setup=1">Choose who transcribes</a
+      >{/if}
+  </div>
   <div class="mt-10">
     <BackgroundWorkStatus jobs={appState.jobs} brief />
     <section>
@@ -169,9 +171,7 @@
         {#if appState.snapshotLoading && !appState.sessions.length}<div
             class="grid min-h-28 place-items-center"
           >
-            <span class="section-label animate-pulse"
-              >Loading recent projects…</span
-            >
+            <span class="section-label">Loading recent projects…</span>
           </div>{:else if projectsFailed}<div class="p-9 text-center text-sm">
             <p role="alert">
               Your projects could not be loaded. {appState.error}
@@ -226,11 +226,10 @@
     align-items: flex-start;
     min-height: 12rem;
     border: 1px solid var(--line);
-    border-radius: 1.5rem;
+    border-radius: 1rem;
     background: var(--paper-strong);
     padding: 1.5rem;
     text-align: left;
-    box-shadow: var(--shadow);
   }
   .task :global(svg) {
     color: var(--accent);
@@ -248,6 +247,5 @@
   }
   .task:hover {
     border-color: var(--accent);
-    transform: translateY(-2px);
   }
 </style>

@@ -60,18 +60,31 @@ export type GenerationLoadOptions = {
   selectedRunId: string;
   selectedRunVersionId?: string;
   audioVersionSide?: 'before' | 'after';
-  reset?: boolean;
-  preserveLoaded?: boolean;
   search?: URLSearchParams;
+  /** Read the list again from this passage, wherever the person is in it. */
   startOrdinal?: number;
   visibleOrdinals?: { start: number; end: number };
+  /** The first passage on the screen, and how far it is below the edge. */
+  place?: GenerationPlace;
 };
+
+export type GenerationPlace = { ordinal: number; top: number };
 
 export type GenerationLoadResult = {
   selectedRunId: string;
   /** A canceled or superseded request must not restore its old view selection. */
   discarded?: boolean;
+  /** Other rows were read around the place the person was at: show it again. */
+  place?: GenerationPlace;
 };
+
+const EVERY_PASSAGE = 'all|';
+
+/** Runs read with the page; the others on request. */
+export const NEWEST_RUNS = 25;
+
+/** Rows read before the place, so that there is something to scroll up to. */
+const ROWS_BEFORE_PLACE = 10;
 
 const ACTIVE_RUN_STATUS_PRIORITY = [
   'running',
@@ -98,6 +111,7 @@ export class GenerationStore {
   status = $state<LoadState>('idle');
   error = $state('');
   private loadedScope = '';
+  private loadedList = '';
   startOrdinal = $state(0);
   paging = $state(false);
   historyLoading = $state(false);
@@ -136,14 +150,27 @@ export class GenerationStore {
     this.cacheEpoch += 1;
   }
 
+  /** Which passages are listed. */
+  private list(options: GenerationLoadOptions) {
+    return [options.filter, options.search?.toString() ?? ''].join('|');
+  }
+
+  /** Which passages are listed, and whose recordings are shown with them. */
   private scope(options: GenerationLoadOptions) {
     return [
-      options.filter,
+      this.list(options),
       options.selectedRunId,
       options.selectedRunVersionId ?? '',
-      options.audioVersionSide ?? 'after',
-      options.search?.toString() ?? ''
+      options.audioVersionSide ?? 'after'
     ].join('|');
+  }
+
+  /** Whether the loaded rows are already the ones these choices ask for. */
+  shows(options: GenerationLoadOptions) {
+    return (
+      ['ready', 'empty', 'stale'].includes(this.status) &&
+      this.scope(options) === this.loadedScope
+    );
   }
 
   pageQuery(options: GenerationLoadOptions, cursor = 0, limit = 100) {
@@ -179,7 +206,7 @@ export class GenerationStore {
     if (this.runsLoaded && !this.runsDirty && !force) return;
     const payload = await generationApi.runs(this.sessionId, signal, {
       view: 'compact',
-      ...(this.historyComplete ? {} : { limit: 25 })
+      ...(this.historyComplete ? {} : { limit: NEWEST_RUNS })
     });
     if (signal?.aborted) return;
     const known = new Map(this.runs.map((run) => [run.id, run]));
@@ -241,13 +268,37 @@ export class GenerationStore {
     return task;
   }
 
+  /** The next page below the loaded rows. */
+  loadNext(options: GenerationLoadOptions) {
+    return this.loadPage(options);
+  }
+
+  /** Rows from this place on; from the beginning if the list ends before it. */
+  private async rowsFrom(
+    options: GenerationLoadOptions,
+    cursor: number,
+    signal: AbortSignal
+  ): Promise<{ page: GenerationSegmentPage; cursor: number }> {
+    const page = await generationApi.segments(
+      this.sessionId,
+      this.pageQuery(options, cursor),
+      signal
+    );
+    if (!cursor || page.items.length || !page.total) return { page, cursor };
+    return this.rowsFrom(options, 0, signal);
+  }
+
+  /**
+   * Read what the choices ask for. The same rows are renewed where they are.
+   * Other recordings, another version of the plan, or all passages after a
+   * filter or a search, are read around the place the person is at. Another
+   * filter or search starts at the beginning.
+   */
   async load(options: GenerationLoadOptions): Promise<GenerationLoadResult> {
-    if (options.reset === false) return this.loadPage(options);
-    if (
-      options.preserveLoaded !== false &&
-      this.scope(options) === this.loadedScope &&
-      this.pagePromise
-    ) {
+    const renews = () =>
+      options.startOrdinal === undefined &&
+      this.scope(options) === this.loadedScope;
+    if (renews() && this.pagePromise) {
       await this.pagePromise.catch(() => undefined);
       if (this.scope(options) !== this.loadedScope)
         return {
@@ -260,7 +311,14 @@ export class GenerationStore {
     this.controller = controller;
     const epoch = this.loadEpoch;
     const scope = this.scope(options);
-    const keep = options.preserveLoaded !== false && scope === this.loadedScope;
+    const keep = renews();
+    const list = this.list(options);
+    const staysPut =
+      Boolean(this.loadedList) &&
+      (list === this.loadedList || list === EVERY_PASSAGE);
+    const around = options.place
+      ? Math.max(0, options.place.ordinal - ROWS_BEFORE_PLACE)
+      : 0;
     const previous = this.payload;
     this.status = previous.total ? 'stale' : 'loading';
     this.error = '';
@@ -277,30 +335,46 @@ export class GenerationStore {
           selectedRunId: options.selectedRunId,
           discarded: true
         };
-      let cursor = keep ? this.startOrdinal : (options.startOrdinal ?? 0);
       const range =
         keep && previous.items.length ? options.visibleOrdinals : undefined;
-      if (range) cursor = Math.max(0, range.start - 5);
-      const query = this.pageQuery(options, cursor, range ? 250 : 100);
-      if (range) query.set('end_ordinal', String(range.end + 5));
-      const [segments, assembly] = await Promise.all([
-        generationApi.segments(this.sessionId, query, controller.signal),
+      let cursor = range
+        ? Math.max(0, range.start - 5)
+        : keep
+          ? this.startOrdinal
+          : (options.startOrdinal ?? (staysPut ? around : 0));
+      const readRows = async () => {
+        if (!range) return this.rowsFrom(options, cursor, controller.signal);
+        const query = this.pageQuery(options, cursor, 250);
+        query.set('end_ordinal', String(range.end + 5));
+        return {
+          page: await generationApi.segments(
+            this.sessionId,
+            query,
+            controller.signal
+          ),
+          cursor
+        };
+      };
+      const [rows, assembly] = await Promise.all([
+        readRows(),
         generationApi.latestAssembly(this.sessionId, controller.signal)
       ]);
-      let next = segments;
-      // An active plan can change while the user is far down its old rows.
-      // Start the new revision at the beginning rather than adopting a tail.
+      let next = rows.page;
+      cursor = rows.cursor;
+      // Another version of the plan replaces the rows, so a few renewed ones
+      // are not enough. It is read around the place the person is at.
       if (
         keep &&
         previous.plan_revision_id !== next.plan_revision_id &&
-        cursor
+        (cursor || range)
       ) {
-        next = await generationApi.segments(
-          this.sessionId,
-          this.pageQuery(options),
+        const replaced = await this.rowsFrom(
+          options,
+          around,
           controller.signal
         );
-        cursor = 0;
+        next = replaced.page;
+        cursor = replaced.cursor;
       }
       if (controller.signal.aborted || isStaleLoad(epoch, this.loadEpoch))
         return {
@@ -361,13 +435,20 @@ export class GenerationStore {
         this.payload = next;
         this.startOrdinal = cursor;
       }
+      const listed = this.loadedList;
       this.loadedScope = scope;
+      this.loadedList = list;
       if (!merge) this.freshRows.clear();
       for (const item of next.items)
         this.freshRows.set(item.id, this.cacheEpoch);
       this.assembly = assembly.item;
       this.status = this.payload.total ? 'ready' : 'empty';
-      return { selectedRunId: options.selectedRunId };
+      return {
+        selectedRunId: options.selectedRunId,
+        ...(!merge && listed && options.startOrdinal === undefined
+          ? { place: staysPut ? options.place : { ordinal: 0, top: 0 } }
+          : {})
+      };
     } catch (caught) {
       if (controller.signal.aborted)
         return {
@@ -439,11 +520,9 @@ export class GenerationStore {
       )
         return discarded;
       if (page.plan_revision_id !== revision)
-        throw new Error('The speech plan changed. Refresh the segment list.');
+        throw new Error('The speech plan was changed. Read the list again.');
       if (!previous && page.next_cursor != null && page.next_cursor <= cursor)
-        throw new Error(
-          'The segment list did not advance. Retry loading the page.'
-        );
+        throw new Error('The list could not be read any further.');
       const known = new Set(this.payload.items.map((item) => item.id));
       this.payload = {
         ...this.payload,
@@ -745,11 +824,7 @@ export class GenerationStore {
     this.refreshInFlight = true;
     try {
       await this.pagePromise?.catch(() => undefined);
-      const result = await this.load({
-        ...getOptions(),
-        reset: true,
-        preserveLoaded: true
-      });
+      const result = await this.load(getOptions());
       if (!result.discarded) onLoaded(result);
     } catch {
       // The store exposes load failures; event callbacks remain non-throwing.

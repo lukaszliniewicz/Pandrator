@@ -18,7 +18,7 @@
   } from './account-api';
   import { ApiError, ApiMutationAttempt } from './api';
   import { appState } from './app-state.svelte';
-  import { errorMessage } from './errors';
+  import { errorMessage, impossibleAnswer } from './errors';
   import { modalFocus } from './modal-focus';
   import type WorkspaceManagerRecovery from './WorkspaceManagerRecovery.svelte';
 
@@ -52,8 +52,7 @@
   const initialProtected = $derived(
     Boolean(editing && editing.user_id === initialUserId && !namedUserAccess)
   );
-  const fieldClass =
-    'mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 disabled:opacity-60';
+  const fieldClass = 'input mt-1.5 w-full';
 
   onMount(() => {
     if (appState.isAdministrator) void load();
@@ -185,7 +184,7 @@
           result.reset_path
         )
       )
-        throw new Error('The server returned an invalid password setup link.');
+        throw impossibleAnswer('the password link has another form');
       resetLink = result;
       resetName = account.display_name;
       resetUrl = new URL(result.reset_path, window.location.origin).href;

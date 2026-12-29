@@ -58,7 +58,7 @@ def register_subtitle_source_routes(app, services, require_auth, require_scope, 
                 }
             return jsonify(result), 202
         except KeyError:
-            return error_response("not_found", "Session or subtitle source not found.", 404)
+            return error_response("not_found", "Project or subtitle source not found.", 404)
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:

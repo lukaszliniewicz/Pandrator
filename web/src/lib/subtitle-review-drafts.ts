@@ -4,6 +4,7 @@ import type {
   SubtitleSegment
 } from './api-models';
 import { browserStorageKey, onBrowserIdentityReset } from './browser-identity';
+import type { ReviewChange } from './subtitle-review-changes';
 
 /** What a review says, record by record, for telling edits from a baseline. */
 export type ReviewContent = {
@@ -15,6 +16,8 @@ export type ReviewDraft = {
   payload: SubtitleReviewPayload;
   baseline: ReviewContent;
   editableArtifactId: string;
+  /** Changes to an earlier version that wait to be put into this one. */
+  aside?: ReviewChange[];
 };
 /** A draft of an open editor is read from it when needed, not on each edit. */
 const drafts = new Map<string, ReviewDraft | (() => ReviewDraft)>();

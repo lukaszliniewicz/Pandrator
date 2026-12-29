@@ -15,7 +15,10 @@ import {
   type SpeechCatalogueScope
 } from './speech-catalogue-api';
 import type { GenerationControls } from './generation-controls';
-import { admitGeneration } from './generation-admission';
+import {
+  admitGeneration,
+  type AdmissionProgress
+} from './generation-admission';
 import type {
   AgentRun,
   AgentStep,
@@ -68,6 +71,7 @@ import type {
   TtsCompactCatalogue,
   XttsModelCatalogue,
   XttsModelDeletion,
+  StageSelectionReceipt,
   XttsModelUpload,
   VoiceRecord,
   WaveformData,
@@ -75,8 +79,8 @@ import type {
 } from './api-models';
 
 export const mediaEditApi = {
-  state: (sessionId: string) =>
-    apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit`),
+  state: (sessionId: string, signal?: AbortSignal) =>
+    apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit`, { signal }),
   prepare: (sessionId: string, force = false, keepCuts = true) =>
     apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit/prepare`, {
       method: 'POST',
@@ -124,8 +128,19 @@ export const mediaEditApi = {
     apiJson<ItemPage<MediaEditDispatchRun>>(
       `/sessions/${sessionId}/media-edit-dispatch-runs?limit=${limit}`
     ),
-  dispatchRun: (runId: string) =>
-    apiJson<MediaEditDispatchRun>(`/media-edit-dispatch-runs/${runId}`),
+  dispatchRun: (runId: string, signal?: AbortSignal) =>
+    apiJson<MediaEditDispatchRun>(`/media-edit-dispatch-runs/${runId}`, {
+      signal
+    }),
+  cancelDispatch: (runId: string) =>
+    apiJson<MediaEditDispatchRun>(
+      `/media-edit-dispatch-runs/${runId}/terminate`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      }
+    ),
   createDispatch: (sessionId: string, revision: number, instructions: string) =>
     apiJson<MediaEditDispatchRun>(
       `/sessions/${sessionId}/media-edit-dispatch-runs`,
@@ -272,6 +287,7 @@ export const translationProjectApi = {
       expected_project_revision: number;
       action: ProjectOperation['action'];
       export_kind: ProjectOperation['export_kind'];
+      mode?: 'missing' | 'all';
       expected_translation_artifact_ids?: Record<string, string>;
       outputs?: ('dub_audio' | 'dub_video' | 'subtitles')[];
       override_hold_ids?: string[];
@@ -641,7 +657,7 @@ export const sessionApi = {
     typedApiJson<
       '/api/v1/sessions/{sessionId}/stages/{stageKey}/selection',
       'put',
-      WorkflowSnapshot
+      StageSelectionReceipt
     >('/api/v1/sessions/{sessionId}/stages/{stageKey}/selection', 'put', {
       path: { sessionId, stageKey },
       headers: { 'If-Match': `"${revision}"` },
@@ -802,7 +818,7 @@ export const sessionApi = {
     >('/api/v1/sessions/{sessionId}/documents', 'get', {
       path: { sessionId }
     }),
-  agentRuns: (sessionId: string, kind?: string) => {
+  agentRuns: (sessionId: string, kind?: string, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (kind) query.set('kind', kind);
     return typedApiJson<
@@ -811,7 +827,8 @@ export const sessionApi = {
       ItemPage<AgentRun>
     >('/api/v1/sessions/{sessionId}/agent-runs', 'get', {
       path: { sessionId },
-      query
+      query,
+      signal
     });
   },
   createAgentRun: (
@@ -827,13 +844,14 @@ export const sessionApi = {
         body: { source_artifact_id: sourceArtifactId, settings }
       }
     ),
-  agentSteps: (runId: string) =>
+  agentSteps: (runId: string, signal?: AbortSignal) =>
     typedApiJson<
       '/api/v1/agent-runs/{runId}/steps',
       'get',
       ItemPage<AgentStep>
     >('/api/v1/agent-runs/{runId}/steps', 'get', {
-      path: { runId }
+      path: { runId },
+      signal
     }),
   resumeAgentRun: (runId: string) =>
     typedApiJson<
@@ -897,9 +915,10 @@ export const sessionApi = {
       items: result.items.map(flattenSubtitleEvidence)
     }));
   },
-  subtitleEvidenceRecord: (evidenceId: string) =>
+  subtitleEvidenceRecord: (evidenceId: string, signal?: AbortSignal) =>
     apiJson<SubtitleEvidenceProjection>(
-      `/api/v1/subtitle-evidence/${encodeURIComponent(evidenceId)}`
+      `/api/v1/subtitle-evidence/${encodeURIComponent(evidenceId)}`,
+      { signal }
     ).then(flattenSubtitleEvidence),
   requestSubtitleEvidence: (
     sessionId: string,
@@ -1445,7 +1464,8 @@ export const generationApi = {
     speechPlanRevisionId: string | null = null,
     staleOnly = false,
     settingsSourceRunId: string | null = null,
-    attempt?: ApiMutationAttempt
+    attempt?: ApiMutationAttempt,
+    progress?: (value: AdmissionProgress) => void
   ) => {
     const body = {
       operation,
@@ -1457,7 +1477,7 @@ export const generationApi = {
       stale_only: staleOnly,
       settings_source_run_id: settingsSourceRunId
     };
-    return admitGeneration(sessionId, body, { attempt });
+    return admitGeneration(sessionId, body, { attempt, progress });
   },
   rvcModels: () =>
     typedApiJson<'/api/v1/rvc/models', 'get', RvcModelCatalogue>(

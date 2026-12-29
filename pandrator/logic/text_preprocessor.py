@@ -562,7 +562,7 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
     """Retain the existing segmentation policy for non-audiobook callers."""
     pdf_preprocessed = settings.get('pdf_preprocessed', False)
     source_file = settings.get('source_file', '')
-    language = normalize_language_code(settings.get('language', 'en'))
+    language = normalize_language_code(settings.get('language', 'en'), default="en")
     max_sentence_length = settings.get('max_sentence_length', 160)
     enable_sentence_appending = settings.get('enable_sentence_appending', True)
     remove_diacritics = settings.get('remove_diacritics', False)
@@ -677,7 +677,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     """
     pdf_preprocessed = settings.get('pdf_preprocessed', False)
     source_file = settings.get('source_file', '')
-    language = normalize_language_code(settings.get('language', 'en'))
+    language = normalize_language_code(settings.get('language', 'en'), default="en")
     max_sentence_length = settings.get('max_sentence_length', 160)
     preserve_sentences = preserve_sentence_boundaries(settings, max_sentence_length)
     enable_sentence_appending = settings.get('enable_sentence_appending', True)
@@ -985,7 +985,7 @@ def _split_with_sentence_splitter(text: str, language: str) -> list[str]:
         raise
 
 def split_into_sentences(text, language, tts_service):
-    normalized_language = normalize_language_code(language)
+    normalized_language = normalize_language_code(language, default="en")
     wtpsplit_sentences = sentence_segmenter.split_text(text)
     if wtpsplit_sentences is not None:
         return wtpsplit_sentences
@@ -1054,7 +1054,7 @@ def find_best_split_index(
     if audiobook_preparation:
         return _find_audiobook_split_index(sentence, language, max_sentence_length)
 
-    code = normalize_language_code(language)
+    code = normalize_language_code(language, default="en")
     if code.split("-")[0] in {"ja", "zh", "ko"} or contains_cjk(sentence):
         target = min(len(sentence) // 2, max_sentence_length)
         candidates = [offset for offset, _kind in natural_split_candidates(sentence, code)
@@ -1097,7 +1097,7 @@ def _find_audiobook_split_index(sentence: str, language: str, max_length: int) -
     """Choose a punctuation-first split near a balanced target length."""
     if not sentence or max_length <= 0:
         return None
-    code = normalize_language_code(language)
+    code = normalize_language_code(language, default="en")
     target = _balanced_split_target(len(sentence), max_length)
     natural_candidates = natural_split_candidates(sentence, code)
 

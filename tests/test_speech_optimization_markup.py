@@ -506,8 +506,8 @@ class _FakeSession:
         self.batch = batch
         self.flush_count = 0
 
-    def get(self, _model, _batch_id):
-        return self.batch
+    def get(self, _model, identifier):
+        return self.batch if identifier == self.batch.id else None
 
     def flush(self):
         self.flush_count += 1
@@ -517,6 +517,7 @@ def test_release_rejects_expired_lease_without_mutating_batch():
     old_updated_at = utcnow() - timedelta(minutes=2)
     batch = SimpleNamespace(
         id="batch-1",
+        dispatch_run_id="run-1",
         status="leased",
         lease_token="lease-1",
         claim_key="claim-1",
@@ -543,6 +544,7 @@ def test_release_rejects_expired_lease_without_mutating_batch():
 def test_release_rejects_missing_expiry_as_expired():
     batch = SimpleNamespace(
         id="batch-missing-expiry",
+        dispatch_run_id="run-1",
         status="leased",
         lease_token="lease-missing-expiry",
         claim_key="claim-missing-expiry",
@@ -569,6 +571,7 @@ def test_release_rejects_missing_expiry_as_expired():
 def test_release_resets_current_unexpired_lease():
     batch = SimpleNamespace(
         id="batch-2",
+        dispatch_run_id="run-1",
         status="leased",
         lease_token="lease-2",
         claim_key="claim-2",

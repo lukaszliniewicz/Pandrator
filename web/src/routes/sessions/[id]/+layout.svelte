@@ -294,6 +294,11 @@
       ? page.url.searchParams.get('language')!
       : routeSessionId
   );
+  const sourceLanguage = $derived(
+    workspace.source.languages.value?.project?.source_language ||
+      sourceContext?.session?.source_language ||
+      'auto'
+  );
   const languageContext = $derived(
     languageVersions.find((version) => version.id === languageContextId) ??
       sourceSession
@@ -550,7 +555,7 @@
 
 {#if sourceContext.loading && !sourceContext.session}
   <div class="surface grid min-h-64 place-items-center rounded-3xl">
-    <div class="section-label animate-pulse">Loading project…</div>
+    <div class="section-label">Loading project…</div>
   </div>
 {:else if sourceContext.session && readOnlyProject}
   <p class="muted text-sm" role="status">
@@ -661,11 +666,10 @@
               ? sourceContext.session.workflow_kind.replace('_', ' ')
               : `${sourceContext.outcome?.value?.focus ?? 'custom'} plan`}</span
           ><span
-            class="rounded-full bg-[var(--accent-soft)] px-2 py-1 font-semibold uppercase text-[var(--accent)]"
-            >{languageLabel(
-              workspace.source.languages.value?.project?.source_language ||
-                sourceContext.session.source_language
-            )} source</span
+            class="rounded-full bg-[var(--accent-soft)] px-2 py-1 font-semibold text-[var(--accent)]"
+            >{sourceLanguage === 'auto'
+              ? 'Detects the source language'
+              : `${languageLabel(sourceLanguage)} source`}</span
           >
         </div>
       </div>
@@ -687,7 +691,7 @@
           <label class="text-xs font-semibold"
             >Project language
             <select
-              class="mt-1 block max-w-72 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-sm"
+              class="input mt-1 block max-w-72"
               aria-label="Project language"
               value={languageContextId}
               onchange={(event) => switchLanguage(event.currentTarget.value)}

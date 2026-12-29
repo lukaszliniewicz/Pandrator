@@ -7,15 +7,17 @@ to be used by a revisioned, removal-only editor.
 
 from __future__ import annotations
 
-import html
+import bisect
 import itertools
+import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Literal, TypedDict
 
+from .dubbing.srt_utils import clean_caption_markup
 from .dubbing.subtitle_integrity import subtitle_text_integrity
 from .dubbing.text_units import join_words
 from .speaker_labels import normalize_speaker_label, speaker_label_candidate
@@ -118,8 +120,7 @@ _TIMESTAMP_HMS_RE = re.compile(
     r"^(?P<hours>\d+):(?P<minutes>\d{2}):(?P<seconds>\d{2})"
     r"(?:[.,](?P<millis>\d{1,3}))?$"
 )
-_VTT_TAG_RE = re.compile(r"<v(?:\s+([^>]*?))?>", re.IGNORECASE)
-_HTML_TAG_RE = re.compile(r"</?[^>]+>")
+_STYLE_TAG_RE = re.compile(r"</?[biu](?:\.[^<>\s]*)?(?:\s[^<>]*)?>", re.IGNORECASE)
 
 
 def _parse_timestamp(value: str) -> int:
@@ -153,14 +154,10 @@ def _parse_timing_line(line: str) -> tuple[int, int]:
 
 
 def _strip_caption_markup(payload_lines: Sequence[str]) -> tuple[str | None, str]:
-    payload = "\n".join(payload_lines).strip()
-    speaker: str | None = None
-    vtt_match = _VTT_TAG_RE.search(payload)
-    if vtt_match is not None and vtt_match.group(1):
-        speaker = vtt_match.group(1).strip()
-    payload = _VTT_TAG_RE.sub("", payload)
-    payload = _HTML_TAG_RE.sub("", payload)
-    payload = html.unescape(payload)
+    # Words are matched with what was heard, where italics are not. The marks come off
+    # first: "&lt;b&gt;" is something the caption says.
+    payload = _STYLE_TAG_RE.sub("", "\n".join(payload_lines).strip())
+    speaker, payload = clean_caption_markup(payload)
     payload = re.sub(r"\s+", " ", payload).strip()
     return speaker, payload
 
@@ -300,25 +297,90 @@ def _interpolate_words(
     return tuple(by_token[position] for position in sorted(by_token))
 
 
+def _joined_key_span(
+    cue_key: str,
+    candidate_positions: Sequence[int],
+    external_words: Sequence[MediaWord],
+) -> tuple[int, ...] | None:
+    """Find one contiguous run of words whose joined key equals ``cue_key``.
+
+    This works whether the recogniser returns one character per word, groups
+    several characters into a word, or returns whole Latin words.
+    """
+
+    if not cue_key:
+        return None
+    keys = [_normalise_token(external_words[index].text) for index in candidate_positions]
+    for start in range(len(keys)):
+        joined = ""
+        for offset in range(start, len(keys)):
+            joined += keys[offset]
+            if joined == cue_key:
+                return tuple(candidate_positions[start : offset + 1])
+            if not cue_key.startswith(joined):
+                break
+    return None
+
+
+def _cue_word_surfaces(cue_text: str, word_texts: Sequence[str]) -> tuple[str, ...]:
+    """Distribute the cue's own characters over ASR words by normalized length."""
+
+    keys = [_normalise_token(text) for text in word_texts]
+    if not keys or sum(len(key) for key in keys) != len(_normalise_token(cue_text)):
+        return tuple(word_texts)
+    surfaces: list[str] = []
+    cursor = 0
+    for index, key in enumerate(keys):
+        start = cursor
+        remaining = len(key)
+        while cursor < len(cue_text) and remaining > 0:
+            remaining -= len(_normalise_token(cue_text[cursor]))
+            cursor += 1
+        if remaining < 0:
+            # One sign of the caption was heard as several words ("㍿").
+            return tuple(word_texts)
+        if index < len(keys) - 1:
+            trail = cursor
+            while trail < len(cue_text) and not _normalise_token(cue_text[trail]):
+                trail += 1
+            if trail < len(cue_text):
+                cursor = trail
+        else:
+            cursor = len(cue_text)
+        surfaces.append(cue_text[start:cursor].strip() or word_texts[index])
+    return tuple(surfaces)
+
+
 def align_cues_to_words(
     cues: Sequence[MediaCue],
     words: Sequence[MediaWord],
     *,
     padding_ms: int = DEFAULT_ALIGNMENT_PADDING_MS,
 ) -> tuple[MediaCue, ...]:
-    """Align caption tokens to cue-local, monotonic ASR word matches.
+    """Align caption text to cue-local, monotonic ASR word matches.
 
     ASR words are evidence only when their complete spans fit inside the
-    caption cue's original interval plus ``padding_ms``.  Matching restarts
+    caption cue's original interval plus ``padding_ms``. Matching restarts
     for every cue so a failed cue cannot move a global lexical cursor past
     words that belong to a later cue; overlapping cues may therefore reuse
-    the same evidence.
+    the same evidence. Spaced cues match token by token first, then by the
+    joined normalized key of the whole cue, which also covers unspaced
+    Chinese and Japanese captions.
     """
 
     if not cues:
         return ()
     _validate_time(padding_ms, "padding_ms")
     external_words = tuple(words)
+    start_order = sorted(
+        range(len(external_words)),
+        key=lambda index: (
+            external_words[index].start_ms,
+            external_words[index].end_ms,
+            index,
+        ),
+    )
+    ordered_starts = [external_words[index].start_ms for index in start_order]
     aligned_cues: list[MediaCue] = []
     for cue in cues:
         cue_token_pairs = _text_tokens(cue.text)
@@ -326,13 +388,15 @@ def align_cues_to_words(
         cue_match_tokens = [normalized for _surface, normalized in cue_token_pairs]
         window_start = max(0, cue.start_ms - padding_ms)
         window_end = cue.end_ms + padding_ms
-        candidate_positions = [
+        low = bisect.bisect_left(ordered_starts, window_start)
+        high = bisect.bisect_right(ordered_starts, window_end)
+        candidate_positions = sorted(
             index
-            for index, word in enumerate(external_words)
-            if word.end_ms - word.start_ms <= MAX_ALIGNMENT_WORD_SPAN_MS
-            and word.start_ms >= window_start
-            and word.end_ms <= window_end
-        ]
+            for index in start_order[low:high]
+            if external_words[index].end_ms - external_words[index].start_ms
+            <= MAX_ALIGNMENT_WORD_SPAN_MS
+            and external_words[index].end_ms <= window_end
+        )
         positions_by_token: dict[str, list[int]] = {}
         for word_index in candidate_positions:
             token = _normalise_token(external_words[word_index].text)
@@ -354,7 +418,12 @@ def align_cues_to_words(
         accepts_alignment = bool(matches) and (
             len(cue_tokens) == 1 or confidence > 0.5
         )
+        joined_span: tuple[int, ...] | None = None
         if not accepts_alignment:
+            joined_span = _joined_key_span(
+                "".join(cue_match_tokens), candidate_positions, external_words
+            )
+        if not accepts_alignment and joined_span is None:
             aligned_cues.append(
                 replace(
                     cue,
@@ -364,7 +433,25 @@ def align_cues_to_words(
                 )
             )
             continue
-        matched_words = _interpolate_words(cue_tokens, matches, external_words)
+        if joined_span is not None:
+            heard = [external_words[index].text for index in joined_span]
+            surfaces = (
+                tuple(cue_tokens)
+                if [_normalise_token(text) for text in heard] == cue_match_tokens
+                else _cue_word_surfaces(cue.text, heard)
+            )
+            matched_words = tuple(
+                replace(external_words[index], text=surface)
+                for index, surface in zip(joined_span, surfaces, strict=True)
+            )
+            if len(joined_span) == len(cue_tokens):
+                matches = dict(enumerate(joined_span))
+                confidence = 1.0
+            else:
+                matches = {0: joined_span[0]}
+                confidence = 1.0
+        else:
+            matched_words = _interpolate_words(cue_tokens, matches, external_words)
         if not matched_words or any(
             word.start_ms < window_start
             or word.end_ms > window_end
@@ -384,6 +471,11 @@ def align_cues_to_words(
         last_word = external_words[max(matches.values())]
         first_token_matched = 0 in matches
         final_token_matched = (len(cue_tokens) - 1) in matches
+        if joined_span is not None:
+            first_word = external_words[joined_span[0]]
+            last_word = external_words[joined_span[-1]]
+            first_token_matched = True
+            final_token_matched = True
         chosen_start = cue.start_ms
         chosen_end = cue.end_ms
         if (
@@ -527,6 +619,39 @@ def normalize_keep_ranges(
         )
         for index, (start_ms, end_ms, labels) in enumerate(merged, start=1)
     )
+
+
+def snap_keep_ranges_to_frames(
+    ranges: Sequence[KeepRange], frame_rate: float
+) -> tuple[KeepRange, ...]:
+    """Snap range boundaries to the frame grid of ``frame_rate``.
+
+    Video ``trim`` selects whole frames while audio ``atrim`` cuts at exact
+    milliseconds. Leaving the boundaries unsnapped makes each concat part as
+    long as its longer stream, so the rendered picture grows against its
+    subtitles by up to a frame at every cut. Snapping both boundaries of every
+    range to the nearest frame keeps each part on the frame grid without gaps
+    or overlaps, and shifts a cut by at most one frame across its two ends.
+    """
+
+    if not math.isfinite(frame_rate) or frame_rate <= 0:
+        raise ValueError("frame_rate must be positive and finite")
+    frame_ms = 1000.0 / frame_rate
+    snapped: list[KeepRange] = []
+    cursor = 0.0
+    for item in ranges:
+        start = max(round(item.start_ms / frame_ms) * frame_ms, cursor)
+        end = max(round(item.end_ms / frame_ms) * frame_ms, start + frame_ms)
+        snapped.append(
+            KeepRange(
+                item.id,
+                int(round(start)),
+                int(round(end)),
+                item.label,
+            )
+        )
+        cursor = end
+    return tuple(snapped)
 
 
 def keep_ranges_from_cuts(
@@ -690,48 +815,88 @@ def validate_retime_word_coverage(
         raise MediaEditWordCoverageError(incomplete)
 
 
+def _placed(cut_start: int, length: float, base: float) -> Callable[[int], int]:
+    """Where a moment of the recording is once the cuts are made."""
+    return lambda moment: round(base + min(max(moment - cut_start, 0), length))
+
+
+def _at_least_a_moment(start: int, end: int, low: int, high: int) -> tuple[int, int]:
+    """The span with a length of its own, inside ``low`` to ``high`` where that has room."""
+    if end > start:
+        return start, end
+    start = max(low, min(start, high - 1))
+    return start, start + 1
+
+
 def retime_cues(
-    cues: Sequence[MediaCue], keep_ranges: Sequence[KeepRange]
+    cues: Sequence[MediaCue],
+    keep_ranges: Sequence[KeepRange],
+    *,
+    frame_rate: float | None = None,
 ) -> tuple[MediaCue, ...]:
-    """Map cue portions from source time into the contiguous kept timeline."""
+    """Map cue portions from source time into the contiguous kept timeline.
+
+    What stays is decided by ``keep_ranges`` as the person set them. With a
+    ``frame_rate`` its place is taken from the whole frames the picture is cut at:
+    300 cuts of 400 ms at 29.97 frames a second are 120 ms longer than their sum.
+    """
 
     ranges = _coalesce_ranges(tuple(keep_ranges))
     validate_retime_word_coverage(cues, ranges)
     if not ranges:
         return ()
-    output_bases: list[tuple[KeepRange, int]] = []
-    output_cursor = 0
-    for item in ranges:
-        output_bases.append((item, output_cursor))
-        output_cursor += item.end_ms - item.start_ms
+    frame_ms = 1000.0 / frame_rate if frame_rate else 0.0
+    cuts = snap_keep_ranges_to_frames(ranges, frame_rate) if frame_rate else ranges
+    output_bases: list[tuple[KeepRange, Callable[[int], int], int, int]] = []
+    output_cursor = 0.0
+    for item, cut in zip(ranges, cuts, strict=True):
+        length: float = cut.end_ms - cut.start_ms
+        if frame_ms:
+            length = round(length / frame_ms) * frame_ms
+        output_bases.append(
+            (
+                item,
+                _placed(cut.start_ms, length, output_cursor),
+                round(output_cursor),
+                round(output_cursor + length),
+            )
+        )
+        output_cursor += length
 
     result: list[MediaCue] = []
     for cue in cues:
         complete = media_cue_word_coverage(cue)["status"] == "complete"
-        intersections: list[tuple[KeepRange, int, int, int]] = []
-        for item, output_base in output_bases:
+        intersections: list[tuple[Callable[[int], int], int, int, int, int]] = []
+        for item, placed, low, high in output_bases:
             start_ms = max(cue.start_ms, item.start_ms)
             end_ms = min(cue.end_ms, item.end_ms)
             if end_ms > start_ms:
-                intersections.append((item, output_base, start_ms, end_ms))
+                intersections.append((placed, low, high, start_ms, end_ms))
         if not intersections:
             continue
         multi_part = len(intersections) > 1
-        for part_index, (_item, output_base, part_start, part_end) in enumerate(
+        for part_index, (placed, low, high, part_start, part_end) in enumerate(
             intersections, start=1
         ):
-            new_start = output_base + part_start - _item.start_ms
-            new_end = output_base + part_end - _item.start_ms
-            selected_words = tuple(
-                replace(
+            new_start, new_end = _at_least_a_moment(
+                placed(part_start), placed(part_end), low, high
+            )
+            spans = (
+                (
                     word,
-                    start_ms=max(word.start_ms, part_start)
-                    - _item.start_ms
-                    + output_base,
-                    end_ms=min(word.end_ms, part_end) - _item.start_ms + output_base,
+                    _at_least_a_moment(
+                        placed(max(word.start_ms, part_start)),
+                        placed(min(word.end_ms, part_end)),
+                        new_start,
+                        new_end,
+                    ),
                 )
                 for word in (cue.words if complete else ())
                 if word.end_ms > part_start and word.start_ms < part_end
+            )
+            selected_words = tuple(
+                replace(word, start_ms=start_ms, end_ms=end_ms)
+                for word, (start_ms, end_ms) in spans
             )
             if complete and not selected_words:
                 continue
@@ -739,7 +904,7 @@ def retime_cues(
                 piece_text = (
                     cue.text
                     if len(selected_words) == len(cue.words)
-                    else " ".join(word.text for word in selected_words)
+                    else join_words(word.text for word in selected_words)
                 )
             else:
                 piece_text = cue.text

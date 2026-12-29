@@ -67,7 +67,10 @@ class VideoRenderPolicyTests(unittest.TestCase):
                 self.assertEqual("libx264", command[command.index("-c:v") + 1])
                 self.assertEqual("aac", command[command.index("-c:a") + 1])
                 self.assertEqual("256k", command[command.index("-b:a") + 1])
-                self.assertFalse(any("scale=" in argument for argument in command))
+                self.assertIn(
+                    "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                    command[command.index("-vf") + 1],
+                )
                 if mode == "soft":
                     self.assertIn("source.srt", command)
                     self.assertIn("mov_text", command)
@@ -160,7 +163,9 @@ class VideoProcessCancellationTests(unittest.TestCase):
 
             def start_process(*args, **kwargs):
                 process = original_popen(*args, **kwargs)
-                processes.append(process)
+                # On Windows another program, taskkill, stops the child's whole tree.
+                if args[0] == command:
+                    processes.append(process)
                 return process
 
             command = [

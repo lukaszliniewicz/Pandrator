@@ -83,7 +83,7 @@ test('voiceover minimum block gap defaults to 100 ms and saves custom values and
 
   for (const value of ['250', '0']) {
     await gap.fill(value);
-    await page.getByRole('button', { name: 'Save output profile' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
     await expect(
       page.getByText('Output settings saved for this project.')
     ).toBeVisible();
@@ -118,7 +118,7 @@ test('output settings appear only with the summary above them', async ({
     await route.continue();
   });
   await page.goto(`/sessions/${session.id}/output`);
-  const save = page.getByRole('button', { name: 'Save output profile' });
+  const save = page.getByRole('button', { name: 'Save settings' });
   await expect(save).toBeVisible();
   // Nothing may be inserted above a form the user can already reach.
   expect(

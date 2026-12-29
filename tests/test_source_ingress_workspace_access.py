@@ -152,10 +152,16 @@ def _install_fake_ytdlp(
     *,
     filename: str = "synthetic-url.mp4",
     data: bytes = b"URL source bytes.",
+    video_id: str = "synthetic",
+    title: str = "synthetic-url",
+    preview: dict[str, Any] | None = None,
+    download_error: str | None = None,
+    options_log: list[dict[str, Any]] | None = None,
 ) -> list[Path]:
     module = cast(Any, ModuleType("yt_dlp"))
     utils = cast(Any, ModuleType("yt_dlp.utils"))
     output_paths: list[Path] = []
+    suffix = Path(filename).suffix.lstrip(".")
 
     class DownloadError(Exception):
         pass
@@ -163,6 +169,8 @@ def _install_fake_ytdlp(
     class FakeYoutubeDL:
         def __init__(self, options):
             self.options = options
+            if options_log is not None:
+                options_log.append(dict(options))
 
         def __enter__(self):
             return self
@@ -170,18 +178,37 @@ def _install_fake_ytdlp(
         def __exit__(self, *_args):
             return False
 
-        def extract_info(self, _url, *, download):
-            assert download is True
+        def extract_info(self, _url, *, download, **_kwargs):
+            if not download:
+                return preview if preview is not None else {
+                    "id": video_id,
+                    "title": title,
+                    "ext": suffix,
+                }
             output_path = Path(self.options["outtmpl"]).parent / filename
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            if download_error is not None:
+                output_path.write_bytes(b"partial download")
+                for hook in self.options["progress_hooks"]:
+                    hook({"status": "downloading", "downloaded_bytes": 5, "total_bytes": 10})
+                raise DownloadError(download_error)
             for hook in self.options["progress_hooks"]:
                 hook({"status": "downloading", "downloaded_bytes": 5, "total_bytes": 10})
                 hook({"status": "finished"})
-            output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_bytes(data)
             output_paths.append(output_path)
-            return {"id": "synthetic", "ext": output_path.suffix.lstrip(".")}
+            if isinstance(preview, dict) and preview.get("_type") == "playlist":
+                entries = preview.get("entries")
+                if isinstance(entries, list) and len(entries) == 1:
+                    entry = dict(entries[0])
+                    entry.setdefault("ext", suffix)
+                    return {"_type": "playlist", "id": preview.get("id"), "entries": [entry]}
+                return {"_type": "playlist", "id": preview.get("id"), "entries": []}
+            return {"id": video_id, "title": title, "ext": suffix}
 
-        def prepare_filename(self, _information):
+        def prepare_filename(self, information):
+            if isinstance(information, dict) and information.get("entries") is not None:
+                return ""
             return str(output_paths[-1])
 
     utils.DownloadError = DownloadError
@@ -551,6 +578,8 @@ def test_url_hook_preserves_typed_denial_when_downloader_wraps_callback_error(li
 
     class WrappingDownloader(module.YoutubeDL):
         def extract_info(self, *args, **kwargs):
+            if kwargs.get("download") is not True:
+                return super().extract_info(*args, **kwargs)
             try:
                 return super().extract_info(*args, **kwargs)
             except Exception as error:
@@ -573,6 +602,33 @@ def test_url_hook_preserves_typed_denial_when_downloader_wraps_callback_error(li
         )
     assert outputs == []
     assert _row_counts(f) == before
+
+
+def test_a_failed_download_leaves_nothing_when_the_database_does_not_answer(library, monkeypatch):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    context = _workflow_context(f, target)
+    _install_fake_ytdlp(monkeypatch)
+
+    def lose_everything(*_args, **_kwargs):
+        monkeypatch.setattr(
+            context.database, "snapshot_session", Mock(side_effect=RuntimeError("database is locked"))
+        )
+        raise RuntimeError("the connection was lost")
+
+    monkeypatch.setattr(cast(Any, sys.modules["yt_dlp"]).YoutubeDL, "extract_info", lose_everything)
+    folder = context._session_dir(target["id"]) / "sources"
+    before = set(folder.glob("*")) if folder.exists() else set()
+    with execution_actor_scope(actor), pytest.raises(RuntimeError, match="the connection was lost"):
+        download_source_url(
+            context,
+            {"session_id": target["id"], "url": "https://example.invalid/synthetic"},
+            Mock(),
+            threading.Event(),
+        )
+    assert set(folder.glob("*")) == before
 
 
 def test_publication_failure_rolls_back_artifact_record_asset_and_attachment(library, monkeypatch):
@@ -724,3 +780,155 @@ def test_administrator_can_download_and_reuse_after_creator_departure_with_prove
         assert edge_again is not None and edge_again.relation == "derived_from"
         assert edge is not None and edge.relation == "derived_from"
         assert attachment is not None
+
+
+def _sources_dir(f, target):
+    return _workflow_context(f, target)._session_dir(target["id"]) / "sources"
+
+
+def _url_context(target):
+    return {
+        "session_id": target["id"],
+        "url": "https://example.invalid/synthetic",
+    }
+
+
+def test_url_playlist_is_refused_before_any_download(library, monkeypatch):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    options_log: list[dict[str, Any]] = []
+    outputs = _install_fake_ytdlp(
+        monkeypatch,
+        preview={"_type": "playlist", "id": "channel", "entries": [{"id": "a"}, {"id": "b"}]},
+        options_log=options_log,
+    )
+    before = _row_counts(f)
+    with execution_actor_scope(actor), pytest.raises(ValueError, match="single"):
+        download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
+    assert len(options_log) == 1
+    assert outputs == []
+    assert not list(_sources_dir(f, target).rglob("*"))
+    assert _row_counts(f) == before
+
+
+def test_url_channel_with_a_single_entry_is_allowed(library, monkeypatch):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    outputs = _install_fake_ytdlp(
+        monkeypatch,
+        preview={
+            "_type": "playlist",
+            "id": "channel",
+            "entries": [{"id": "synthetic", "title": "One from the channel"}],
+        },
+    )
+    with execution_actor_scope(actor):
+        result = download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
+    assert result["filename"] == "One from the channel.mp4"
+    assert outputs[0].is_file()
+
+
+def test_url_network_error_and_cancel_leave_no_partial_files(library, monkeypatch):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    _install_fake_ytdlp(monkeypatch, download_error="network went away")
+    utils = cast(Any, sys.modules["yt_dlp.utils"])
+    download_error = cast(Any, utils.DownloadError)
+    with execution_actor_scope(actor), pytest.raises(download_error):
+        download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
+    assert not list(_sources_dir(f, target).rglob("*"))
+
+    cancel = threading.Event()
+    _install_fake_ytdlp(monkeypatch)
+    canceled_error = cast(Any, sys.modules["yt_dlp.utils"]).DownloadError
+
+    def cancel_during_download(value, _detail):
+        if value >= 0.05:
+            cancel.set()
+
+    with execution_actor_scope(actor), pytest.raises(canceled_error):
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), cancel_during_download, cancel
+        )
+    assert not list(_sources_dir(f, target).rglob("*"))
+
+
+def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file(library, monkeypatch):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    outputs = _install_fake_ytdlp(monkeypatch)
+
+    with execution_actor_scope(actor):
+        result = download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
+    assert outputs[0].is_file()
+    with f.case.database.snapshot_session() as unit:
+        assert unit.get_one(m.Artifact, result["artifact_id"]) is not None
+
+    def fail_after_publication(value, _detail=None):
+        if value == 1.0:
+            raise RuntimeError("synthetic error right after publication")
+
+    with execution_actor_scope(actor), pytest.raises(RuntimeError, match="right after publication"):
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), fail_after_publication, threading.Event()
+        )
+    assert outputs[-1].is_file()
+
+    from pandrator.web import workflow_source
+
+    real_publish = workflow_source._publish_ingressed_source
+
+    def commit_then_fail(*args, **kwargs):
+        real_publish(*args, **kwargs)
+        raise RuntimeError("synthetic error after the publication committed")
+
+    monkeypatch.setattr(workflow_source, "_publish_ingressed_source", commit_then_fail)
+    with execution_actor_scope(actor), pytest.raises(RuntimeError, match="after the publication"):
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
+    assert outputs[-1].is_file()
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Łódź – zażółć gęślą jaźń", "Łódź – zażółć gęślą jaźń.mp4"),
+        ("日本語のタイトル", "日本語のタイトル.mp4"),
+        ("Русское название", "Русское название.mp4"),
+        ("A/b\\c\x07title", "Abctitle.mp4"),
+        ("", "synthetic.mp4"),
+        ("x" * 250, "x" * 200 + ".mp4"),
+    ],
+)
+def test_url_display_name_keeps_the_title_while_disk_name_uses_the_id(
+    library, monkeypatch, title, expected
+):
+    f, u = library, library.u
+    target = project(u.alice, u.ah, u.workspace_id)
+    _administrator_account(f, u.alice_id)
+    actor = _actor(f.case, u.alice_id, ADMINISTRATOR_SCOPES, workspaces=(u.workspace_id,))
+    outputs = _install_fake_ytdlp(monkeypatch, filename="synthetic.mp4", title=title)
+    with execution_actor_scope(actor):
+        result = download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
+    assert result["filename"] == expected
+    assert outputs[0].name == "synthetic.mp4"
+    with f.case.database.snapshot_session() as unit:
+        record = unit.scalar(
+            select(m.SourceRecord).where(m.SourceRecord.artifact_id == result["artifact_id"])
+        )
+        assert record is not None and record.display_name == expected

@@ -38,6 +38,7 @@ from .dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
+from .dispatch_termination import require_active_editing_run, require_run_not_withdrawn
 from .generation_cast_runtime import remap_markup
 from .generation_controls import (
     RevisionConflict,
@@ -344,14 +345,14 @@ class SpeechOptimizationDispatchRunService:
             ):
                 raise DispatchError(
                     "source_session_mismatch",
-                    "Source artifact does not belong to or remain attached to this session.",
+                    "Source artifact does not belong to or remain attached to this project.",
                     409,
                 )
             if artifact.role not in eligible_roles:
                 raise DispatchError(
                     "ineligible_source",
-                    "The selected artifact is not an eligible speech-text source "
-                    f"for a {workflow_kind} session.",
+                    "The selected file is not an eligible speech-text source "
+                    f"for a {workflow_kind} project.",
                     422,
                 )
         else:
@@ -625,12 +626,12 @@ class SpeechOptimizationDispatchRunService:
             )
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
-            raise DispatchError("not_found", "Session not found.", 404)
+            raise DispatchError("not_found", "Project not found.", 404)
         require_no_live_review_holds(session, session_id)
         if record.workflow_kind not in {"audiobook", "voiceover", "media_edit"}:
             raise DispatchError(
                 "ineligible_session",
-                "Speech optimisation requires an audiobook, voiceover, or media-edit session.",
+                "Speech optimisation requires an audiobook, voiceover, or media-edit project.",
                 422,
             )
         source, source_path, source_format = self._load_source(
@@ -1085,7 +1086,7 @@ class SpeechOptimizationDispatchRunService:
         try:
             generation_controls = get_generation_controls(session, run.session_id)
         except KeyError as error:
-            raise DispatchError("not_found", "Session not found.", 404) from error
+            raise DispatchError("not_found", "Project not found.", 404) from error
         replayed = next((item for item in batches if item.claim_key == claim_key), None)
         if replayed is not None and (
             replayed.status == "completed"
@@ -1110,6 +1111,7 @@ class SpeechOptimizationDispatchRunService:
                 run.error_message or "The dispatch run failed.",
                 409,
             )
+        require_active_editing_run(run, "speech-optimisation")
         for candidate in batches:
             if candidate.status == "leased" and _expired_lease(
                 candidate.lease_expires_at, now
@@ -1190,6 +1192,10 @@ class SpeechOptimizationDispatchRunService:
         batch = session.get(SpeechOptimizationDispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        require_active_editing_run(
+            session.get(SpeechOptimizationDispatchRun, batch.dispatch_run_id),
+            "speech-optimisation",
+        )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(
@@ -1221,6 +1227,10 @@ class SpeechOptimizationDispatchRunService:
         batch = session.get(SpeechOptimizationDispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        require_active_editing_run(
+            session.get(SpeechOptimizationDispatchRun, batch.dispatch_run_id),
+            "speech-optimisation",
+        )
         now = utcnow()
         if batch.lease_token != lease_token:
             raise DispatchError(
@@ -1529,6 +1539,7 @@ class SpeechOptimizationDispatchRunService:
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
+        require_run_not_withdrawn(run, "speech-optimisation")
         try:
             normalized_delta = normalize_context_delta(context_delta)
         except (TypeError, ValueError) as error:
@@ -1556,6 +1567,7 @@ class SpeechOptimizationDispatchRunService:
                 "The dispatch batch already has a different accepted submission.",
                 409,
             )
+        require_active_editing_run(run, "speech-optimisation")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(
@@ -1729,7 +1741,7 @@ class SpeechOptimizationDispatchRunService:
         ):
             raise DispatchError(
                 "source_changed",
-                "The pinned source is no longer attached to this session.",
+                "The pinned source is no longer attached to this project.",
                 409,
             )
         if (
@@ -1763,7 +1775,7 @@ class SpeechOptimizationDispatchRunService:
         if (current_head.id if current_head else None) != run.output_head_artifact_id:
             raise DispatchError(
                 "finalization_conflict",
-                "A newer speech-optimisation result already exists for this session.",
+                "A newer speech-optimisation result already exists for this project.",
                 409,
                 details={
                     "current_output_head_artifact_id": (

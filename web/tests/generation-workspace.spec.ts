@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { silentWav } from './helpers/silent-wav';
 
 async function displayFilter(page: Page) {
   const filter = page.getByRole('combobox', { name: 'Segments to display' });
@@ -10,7 +11,11 @@ async function displayFilter(page: Page) {
   return filter;
 }
 
-async function fixture(page: Page, total = 2000) {
+async function fixture(
+  page: Page,
+  total = 2000,
+  run: Record<string, unknown> | null = null
+) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -30,6 +35,7 @@ async function fixture(page: Page, total = 2000) {
   expect(created.ok()).toBeTruthy();
   const id = (await created.json()).id as string;
   const base = `/api/v1/sessions/${id}`;
+  const state = { run };
   const segmentRequests: URL[] = [];
   const runRequests: URL[] = [];
   const errors: Error[] = [];
@@ -88,7 +94,7 @@ async function fixture(page: Page, total = 2000) {
         plan_revision_id: 'workspace-plan',
         total,
         included_total: total,
-        active_run: null,
+        active_run: state.run,
         assembly: null
       }
     })
@@ -133,6 +139,7 @@ async function fixture(page: Page, total = 2000) {
   return {
     id,
     base,
+    state,
     segmentRequests,
     runRequests,
     errors,
@@ -155,7 +162,9 @@ test('project tabs retain only a summary; scroll appends once and cached rows re
 }, testInfo) => {
   const f = await fixture(page);
   await page.goto(`/sessions/${f.id}`);
-  await expect(page.getByTestId('generation-status-bar')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('generation-status-bar')).toHaveCount(0);
   expect(f.segmentRequests).toHaveLength(0);
   expect(f.runRequests).toHaveLength(0);
   await page.getByRole('link', { name: 'Generation', exact: true }).click();
@@ -221,7 +230,7 @@ test('project tabs retain only a summary; scroll appends once and cached rows re
   });
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page.getByTestId('generation-workspace')).toHaveCount(0);
-  await expect(page.getByTestId('generation-status-bar')).toBeVisible();
+  await expect(page.getByTestId('generation-status-bar')).toHaveCount(0);
   const after = f.segmentRequests.length;
   await page.waitForTimeout(700); // Covers the detailed invalidation debounce.
   expect(f.segmentRequests).toHaveLength(after);
@@ -1159,3 +1168,122 @@ test('delivery comparison retains a failed draft and prevents closing a pending 
   expect(f.text.size).toBe(0);
   expect(f.errors).toEqual([]);
 });
+
+test('the status bar shows while speech is made and leaves every button free', async ({
+  page
+}) => {
+  const run = {
+    id: 'bar-run',
+    status: 'running',
+    progress: 0.4,
+    progress_detail: 'Segment 40 of 100',
+    job_id: 'bar-job'
+  };
+  const f = await fixture(page, 100, run);
+  const bar = page.getByTestId('generation-status-bar');
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 768],
+    [390, 844],
+    [720, 450]
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const path of ['', '/output']) {
+      await page.goto(`/sessions/${f.id}${path}`);
+      await expect(bar).toContainText('Generating');
+      await expect(bar).toContainText('Segment 40 of 100');
+      const covered = await page.evaluate(() => {
+        scrollTo(0, document.documentElement.scrollHeight);
+        const main = document.querySelector('main')!;
+        const status = main.querySelector('.generation-status')!;
+        const last = [...main.querySelectorAll('button, a')]
+          .filter(
+            (node) =>
+              !status.contains(node) &&
+              (node as HTMLElement).checkVisibility({
+                visibilityProperty: true
+              })
+          )
+          .sort(
+            (one, other) =>
+              one.getBoundingClientRect().bottom -
+              other.getBoundingClientRect().bottom
+          )
+          .at(-1)!;
+        return (
+          last.getBoundingClientRect().bottom -
+          status.getBoundingClientRect().top
+        );
+      });
+      expect(covered, `${width} x ${height} ${path}`).toBeLessThanOrEqual(0);
+    }
+  }
+  f.state.run = null;
+  await page.reload();
+  await expect(page.getByRole('main')).toContainText('Output');
+  await expect(bar).toHaveCount(0);
+});
+
+for (const view of ['segments', 'reading'] as const)
+  test(`the passage that is read is marked and followed (${view})`, async ({
+    page
+  }) => {
+    await page.addInitScript(() => {
+      const playing: HTMLMediaElement[] = [];
+      Object.assign(window, {
+        __endPassage: () => playing.at(-1)!.dispatchEvent(new Event('ended'))
+      });
+      HTMLMediaElement.prototype.play = function () {
+        playing.push(this);
+        return Promise.resolve();
+      };
+    });
+    const f = await fixture(page, 60);
+    await page.route('**/api/v1/artifacts/*/content*', (route) =>
+      route.fulfill({ contentType: 'audio/wav', body: silentWav() })
+    );
+    await page.goto(`/sessions/${f.id}/generation`);
+    await expect(page.getByTestId('generation-segment-table')).toHaveAttribute(
+      'data-loaded-count',
+      '60'
+    );
+    if (view === 'reading') {
+      await page
+        .getByRole('button', { name: 'Display options', exact: true })
+        .click();
+      await page
+        .getByRole('button', { name: 'Reading view', exact: true })
+        .click();
+    }
+    const root = page.getByTestId('generation-scroll-root');
+    const marked = root.locator('.now-playing');
+    const next = async (ordinal: number) => {
+      await page.evaluate(() =>
+        (window as unknown as { __endPassage: () => void }).__endPassage()
+      );
+      await expect(marked).toHaveAttribute(
+        'data-segment-id',
+        `workspace-segment-${ordinal}`
+      );
+    };
+    await page.getByRole('button', { name: 'Play playlist' }).click();
+    await expect(marked).toHaveAttribute(
+      'data-segment-id',
+      'workspace-segment-0'
+    );
+    for (let ordinal = 1; ordinal <= 12; ordinal++) {
+      await next(ordinal);
+      await expect(marked).toBeInViewport();
+    }
+    await root.hover();
+    // Firefox scrolls at most one screen for a turn of the wheel, and gradually.
+    for (let turn = 0; turn < 3; turn++) {
+      await page.mouse.wheel(0, 1000);
+      await page.waitForTimeout(400);
+    }
+    await expect(marked).not.toBeInViewport();
+    const position = await root.evaluate((node) => node.scrollTop);
+    await next(13);
+    await page.waitForTimeout(300);
+    expect(await root.evaluate((node) => node.scrollTop)).toBe(position);
+  });

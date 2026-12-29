@@ -70,6 +70,7 @@ def _cached_child(case, preview, source):
             role="source_audio_preview",
             session_id=source.session_id,
             parent_ids=[source.id],
+            metadata={"timeline": 2},
         )
     if preview["name"] == "video":
         path = path.with_suffix(".mp4")
@@ -96,7 +97,7 @@ def _cached_child(case, preview, source):
         role="waveform_peaks_window",
         session_id=source.session_id,
         parent_ids=[source.id],
-        metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
+        metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000, "timeline": 2},
     )
 
 

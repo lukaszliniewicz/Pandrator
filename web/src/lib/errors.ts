@@ -5,6 +5,15 @@ export function errorMessage(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
+/**
+ * For an answer the server should never give. The person reads one sentence,
+ * the console keeps what was wrong.
+ */
+export function impossibleAnswer(detail: string): Error {
+  console.error(`Pandrator: ${detail}`);
+  return new Error('Something went wrong. Reload the page and try again.');
+}
+
 /** What fetch says in Chromium, Firefox and Safari when nothing answers. */
 const NO_ANSWER =
   /^(Failed to fetch|NetworkError when attempting to fetch|Load failed|The network connection was lost)/;
@@ -23,6 +32,11 @@ export function isNoAnswer(caught: unknown): boolean {
     NO_ANSWER.test(caught.message) &&
     !isMissingPart(caught)
   );
+}
+
+/** Somebody else changed it in the meantime, so what is shown here is old. */
+export function isConflict(caught: unknown): boolean {
+  return caught instanceof Error && 'status' in caught && caught.status === 409;
 }
 
 /** The start was refused because nothing says which speech model to use. */

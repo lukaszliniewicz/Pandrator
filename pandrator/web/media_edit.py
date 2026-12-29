@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -15,6 +16,7 @@ from typing import Any, Literal, cast
 
 from sqlalchemy import select
 
+from pandrator.logic.dubbing.srt_utils import read_caption_text
 from pandrator.logic.dubbing.subtitle_finalization import subtitle_timing_words
 from pandrator.logic.dubbing.timing_diagnostics import diagnose_timed_cues
 from pandrator.logic.dubbing.transcript_normalization import (
@@ -42,10 +44,14 @@ from pandrator.logic.media_edit_proposals import (
 
 from .artifacts import ArtifactService
 from .database import Database
-from .media_process import probe_audio_stream
+from .dispatch_termination import terminate_editing_dispatch_run_in_session
+from .media_edit_renders import settle_renders
+from .media_process import probe_media_timeline
 from .models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     Artifact,
     ArtifactEdge,
+    MediaEditDispatchRun,
     MediaEditPlan,
     MediaEditPlanRevision,
     SessionRecord,
@@ -54,6 +60,7 @@ from .models import (
     utcnow,
 )
 from .source_resolution import classify_source, resolve_primary_source
+from .workflow_stages import matches_active_media_edit_revision
 
 _BOUNDARY_MAX_CUE_TEXT_CHARS = 4_000
 _BOUNDARY_MAX_SPEAKER_CHARS = 500
@@ -121,7 +128,7 @@ class MediaEditService:
         self.database = database
         self.artifacts = artifacts
         self.session_directory = session_directory
-        self.duration_probe = duration_probe or probe_audio_stream
+        self.duration_probe = duration_probe or probe_media_timeline
 
     @staticmethod
     def _artifact_payload(artifact: Artifact | None) -> dict[str, Any] | None:
@@ -157,26 +164,28 @@ class MediaEditService:
         )
 
     @staticmethod
-    def _invalidate_rendered_outputs(session, session_id: str) -> None:
-        """Make every artifact derived from the previous render unusable.
+    def _supersede_open_dispatch_runs(session, session_id: str) -> None:
+        """End open passive runs in the same transaction as a new revision."""
 
-        The files and provenance edges remain available for inspection, but a
-        newly active edit revision must not inherit media, subtitles, corrected
-        text, translations, generated audio, or exports from an older cut.
-        """
-
-        rendered = list(
+        open_runs = list(
             session.scalars(
-                select(Artifact).where(
-                    Artifact.session_id == session_id,
-                    Artifact.role.in_(("media_edit_media", "media_edit_subtitles")),
-                    Artifact.state == "current",
+                select(MediaEditDispatchRun).where(
+                    MediaEditDispatchRun.session_id == session_id,
+                    MediaEditDispatchRun.status.not_in(FINAL_DISPATCH_RUN_STATUSES),
                 )
             ).all()
         )
-        for artifact in rendered:
-            artifact.state = "stale"
-            ArtifactService._mark_descendants_stale(session, artifact.id)
+        for run in open_runs:
+            terminate_editing_dispatch_run_in_session(
+                session,
+                kind="media_edit",
+                run_id=run.id,
+                action="superseded",
+                reason="A newer media-edit plan revision superseded this run.",
+                require_replacement=False,
+                release_batches=False,
+                payload_for_run=lambda _run: {},
+            )
 
     @staticmethod
     def _lookup_external_transcript(session, session_id: str) -> Artifact | None:
@@ -702,7 +711,18 @@ class MediaEditService:
                 select(Artifact).where(Artifact.id.in_(artifact_ids))
             ).all()
         }
-        ready = primary is not None and (
+        primary_metadata = dict(primary.metadata_json or {}) if primary is not None else {}
+        primary_is_video = primary is not None and (
+            classify_source(
+                name=str(
+                    primary_metadata.get("original_filename") or primary.relative_path
+                ),
+                kind=str(primary.kind or ""),
+                mime_type=str(primary.mime_type or ""),
+            )
+            == "video"
+        )
+        ready = primary_is_video and (
             external is not None or transcription is not None
         )
         readiness = {
@@ -722,6 +742,37 @@ class MediaEditService:
             "workflow_kind": record.workflow_kind,
             "readiness": readiness,
             "plan": plan_payload,
+            "rendered": self._rendered_payload(session, session_id, active),
+        }
+
+    @classmethod
+    def _rendered_payload(
+        cls, session, session_id: str, active: MediaEditPlanRevision | None
+    ) -> dict[str, Any] | None:
+        """The files made from the active revision; a newer one makes them stale."""
+
+        media = (
+            cls._lookup_current_artifact(session, session_id, "media_edit_media")
+            if active is not None
+            else None
+        )
+        # A render started before the last change can finish after it.
+        if (
+            active is None
+            or media is None
+            or not matches_active_media_edit_revision(media, active)
+        ):
+            return None
+        return {
+            "media": cls._artifact_payload(media),
+            "subtitles": cls._artifact_payload(
+                cls._lookup_current_artifact(session, session_id, "media_edit_subtitles")
+            ),
+            "duration_ms": (media.metadata_json or {}).get("duration_ms")
+            or sum(
+                int(item["end_ms"]) - int(item["start_ms"])
+                for item in active.keep_ranges_json or []
+            ),
         }
 
     @staticmethod
@@ -764,7 +815,7 @@ class MediaEditService:
         timing_metadata: dict[str, Any] | None = None,
         authoritative_artifact_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        text = editorial_path.read_text(encoding="utf-8-sig")
+        text = read_caption_text(editorial_path)
         cues = parse_caption_text(text)
         warnings: list[str] = []
         timing_words: list[MediaWord] = []
@@ -949,7 +1000,8 @@ class MediaEditService:
         with self.database.session() as read_session:
             input_snapshot = self._input_snapshot(read_session, session_id)
         primary_path, editorial_path, timing_path = self._snapshot_paths(input_snapshot)
-        duration_ms = self._duration(self.duration_probe(primary_path))
+        probe_info = self.duration_probe(primary_path)
+        duration_ms = self._duration(probe_info)
         cues, evidence = self._parse_editorial(
             editorial_path,
             timing_path,
@@ -962,6 +1014,15 @@ class MediaEditService:
             ),
             authoritative_artifact_id=input_snapshot.editorial.id,
         )
+        try:
+            frame_rate = float(getattr(probe_info, "frame_rate", 0) or 0)
+        except (TypeError, ValueError):
+            frame_rate = 0.0
+        if math.isfinite(frame_rate) and frame_rate > 0:
+            evidence["source_frame_rate"] = round(frame_rate, 6)
+            evidence["source_frame_rate_varies"] = bool(
+                getattr(probe_info, "variable_frame_rate", False)
+            )
         keep_ranges = [
             {"id": "keep-000001", "start_ms": 0, "end_ms": duration_ms, "label": None}
         ]
@@ -1069,8 +1130,9 @@ class MediaEditService:
             )
             session.add(revision)
             session.flush()
-            self._invalidate_rendered_outputs(session, session_id)
+            settle_renders(session, session_id, revision)
             plan.active_revision_id = revision.id
+            self._supersede_open_dispatch_runs(session, session_id)
             plan.updated_at = utcnow()
             session.flush()
             return self._state_in_session(session, session_id)
@@ -1158,8 +1220,9 @@ class MediaEditService:
         )
         session.add(revision)
         session.flush()
-        self._invalidate_rendered_outputs(session, session_id)
+        settle_renders(session, session_id, revision)
         plan.active_revision_id = revision.id
+        self._supersede_open_dispatch_runs(session, session_id)
         plan.updated_at = utcnow()
         session.flush()
         return self._state_in_session(session, session_id)
@@ -1247,8 +1310,9 @@ class MediaEditService:
             )
             session.add(revision)
             session.flush()
-            self._invalidate_rendered_outputs(session, session_id)
+            settle_renders(session, session_id, revision)
             plan.active_revision_id = revision.id
+            self._supersede_open_dispatch_runs(session, session_id)
             plan.updated_at = utcnow()
             session.flush()
             return self._state_in_session(session, session_id)
@@ -1888,8 +1952,9 @@ class MediaEditService:
             )
             session.add(revision)
             session.flush()
-            self._invalidate_rendered_outputs(session, session_id)
+            settle_renders(session, session_id, revision)
             plan.active_revision_id = revision.id
+            self._supersede_open_dispatch_runs(session, session_id)
             plan.updated_at = utcnow()
             session.flush()
             refreshed = self._cut_payloads(revision)

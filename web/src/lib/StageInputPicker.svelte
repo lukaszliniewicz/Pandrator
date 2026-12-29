@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { choose } from './stored-choice';
   import { Eye, LoaderCircle } from '@lucide/svelte';
   import type { WorkflowStage } from './api-models';
   import { artifactOptionLabel, type StageArtifact } from './stage-artifacts';
@@ -20,8 +21,8 @@
     stage?: WorkflowStage;
     disabled?: boolean;
     loadingMore?: boolean;
-    onchange: (value: string) => void;
-    onselect: (id: string) => void;
+    onchange: (value: string) => unknown;
+    onselect: (id: string) => unknown;
     onpreview: (artifact: StageArtifact) => void;
     onloadmore: () => void;
   } = $props();
@@ -40,10 +41,10 @@
     <label class="min-w-0 text-xs font-semibold"
       >{label}
       <select
-        class="input-select mt-1.5"
+        class="input w-full mt-1.5"
         {value}
         disabled={disabled || choices.length < 2}
-        onchange={(event) => onchange(event.currentTarget.value)}
+        onchange={(event) => choose(event.currentTarget, onchange, () => value)}
       >
         {#each choices as choice}<option value={choice.value}
             >{choice.label}</option
@@ -53,10 +54,15 @@
     <label class="min-w-0 text-xs font-semibold"
       >Version
       <select
-        class="input-select mt-1.5"
+        class="input w-full mt-1.5"
         value={stage?.selected_artifact_id ?? ''}
         disabled={disabled || !stage?.artifacts?.length}
-        onchange={(event) => onselect(event.currentTarget.value)}
+        onchange={(event) =>
+          choose(
+            event.currentTarget,
+            onselect,
+            () => stage?.selected_artifact_id
+          )}
       >
         {#if !stage?.selected_artifact_id}<option value=""
             >{stage?.artifacts?.length
@@ -83,19 +89,3 @@
       earlier versions</button
     >{/if}
 </div>
-
-<style>
-  .input-select {
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.7rem;
-    background: var(--paper);
-    padding: 0.65rem 0.7rem;
-    color: var(--ink);
-    font-weight: 400;
-  }
-  .input-select:disabled {
-    opacity: 0.7;
-  }
-</style>

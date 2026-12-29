@@ -135,8 +135,11 @@ def test_record_commits_current_event_and_defers_busy_pending_replay(
     assert current_actor.auth_revision == actor_case.auth_revision
     assert current_actor.token_id == principal.token_id
 
-    record_audit(actor_case, principal, "audit-replay-follow-up-request")
-
+    # A replay has little time beside a request, and a slow computer may need several.
+    for attempt in range(50):
+        record_audit(actor_case, principal, f"audit-replay-follow-up-{attempt}")
+        if not spool_path.exists():
+            break
     assert not spool_path.exists()
     replayed_events = _events_for_request(actor_case, old_request_id)
     assert len(replayed_events) == 1

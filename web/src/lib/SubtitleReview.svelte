@@ -1,6 +1,8 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
+  import { captionProblemText, findCaptionProblems } from './caption-limits';
   import { errorMessage } from './errors';
+  import { followPreparation } from './job-following';
   import {
     ChevronLeft,
     ChevronRight,
@@ -8,6 +10,7 @@
     Clock3,
     Columns3,
     Filter,
+    Gauge,
     LoaderCircle,
     Merge,
     Play,
@@ -40,7 +43,8 @@
   import {
     carryActiveRevisionIds,
     editableSubtitleColumn,
-    subtitleWorkflowStageKey
+    subtitleWorkflowStageKey,
+    withSelection
   } from './subtitle-review-selection';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
@@ -56,8 +60,23 @@
     type ReviewDraft
   } from './subtitle-review-drafts';
   import { SubtitleReviewEdits } from './subtitle-review-edits.svelte';
+  import {
+    editedRecords,
+    isPutBack,
+    matchingRecord,
+    mergeChanges,
+    putBack,
+    recordKey,
+    recordProblem,
+    reviewChanges,
+    savedRecords,
+    untouched,
+    type ReviewChange
+  } from './subtitle-review-changes';
+  import { openingColumns, rememberColumns } from './subtitle-review-columns';
   import GuidedTour from './GuidedTour.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
+  import SubtitleOwnChanges from './SubtitleOwnChanges.svelte';
   import SubtitleEvidencePanel from './SubtitleEvidencePanel.svelte';
   import TextDiff from './TextDiff.svelte';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
@@ -81,7 +100,7 @@
     primaryArtifactId: string;
     selectedArtifactId?: string;
     onclose: () => void;
-    onsaved: () => void;
+    onsaved: () => void | Promise<void>;
   } = $props();
   const edits = new SubtitleReviewEdits();
   const payload = $derived(edits.payload);
@@ -94,6 +113,8 @@
   let changedOnly = $state(false);
   let needsReviewOnly = $state(false);
   let timingOnly = $state(false);
+  /** Too fast to read, too long or too short. */
+  let problemsOnly = $state(false);
   let diffView = $state(false);
   let reviewPrimaryArtifactId = $state('');
   let editArtifactId = $state('');
@@ -102,7 +123,11 @@
   let saving = $state(false);
   let pristinePayload = $state<Payload | null>(null);
   let pendingLeave = $state<(() => void) | null>(null);
-  let staleDraft = $state<Payload | null>(null);
+  /** Own changes to an earlier version, until they are in this one. */
+  let aside = $state.raw<ReviewChange[]>([]);
+  let conflict = $state(false);
+  let checking = $state(false);
+  let justSaved = $state(false);
   let permitNavigation = false;
   let pendingSave: { signature: string; key: string } | undefined;
   let lastEditorField: HTMLInputElement | HTMLTextAreaElement | null = null;
@@ -113,19 +138,24 @@
     reviewDraftKey(sessionId, reviewPrimaryArtifactId || primaryArtifactId)
   );
 
-  function checkpoint(event?: Event) {
-    const field = event?.currentTarget;
+  function checkpoint() {
+    if (loading || saving) return;
+    edits.checkpoint();
+  }
+
+  function enterField(event: Event) {
+    const field = event.currentTarget;
     if (
       field instanceof HTMLInputElement ||
       field instanceof HTMLTextAreaElement
     )
       lastEditorField = field;
-    if (loading || saving) return;
-    edits.checkpoint();
+    if (!loading && !saving) edits.enterField();
   }
 
   function undo() {
     error = '';
+    conflict = false;
     if (saving || !edits.undo()) return;
     splitSegment = null;
     splitInspection = null;
@@ -153,13 +183,15 @@
     if (pristinePayload) edits.payload = cloneReview(pristinePayload);
     edits.baseline = reviewContent(edits.payload);
     edits.forgetUndo();
+    aside = [];
     pendingLeave = null;
     action?.();
   }
 
   async function saveAndLeave() {
     const action = pendingLeave;
-    if (await save()) {
+    // "Keep editing" can be pressed while the last part of the saving goes on.
+    if ((await save()) && pendingLeave === action) {
       pendingLeave = null;
       action?.();
     }
@@ -179,15 +211,16 @@
   });
 
   $effect(() => {
-    if (!payload || loading || staleDraft) return;
+    if (!payload || loading) return;
     // A held draft follows the open review, so it must not outlive its key.
     if (heldDraftKey !== draftKey) forgetReviewDraft(heldDraftKey, heldDraft);
-    if (dirty) {
+    if (dirty || aside.length) {
       heldDraftKey = draftKey;
       heldDraft = () => ({
         payload: edits.payload!,
         baseline: edits.baseline!,
-        editableArtifactId: editArtifactId
+        editableArtifactId: editArtifactId,
+        aside
       });
       holdReviewDraft(draftKey, heldDraft);
     } else forgetReviewDraft(draftKey);
@@ -258,6 +291,7 @@
   let evidenceReasons = $state<Record<string, string>>({});
   let pageIndex = $state(0);
   let rowsViewport = $state<HTMLDivElement>();
+  let mediaPanel = $state<HTMLDivElement>();
   let evidenceRecords = $state<SubtitleEvidenceRecord[]>([]);
   let evidenceArtifactId = $state('');
   let evidencePanelSegmentId = $state('');
@@ -287,6 +321,9 @@
   );
   const timingOverlaps = $derived(
     findCueTimingOverlaps(editColumn?.segments ?? [])
+  );
+  const captionProblems = $derived(
+    findCaptionProblems(editColumn?.segments ?? [], editColumn?.limits)
   );
   const editMode = $derived(payload?.edit_mode ?? 'display');
   const passages = $derived(editColumn?.logical_passages ?? []);
@@ -350,7 +387,8 @@
       (row) =>
         (!changedOnly || row.changed) &&
         (!needsReviewOnly || rowNeedsReview(row)) &&
-        (!timingOnly || rowHasTimingOverlap(row))
+        (!timingOnly || rowHasTimingOverlap(row)) &&
+        (!problemsOnly || rowHasProblem(row))
     )
   );
   const needsReviewCount = $derived(
@@ -379,6 +417,7 @@
 
   $effect(() => {
     if (timingOnly && !timingOverlaps.size) timingOnly = false;
+    if (problemsOnly && !captionProblems.size) problemsOnly = false;
   });
 
   async function changePage(nextPage: number) {
@@ -403,8 +442,20 @@
     );
   }
 
+  function rowHasProblem(row: Row) {
+    return (row.cells[editArtifactId] ?? []).some((segment) =>
+      captionProblems.has(stageIndex(segment))
+    );
+  }
+
+  function toggleProblemsOnly() {
+    problemsOnly = !problemsOnly;
+    pageIndex = 0;
+  }
+
   async function showTimingOverlaps() {
     timingOnly = true;
+    problemsOnly = false;
     changedOnly = false;
     needsReviewOnly = false;
     diffView = false;
@@ -662,9 +713,9 @@
     artifactIds = [reviewPrimaryArtifactId],
     refreshCatalog = false,
     mode?: 'display' | 'passages',
-    savedArtifactId?: string
+    savedArtifactId?: string,
+    remembered?: ReviewDraft
   ) {
-    const remembered = payload ? undefined : readReviewDraft(draftKey);
     loading = true;
     splitSegment = null;
     splitInspection = null;
@@ -679,8 +730,9 @@
       ]);
       if (mode) nextPayload.edit_mode = mode;
       if (savedArtifactId) {
+        if (reviewPrimaryArtifactId === editArtifactId)
+          reviewPrimaryArtifactId = savedArtifactId;
         editArtifactId = savedArtifactId;
-        reviewPrimaryArtifactId = nextPayload.primary_artifact_id;
       }
       pristinePayload = cloneReview(nextPayload);
       edits.baseline = reviewContent(nextPayload);
@@ -689,10 +741,28 @@
         carryActiveRevisionIds(remembered.payload.columns, nextPayload.columns);
         edits.payload = remembered.payload;
         editArtifactId = remembered.editableArtifactId;
+        aside = remembered.aside ?? [];
       } else {
-        if (remembered) staleDraft = remembered.payload;
+        if (remembered)
+          aside = mergeChanges(
+            remembered.aside ?? [],
+            reviewChanges(
+              remembered.payload,
+              remembered.baseline,
+              remembered.editableArtifactId
+            ),
+            savedRecords(
+              remembered.payload,
+              remembered.baseline,
+              remembered.editableArtifactId
+            )
+          );
         edits.payload = cloneReview(nextPayload);
       }
+      edits.forgetUndo();
+      conflict = false;
+      checking = false;
+      justSaved = false;
       catalog = nextCatalog;
       if (nextWorkflow) workflowStages = nextWorkflow.stages;
       if (!savedArtifactId) pageIndex = 0;
@@ -701,7 +771,11 @@
           (column) => column.artifact_id === editArtifactId
         )
       )
-        editArtifactId = nextPayload.primary_artifact_id;
+        editArtifactId = nextPayload.columns.some(
+          (column) => column.artifact_id === reviewPrimaryArtifactId
+        )
+          ? reviewPrimaryArtifactId
+          : nextPayload.primary_artifact_id;
       return true;
     } catch (caught) {
       error = errorMessage(caught);
@@ -709,6 +783,175 @@
     } finally {
       loading = false;
     }
+  }
+
+  /** Open the version that was saved meanwhile, with the own changes beside it. */
+  async function loadLatest() {
+    const column = editColumn;
+    if (!payload || !column || !edits.baseline || loading) return;
+    // Nothing can be typed from here on, or it would be lost.
+    loading = true;
+    const own = mergeChanges(
+      aside,
+      reviewChanges(payload, edits.baseline, editArtifactId),
+      savedRecords(payload, edits.baseline, editArtifactId)
+    );
+    const key = draftKey;
+    const mode = editMode;
+    let items: CatalogItem[];
+    try {
+      items = (await sessionApi.subtitleCatalog(sessionId)).items;
+    } catch (caught) {
+      error = errorMessage(caught);
+      loading = false;
+      return;
+    }
+    const latest = items
+      .filter((item) => item.document_id === column.document_id)
+      .reduce<CatalogItem | undefined>(
+        (best, item) => (!best || item.revision > best.revision ? item : best),
+        undefined
+      );
+    const artifactId = latest?.artifact_id ?? column.artifact_id;
+    const ids = selectedArtifactIds.map((id) =>
+      id === column.artifact_id ? artifactId : id
+    );
+    if (!(await load([...new Set(ids)], true, mode, artifactId))) {
+      conflict = true;
+      return;
+    }
+    forgetReviewDraft(key);
+    aside = own;
+    void onsaved();
+  }
+
+  /** The record of this version that one of the own changes belongs to. */
+  function asideTarget(change: ReviewChange) {
+    const wanted = change.unit === 'passage' ? 'passages' : 'display';
+    return editMode === wanted
+      ? matchingRecord(change, editedRecords(payload, editArtifactId))
+      : undefined;
+  }
+
+  function mayPutBack(change: ReviewChange) {
+    const target = asideTarget(change);
+    if (!change.after || !target || isPutBack(change, target)) return false;
+    if (change.unit === 'passage') return true;
+    const cue = target as Segment;
+    return (
+      (change.before?.text === change.after?.text || canEdit(cue, 'text')) &&
+      (change.before?.speaker === change.after?.speaker ||
+        canEdit(cue, 'speaker')) &&
+      ((change.before?.start_ms === change.after?.start_ms &&
+        change.before?.end_ms === change.after?.end_ms) ||
+        canEdit(cue, 'display_timing'))
+    );
+  }
+
+  const openAside = $derived(
+    aside.filter((change) => {
+      if (change.document && change.document !== editColumn?.document_id)
+        return false;
+      const target = asideTarget(change);
+      if (change.kind === 'deleted') return Boolean(target);
+      return !target || !isPutBack(change, target);
+    })
+  );
+  const easyAside = $derived(
+    openAside.filter(
+      (change) => mayPutBack(change) && untouched(change, asideTarget(change)!)
+    )
+  );
+
+  /** Only those of the text on the screen: the other one's are not shown here. */
+  function dropAside() {
+    const document = editColumn?.document_id;
+    aside = aside.filter(
+      (change) => change.document && change.document !== document
+    );
+  }
+
+  function putChangesBack(changes: readonly ReviewChange[]) {
+    checkpoint();
+    for (const change of changes) {
+      const target = asideTarget(change);
+      if (target) putBack(change, target);
+    }
+  }
+
+  function recordName(record: Segment | SpokenPassage) {
+    const passage = editMode === 'passages';
+    const index = passage
+      ? passages.indexOf(record as SpokenPassage)
+      : stageIndex(record as Segment);
+    const start = Number.isInteger(record.start_ms)
+      ? ` at ${clock(record.start_ms)}`
+      : '';
+    return `${passage ? 'Spoken passage' : 'Subtitle'} ${index + 1}${start}`;
+  }
+
+  function clock(ms: number) {
+    const seconds = Math.max(0, ms) / 1000;
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const rest = (seconds % 60).toFixed(1).padStart(4, '0');
+    return hours
+      ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}`
+      : `${minutes}:${rest}`;
+  }
+
+  /** Bring a record into view, whatever is filtered, and enter one field of it. */
+  async function goToRecord(
+    record: Segment | SpokenPassage,
+    field: 'text' | 'start_ms' | 'end_ms' = 'text'
+  ) {
+    diffView = false;
+    let index: number;
+    let key: string;
+    if (editMode === 'passages') {
+      index = passages.indexOf(record as SpokenPassage);
+      key = `passage-${record.id}-${field}`;
+    } else {
+      changedOnly = needsReviewOnly = timingOnly = problemsOnly = false;
+      index = (payload?.rows ?? []).findIndex((row) =>
+        (row.cells[editArtifactId] ?? []).some((segment) =>
+          sameSegment(segment, record as Segment)
+        )
+      );
+      key = `cue-${stageIndex(record as Segment)}-${field}`;
+    }
+    if (index >= 0) pageIndex = Math.floor(index / PAGE_SIZE);
+    await tick();
+    const target = Array.from(
+      rowsViewport?.querySelectorAll<HTMLElement>('[data-review-focus]') ?? []
+    ).find((element) => element.dataset.reviewFocus === key);
+    target?.scrollIntoView({ block: 'center' });
+    target?.focus({ preventScroll: true });
+  }
+
+  const refused = $derived(
+    checking
+      ? editedRecords(payload, editArtifactId).flatMap((record) => {
+          if ('deleted' in record && record.deleted) return [];
+          const problem = recordProblem(record);
+          return problem ? [{ record, problem }] : [];
+        })
+      : []
+  );
+  const refusedKeys = $derived(
+    new Map(refused.map((item) => [recordKey(item.record), item.problem]))
+  );
+  function goToRefused() {
+    const first = refused[0];
+    if (!first) return;
+    const { record, problem } = first;
+    const field =
+      problem === 'text'
+        ? 'text'
+        : !Number.isInteger(record.start_ms) || record.start_ms < 0
+          ? 'start_ms'
+          : 'end_ms';
+    void goToRecord(record, field);
   }
 
   async function addComparison() {
@@ -719,7 +962,7 @@
     }
     comparisonLoading = true;
     try {
-      await load([...selectedArtifactIds, comparisonChoice]);
+      if (await load([...selectedArtifactIds, comparisonChoice])) keepColumns();
       comparisonChoice = '';
     } finally {
       comparisonLoading = false;
@@ -734,13 +977,24 @@
     }
     const remaining = selectedArtifactIds.filter((item) => item !== artifactId);
     if (editArtifactId === artifactId) editArtifactId = reviewPrimaryArtifactId;
-    await load(remaining);
+    if (await load(remaining)) keepColumns();
+  }
+
+  function keepColumns() {
+    rememberColumns(
+      sessionId,
+      selectedArtifactIds,
+      reviewPrimaryArtifactId,
+      catalog?.items ?? []
+    );
   }
 
   function changeEditableArtifact(artifactId: string) {
     if (artifactId === editArtifactId) return;
     requestLeave(() => {
       editArtifactId = artifactId;
+      checking = false;
+      justSaved = false;
     });
   }
 
@@ -763,13 +1017,13 @@
         return;
       }
       if (!stage) return;
-      const snapshot = await sessionApi.selectStageArtifact(
+      const receipt = await sessionApi.selectStageArtifact(
         sessionId,
         stage.key,
         stage.selection_revision ?? 0,
         column.artifact_id
       );
-      if (snapshot?.stages) workflowStages = snapshot.stages;
+      workflowStages = withSelection(workflowStages, receipt);
       if (await load(selectedArtifactIds, true)) onsaved();
       else selectionReloadPending = true;
     } catch (caught) {
@@ -778,6 +1032,22 @@
       usingVersion = false;
     }
   }
+
+  /** Word times belong to the saved text, so a split waits until it is saved. */
+  function textUnsaved(segment: Segment) {
+    if (!segment.id) return false;
+    const saved = pristineTexts.get(segment.id);
+    return saved !== undefined && saved !== segment.text;
+  }
+  const pristineTexts = $derived(
+    new Map(
+      (
+        pristinePayload?.columns.find(
+          (column) => column.artifact_id === editArtifactId
+        )?.segments ?? []
+      ).map((segment) => [segment.id, segment.text])
+    )
+  );
 
   async function inspectSplit(segment: Segment, offset = 0) {
     const column = editColumn;
@@ -946,8 +1216,7 @@
   /** Bring the row of a match into view and return its text field. */
   async function searchMatchField(match: TextSearchMatch) {
     if (diffView) diffView = false;
-    if (changedOnly) changedOnly = false;
-    timingOnly = false;
+    changedOnly = needsReviewOnly = timingOnly = problemsOnly = false;
     const target = editColumn?.segments[match.itemIndex];
     const targetRow = target
       ? (payload?.rows ?? []).findIndex((row) =>
@@ -970,7 +1239,7 @@
   }
 
   async function editSearchMatch(match: TextSearchMatch) {
-    toolsOpen = false;
+    if (window.matchMedia('(max-width: 900px)').matches) toolsOpen = false;
     editMatch(await searchMatchField(match), match);
   }
   function stopCuePreview(pause = false) {
@@ -1012,20 +1281,6 @@
       cuePlaybackError =
         errorMessage(caught) || 'This cue could not be played.';
     }
-  }
-
-  function waitForPreviewPoll(signal: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
-      const aborted = () => {
-        window.clearTimeout(timer);
-        reject(new DOMException('Aborted', 'AbortError'));
-      };
-      const timer = window.setTimeout(() => {
-        signal.removeEventListener('abort', aborted);
-        resolve();
-      }, 750);
-      signal.addEventListener('abort', aborted, { once: true });
-    });
   }
 
   async function cancelSourcePreview() {
@@ -1074,39 +1329,16 @@
     sourceAudioError = '';
     cuePlaybackError = '';
     try {
-      let preparation = await requestPreview(artifactId, controller.signal);
-      if (controller.signal.aborted) return;
-      if (preparation.status === 'ready' && preparation.content_url) {
-        sourceAudioUrl = preparation.content_url;
-        return;
-      }
-      const jobId = preparation.job_id;
-      if (!jobId) throw new Error('The media preview was not queued.');
-      sourcePreviewJobId = jobId;
-      for (let attempt = 0; attempt < 2440; attempt += 1) {
-        await waitForPreviewPoll(controller.signal);
-        const job = await jobApi.get(jobId, controller.signal);
-        if (controller.signal.aborted) return;
-        if (job.status === 'succeeded') {
-          preparation = await requestPreview(artifactId, controller.signal);
-          if (controller.signal.aborted) return;
-          if (preparation.status === 'ready' && preparation.content_url) {
-            sourceAudioUrl = preparation.content_url;
-            return;
-          }
-          throw new Error('The prepared media preview could not be found.');
+      const preparation = await followPreparation(
+        (signal) => requestPreview(artifactId, signal),
+        (value) => value.status === 'ready' && Boolean(value.content_url),
+        {
+          signal: controller.signal,
+          every: 1_500,
+          onjob: (id) => (sourcePreviewJobId = id)
         }
-        if (['failed', 'interrupted', 'canceled'].includes(job.status)) {
-          throw new Error(
-            job.status === 'canceled'
-              ? 'Preview preparation canceled. You can retry.'
-              : job.error_message || 'The media preview could not be prepared.'
-          );
-        }
-      }
-      throw new Error(
-        'The media preview is still being prepared. Retry to check its progress.'
       );
+      sourceAudioUrl = preparation.content_url ?? '';
     } catch (caught) {
       if (!controller.signal.aborted) sourceAudioError = errorMessage(caught);
     } finally {
@@ -1134,24 +1366,12 @@
         'Keep at least one spoken passage or cue. Restore a deleted item or use Undo.';
       return false;
     }
-    for (const item of records) {
-      const label =
-        editMode === 'passages'
-          ? `Spoken passage ${item.id}`
-          : `Cue ${item.id || ('ordinal' in item ? item.ordinal + 1 : '')}`;
-      if (
-        !Number.isInteger(item.start_ms) ||
-        !Number.isInteger(item.end_ms) ||
-        item.start_ms < 0 ||
-        item.end_ms <= item.start_ms
-      ) {
-        error = `${label}: enter a nonnegative start and an end after the start. Your draft is retained.`;
-        return false;
-      }
-      if (!item.text.trim()) {
-        error = `${label}: enter text, or delete this item explicitly. Your draft is retained.`;
-        return false;
-      }
+    checking = true;
+    conflict = false;
+    error = '';
+    if (refused.length) {
+      goToRefused();
+      return false;
     }
     const signature = JSON.stringify([
       sessionId,
@@ -1241,8 +1461,6 @@
         error = `The revision was saved, but refreshing failed. Retry Save to reload the same result. ${error}`;
         return false;
       }
-      edits.forgetUndo();
-      staleDraft = null;
       pendingSave = undefined;
       saving = false;
       pageIndex = Math.min(savedPage, pageCount - 1);
@@ -1262,13 +1480,15 @@
         focus?.end !== null
       )
         field.setSelectionRange(focus?.start ?? 0, focus?.end ?? 0);
-      onsaved();
+      await onsaved();
+      justSaved = true;
       return true;
     } catch (caught) {
-      error =
-        caught instanceof ApiError && caught.code === 'revision_conflict'
-          ? 'This version changed while you were editing. Reload to see the latest; your edits are kept until you leave the page.'
-          : errorMessage(caught);
+      conflict =
+        caught instanceof ApiError && caught.code === 'revision_conflict';
+      error = conflict
+        ? 'Somebody saved a newer version while you were editing. Nothing of yours is lost.'
+        : errorMessage(caught);
       return false;
     } finally {
       saving = false;
@@ -1282,16 +1502,47 @@
     preferredMedia = compactDisplay ? 'audio' : 'video';
     reviewPrimaryArtifactId = primaryArtifactId;
     editArtifactId = primaryArtifactId;
-    const remembered = readReviewDraft(
-      reviewDraftKey(sessionId, primaryArtifactId)
-    );
-    void load(
-      remembered?.payload.columns.map((column) => column.artifact_id) ?? [
-        primaryArtifactId
-      ],
-      true
-    );
+    void open();
   });
+
+  async function open() {
+    loading = true;
+    try {
+      catalog = await sessionApi.subtitleCatalog(sessionId);
+    } catch (caught) {
+      error = errorMessage(caught);
+      loading = false;
+      return;
+    }
+    const items = catalog.items;
+    const text = items.find(
+      (item) => item.artifact_id === primaryArtifactId
+    )?.document_id;
+    // A draft of an earlier version counts too: somebody may have saved since.
+    const key = [
+      primaryArtifactId,
+      ...items
+        .filter((item) => item.document_id === text)
+        .map((item) => item.artifact_id)
+    ]
+      .map((id) => reviewDraftKey(sessionId, id))
+      .find((candidate) => readReviewDraft(candidate));
+    const draft = key ? readReviewDraft(key) : undefined;
+    if (key) heldDraftKey = key;
+    const known = new Set(items.map((item) => item.artifact_id));
+    const ids = draft?.payload.columns
+      .map((column) => column.artifact_id)
+      .filter((id) => known.has(id));
+    await load(
+      ids?.includes(primaryArtifactId)
+        ? ids
+        : openingColumns(sessionId, primaryArtifactId, items),
+      false,
+      draft?.payload.edit_mode,
+      undefined,
+      draft
+    );
+  }
 
   $effect(() => {
     const artifactId = sourceMediaArtifactId;
@@ -1352,27 +1603,77 @@
     const value = Math.max(0, Math.round(ms));
     return `${String(Math.floor(value / 3600000)).padStart(2, '0')}:${String(Math.floor(value / 60000) % 60).padStart(2, '0')}:${String(Math.floor(value / 1000) % 60).padStart(2, '0')}.${String(value % 1000).padStart(3, '0')}`;
   }
+  let captionsOf = '';
   $effect(() => {
     if (!sourceIsVideo || previewMode === 'audio') {
       captionsUrl = '';
+      captionsOf = '';
       return;
     }
+    const mode = editMode;
+    const column = edits.current?.columns.find(
+      (item) => item.artifact_id === editArtifactId
+    );
+    // Typing on puts the captions off; what is opened gets them at once.
+    const shown = `${editArtifactId}:${mode}`;
+    const timer = window.setTimeout(
+      () => {
+        captionsOf = shown;
+        captionsUrl = URL.createObjectURL(
+          new Blob([captions(column, mode)], { type: 'text/vtt' })
+        );
+      },
+      captionsOf === shown ? 500 : 0
+    );
+    return () => window.clearTimeout(timer);
+  });
+  $effect(() => {
+    const url = captionsUrl;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  });
+  function captions(
+    column: ReviewColumn | undefined,
+    mode: 'display' | 'passages'
+  ) {
     const cues =
-      editMode === 'passages'
-        ? passages.filter((item) => !item.deleted)
-        : (editColumn?.segments ?? []);
-    const vtt =
+      mode === 'passages'
+        ? (column?.logical_passages ?? []).filter((item) => !item.deleted)
+        : (column?.segments ?? []);
+    return (
       'WEBVTT\n\n' +
       cues
         .map(
           (cue, index) =>
             `${index + 1}\n${vttTime(cue.start_ms)} --> ${vttTime(cue.end_ms)}\n${cue.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}\n`
         )
-        .join('\n');
-    const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
-    captionsUrl = url;
-    return () => URL.revokeObjectURL(url);
-  });
+        .join('\n')
+    );
+  }
+
+  async function showMedia() {
+    toolsOpen = true;
+    await tick();
+    mediaPanel?.scrollIntoView({ block: 'start' });
+  }
+
+  const exportsUse = $derived(
+    !selectedArtifactId
+      ? ''
+      : editArtifactId === selectedArtifactId
+        ? 'this version'
+        : (() => {
+            const item = catalog?.items.find(
+              (candidate) => candidate.artifact_id === selectedArtifactId
+            );
+            if (!item) return '';
+            const label = columnLabel(item);
+            return editColumn && label === columnLabel(editColumn)
+              ? 'another version'
+              : label;
+          })()
+  );
 </script>
 
 <ReviewWorkspace
@@ -1383,7 +1684,7 @@
   bind:toolsOpen
   bind:maximized
   toolsTitle="Tools"
-  toolsSummary={`${columns.length}/4 revisions${changedOnly ? ' · changed' : ''}${needsReviewOnly ? ' · needs review' : ''}${timingOnly ? ' · timing overlaps' : ''}${diffView ? ' · diff' : ''}`}
+  toolsSummary={`${columns.length}/4 revisions${changedOnly ? ' · changed' : ''}${needsReviewOnly ? ' · needs review' : ''}${timingOnly ? ' · timing overlaps' : ''}${problemsOnly ? ' · hard to read' : ''}${diffView ? ' · diff' : ''}`}
 >
   {#snippet header()}
     <div>
@@ -1394,17 +1695,18 @@
         <Columns3 size={20} /> Compare and refine
       </h2>
       {#if editColumn}<p class="muted mt-1 text-xs">
-          Editing {columnLabel(editColumn)}
-          {#if selectedArtifactId}
-            · {editArtifactId === selectedArtifactId
-              ? 'Selected project captions'
-              : 'Different from selected project captions'}
-          {/if}
+          Editing {columnLabel(editColumn)}{exportsUse
+            ? ` · exports use ${exportsUse}`
+            : ''}
         </p>{/if}
     </div>
     <div class="flex min-w-0 flex-wrap items-center justify-end gap-2">
       <span class="muted text-xs" role="status"
-        >{dirty ? 'Unsaved changes' : 'Saved revision'}</span
+        >{dirty
+          ? 'Unsaved changes'
+          : justSaved
+            ? `Saved.${exportsUse ? ` Exports use ${exportsUse}.` : ''}`
+            : 'Saved revision'}</span
       >
       <button
         onclick={undo}
@@ -1415,7 +1717,7 @@
       {#if !readOnlyVersion}<button
           onclick={save}
           disabled={saving || !editColumn}
-          class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
           ><Save size={16} />
           {saving ? 'Saving…' : 'Save revision'}</button
         >{/if}
@@ -1431,16 +1733,12 @@
             disabled={usingVersion}
             onchange={(event) =>
               changeEditableArtifact(event.currentTarget.value)}
-            class="mt-1 w-full min-w-0 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+            class="input mt-1 w-full min-w-0"
             aria-label="Subtitle artifact to edit"
             >{#each columns as column}<option value={column.artifact_id}
                 >{columnLabel(column)}</option
               >{/each}</select
           >
-          <span class="muted mt-1 block max-w-80 font-normal">
-            This chooses what you edit. Project output selection stays
-            unchanged.
-          </span>
         </label>
         <button
           onclick={toggleChangedOnly}
@@ -1456,7 +1754,7 @@
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           ><CircleHelp size={16} /> Needs review
           {#if needsReviewCount}<span
-              class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[.65rem] tabular-nums text-amber-700"
+              class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs tabular-nums text-[var(--warning)]"
               >{needsReviewCount}</span
             >{/if}</button
         >
@@ -1470,8 +1768,20 @@
           class:active={timingOnly}
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           ><Clock3 size={16} /> Timing overlaps {#if timingOverlaps.size}<span
-              class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[.65rem] tabular-nums"
+              class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs tabular-nums"
               >{timingOverlaps.size}</span
+            >{/if}</button
+        >
+        <button
+          onclick={toggleProblemsOnly}
+          aria-pressed={problemsOnly}
+          disabled={editMode !== 'display' || !captionProblems.size}
+          class:active={problemsOnly}
+          title="Captions that are too fast to read, too long for their lines or shown too briefly"
+          class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
+          ><Gauge size={16} /> Hard to read {#if captionProblems.size}<span
+              class="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-xs tabular-nums"
+              >{captionProblems.size}</span
             >{/if}</button
         >
         <button
@@ -1488,7 +1798,7 @@
             disabled={usingVersion ||
               selectedArtifactIds.length >= 4 ||
               comparisonLoading}
-            class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal disabled:opacity-50"
+            class="input mt-1 w-full"
           >
             <option value="">Choose any subtitle revision…</option>
             {#each comparisonStages as stage}
@@ -1571,6 +1881,7 @@
       >
     </div>
     {#if sourceMediaArtifactId || sourceMediaError}<div
+        bind:this={mediaPanel}
         class="mt-5 border-t border-[var(--line)] pt-4"
       >
         {#if sourceIsVideo && !sourceMediaError}
@@ -1717,21 +2028,30 @@
           />{/key}{/if}{/if}
   {/snippet}
   {#snippet notices()}
-    {#if !loading && editMode === 'display' && timingOverlaps.size}<div
+    {#if !loading && editMode === 'display' && (timingOverlaps.size || captionProblems.size)}<div
         role="note"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs sm:px-7"
+        class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-5 py-2 text-xs sm:px-7"
       >
-        <span
-          >{timingOverlaps.size} cues have overlapping timing. Listen before changing
-          it.</span
-        >
-        <button class="font-semibold underline" onclick={showTimingOverlaps}
-          >Review overlaps</button
-        >
+        {#if timingOverlaps.size}<span
+            >{timingOverlaps.size} cues have overlapping timing. Listen before changing
+            it.
+            <button class="font-semibold underline" onclick={showTimingOverlaps}
+              >Review overlaps</button
+            ></span
+          >{/if}
+        {#if captionProblems.size}<span
+            >{captionProblems.size === 1
+              ? '1 caption is'
+              : `${captionProblems.size.toLocaleString()} captions are`} hard to read:
+            too fast, too long or too short.
+            <button class="font-semibold underline" onclick={toggleProblemsOnly}
+              >{problemsOnly ? 'Show all captions' : 'Show only these'}</button
+            ></span
+          >{/if}
       </div>{/if}
     {#if !loading && readOnlyVersion && editColumn}<div
         role="note"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs sm:px-7"
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--warning)]/40 bg-[var(--warning-soft)] px-5 py-2 text-xs sm:px-7"
       >
         <span
           >An earlier version. To work from it, use it as the output first.</span
@@ -1744,33 +2064,43 @@
           >{usingVersion ? 'Using…' : 'Use this version'}</button
         >
       </div>{/if}
-    {#if staleDraft}<details
-        class="mx-5 my-3 rounded-xl border border-amber-500/40 p-4 sm:mx-7"
+    {#if openAside.length && !loading}<SubtitleOwnChanges
+        changes={openAside}
+        easy={easyAside}
+        disabled={saving || readOnlyVersion}
+        nowOf={(change) => asideTarget(change)?.text}
+        {mayPutBack}
+        onputback={putChangesBack}
+        ongoto={(change) => {
+          const target = asideTarget(change);
+          if (target) void goToRecord(target);
+        }}
+        ondiscard={dropAside}
+      />{/if}
+    {#if error || refused.length}<div
+        role="alert"
+        class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm sm:mx-7"
       >
-        <summary class="font-semibold"
-          >The source changed. Your previous draft is retained.</summary
-        >
-        <p class="muted mt-2 text-sm">
-          Review the retained text below against the current revision before
-          copying changes. It has not been applied to the new source.
-        </p>
-        <pre
-          class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{staleDraft.columns
-            .flatMap((column) => column.segments.map((segment) => segment.text))
-            .join('\n\n')}</pre>
-        <button
-          onclick={() => {
-            staleDraft = null;
-            forgetReviewDraft(draftKey);
-          }}
-          class="mt-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm"
-          >Discard retained draft</button
-        >
-      </details>{/if}
-    {#if error}<div
-        class="mx-5 mt-4 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm sm:mx-7"
-      >
-        {error}
+        {#if refused.length}
+          <span
+            >{recordName(refused[0].record)}: {refused[0].problem === 'text'
+              ? 'enter a text, or delete it.'
+              : 'the end must be after the start, and both are needed.'}
+            {#if refused.length > 1}{refused.length - 1}
+              {refused.length === 2 ? 'other needs' : 'others need'} a change too.{/if}
+            Nothing was saved yet.</span
+          >
+          <button class="btn btn-sm btn-secondary" onclick={goToRefused}
+            >Show it</button
+          >
+        {:else}
+          <span>{error}</span>
+          {#if conflict}<button
+              class="btn btn-sm btn-secondary"
+              onclick={() => void loadLatest()}
+              >Load the latest and keep my changes beside it</button
+            >{/if}
+        {/if}
       </div>{/if}
     {#if diffView}<div
         class="border-b border-[var(--line)] bg-[var(--accent-soft)] px-5 py-2 text-xs sm:px-7"
@@ -1843,7 +2173,7 @@
           >Boundary<select
             bind:value={selectedSplitBoundary}
             onchange={chooseSplitBoundary}
-            class="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2"
+            class="input mt-1 w-full"
             ><option value="">Choose a verified boundary</option
             >{#each splitInspection.boundaries as anchor}<option
                 value={anchor.id}
@@ -1864,12 +2194,12 @@
           <label class="text-xs"
             >First part<textarea
               bind:value={splitLeft}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+              class="input mt-1 w-full"
               rows="3"></textarea></label
           ><label class="text-xs"
             >Second part<textarea
               bind:value={splitRight}
-              class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+              class="input mt-1 w-full"
               rows="3"></textarea></label
           >
         </div>
@@ -1879,7 +2209,7 @@
         ><button
           onclick={applySplit}
           disabled={!splitLeft.trim() || !splitRight.trim()}
-          class="mt-3 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+          class="mt-3 rounded-lg bg-[var(--action-bg)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
           >Apply split</button
         >{/if}
     </div>{/if}
@@ -1887,7 +2217,7 @@
       class="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-1"
     >
       <div
-        class="flex gap-1 rounded-lg border border-[var(--line)] p-1"
+        class="flex gap-1 rounded-lg border border-[var(--line)] p-0.5"
         aria-label="Subtitle edit view"
       >
         <button
@@ -1925,7 +2255,7 @@
       >
       <button
         class="font-semibold text-[var(--accent)]"
-        onclick={() => (toolsOpen = true)}
+        onclick={() => void showMedia()}
         >{sourceIsVideo
           ? 'Show video & controls'
           : 'Show audio controls'}</button
@@ -1942,9 +2272,7 @@
     class="min-h-0 flex-1 overflow-auto"
   >
     {#if loading && !payload}<div class="grid h-full place-items-center">
-        <div class="section-label animate-pulse">
-          Aligning subtitle lineage…
-        </div>
+        <div class="section-label">Aligning subtitle lineage…</div>
       </div>
     {:else if editMode === 'passages'}
       <div class="grid gap-3 p-5 sm:p-7">
@@ -1973,10 +2301,10 @@
                     type="number"
                     min="0"
                     data-review-focus={`passage-${passage.id}-start_ms`}
+                    aria-invalid={refusedKeys.get(passage.id) === 'time'}
                     bind:value={passage.start_ms}
-                    onfocus={checkpoint}
-                    onbeforeinput={checkpoint}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+                    onfocus={enterField}
+                    class="input mt-1 w-full"
                   /></label
                 >
                 <label class="text-xs"
@@ -1984,19 +2312,18 @@
                     type="number"
                     min="1"
                     data-review-focus={`passage-${passage.id}-end_ms`}
+                    aria-invalid={refusedKeys.get(passage.id) === 'time'}
                     bind:value={passage.end_ms}
-                    onfocus={checkpoint}
-                    onbeforeinput={checkpoint}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+                    onfocus={enterField}
+                    class="input mt-1 w-full"
                   /></label
                 >
                 <label class="text-xs"
                   >Speaker<input
                     data-review-focus={`passage-${passage.id}-speaker`}
                     bind:value={passage.speaker}
-                    onfocus={checkpoint}
-                    onbeforeinput={checkpoint}
-                    class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
+                    onfocus={enterField}
+                    class="input mt-1 w-full"
                   /></label
                 >
               </div>
@@ -2004,17 +2331,19 @@
                 >Spoken text<textarea
                   rows="3"
                   data-review-focus={`passage-${passage.id}-text`}
+                  aria-invalid={refusedKeys.get(passage.id) === 'text'}
                   bind:value={passage.text}
-                  onfocus={checkpoint}
-                  onbeforeinput={checkpoint}
-                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
-                ></textarea></label
+                  onfocus={enterField}
+                  class="input mt-1 w-full"></textarea></label
               >
               <label class="mt-2 flex items-center gap-2 text-xs"
                 ><input
                   type="checkbox"
-                  bind:checked={passage.starts_new_turn}
-                  onchange={checkpoint}
+                  checked={passage.starts_new_turn}
+                  onchange={(event) => {
+                    checkpoint();
+                    passage.starts_new_turn = event.currentTarget.checked;
+                  }}
                 /> Start a new utterance here</label
               >
               <label class="mt-3 block text-xs"
@@ -2022,10 +2351,8 @@
                   rows="2"
                   data-review-focus={`passage-${passage.id}-review_note`}
                   bind:value={passage.review_note}
-                  onfocus={checkpoint}
-                  onbeforeinput={checkpoint}
-                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent p-2"
-                ></textarea></label
+                  onfocus={enterField}
+                  class="input mt-1 w-full"></textarea></label
               >
               <label class="mt-2 flex items-center gap-2 text-xs"
                 ><input
@@ -2057,7 +2384,7 @@
                 class="border-b border-r border-[var(--line)] p-3 text-left capitalize last:border-r-0"
                 ><span class="block">{column.stage.replaceAll('_', ' ')}</span
                 ><span
-                  class="muted mt-0.5 block text-[.68rem] font-normal normal-case"
+                  class="muted mt-0.5 block text-xs font-normal normal-case"
                   >{columnLabel(column)}</span
                 ></th
               >{/each}</tr
@@ -2096,7 +2423,7 @@
                             reviewTime < item.end_ms}
                         >
                           {#if column.artifact_id === editArtifactId && segmentNeedsReview(item)}<div
-                              class="mb-2 flex items-start gap-2 rounded-lg bg-amber-500/10 px-2 py-1.5 text-[.65rem] text-amber-800"
+                              class="mb-2 flex items-start gap-2 rounded-lg bg-[var(--warning-soft)] px-2 py-1.5 text-xs text-[var(--warning)]"
                             >
                               <CircleHelp size={13} class="mt-0.5 shrink-0" />
                               <span class="min-w-0 flex-1">
@@ -2109,7 +2436,7 @@
                           {#if column.artifact_id === editArtifactId && timingOverlaps.has(stageIndex(item))}{@const overlap =
                               timingOverlaps.get(stageIndex(item))!}
                             <p
-                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-xs"
+                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-2 py-1.5 text-xs"
                             >
                               <strong
                                 >Timing overlap · {overlap.overlap_ms} ms.</strong
@@ -2118,6 +2445,14 @@
                                 ? ' Different speakers may be talking at once.'
                                 : ' Check the source audio before adjusting this cue.'}
                               Use Play or Recheck audio below.
+                            </p>{/if}
+                          {#if column.artifact_id === editArtifactId && editColumn?.limits && captionProblems.has(stageIndex(item))}<p
+                              class="mb-2 max-w-[13rem] whitespace-normal rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-2 py-1.5 text-xs"
+                            >
+                              {captionProblemText(
+                                captionProblems.get(stageIndex(item))!,
+                                editColumn.limits
+                              )}
                             </p>{/if}
                           {#if item.turn_id && stageIndex(item) > 0 && editColumn?.segments[stageIndex(item) - 1]?.turn_id !== item.turn_id}<p
                               class="muted mb-2 text-xs font-semibold"
@@ -2128,8 +2463,12 @@
                               class="muted mb-2 flex items-center gap-2 text-xs"
                               ><input
                                 type="checkbox"
-                                onchange={checkpoint}
-                                bind:checked={item.starts_new_turn}
+                                checked={item.starts_new_turn}
+                                onchange={(event) => {
+                                  checkpoint();
+                                  item.starts_new_turn =
+                                    event.currentTarget.checked;
+                                }}
                                 disabled={!canEdit(item, 'start_new_utterance')}
                               /> Start a new utterance here</label
                             >{/if}
@@ -2158,57 +2497,61 @@
                               >Speaker
                               <input
                                 type="text"
-                                onfocus={checkpoint}
-                                onbeforeinput={checkpoint}
+                                onfocus={enterField}
                                 data-review-focus={`cue-${stageIndex(item)}-speaker`}
                                 bind:value={item.speaker}
                                 placeholder="Unassigned"
-                                class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent px-2 py-1"
+                                class="input input-sm mt-1 w-full"
                               />
                             </label>
                           {:else if speakerLabel(item.speaker)}<div
                               class="mb-2"
                             >
                               <span
-                                class="inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[.65rem] font-semibold text-[var(--muted)]"
+                                class="inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--muted)]"
                                 >{speakerLabel(item.speaker)}</span
                               >
                             </div>{/if}
                           {#if column.artifact_id === editArtifactId}<div
                               class="mb-2 grid grid-cols-2 gap-2"
                             >
-                              <label class="muted text-[.68rem]"
+                              <label class="muted text-xs"
                                 >Start ms<input
                                   type="number"
-                                  onfocus={checkpoint}
-                                  onbeforeinput={checkpoint}
+                                  onfocus={enterField}
                                   disabled={!canEdit(item, 'display_timing')}
                                   data-review-focus={`cue-${stageIndex(item)}-start_ms`}
+                                  aria-invalid={refusedKeys.get(
+                                    recordKey(item)
+                                  ) === 'time'}
                                   bind:value={item.start_ms}
-                                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent px-2 py-1"
+                                  class="input input-sm mt-1 w-full"
                                 /></label
-                              ><label class="muted text-[.68rem]"
+                              ><label class="muted text-xs"
                                 >End ms<input
                                   type="number"
-                                  onfocus={checkpoint}
-                                  onbeforeinput={checkpoint}
+                                  onfocus={enterField}
                                   disabled={!canEdit(item, 'display_timing')}
                                   data-review-focus={`cue-${stageIndex(item)}-end_ms`}
+                                  aria-invalid={refusedKeys.get(
+                                    recordKey(item)
+                                  ) === 'time'}
                                   bind:value={item.end_ms}
-                                  class="mt-1 w-full rounded-lg border border-[var(--line)] bg-transparent px-2 py-1"
+                                  class="input input-sm mt-1 w-full"
                                 /></label
                               >
                             </div>
                             <textarea
-                              onfocus={checkpoint}
-                              onbeforeinput={checkpoint}
+                              onfocus={enterField}
                               readonly={!canEdit(item, 'text')}
                               aria-label="Subtitle text"
                               data-review-focus={`cue-${stageIndex(item)}-text`}
+                              aria-invalid={refusedKeys.get(recordKey(item)) ===
+                                'text'}
                               bind:value={item.text}
                               data-subtitle-search-index={searchIndex(item)}
                               rows="3"
-                              class="w-full resize-y rounded-lg border border-[var(--line)] bg-transparent p-2 leading-relaxed"
+                              class="input w-full resize-y leading-relaxed"
                             ></textarea>
                             <div class="mt-2 flex flex-wrap gap-2">
                               <button
@@ -2229,10 +2572,13 @@
                                 onclick={() => inspectSplit(item)}
                                 disabled={!item.id ||
                                   splitLoading ||
+                                  textUnsaved(item) ||
                                   !canEdit(item, 'split')}
-                                title={canEdit(item, 'split')
-                                  ? 'Choose a verified word boundary'
-                                  : item.edit_capabilities?.reason}
+                                title={!canEdit(item, 'split')
+                                  ? item.edit_capabilities?.reason
+                                  : textUnsaved(item)
+                                    ? 'Save your text changes first'
+                                    : 'Choose a verified word boundary'}
                                 class="flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
                                 ><Scissors size={13} /> Split</button
                               ><button
@@ -2245,7 +2591,7 @@
                                 onclick={() => removeSegment(item)}
                                 disabled={!canEdit(item, 'delete')}
                                 title={item.edit_capabilities?.reason}
-                                class="flex items-center gap-1 rounded-lg border border-red-400/40 px-2 py-1 text-xs text-[var(--danger)]"
+                                class="flex items-center gap-1 rounded-lg border border-[var(--danger)]/40 px-2 py-1 text-xs text-[var(--danger)]"
                                 ><Trash2 size={13} /> Delete</button
                               >
                               <button
@@ -2294,8 +2640,12 @@
     background: color-mix(in srgb, var(--accent-soft) 22%, transparent);
   }
   .needs-review {
-    border-color: color-mix(in srgb, #f59e0b 48%, var(--line));
-    box-shadow: 0 0 0 1px color-mix(in srgb, #f59e0b 10%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 48%, var(--line));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 10%, transparent);
+  }
+  :is(input, textarea)[aria-invalid='true'] {
+    border-color: var(--danger);
+    outline: 1px solid var(--danger);
   }
   button.active {
     color: var(--accent);

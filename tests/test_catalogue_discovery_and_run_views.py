@@ -176,15 +176,18 @@ def test_admission_replay_projects_full_receipt_without_duplicate_run(app_case, 
     assert second.headers["Idempotency-Replayed"] == "true"
     full = first.get_json() if first_view == "full" else second.get_json()
     compact = first.get_json() if first_view == "compact" else second.get_json()
+    # Only the long record of the settings is left out; what spoke is named instead.
     assert "settings_snapshot" in full
+    assert compact.pop("speech_settings").keys() == {"service", "model", "voice"}
     assert compact == {key: value for key, value in full.items() if key != "settings_snapshot"}
     with services["database"].session() as session:
         assert session.scalar(select(func.count()).select_from(GenerationRun).where(GenerationRun.session_id == session_id)) == 1
     full_list = client.get(url).get_json()["items"]
     compact_list = client.get(f"{url}?view=compact").get_json()["items"]
-    assert compact_list == [{key: value for key, value in item.items() if key != "settings_snapshot"} for item in full_list]
     limited_full = client.get(f"{url}?limit=25").get_json()["items"]
     limited_compact = client.get(f"{url}?view=compact&limit=25").get_json()["items"]
+    assert all(item.pop("speech_settings")["service"] for item in [*compact_list, *limited_compact])
+    assert compact_list == [{key: value for key, value in item.items() if key != "settings_snapshot"} for item in full_list]
     assert limited_compact == [
         {key: value for key, value in item.items() if key != "settings_snapshot"}
         for item in limited_full

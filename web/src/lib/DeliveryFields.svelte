@@ -158,13 +158,13 @@
   .support-note {
     display: block;
     margin-top: 0.35rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--muted);
     font-weight: 400;
   }
   .support-note[data-support='unsupported'],
   .support-note[data-support='unknown'] {
-    color: color-mix(in srgb, var(--ink) 65%, #b8842e);
+    color: color-mix(in srgb, var(--ink) 65%, var(--warning));
   }
 </style>

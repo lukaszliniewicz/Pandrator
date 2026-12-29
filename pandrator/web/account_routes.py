@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -13,6 +14,8 @@ from .accounts.administration import AdministratorRequired
 from .accounts.api_schemas import (
     AccountCreateRequest,
     AccountListResponse,
+    AccountResetCheckRequest,
+    AccountResetCheckResponse,
     AccountResetIssueRequest,
     AccountResetIssueResponse,
     AccountResetRedeemRequest,
@@ -289,9 +292,12 @@ def register_account_routes(app: Any, context: RouteContext) -> None:
         set_user_audit(grant.user_id)
         return jsonify(response_payload)
 
-    @app.post("/api/v1/auth/password-reset")
-    def account_password_reset_redeem():
-        payload = AccountResetRedeemRequest.model_validate(read_json_payload())
+    def with_reset_throttle(use_link: Callable[[], Any], *, spends_link: bool) -> Any:
+        """Use a password link, and slow down whoever tries links that do not work.
+
+        Only a link that is used up clears the count. One that is merely looked at works
+        again and again, and would clear it between two guesses.
+        """
         throttle_key = f"password-reset:{request.remote_addr or 'unknown'}"
         retry_after = services.login_throttle.retry_after(throttle_key)
         if retry_after > 0:
@@ -304,13 +310,41 @@ def register_account_routes(app: Any, context: RouteContext) -> None:
             response.headers["Retry-After"] = str(retry_after)
             return response, status
         try:
-            commands.redeem_password_reset(payload.token, payload.new_password)
+            answer = use_link()
         except AccountCommandError as error:
             if error.code == "invalid_reset":
                 services.login_throttle.record_failure(throttle_key)
             return guards.error_response(error.code, error.message, error.status_code)
-        services.login_throttle.reset(throttle_key)
-        return "", 204
+        if spends_link:
+            services.login_throttle.reset(throttle_key)
+        return answer
+
+    @app.post("/api/v1/auth/password-reset/check")
+    def account_password_reset_check():
+        payload = AccountResetCheckRequest.model_validate(read_json_payload())
+
+        def describe():
+            link = commands.describe_password_reset(payload.token)
+            return jsonify(
+                AccountResetCheckResponse(
+                    login_name=link.login_name,
+                    display_name=link.display_name,
+                    first_password=link.first_password,
+                    expires_at=link.expires_at,
+                ).model_dump(mode="json")
+            )
+
+        return with_reset_throttle(describe, spends_link=False)
+
+    @app.post("/api/v1/auth/password-reset")
+    def account_password_reset_redeem():
+        payload = AccountResetRedeemRequest.model_validate(read_json_payload())
+
+        def redeem():
+            commands.redeem_password_reset(payload.token, payload.new_password)
+            return "", 204
+
+        return with_reset_throttle(redeem, spends_link=True)
 
 
 __all__ = ["register_account_routes"]

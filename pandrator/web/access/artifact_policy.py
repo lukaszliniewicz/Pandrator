@@ -14,9 +14,10 @@ from ..accounts.execution_actor import UserActor
 from ..models import Artifact, UsageEvent
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessContext, AccessDenied
+from .not_found import NotFound
 
 
-class ArtifactNotFound(KeyError):
+class ArtifactNotFound(NotFound):
     """An artifact is absent or unavailable to the current actor."""
 
     def __init__(self) -> None:

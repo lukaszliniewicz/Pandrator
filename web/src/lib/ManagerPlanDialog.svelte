@@ -169,7 +169,7 @@
                   class="mt-0.5 shrink-0 text-[var(--success)]"
                   size={15}
                 />{:else}<CircleAlert
-                  class={`mt-0.5 shrink-0 ${check.status === 'error' ? 'text-[var(--danger)]' : 'text-amber-500'}`}
+                  class={`mt-0.5 shrink-0 ${check.status === 'error' ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}
                   size={15}
                 />{/if}
               <span
@@ -182,7 +182,7 @@
         </ul>
       {/if}
       {#if plan.warnings.length}<div
-          class="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-sm"
+          class="mt-4 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-sm"
         >
           {plan.warnings.join(' ')}
         </div>{/if}
@@ -206,7 +206,7 @@
         <ul class="mt-2 space-y-2">
           {#each plan.application_impacts.managed_provider_bindings as impact}
             <li
-              class="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-sm"
+              class="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3 text-sm"
             >
               <strong>{impact.label}</strong>{#if impact.selected_default}<span
                   class="ml-1 font-semibold">(current default)</span

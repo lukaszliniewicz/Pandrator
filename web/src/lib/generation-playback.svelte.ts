@@ -1,10 +1,12 @@
 import type { GenerationSegment } from './api-models';
 import type { PlayableTake } from './generation-view-models';
+import { projectLinkUrl } from './project-link-context';
 
 export type PlaybackItem = Pick<
   GenerationSegment,
   'id' | 'removed' | 'silence_after_ms' | 'assembly_silence_after_ms'
->;
+> &
+  Partial<Pick<GenerationSegment, 'ordinal'>>;
 
 type GenerationPlaybackOptions<T extends PlaybackItem> = {
   getItems: () => T[];
@@ -13,6 +15,7 @@ type GenerationPlaybackOptions<T extends PlaybackItem> = {
   getTake: (
     item: T
   ) => Pick<PlayableTake, 'artifact_id' | 'assembly_silences'> | undefined;
+  /** What could not be played; empty when playing starts again. */
   onError: (message: string) => void;
 };
 
@@ -71,6 +74,7 @@ export class GenerationPlaybackController<
     this.stop();
     const token = this.token;
     this.active = true;
+    this.options.onError('');
     await this.playTake(item, token);
     if (token === this.token) this.stop();
   }
@@ -79,6 +83,7 @@ export class GenerationPlaybackController<
     this.stop();
     const token = this.token;
     this.active = true;
+    this.options.onError('');
     let index = Math.max(
       0,
       this.options.getItems().findIndex((item) => item.id === startId)
@@ -146,7 +151,9 @@ export class GenerationPlaybackController<
       return false;
 
     this.activePlayingId = item.id;
-    const audio = new Audio(`/api/v1/artifacts/${take.artifact_id}/content`);
+    const audio = new Audio(
+      projectLinkUrl(`/api/v1/artifacts/${take.artifact_id}/content`)
+    );
     const pauses = includeInternalSilences
       ? (take.assembly_silences ?? []).filter(
           (gap) =>
@@ -167,6 +174,17 @@ export class GenerationPlaybackController<
         audio.ontimeupdate = null;
         audio.onplay = null;
         resolve(played);
+      };
+      const fail = (caught?: unknown) => {
+        const stopped =
+          caught instanceof DOMException && caught.name === 'AbortError';
+        if (!settled && !stopped && token === this.token)
+          this.options.onError(
+            item.ordinal === undefined
+              ? 'A recording could not be played.'
+              : `The recording of segment ${item.ordinal + 1} could not be played.`
+          );
+        finish(false);
       };
       const checkGap = () => {
         if (settled || waiting || token !== this.token) return;
@@ -189,22 +207,16 @@ export class GenerationPlaybackController<
           if (settled || token !== this.token || this.audio !== audio) return;
           this.gapActive = false;
           waiting = false;
-          void audio
-            .play()
-            .then(checkGap)
-            .catch(() => finish(false));
+          void audio.play().then(checkGap).catch(fail);
         });
       };
       this.resolveAudio = () => finish(false);
       this.audio = audio;
       audio.onended = () => finish(true);
-      audio.onerror = () => finish(false);
+      audio.onerror = () => fail();
       audio.ontimeupdate = checkGap;
       audio.onplay = checkGap;
-      void audio
-        .play()
-        .then(checkGap)
-        .catch(() => finish(false));
+      void audio.play().then(checkGap).catch(fail);
     });
     // stop() settles the previous attempt before its continuation runs. A
     // replacement may already own these handles by then; keep it stoppable.

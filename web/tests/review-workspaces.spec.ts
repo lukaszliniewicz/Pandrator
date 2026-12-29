@@ -581,7 +581,7 @@ test('five thousand subtitle cues keep the editor tall and search state across t
       field.value.slice(field.selectionStart, field.selectionEnd)
     )
   ).toBe('字幕 5000');
-  await review.getByRole('button', { name: /^Tools/ }).click();
+  // On a wide screen the tools stay open beside the text.
   await expect(find).toHaveValue('字幕 5000');
   await review
     .getByRole('button', { name: 'Close tools', exact: true })
@@ -657,17 +657,18 @@ test('five thousand subtitle cues keep the editor tall and search state across t
   ).toBeHidden();
   await expect(review.locator('tbody tr')).toHaveCount(50);
 
-  // Undo steps back one key press at a time, and closing protects the last one.
+  // Undo takes back what was typed in one visit; closing protects the last edit.
   const status = review.getByRole('status').filter({ hasText: /^Unsaved/ });
   const undo = review.getByRole('button', { name: 'Undo', exact: true });
   const cue = review.locator('[data-review-focus="cue-0-text"]');
   const original = await cue.inputValue();
   await cue.press('End');
   await cue.pressSequentially('abc');
+  await expect(cue).toHaveValue(`${original}abc`);
   await undo.click();
-  await expect(cue).toHaveValue(`${original}ab`);
+  await expect(cue).toHaveValue(original);
   await cue.press('End');
-  await cue.press('d');
+  await cue.pressSequentially('abd');
   await review.getByRole('button', { name: 'Close subtitle review' }).click();
   const leave = page.getByRole('alertdialog', { name: 'Save your changes?' });
   await leave.getByRole('button', { name: 'Keep editing' }).click();
@@ -689,4 +690,59 @@ test('five thousand subtitle cues keep the editor tall and search state across t
   await review.getByRole('button', { name: 'Close subtitle review' }).click();
   await leave.getByRole('button', { name: 'Discard changes' }).click();
   await expect(review).toBeHidden();
+});
+
+test('scanned pages are drawn, and Undo turns the page sides back', async ({
+  page
+}, info) => {
+  const { session, headers } = await setup(page);
+  const pdf = execFileSync('python', ['tests/fixtures/scanned_pdf.py']);
+  await upload(page, session.id, headers, 'scan.pdf', pdf, 'application/pdf');
+  const refused: string[] = [];
+  page.on('console', (message) => {
+    if (/Content Security Policy|JpxError|Jbig2Error/i.test(message.text()))
+      refused.push(message.text());
+  });
+  await page.goto(`/sessions/${session.id}/sources`);
+  await page.getByRole('button', { name: 'Preprocess PDF' }).click();
+  const editor = page.getByRole('dialog', { name: 'scan.pdf', exact: true });
+  const canvas = editor.locator('canvas[data-pdf-ready]');
+  const middle = () =>
+    canvas.evaluate((node) => {
+      const drawn = node as HTMLCanvasElement;
+      return [
+        ...drawn
+          .getContext('2d')!
+          .getImageData(drawn.width / 2, drawn.height / 2, 1, 1).data
+      ];
+    });
+  const only = async (side: string) => {
+    await editor.getByRole('button', { name: side, exact: true }).click();
+    await expect(canvas).toHaveAttribute('data-pdf-ready', 'true');
+  };
+  await editor
+    .getByRole('button', { name: 'Pages & tools', exact: true })
+    .click();
+  // Page 1, JPEG 2000, is on the right; page 2, JBIG2, on the left.
+  for (const side of ['Right', 'Left']) {
+    await only(side);
+    await expect.poll(middle, side).toEqual([0, 0, 0, 255]);
+  }
+  expect(refused).toEqual([]);
+
+  const first = editor.getByRole('button', { name: /First page: / });
+  await expect(first).toHaveText('First page: right');
+  await first.click();
+  await expect(first).toHaveText('First page: left');
+  const sides = () =>
+    editor
+      .locator('[data-page-side]')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute('data-page-side'))
+      );
+  expect(await sides()).toEqual(['left', 'right']);
+  await editor.getByRole('button', { name: 'Undo PDF edit' }).click();
+  await expect(first).toHaveText('First page: right');
+  expect(await sides()).toEqual(['right', 'left']);
+  await page.screenshot({ path: info.outputPath('scan.png') });
 });

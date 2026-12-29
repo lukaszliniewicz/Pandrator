@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AssistantEditTask from '$lib/AssistantEditTask.svelte';
   import { projectLinkUrl } from '$lib/project-link-context';
   import WorkspacePane from '$lib/WorkspacePane.svelte';
   let transcriptOpen = $state(false);
@@ -30,7 +31,6 @@
   import {
     appApi,
     artifactApi,
-    jobApi,
     mediaEditApi,
     sessionApi
   } from '$lib/domain-api';
@@ -44,6 +44,13 @@
     SettingsPayload
   } from '$lib/api-models';
   import { errorMessage } from '$lib/errors';
+  import FinishedFile from '$lib/FinishedFile.svelte';
+  import {
+    follow,
+    followJob,
+    followPreparation,
+    jobIsActive
+  } from '$lib/job-following';
   import MediaTimeline from '$lib/MediaTimeline.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { guardEditorNavigation } from '$lib/editor-navigation';
@@ -58,6 +65,7 @@
   let plan = $state<MediaEditPlan | null>(null);
   let cuts = $state<CutRange[]>([]);
   let peaks = $state<number[]>([]);
+  let peaksError = $state('');
   let detailPeaks = $state<number[]>([]);
   let detailPeaksStartMs = $state(0);
   let detailPeaksEndMs = $state(0);
@@ -80,12 +88,14 @@
   let message = $state('');
   let error = $state('');
   let activeJob = $state<JobRecord | null>(null);
-  let pollTimer: number | undefined;
+  /** Ends everything this page waits for when it is left. */
+  const leaving = new AbortController();
   let detailTimer: number | undefined;
   let playbackFrame: number | undefined;
   let detailRequest: AbortController | undefined;
   let detailKey = '';
   let pendingDetailKey = $state('');
+  let failedDetailKey = '';
   let loopEndMs: number | null = null;
   let captionTrackUrl = $state('');
   let cutSequence = 0;
@@ -98,7 +108,8 @@
   let proposalModelsLoading = $state(false);
   let proposalModelsError = $state('');
   let passiveRun = $state<MediaEditDispatchRun | null>(null);
-  let passivePollTimer: number | undefined;
+  let passiveFollower: AbortController | undefined;
+  let followedRunId = '';
   let renderOpen = $state(false);
   let renderSettings = $state<SettingsPayload | null>(null);
   let renderCapabilities = $state<RuntimeCapabilities>({});
@@ -131,20 +142,63 @@
       (cue) => currentMs >= cue.start_ms && currentMs < cue.end_ms
     ) ?? null
   );
+  /** Without word times a cut falls between captions: a fact, no warning. */
+  const NO_WORD_TIMES = 'incomplete_word_coverage';
+  function timingWarnings(cue: { timing_flags?: string[] }) {
+    return (cue.timing_flags ?? []).filter((flag) => flag !== NO_WORD_TIMES);
+  }
   const timingCues = $derived(
-    (plan?.cues ?? []).filter((cue) => cue.timing_flags?.length)
+    (plan?.cues ?? []).filter((cue) => timingWarnings(cue).length)
   );
-  const displayedCues = $derived.by(() => {
+  const wordlessCues = $derived(
+    (plan?.cues ?? []).filter((cue) =>
+      cue.timing_flags?.includes(NO_WORD_TIMES)
+    ).length
+  );
+  const SEARCH_STEP = 200;
+  let searchLimit = $state(SEARCH_STEP);
+  // A caption file may hold them in any order.
+  const cuesInTime = $derived(
+    (plan?.cues ?? []).toSorted((a, b) => a.start_ms - b.start_ms)
+  );
+  const shownCues = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase();
-    const cues = timingOnly ? timingCues : (plan?.cues ?? []);
-    if (query)
-      return cues.filter((cue) =>
-        `${cue.speaker ?? ''} ${cue.text}`.toLocaleLowerCase().includes(query)
-      );
-    if (!activeCue) return cues.slice(0, 500);
-    const index = cues.findIndex((cue) => cue.id === activeCue.id);
-    return cues.slice(Math.max(0, index - 120), Math.max(0, index) + 380);
+    const flagged = new Set(timingCues);
+    const cues = timingOnly
+      ? cuesInTime.filter((cue) => flagged.has(cue))
+      : cuesInTime;
+    return query
+      ? cues.filter((cue) =>
+          `${cue.speaker ?? ''} ${cue.text}`.toLocaleLowerCase().includes(query)
+        )
+      : cues;
   });
+  /** The last cue that began: between two cues the list stays where it is. */
+  const shownIndex = $derived.by(() => {
+    let low = 0;
+    let high = shownCues.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (shownCues[middle].start_ms <= currentMs) low = middle + 1;
+      else high = middle;
+    }
+    return Math.max(0, low - 1);
+  });
+  // The part that is shown moves on by a quarter of its length at a time.
+  const shownFrom = $derived(
+    Math.max(0, (Math.floor(shownIndex / 125) - 1) * 125)
+  );
+  const displayedCues = $derived(
+    search.trim()
+      ? shownCues.slice(0, searchLimit)
+      : shownCues.slice(shownFrom, shownFrom + 500)
+  );
+
+  /** The files are kept under inner names; people get the recording's own. */
+  function editedName(filename: string) {
+    const recording = plan?.source_media_artifact.filename ?? 'recording';
+    return `${recording.replace(/\.[^.]+$/, '')} (edited).${filename.split('.').at(-1)}`;
+  }
 
   function reviewTimingWarnings() {
     timingOnly = true;
@@ -200,6 +254,13 @@
         ? (evidence.alignment_counts as Record<string, unknown>)
         : {};
     const method = String(evidence.alignment_method ?? '');
+    // An imported caption file was never aligned.
+    if (
+      !method &&
+      evidence.timing_available !== true &&
+      !evidenceNumber(evidence, 'word_count')
+    )
+      return null;
     const coverage = Math.max(
       0,
       Math.min(1, evidenceNumber(evidence, 'alignment_coverage', 'coverage'))
@@ -456,7 +517,9 @@
   function adopt(next: MediaEditState, keepDraft = false) {
     workspaceState = next;
     plan = next.plan ?? null;
-    if (!plan?.cues.some((cue) => cue.timing_flags?.length)) timingOnly = false;
+    if (!timingCues.length) timingOnly = false;
+    if (playable && playable.of !== plan?.source_media_artifact.id)
+      playable = null;
     updateCaptionTrack(plan);
     if (!plan) {
       cuts = [];
@@ -498,35 +561,46 @@
     action?.();
   }
 
-  async function load() {
+  async function load(signal?: AbortSignal) {
     error = '';
     try {
-      receive(await mediaEditApi.state(sessionId));
-      if (workspaceState?.readiness.source_media_artifact) void loadWaveform();
+      const state = await mediaEditApi.state(sessionId, signal);
+      if (signal?.aborted) return false;
+      receive(state);
+      if (recordingId() && peaksOf !== recordingId()) void loadWaveform();
       void loadLatestPassiveRun();
+      return true;
     } catch (caught) {
-      error = errorMessage(caught);
+      if (!signal?.aborted) error = errorMessage(caught);
+      return false;
     }
   }
 
+  const recordingId = () =>
+    plan?.source_media_artifact.id ??
+    workspaceState?.readiness.source_media_artifact?.id;
+  // The recording that the waveform belongs to: another person can change it.
+  let peaksOf = '';
+
   async function loadWaveform() {
-    const artifactId =
-      plan?.source_media_artifact.id ??
-      workspaceState?.readiness.source_media_artifact?.id;
+    const artifactId = recordingId();
     if (!artifactId) return;
+    if (peaksOf !== artifactId) peaks = [];
+    peaksOf = artifactId;
     scheduleDetailWaveform();
+    peaksError = '';
     try {
-      for (let attempt = 0; attempt < 40; attempt += 1) {
-        const result = await artifactApi.waveform(artifactId, 5000);
-        if (Array.isArray(result.points)) {
-          peaks = result.points;
-          scheduleDetailWaveform();
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 750));
-      }
-    } catch {
-      peaks = [];
+      const waveform = await followPreparation(
+        (signal) => artifactApi.waveform(artifactId, 5000, signal),
+        (value) => Array.isArray(value.points),
+        { signal: leaving.signal }
+      );
+      if (peaksOf !== artifactId) return;
+      peaks = waveform.points ?? [];
+      scheduleDetailWaveform();
+    } catch (caught) {
+      if (!leaving.signal.aborted && peaksOf === artifactId)
+        peaksError = errorMessage(caught);
     }
   }
 
@@ -543,7 +617,7 @@
     );
     const endMs = Math.min(plan.duration_ms, startMs + spanMs);
     const key = `${plan.source_media_artifact.id}:${startMs}:${endMs}`;
-    if (key === detailKey || key === pendingDetailKey) return;
+    if ([detailKey, pendingDetailKey, failedDetailKey].includes(key)) return;
     if (detailTimer !== undefined) window.clearTimeout(detailTimer);
     pendingDetailKey = key;
     detailTimer = window.setTimeout(
@@ -561,26 +635,22 @@
     detailRequest?.abort();
     const controller = new AbortController();
     detailRequest = controller;
+    const artifactId = plan.source_media_artifact.id;
     try {
-      for (let attempt = 0; attempt < 40; attempt += 1) {
-        const result = await artifactApi.waveformWindow(
-          plan.source_media_artifact.id,
-          startMs,
-          endMs,
-          3000,
-          controller.signal
-        );
-        if (Array.isArray(result.points)) {
-          detailPeaks = result.points;
-          detailPeaksStartMs = Number(result.start_ms ?? startMs);
-          detailPeaksEndMs = Number(result.end_ms ?? endMs);
-          detailKey = key;
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 500));
-      }
-    } catch (caught) {
-      if (!(caught instanceof DOMException && caught.name === 'AbortError')) {
+      const waveform = await followPreparation(
+        (signal) =>
+          artifactApi.waveformWindow(artifactId, startMs, endMs, 3000, signal),
+        (value) => Array.isArray(value.points),
+        { signal: controller.signal, every: 500 }
+      );
+      detailPeaks = waveform.points ?? [];
+      detailPeaksStartMs = Number(waveform.start_ms ?? startMs);
+      detailPeaksEndMs = Number(waveform.end_ms ?? endMs);
+      detailKey = key;
+    } catch {
+      if (!controller.signal.aborted) {
+        // The whole waveform is still there; playing on does not ask again.
+        failedDetailKey = key;
         detailPeaks = [];
       }
     } finally {
@@ -700,35 +770,67 @@
     }
   }
 
-  async function watchJob(job: JobRecord, successMessage: string) {
+  const JOB_ENDS: Record<string, string> = {
+    'media_edit.propose':
+      'The agent proposal is ready. Review every red range before rendering.',
+    // Its files appear at the top of the page.
+    'media_edit.render': ''
+  };
+
+  async function watchJob(job: JobRecord) {
     activeJob = job;
-    const poll = async () => {
-      try {
-        const current = await jobApi.get(job.id);
-        activeJob = current;
-        if (
-          ['queued', 'running', 'cancel_requested'].includes(current.status)
-        ) {
-          pollTimer = window.setTimeout(poll, 900);
-          return;
-        }
-        if (current.status === 'succeeded') {
-          await load();
-          message = successMessage;
-        } else {
-          error = current.error_message || `The ${current.kind} job failed.`;
-        }
-      } catch (caught) {
-        error = errorMessage(caught);
-      } finally {
-        if (
-          activeJob &&
-          !['queued', 'running', 'cancel_requested'].includes(activeJob.status)
-        )
-          busy = '';
-      }
-    };
-    await poll();
+    busy = job.kind === 'media_edit.render' ? 'render' : 'propose';
+    try {
+      const ended = await followJob(job.id, {
+        signal: leaving.signal,
+        onupdate: (current) => (activeJob = current)
+      });
+      if (ended.status === 'succeeded') {
+        // The finished files appear with it, so a short interruption is waited out.
+        const loaded = await follow(load, (done) => !done, {
+          signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(60_000)])
+        }).catch(() => false);
+        if (!loaded) return;
+        message = JOB_ENDS[ended.kind] ?? '';
+      } else if (ended.status === 'canceled') message = 'Stopped.';
+      else error = ended.error_message || 'This did not work. Try again.';
+    } catch (caught) {
+      if (!leaving.signal.aborted) error = errorMessage(caught);
+    } finally {
+      busy = '';
+    }
+  }
+
+  /** What was started here before, and goes on or has failed since. */
+  async function resumeJob() {
+    try {
+      const pages = await follow(
+        () =>
+          Promise.all(
+            Object.keys(JOB_ENDS).map((kind) =>
+              appApi.jobs(1, { sessionId, kind })
+            )
+          ),
+        () => false,
+        { signal: leaving.signal }
+      );
+      const jobs = pages
+        .flatMap((item) => item.items)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      // One that goes on comes first: a proposal stopped later must not hide it.
+      const newest = jobs.find(jobIsActive) ?? jobs[0];
+      if (!newest || busy || leaving.signal.aborted) return;
+      if (jobIsActive(newest)) await watchJob(newest);
+      else if (
+        newest.status === 'failed' &&
+        plan &&
+        newest.created_at > plan.created_at
+      )
+        error =
+          newest.error_message || 'The last job of this recording failed.';
+    } catch {
+      // The plan can be edited without knowing what runs.
+    }
   }
 
   async function propose() {
@@ -747,8 +849,7 @@
           saved.revision,
           instructions,
           proposalModel === 'default' ? undefined : proposalModel
-        ),
-        'The agent proposal is ready. Review every red range before rendering.'
+        )
       );
     } catch (caught) {
       error = errorMessage(caught);
@@ -756,29 +857,31 @@
     }
   }
 
-  function schedulePassivePoll() {
-    if (passivePollTimer !== undefined) window.clearTimeout(passivePollTimer);
-    passivePollTimer = undefined;
-    if (!passiveActive || !passiveRun) return;
-    passivePollTimer = window.setTimeout(() => void pollPassiveRun(), 1200);
-  }
-
-  async function pollPassiveRun() {
-    if (!passiveRun) return;
+  async function followPassiveRun() {
+    const id = passiveRun?.id;
+    if (!id || !passiveActive || followedRunId === id) return;
+    followedRunId = id;
+    const following = new AbortController();
+    passiveFollower = following;
+    const signal = AbortSignal.any([leaving.signal, following.signal]);
     try {
-      const current = await mediaEditApi.dispatchRun(passiveRun.id);
-      passiveRun = current;
-      if (current.status === 'completed') {
+      const ended = await follow(
+        (signal) => mediaEditApi.dispatchRun(id, signal),
+        (run) => ['ready', 'running', 'finalizing'].includes(run.status),
+        // It waits for an assistant, which may take hours.
+        {
+          signal,
+          onupdate: (run) => (passiveRun = run),
+          every: 3_000
+        }
+      );
+      if (ended.status === 'completed') {
         await load();
-        message =
-          'The passive proposal is ready. Review every red range before rendering.';
-      } else if (current.status === 'failed') {
-        error = current.error_message || 'The passive media-edit task failed.';
       }
     } catch (caught) {
-      error = errorMessage(caught);
+      if (!signal.aborted) error = errorMessage(caught);
     } finally {
-      schedulePassivePoll();
+      if (followedRunId === id) followedRunId = '';
     }
   }
 
@@ -788,8 +891,13 @@
       const active = payload.items.find((item) =>
         ['ready', 'running', 'finalizing'].includes(item.status)
       );
-      passiveRun = active ?? payload.items[0] ?? null;
-      schedulePassivePoll();
+      const latest = payload.items[0] ?? null;
+      passiveRun =
+        active ??
+        (latest && ['completed', 'failed'].includes(latest.status)
+          ? latest
+          : null);
+      void followPassiveRun();
     } catch {
       // The editable plan remains usable if passive-run status is unavailable.
     }
@@ -809,9 +917,23 @@
         instructions
       );
       proposalOpen = false;
-      message =
-        'Passive task created. A connected MCP agent can now claim the transcript and submit a proposal.';
-      schedulePassivePoll();
+      void followPassiveRun();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function cancelPassiveRun() {
+    if (!passiveRun || busy) return;
+    error = '';
+    busy = 'cancel-task';
+    try {
+      const cancelled = await mediaEditApi.cancelDispatch(passiveRun.id);
+      // An answer that was already on its way would show the task as running again.
+      passiveFollower?.abort();
+      passiveRun = cancelled;
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -883,10 +1005,7 @@
       const saved = await save(true);
       if (!saved) return;
       busy = 'render';
-      await watchJob(
-        await mediaEditApi.render(sessionId, saved.revision),
-        'Rendered media is ready. Retimed subtitles were published as soon as their document revision was available.'
-      );
+      await watchJob(await mediaEditApi.render(sessionId, saved.revision));
     } catch (caught) {
       error = errorMessage(caught);
       busy = '';
@@ -938,6 +1057,42 @@
     currentMs = nextValue;
     if (syncVideo && video) video.currentTime = nextValue / 1000;
     scheduleDetailWaveform();
+  }
+
+  // The browser may not know the format of the recording (AVI, some MKV files).
+  let unplayable = $state('');
+  let preparingPlayable = $state(false);
+  let playable = $state<{ of: string; url: string } | null>(null);
+
+  function checkPicture() {
+    if (!video || !plan) return;
+    unplayable =
+      plan.source_media_artifact.kind !== 'audio' && !video.videoWidth
+        ? 'Your browser plays the sound of this recording, but not the picture.'
+        : '';
+    if (playable && currentMs) video.currentTime = currentMs / 1000;
+  }
+
+  async function preparePlayable() {
+    if (!plan || preparingPlayable) return;
+    const of = plan.source_media_artifact.id;
+    preparingPlayable = true;
+    try {
+      const ready = await followPreparation(
+        (signal) => artifactApi.videoPreview(of, signal),
+        (value) => value.status === 'ready' && Boolean(value.content_url),
+        { signal: leaving.signal }
+      );
+      // Another recording may have taken its place in the meantime.
+      if (plan?.source_media_artifact.id !== of) return;
+      unplayable = '';
+      playable = { of, url: ready.content_url ?? '' };
+    } catch (caught) {
+      if (!leaving.signal.aborted)
+        unplayable = `The preview could not be prepared. ${errorMessage(caught)}`;
+    } finally {
+      preparingPlayable = false;
+    }
   }
 
   function updatePlayback() {
@@ -1010,10 +1165,12 @@
     setCutBoundary(range.id, edge, range[edge] + amount, true);
   }
 
-  onMount(load);
+  onMount(async () => {
+    await load();
+    void resumeJob();
+  });
   onDestroy(() => {
-    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    if (passivePollTimer !== undefined) window.clearTimeout(passivePollTimer);
+    leaving.abort();
     if (detailTimer !== undefined) window.clearTimeout(detailTimer);
     stopPlaybackTracking();
     detailRequest?.abort();
@@ -1054,7 +1211,7 @@
         ><button
           onclick={openProposal}
           disabled={Boolean(busy)}
-          title="Create a provider-free task for a connected MCP agent, or run the proposal with a configured LLM. Nothing is rendered automatically."
+          title="Ask your assistant or a language model which parts to cut. Nothing is rendered by itself."
           class="secondary"><Sparkles size={15} /> Process</button
         ><button
           onclick={openRender}
@@ -1077,7 +1234,7 @@
     </div>{/if}
   {#if timingCues.length}<section
       aria-label="Timing warnings"
-      class="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4"
+      class="rounded-2xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-4"
     >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex min-w-0 items-start gap-2">
@@ -1109,9 +1266,29 @@
         >
       </div>
     </section>{/if}
-  {#if activeJob && ['queued', 'running', 'cancel_requested'].includes(activeJob.status)}<div
-      class="surface rounded-2xl p-4"
+  {#if !timingCues.length && wordlessCues}<p class="muted text-xs">
+      No word times: cuts fall between captions.
+    </p>{/if}
+  {#if workspaceState?.rendered && !(activeJob && jobIsActive(activeJob))}
+    {@const { media, subtitles, duration_ms } = workspaceState.rendered}
+    {@const name = editedName(media.filename)}
+    <FinishedFile
+      title={media.kind === 'audio'
+        ? 'Your edited recording is ready'
+        : 'Your video is ready'}
+      artifact={{ ...media, metadata_json: { original_filename: name } }}
+      filename={name}
+      durationMs={duration_ms}
     >
+      {#snippet more()}{#if subtitles}<a
+            class="btn btn-sm btn-secondary"
+            href={projectLinkUrl(subtitles.content_url)}
+            download={editedName(subtitles.filename)}
+            ><Download size={14} /> Subtitles</a
+          >{/if}{/snippet}
+    </FinishedFile>
+  {/if}
+  {#if activeJob && jobIsActive(activeJob)}<div class="surface rounded-2xl p-4">
       <div class="flex items-center gap-3">
         <LoaderCircle class="animate-spin text-[var(--accent)]" size={18} />
         <div class="min-w-0 flex-1">
@@ -1131,57 +1308,11 @@
       </div>
     </div>{/if}
 
-  {#if passiveRun}<section
-      class="surface rounded-2xl border border-[var(--accent)]/30 p-4"
-      aria-live="polite"
-    >
-      <div class="flex min-w-0 items-start gap-3">
-        {#if passiveRun.status === 'ready'}<Bot
-            class="mt-0.5 shrink-0 text-[var(--accent)]"
-            size={19}
-          />{:else if ['running', 'finalizing'].includes(passiveRun.status)}<LoaderCircle
-            class="mt-0.5 shrink-0 animate-spin text-[var(--accent)]"
-            size={19}
-          />{:else if passiveRun.status === 'completed'}<Check
-            class="mt-0.5 shrink-0 text-emerald-500"
-            size={19}
-          />{:else}<CircleAlert
-            class="mt-0.5 shrink-0 text-[var(--danger)]"
-            size={19}
-          />{/if}
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <strong class="text-sm"
-              >{passiveRun.status === 'ready'
-                ? 'Waiting for an MCP agent'
-                : passiveRun.status === 'running'
-                  ? 'Agent is reviewing the recording'
-                  : passiveRun.status === 'finalizing'
-                    ? 'Applying the passive proposal'
-                    : passiveRun.status === 'completed'
-                      ? 'Passive proposal applied'
-                      : 'Passive task failed'}</strong
-            >
-            <span class="badge">provider-free</span>
-          </div>
-          <p class="muted mt-1 text-xs leading-relaxed">
-            {passiveRun.status === 'ready'
-              ? 'This durable task is ready to be claimed through Pandrator MCP. You can leave this page open or return later.'
-              : passiveRun.status === 'running'
-                ? 'The transcript and exact source revision are leased to an external agent. Pandrator will reject a stale result rather than rebase it.'
-                : passiveRun.status === 'finalizing'
-                  ? 'The submitted cue ranges are being validated and refined against local timing evidence.'
-                  : passiveRun.status === 'completed'
-                    ? 'A new unreviewed edit-plan revision was created. Review every red range before rendering.'
-                    : passiveRun.error_message ||
-                      'The task did not create a new edit-plan revision.'}
-          </p>
-          <p class="muted mt-1 font-mono text-[.62rem]">
-            task {passiveRun.id}
-          </p>
-        </div>
-      </div>
-    </section>{/if}
+  {#if passiveRun}<AssistantEditTask
+      run={passiveRun}
+      cancelling={busy === 'cancel-task'}
+      oncancel={cancelPassiveRun}
+    />{/if}
 
   {#if !workspaceState}<section
       class="surface grid min-h-56 place-items-center rounded-2xl"
@@ -1259,8 +1390,8 @@
         {#snippet tools()}{#if plan}<div class="space-y-5">
               {#if alignmentSummary}<details
                   class={alignmentSummary.reliable
-                    ? 'alignment-card rounded-2xl border border-emerald-400/35 bg-emerald-500/10'
-                    : 'alignment-card rounded-2xl border border-amber-400/40 bg-amber-500/10'}
+                    ? 'alignment-card rounded-2xl border border-[var(--success)]/40 bg-[var(--success-soft)]'
+                    : 'alignment-card rounded-2xl border border-[var(--warning)]/40 bg-[var(--warning-soft)]'}
                 >
                   <summary
                     class="flex cursor-pointer list-none items-center gap-2 p-4 text-sm"
@@ -1352,11 +1483,12 @@
                   <Clock3 class="muted" size={17} />
                 </div>
                 <label
-                  class="mt-4 flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3"
+                  class="mt-4 flex items-center gap-2 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-3"
                   ><Search class="muted" size={15} /><span class="sr-only"
                     >Search transcript</span
                   ><input
                     bind:value={search}
+                    oninput={() => (searchLimit = SEARCH_STEP)}
                     placeholder="Search words or speakers"
                     class="w-full bg-transparent py-2.5 text-sm outline-none"
                   /></label
@@ -1381,10 +1513,10 @@
                       <span class="min-w-0">
                         {#if cue.speaker}<strong>{cue.speaker}</strong>{/if}
                         <span>{cue.text}</span>
-                        {#if cue.timing_flags?.length}<span
+                        {#if timingWarnings(cue).length}<span
                             class="timing-flags"
                           >
-                            {#each cue.timing_flags as flag}<span
+                            {#each timingWarnings(cue) as flag}<span
                                 >{timingFlagLabel(flag)}</span
                               >{/each}
                           </span>{/if}
@@ -1401,35 +1533,26 @@
                   {#if !displayedCues.length}<p class="muted p-3 text-xs">
                       No cues match these filters.
                     </p>{/if}
+                  {#if search.trim() && shownCues.length > searchLimit}<button
+                      class="secondary m-2"
+                      onclick={() => (searchLimit += SEARCH_STEP)}
+                      >Show more ({(
+                        shownCues.length - searchLimit
+                      ).toLocaleString()} left)</button
+                    >{/if}
                 </div>
               </section>
-
-              {#if activeJob?.status === 'succeeded' && activeJob.result_json?.media_artifact_id}<section
-                  class="surface rounded-2xl p-5"
-                >
-                  <h3 class="font-semibold">Latest rendered edit</h3>
-                  <div class="mt-3 flex flex-wrap gap-2">
-                    <a
-                      class="secondary"
-                      href={projectLinkUrl(
-                        `/api/v1/artifacts/${activeJob.result_json.media_artifact_id}/content`
-                      )}
-                      download><Download size={15} /> Media</a
-                    ><a
-                      class="secondary"
-                      href={projectLinkUrl(
-                        `/api/v1/artifacts/${activeJob.result_json.subtitle_artifact_id}/content`
-                      )}
-                      download><Download size={15} /> Subtitles</a
-                    >
-                  </div>
-                </section>{/if}
             </div>{/if}{/snippet}
         <div class="min-h-0 min-w-0 flex-1 space-y-5 overflow-auto p-1">
           <section class="surface overflow-hidden rounded-2xl">
             <video
               bind:this={video}
-              src={projectLinkUrl(plan.source_media_artifact.content_url)}
+              src={projectLinkUrl(
+                playable?.url ?? plan.source_media_artifact.content_url
+              )}
+              onerror={() =>
+                (unplayable = 'Your browser cannot play this recording.')}
+              onloadedmetadata={checkPicture}
               controls
               preload="metadata"
               class="aspect-video max-h-[36dvh] w-full bg-black object-contain"
@@ -1447,6 +1570,29 @@
                 default
               />
             </video>
+            {#if unplayable || preparingPlayable}<div
+                role="alert"
+                class="flex flex-wrap items-center gap-3 border-b border-[var(--line)] px-4 py-3 text-sm sm:px-5"
+              >
+                {#if preparingPlayable}<LoaderCircle
+                    class="animate-spin text-[var(--accent)]"
+                    size={16}
+                  />
+                  <span class="mr-auto"
+                    >Preparing a copy your browser can play. Your cuts apply to
+                    the original.</span
+                  >{:else}<span class="mr-auto">{unplayable}</span>
+                  {#if playable}<button
+                      type="button"
+                      class="btn btn-sm btn-secondary"
+                      onclick={() => {
+                        unplayable = '';
+                        video?.load();
+                      }}>Try again</button
+                    >{:else}<button class="secondary" onclick={preparePlayable}
+                      >Prepare a playable preview</button
+                    >{/if}{/if}
+              </div>{/if}
             <div class="space-y-4 p-4 sm:p-5">
               <div
                 class="flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -1478,6 +1624,13 @@
                 onboundarycommit={(rangeId, edge, timeMs) =>
                   setCutBoundary(rangeId, edge, timeMs, true)}
               />
+              {#if peaksError}<p class="muted text-xs">
+                  The waveform is not available. <button
+                    class="font-semibold text-[var(--accent)]"
+                    title={peaksError}
+                    onclick={() => void loadWaveform()}>Try again</button
+                  >
+                </p>{/if}
               <div
                 class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--paper)] p-3"
               >
@@ -1543,6 +1696,7 @@
                     <label
                       >Start
                       <input
+                        class="input input-sm w-full"
                         type="number"
                         min="0"
                         max={plan.duration_ms}
@@ -1560,6 +1714,7 @@
                     ><label
                       >End
                       <input
+                        class="input input-sm w-full"
                         type="number"
                         min="0"
                         max={plan.duration_ms}
@@ -1697,12 +1852,12 @@
               onclick={() => (proposalMode = 'passive')}
             >
               <span class="proposal-mode-heading"
-                ><Bot size={17} /> Passive agent
+                ><Bot size={17} /> Your assistant
                 <span class="badge">recommended</span></span
               >
               <span class="muted"
-                >Create a durable MCP task. No configured provider or billing is
-                required.</span
+                >For Claude, Codex or another assistant connected to Pandrator.
+                It costs nothing more here.</span
               >
             </button>
             <button
@@ -1713,10 +1868,11 @@
               onclick={() => (proposalMode = 'configured')}
             >
               <span class="proposal-mode-heading"
-                ><Sparkles size={17} /> Configured LLM</span
+                ><Sparkles size={17} /> A language model</span
               >
               <span class="muted"
-                >Run inside Pandrator with one of your enabled provider models.</span
+                >Pandrator asks one of the models you have connected, which its
+                provider may charge for.</span
               >
             </button>
           </div>
@@ -1726,28 +1882,27 @@
             id="media-edit-instructions"
             bind:value={instructions}
             rows="8"
-            class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal leading-relaxed text-[var(--ink)]"
-          ></textarea></label
+            class="input mt-2 w-full leading-relaxed"></textarea></label
         >
         {#if proposalMode === 'passive'}<div
             class="rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] p-4 text-sm"
           >
             <strong
               >{passiveActive
-                ? 'A passive task is already active'
+                ? 'A task is already waiting'
                 : 'What happens next'}</strong
             >
             <p class="muted mt-1 text-xs leading-relaxed">
               {passiveActive
-                ? `Task ${passiveRun?.id ?? ''} is still waiting, running, or applying its result. You can monitor it above, or choose Configured LLM without creating a duplicate passive task.`
-                : 'A connected agent claims one whole-recording transcript lease, submits cue ranges and reasons, and Pandrator applies the result only if this exact revision is still current. You may leave this page and return later.'}
+                ? 'You see it at the top of the page and can cancel it there. Or choose a language model here.'
+                : 'Your assistant reads the text of the recording and proposes cuts with a reason for each. They appear in the list when it is done, unless you have changed the cuts by then. You can leave this page.'}
             </p>
           </div>{:else}<div class="grid gap-3">
             <label class="text-sm font-semibold"
               >LLM model<select
                 bind:value={proposalModel}
                 disabled={proposalModelsLoading || !proposalModels.length}
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal disabled:opacity-50"
+                class="input mt-2 w-full"
                 >{#if proposalModelsLoading}<option value="default"
                     >Loading configured models…</option
                   >{:else if !proposalModels.length}<option value="default"
@@ -1764,7 +1919,7 @@
               >
                 {proposalModelsError}
               </p>{:else if !proposalModelsLoading && !proposalModels.length}<p
-                class="rounded-xl bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-600"
+                class="rounded-xl bg-[var(--warning-soft)] p-3 text-xs leading-relaxed text-[var(--warning)]"
               >
                 No enabled LLM model is available. Use passive mode or configure
                 a provider first.
@@ -1796,8 +1951,8 @@
             />{:else}<Sparkles size={16} />{/if}
           {proposalMode === 'passive'
             ? passiveActive
-              ? 'Agent task already active'
-              : 'Create agent task'
+              ? 'A task is already waiting'
+              : 'Create the task'
             : 'Generate proposal'}</button
         >
       </div>
@@ -1859,7 +2014,7 @@
                   'burn_video_encoder',
                   event.currentTarget.value
                 )}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              class="input mt-2 w-full"
               >{#each renderEncoderOptions as item}<option value={item.id}
                   >{item.label}{item.hardware ? ' · verified' : ''}</option
                 >{/each}</select
@@ -1870,7 +2025,7 @@
               value={String(renderSetting('burn_video_speed', 'balanced'))}
               onchange={(event) =>
                 setRenderSetting('burn_video_speed', event.currentTarget.value)}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              class="input mt-2 w-full"
               ><option value="fast">Fast</option><option value="balanced"
                 >Balanced</option
               ><option value="quality">Quality</option></select
@@ -1884,7 +2039,7 @@
                   'burn_video_resolution',
                   event.currentTarget.value
                 )}
-              class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
+              class="input mt-2 w-full"
               ><option value="source">Source resolution</option><option
                 value="2160p">2160p</option
               ><option value="1440p">1440p</option><option value="1080p"
@@ -1915,7 +2070,7 @@
             </div></label
           >
           {#if !verifiedHardwareEncoderAvailable}<div
-              class="rounded-xl bg-amber-500/10 p-4 text-sm leading-relaxed text-amber-700 sm:col-span-2"
+              class="rounded-xl bg-[var(--warning-soft)] p-4 text-sm leading-relaxed text-[var(--warning)] sm:col-span-2"
             >
               No hardware encoder passed a real FFmpeg encode probe. Software
               encoding is available; Fast trades a larger file for less waiting.
@@ -2018,7 +2173,7 @@
     gap: 0.45rem;
     border-radius: 0.75rem;
     padding: 0.65rem 0.85rem;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .primary {
@@ -2041,8 +2196,8 @@
     font-size: 0.8rem;
   }
   .alert.error {
-    background: rgb(220 75 75 / 0.1);
-    color: #dc4b4b;
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    color: var(--danger);
   }
   .alert.success {
     background: var(--accent-soft);
@@ -2056,7 +2211,7 @@
     background: var(--paper);
     padding: 0.85rem;
     text-align: left;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     line-height: 1.45;
   }
   .proposal-mode:hover,
@@ -2084,7 +2239,7 @@
     border-radius: 0.7rem;
     padding: 0.55rem 0.7rem;
     text-align: left;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .marker small {
@@ -2099,7 +2254,7 @@
     border-radius: 0.65rem;
     background: var(--paper-strong);
     padding: 0.55rem 0.65rem;
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
     font-weight: 700;
   }
   .badge {
@@ -2107,34 +2262,22 @@
     background: var(--accent-soft);
     padding: 0.3rem 0.6rem;
     color: var(--accent);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
   }
   .cut-card {
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
-    border: 1px solid rgb(220 75 75 / 0.25);
+    border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
     border-radius: 0.9rem;
-    background: rgb(220 75 75 / 0.04);
+    background: color-mix(in srgb, var(--danger) 4%, transparent);
     padding: 0.8rem;
   }
   .cut-card label {
     color: var(--muted);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 700;
-    text-transform: uppercase;
-  }
-  .cut-card input {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.55rem;
-    background: var(--paper-strong);
-    padding: 0.45rem 0.55rem;
-    color: var(--ink);
-    font-size: 0.75rem;
-    text-transform: none;
   }
   .cut-card label small {
     display: block;
@@ -2150,7 +2293,7 @@
     border: 1px solid var(--line);
     border-radius: 0.5rem;
     padding: 0.35rem 0.45rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-weight: 650;
   }
   .boundary-control-row {
@@ -2163,9 +2306,8 @@
   .boundary-control-row > span {
     width: 2.5rem;
     color: var(--muted);
-    font-size: 0.62rem;
+    font-size: 0.8125rem;
     font-weight: 750;
-    text-transform: uppercase;
   }
   .alignment-card > summary::-webkit-details-marker {
     display: none;
@@ -2177,7 +2319,7 @@
     transform: rotate(180deg);
   }
   .delete {
-    color: #dc4b4b;
+    color: var(--danger);
   }
   .status-dot {
     margin-top: 0.3rem;
@@ -2185,10 +2327,10 @@
     height: 0.55rem;
     flex: none;
     border-radius: 999px;
-    background: #d29a37;
+    background: var(--warning);
   }
   .status-dot.ready {
-    background: #45a66c;
+    background: var(--success);
   }
   .transcript {
     max-height: 42rem;
@@ -2212,7 +2354,7 @@
   }
   .cue .time {
     color: var(--muted);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
   }
   .cue strong,
@@ -2223,16 +2365,16 @@
   .cue strong {
     margin-bottom: 0.12rem;
     color: var(--accent);
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
   }
   .cue span {
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     line-height: 1.45;
   }
   .cue small {
     margin-top: 0.25rem;
     color: var(--muted);
-    font-size: 0.58rem;
+    font-size: 0.8125rem;
   }
   .cue .timing-flags {
     display: flex;
@@ -2241,9 +2383,9 @@
     margin-top: 0.3rem;
   }
   .cue .timing-flags span {
-    border: 1px solid color-mix(in srgb, #b7791f 55%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent);
     border-radius: 0.35rem;
     padding: 0.12rem 0.35rem;
-    font-size: 0.65rem;
+    font-size: 0.8125rem;
   }
 </style>

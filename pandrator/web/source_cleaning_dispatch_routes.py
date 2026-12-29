@@ -11,6 +11,7 @@ from .access.contracts import ProjectAction
 from .access.source_dispatch_policy import require_source_dispatch_access
 from .auth import Principal
 from .dispatch import DispatchError
+from .dispatch_termination import terminate_editing_dispatch_run_in_session
 from .domain_blueprints import DomainBlueprints
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .route_context import RouteContext
@@ -18,6 +19,7 @@ from .schemas import (
     DispatchBatchClaimRequest,
     DispatchBatchReleaseRequest,
     DispatchBatchRenewRequest,
+    EditingDispatchRunTerminationRequest,
     SourceCleaningDispatchBatchSubmitRequest,
     SourceCleaningDispatchInspectionRequest,
     SourceCleaningDispatchRunCreateRequest,
@@ -189,6 +191,63 @@ def register_source_cleaning_dispatch_routes(
     def get_source_cleaning_dispatch_run(run_id: str):
         try:
             return jsonify(dispatch.get(run_id))
+        except DispatchError as error:
+            return dispatch_error(error)
+
+    @app.post("/api/v1/source-cleaning-dispatch-runs/<run_id>/terminate")
+    @require_scope("app.run")
+    def terminate_source_cleaning_dispatch_run(run_id: str):
+        principal = context.guards.principal()
+        if principal is None:
+            return error_response(
+                "authentication_required", "Sign in to terminate a dispatch run.", 401
+            )
+        payload = EditingDispatchRunTerminationRequest.model_validate(
+            request.get_json(silent=True) or {}
+        )
+        body = payload.model_dump(mode="json")
+        key, key_error = request_key(required=True)
+        if key_error is not None:
+            return key_error
+        assert key is not None
+        try:
+            with database.immediate_session() as db_session:
+                try:
+                    reservation = services.idempotency.begin(
+                        db_session,
+                        principal=principal,
+                        operation_id="terminateSourceCleaningDispatchRun",
+                        idempotency_key=key,
+                        payload={"run_id": run_id, **body},
+                    )
+                except (
+                    IdempotencyConflict,
+                    IdempotencyInProgress,
+                    ValueError,
+                ) as error:
+                    return idempotency_error(error)
+                replay = replay_response(reservation)
+                if replay is not None:
+                    return replay
+                result = terminate_editing_dispatch_run_in_session(
+                    db_session,
+                    kind="source_cleaning",
+                    run_id=run_id,
+                    expected_status=payload.expected_status,
+                    action=payload.action,
+                    reason=payload.reason,
+                    replacement_run_id=payload.replacement_run_id,
+                    payload_for_run=dispatch._run_payload,
+                )
+                services.idempotency.complete(
+                    db_session,
+                    reservation,
+                    response=result,
+                    status_code=200,
+                    resource_kind="source_cleaning_dispatch_run",
+                    resource_id=run_id,
+                )
+            return jsonify(result)
         except DispatchError as error:
             return dispatch_error(error)
 

@@ -341,7 +341,7 @@ def test_registration_failure_rolls_back_rows_and_removes_only_new_preview(harne
     with harness.database.session() as session:
         old = session.get(Artifact, previous["artifact_id"])
         old_path = harness.paths.root / old.relative_path
-    monkeypatch.setattr(video_previews, "PREVIEW_VERSION", "v2")
+    monkeypatch.setattr(video_previews, "PREVIEW_VERSION", "next")
     registration = harness.artifacts.register_in_session
 
     def fail_registration(*args, **kwargs):
@@ -351,7 +351,7 @@ def test_registration_failure_rolls_back_rows_and_removes_only_new_preview(harne
     monkeypatch.setattr(harness.artifacts, "register_in_session", fail_registration)
     with pytest.raises(RuntimeError, match="registration interrupted"):
         harness.service.generate({"source_artifact_id": source.id, "source_content_hash": source.content_hash,
-                                  "preview_version": "v2"}, lambda *_args: None, threading.Event())
+                                  "preview_version": "next"}, lambda *_args: None, threading.Event())
     assert old_path.read_bytes() == b"preview" and source_path.read_bytes() == b"source"
     assert list((harness.folder / "video-previews").glob("*")) == [old_path]
     with harness.database.session() as session:

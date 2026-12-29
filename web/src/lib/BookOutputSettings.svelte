@@ -12,6 +12,7 @@
   import ParameterLabel from './ParameterLabel.svelte';
   import { artifactApi, jobApi, sessionApi } from './domain-api';
   import { errorMessage } from './errors';
+  import { followJob } from './job-following';
   import type { ArtifactRecord } from './api-models';
 
   let {
@@ -75,21 +76,6 @@
   let attempt = 0;
   let controller: AbortController | undefined;
 
-  function wait(signal: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
-      const abort = () => {
-        clearTimeout(timer);
-        reject(new DOMException('Aborted', 'AbortError'));
-      };
-      const timer = setTimeout(() => {
-        signal.removeEventListener('abort', abort);
-        resolve();
-      }, 1500);
-      signal.addEventListener('abort', abort, { once: true });
-      if (signal.aborted) abort();
-    });
-  }
-
   async function renderPreview() {
     if (!generationRunId || busy) return;
     const current = ++attempt;
@@ -102,7 +88,7 @@
     warning = '';
     detail = 'Preparing the selected audio version…';
     try {
-      let job = await sessionApi.runStage(sessionId, 'export', {
+      const queued = await sessionApi.runStage(sessionId, 'export', {
         generation_run_id: generationRunId,
         audio_version_side: audioVersionSide,
         output: { ...settings, export_mode: 'video_book' },
@@ -111,19 +97,20 @@
         book_preview_duration_seconds: 25
       });
       if (disposed || current !== attempt) {
-        await jobApi.cancel(job.id).catch(() => null);
+        await jobApi.cancel(queued.id).catch(() => null);
         return;
       }
-      jobId = job.id;
-      while (job.status !== 'succeeded') {
-        if (['failed', 'canceled', 'abandoned'].includes(job.status))
-          throw new Error(
-            job.error_message || 'The video preview could not be rendered.'
-          );
-        detail = job.progress_detail || 'Preparing the video preview…';
-        await wait(poll.signal);
-        job = await jobApi.get(job.id, poll.signal);
-      }
+      jobId = queued.id;
+      const job = await followJob(queued.id, {
+        signal: poll.signal,
+        every: 1_500,
+        onupdate: (state) =>
+          (detail = state.progress_detail || 'Preparing the video preview…')
+      });
+      if (job.status !== 'succeeded')
+        throw new Error(
+          job.error_message || 'The video preview could not be rendered.'
+        );
       const ids = Array.isArray(job.result_json?.artifact_ids)
         ? job.result_json.artifact_ids.map(String)
         : [];
@@ -156,12 +143,14 @@
             .join(' ');
       }
       detail = 'Preview ready. It uses these controls without saving them.';
-      jobId = '';
     } catch (caught) {
       if (current === attempt && !poll.signal.aborted)
         error = errorMessage(caught);
     } finally {
-      if (current === attempt) busy = false;
+      if (current === attempt) {
+        busy = false;
+        jobId = '';
+      }
       if (controller === poll) controller = undefined;
     }
   }
@@ -234,7 +223,7 @@
           {@render fieldLabel('book_style', 'Presentation')}
           <select
             id={fieldId('book_style')}
-            class="field"
+            class="input mt-1.5 w-full"
             value={String(value('book_style', 'reading'))}
             onchange={(event) =>
               onChange('book_style', event.currentTarget.value)}
@@ -247,7 +236,7 @@
           {@render fieldLabel('book_cue_mode', 'Text grouping')}
           <select
             id={fieldId('book_cue_mode')}
-            class="field"
+            class="input mt-1.5 w-full"
             value={String(value('book_cue_mode', 'passages'))}
             onchange={(event) =>
               onChange('book_cue_mode', event.currentTarget.value)}
@@ -260,7 +249,7 @@
           {@render fieldLabel('book_text_mode', 'Displayed wording')}
           <select
             id={fieldId('book_text_mode')}
-            class="field"
+            class="input mt-1.5 w-full"
             value={String(value('book_text_mode', 'auto'))}
             onchange={(event) =>
               onChange('book_text_mode', event.currentTarget.value)}
@@ -278,7 +267,7 @@
             )}
             <input
               id={fieldId('book_target_seconds')}
-              class="field"
+              class="input mt-1.5 w-full"
               type="number"
               min="2"
               max="30"
@@ -295,7 +284,7 @@
           {@render fieldLabel('subtitle_format', 'Subtitle file')}
           <select
             id={fieldId('subtitle_format')}
-            class="field"
+            class="input mt-1.5 w-full"
             value={String(value('subtitle_format', 'srt'))}
             onchange={(event) =>
               onChange('subtitle_format', event.currentTarget.value)}
@@ -308,7 +297,7 @@
             {@render fieldLabel('book_font_size', 'Text size')}
             <input
               id={fieldId('book_font_size')}
-              class="field"
+              class="input mt-1.5 w-full"
               type="number"
               min="28"
               max="96"
@@ -322,7 +311,7 @@
               {@render fieldLabel('book_heading_font_size', 'Heading size')}
               <input
                 id={fieldId('book_heading_font_size')}
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 min="18"
                 max="72"
@@ -339,7 +328,7 @@
             {@render fieldLabel('book_background', 'Background')}
             <input
               id={fieldId('book_background')}
-              class="field"
+              class="input mt-1.5 w-full"
               type="color"
               value={String(value('book_background', '#202427'))}
               oninput={(event) =>
@@ -350,7 +339,7 @@
             {@render fieldLabel('book_foreground', 'Text colour')}
             <input
               id={fieldId('book_foreground')}
-              class="field"
+              class="input mt-1.5 w-full"
               type="color"
               value={String(value('book_foreground', '#f0eade'))}
               oninput={(event) =>
@@ -361,7 +350,7 @@
             {@render fieldLabel('book_alignment', 'Alignment')}
             <select
               id={fieldId('book_alignment')}
-              class="field"
+              class="input mt-1.5 w-full"
               value={String(value('book_alignment', 'center'))}
               onchange={(event) =>
                 onChange('book_alignment', event.currentTarget.value)}
@@ -395,7 +384,7 @@
               )}
               <input
                 id={fieldId('book_max_seconds')}
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 min="3"
                 max="60"
@@ -413,7 +402,7 @@
               {@render fieldLabel('book_max_lines', 'Maximum lines')}
               <input
                 id={fieldId('book_max_lines')}
-                class="field"
+                class="input mt-1.5 w-full"
                 type="number"
                 min="1"
                 max="8"
@@ -428,7 +417,7 @@
               {@render fieldLabel('book_resolution', 'Resolution')}
               <select
                 id={fieldId('book_resolution')}
-                class="field"
+                class="input mt-1.5 w-full"
                 value={String(value('book_resolution', '1080p'))}
                 onchange={(event) =>
                   onChange('book_resolution', event.currentTarget.value)}
@@ -442,7 +431,7 @@
               {@render fieldLabel('book_font_path', 'Custom font (optional)')}
               <input
                 id={fieldId('book_font_path')}
-                class="field"
+                class="input mt-1.5 w-full"
                 value={String(value('book_font_path', ''))}
                 placeholder="Font file path"
                 oninput={(event) =>
@@ -470,7 +459,7 @@
               {@render fieldLabel('book_alignment_engine', 'Aligner')}
               <select
                 id={fieldId('book_alignment_engine')}
-                class="field"
+                class="input mt-1.5 w-full"
                 value={String(value('book_alignment_engine', 'auto'))}
                 onchange={(event) =>
                   onChange('book_alignment_engine', event.currentTarget.value)}
@@ -513,7 +502,7 @@
             )}
             <input
               id={fieldId('book_preview_start_seconds')}
-              class="field"
+              class="input mt-1.5 w-full"
               type="number"
               min="0"
               step="0.1"
@@ -643,37 +632,6 @@
   }
   .book-control :global(.parameter-label-row) {
     min-height: 1.5rem;
-  }
-  .field {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    min-height: 2.75rem;
-    margin-top: 0.45rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
-    background-color: var(--paper);
-    padding: 0.65rem 0.75rem;
-    color: var(--ink);
-    font-size: 0.9375rem;
-    font-weight: 400;
-    line-height: 1.4;
-  }
-  .field:hover {
-    border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
-  }
-  select.field {
-    appearance: none;
-    cursor: pointer;
-    padding-right: 2rem;
-    background-image:
-      linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-    background-position:
-      calc(100% - 1.05rem) 50%,
-      calc(100% - 0.75rem) 50%;
-    background-size: 0.3rem 0.3rem;
-    background-repeat: no-repeat;
   }
   input[type='color'] {
     padding: 0.35rem;

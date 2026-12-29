@@ -57,7 +57,12 @@ type MediaEditCue = {
   words: MediaEditWord[];
   timing_confidence?: number | null;
   timing_source: string;
-  timing_flags?: ('cue_overlap' | 'word_overlap' | 'word_order_conflict')[];
+  timing_flags?: (
+    | 'cue_overlap'
+    | 'incomplete_word_coverage'
+    | 'word_overlap'
+    | 'word_order_conflict'
+  )[];
 };
 
 type MediaEditTimingDiagnostics = {
@@ -119,6 +124,12 @@ export type MediaEditState = {
     timing_artifact?: MediaEditArtifact | null;
   };
   plan?: MediaEditPlan | null;
+  /** The files of the current plan, once it was rendered. */
+  rendered?: {
+    media: MediaEditArtifact;
+    subtitles?: MediaEditArtifact | null;
+    duration_ms: number;
+  } | null;
 };
 
 type MediaEditDispatchBatch = {
@@ -248,6 +259,11 @@ export type ProjectOperation = {
     preview?: Record<string, unknown> & {
       required_confirmations?: string[];
       downloads?: unknown[];
+      mode?: 'missing' | 'all';
+      blocks_total?: number;
+      blocks_to_generate?: number;
+      external_services?: { provider?: string; base_url?: string | null }[];
+      warnings?: unknown[];
     };
   }[];
 };
@@ -419,6 +435,8 @@ export type GpuDevice = {
 };
 
 export type RuntimeCapabilities = {
+  /** What an engine calls a language that others name differently. */
+  stt_language_aliases?: Record<string, Record<string, string>>;
   ffmpeg?: {
     available?: boolean;
     burn_video_encoders?: {
@@ -665,6 +683,7 @@ export type AgentRun = {
   job_id?: string | null;
   status: string;
   settings_json?: Record<string, unknown>;
+  error_message?: string | null;
   created_at?: string;
   updated_at?: string;
 };
@@ -690,6 +709,8 @@ export type JobLogRecord = {
 };
 
 export type WaveformData = {
+  /** Set while it is being made. */
+  job_id?: string | null;
   points?: number[];
   peaks?: number[];
   min?: number[];
@@ -916,6 +937,17 @@ export type SubtitleReviewColumn = {
   logical_passages?: SpokenPassage[];
   composition_hash?: string;
   composition_settings?: Record<string, unknown>;
+  limits?: CaptionLimits;
+};
+
+/** What an export holds the captions of one version to. */
+export type CaptionLimits = {
+  max_chars_per_second: number;
+  max_chars_per_line: number;
+  max_lines: number;
+  min_duration_ms: number;
+  /** Full-width characters count as one, others as half. */
+  wide_characters: boolean;
 };
 
 export type SubtitleComparisonRow = {
@@ -937,6 +969,8 @@ export type SubtitleReviewCatalogItem = {
   attribution?: SubtitleAttribution | null;
   language?: string | null;
   segment_count: number;
+  /** For a translation: the version it was made from, if it is still there. */
+  source_artifact_id?: string | null;
   state: string;
   created_at: string;
 };
@@ -1003,6 +1037,18 @@ export type WorkflowStage = {
     selection_stage?: string | null;
     selected_artifact_id?: string | null;
   } | null;
+};
+
+/**
+ * The answer to choosing a version of a stage. Earlier stages follow to the version
+ * it was made from, and later ones that were made from another one are cleared.
+ */
+export type StageSelectionReceipt = {
+  stage_key: string;
+  artifact_id: string | null;
+  revision: number;
+  restored?: Record<string, string>;
+  cleared: string[] | boolean;
 };
 
 export type WorkflowSnapshot = {
@@ -1820,7 +1866,10 @@ export type GenerationRun = {
   pause_requested?: boolean;
   cancel_requested?: boolean;
   settings_hash?: string;
+  /** Only on a run that was read in full. */
   settings_snapshot?: Record<string, unknown>;
+  /** What a compact run says about its speech instead. */
+  speech_settings?: { service?: string; model?: string; voice?: string };
   error_message?: string | null;
   take_count?: number;
   usage?: UsageSummary;

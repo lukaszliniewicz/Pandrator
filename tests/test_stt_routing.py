@@ -549,6 +549,21 @@ def test_language_check_summary_flags_mixed_languages_and_names_them():
     }
 
 
+def test_language_check_summary_warns_when_most_windows_differ_from_used_language():
+    results = [
+        detection.WindowLanguageDetection(index * 10_000, (index + 1) * 10_000, language, 0.9)
+        for index, language in enumerate(["en", *["fr"] * 8])
+    ]
+    block = detection.summarize_language_check(results, used="en")
+    assert block["used"] == "en"
+    assert block["heard"] == "fr"
+    assert block["share"] == pytest.approx(0.8889)
+    assert block["mixed"] is False
+    assert block["message"] is not None
+    assert "French" in block["message"]
+    assert "English" in block["message"]
+
+
 def test_language_check_summary_needs_two_windows_per_language():
     results = [
         detection.WindowLanguageDetection(0, 10_000, "pl", 0.91),

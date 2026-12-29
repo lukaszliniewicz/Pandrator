@@ -22,7 +22,7 @@ from .generation_performance_snapshot import (
 from .performance_plans import narrow_performance_snapshot, refuse_missing_speaker_plan
 from .settings_policy import RevisionConflict, adapt_runtime_settings, stable_hash
 from .sound_project_revisions import activate_speech_revision
-from .source_management import ACTIVE_JOB, DISPATCH_MODELS, TERMINAL, assert_session_idle
+from .source_management import ACTIVE_JOB, DISPATCH_MODELS, assert_session_idle
 from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
@@ -832,7 +832,7 @@ def _assert_only_preparation_job_active(session, session_id: str, owning_job_id:
         raise RevisionConflict("Stop or cancel audio generation before changing its sources.")
     for model in DISPATCH_MODELS:
         if session.scalar(select(model.id).where(
-            model.session_id == session_id, model.status.not_in(TERMINAL),
+            model.session_id == session_id, model.status.not_in(m.FINAL_DISPATCH_RUN_STATUSES),
         ).limit(1)):
             raise RevisionConflict("Finish or cancel the session's open editing dispatch before changing its sources.")
 

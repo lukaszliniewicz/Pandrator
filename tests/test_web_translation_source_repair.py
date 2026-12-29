@@ -459,9 +459,9 @@ class TranslationSourceResolutionTests(unittest.TestCase):
             "generate_audio",
             continuation=True,
         )
-        self.assertEqual(
-            foreign.id,
-            planned.payload["stage_settings"]["translate"]["source_artifact_id"],
+        # An older version stored another project's subtitles here. The card decides.
+        self.assertNotIn(
+            "source_artifact_id", planned.payload["stage_settings"]["translate"]
         )
         with (
             mock.patch.object(

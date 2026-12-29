@@ -113,6 +113,13 @@
     }
     return 0;
   };
+  /** Said when the recording seems to be in another language. */
+  const languageDoubt = $derived.by(() => {
+    if (stage.key !== 'transcribe' || stage.status === 'running') return '';
+    const routing = stage.artifact?.metadata_json?.stt_routing as
+      { language_check?: { message?: string } | null } | undefined;
+    return routing?.language_check?.message ?? '';
+  });
   const captionAlignment = $derived.by(() => {
     const metadata = stage.artifact?.metadata_json;
     if (!metadata) return null;
@@ -285,6 +292,12 @@
   };
 </script>
 
+{#snippet doubt()}{#if languageDoubt}<p
+      class="mt-3 max-w-3xl rounded-xl border border-[var(--warning)] px-3.5 py-2.5 text-sm"
+    >
+      {languageDoubt}
+    </p>{/if}{/snippet}
+
 {#if simpleMode}
   <article
     class="surface rounded-2xl border border-[var(--line)] p-4"
@@ -335,7 +348,7 @@
     </div>
     {#if stage.status === 'running'}<div class="mt-3" role="status">
         <progress
-          class="w-full accent-[var(--accent)]"
+          class="w-full"
           max="100"
           value={progressPercent(stage.progress)}
           aria-label={`${stage.title} progress`}
@@ -355,6 +368,7 @@
     {:else if stage.status === 'unavailable'}<p class="muted mt-2 text-xs">
         {stage.explanation}
       </p>{/if}
+    {@render doubt()}
     {#if extra}{@render extra()}{/if}
   </article>
 {:else}
@@ -378,7 +392,7 @@
               class:done={stage.status === 'completed'}
               class:warning={stage.status === 'stale' ||
                 stage.status === 'failed'}
-              class="status-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[.68rem] font-bold uppercase tracking-wider"
+              class="status-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold"
             >
               <StatusIcon
                 class={stage.status === 'running' ? 'animate-spin' : ''}
@@ -396,6 +410,7 @@
           <p class="muted mt-1.5 max-w-3xl text-sm leading-relaxed">
             {stage.explanation}
           </p>
+          {@render doubt()}
 
           {#if extra}{@render extra()}{/if}
 
@@ -674,7 +689,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-[var(--danger)]/40 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
@@ -686,7 +701,7 @@
                   : onrun}
                 disabled={runDisabled || stage.status === 'unavailable'}
                 aria-busy={starting}
-                class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
+                class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
               >
                 {#if starting}<LoaderCircle
                     size={16}
@@ -722,7 +737,7 @@
               <button
                 onclick={requestCancel}
                 disabled={canceling}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
+                class="rounded-xl border border-[var(--danger)]/40 px-4 py-2.5 text-sm font-semibold text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-60"
                 >{cancelLabel}</button
               >
             {:else}
@@ -734,7 +749,7 @@
                   : onrun}
                 disabled={runDisabled || stage.status === 'unavailable'}
                 aria-busy={starting}
-                class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
+                class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
               >
                 {#if starting}<LoaderCircle
                     size={16}
@@ -762,7 +777,7 @@
           <button
             onclick={onrun}
             disabled={runDisabled || stage.status === 'unavailable'}
-            class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
+            class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35"
           >
             {#if stage.key === 'edit_media'}
               <Scissors size={16} /> Open editor

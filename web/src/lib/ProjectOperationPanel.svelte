@@ -25,6 +25,7 @@
   } = $props();
   let operation = $state<ProjectOperation | null>(null);
   let exportKind = $state<ProjectOperation['export_kind']>('subtitles');
+  let speechMode = $state<'missing' | 'all'>('missing');
   let accepted = $state<string[]>([]);
   let busy = $state(false);
   let error = $state('');
@@ -200,7 +201,8 @@
             selected_branch_ids: selected,
             expected_project_revision: project.revision,
             action,
-            export_kind: exportKind
+            export_kind: exportKind,
+            ...(action === 'generate' ? { mode: speechMode } : {})
           },
           createId()
         )
@@ -268,12 +270,99 @@
       busy = false;
     }
   }
+  type Child = ProjectOperation['children'][number];
+  const LOOK_BUTTONS: Record<string, string> = {
+    translate: 'Translate selected',
+    generate: 'Generate selected',
+    export: 'Export selected'
+  };
+  /** What a preview would do, or how far the work is, in words. */
+  function childState(child: Child) {
+    if (operation?.status === 'preview' && child.eligible) return 'Ready';
+    return (
+      (
+        {
+          pending: 'Waiting',
+          queued: 'Waiting',
+          running: 'Running',
+          canceling: 'Stopping',
+          canceled: 'Cancelled',
+          completed: 'Done',
+          existing: 'Nothing to do',
+          skipped: 'Left out',
+          blocked: 'Not started',
+          failed: 'Failed',
+          awaiting_agent: 'Waits for the assistant'
+        } as Record<string, string>
+      )[child.state] ?? child.state.replaceAll('_', ' ')
+    );
+  }
+  function blockCount(child: Child) {
+    const { blocks_to_generate: due, blocks_total: total } =
+      child.preview ?? {};
+    if (!child.eligible || due === undefined || total === undefined) return '';
+    const all = total.toLocaleString();
+    return due === total
+      ? `${all} speech ${total === 1 ? 'block is' : 'blocks are'} spoken.`
+      : `${due.toLocaleString()} of ${all} speech blocks ${due === 1 ? 'is' : 'are'} spoken; the others have a recording.`;
+  }
+  /** Who gets the text of this language, by name and address. */
+  function sentTo(child: Child) {
+    if (!child.eligible) return '';
+    const services = (child.preview?.external_services ?? []).map((service) =>
+      [service.provider, service.base_url && `(${service.base_url})`]
+        .filter(Boolean)
+        .join(' ')
+    );
+    return [...new Set(services)].filter(Boolean).join(', ');
+  }
+  const warningsOf = (child: Child) =>
+    (child.eligible ? (child.preview?.warnings ?? []) : []).filter(
+      (warning) => typeof warning === 'string'
+    );
+  const languageCount = (count: number) =>
+    count === 1 ? 'one language' : `${count} languages`;
+  const heading = $derived(
+    operation
+      ? {
+          translate: 'Translation',
+          generate: 'Speech',
+          export: 'Export',
+          refresh_outputs: 'Renewal of outputs'
+        }[operation.action]
+      : ''
+  );
+  const statusLabel = $derived(
+    operation
+      ? ((
+          {
+            preview: 'not started yet',
+            running: 'running',
+            canceling: 'stopping',
+            canceled: 'cancelled',
+            completed: 'done',
+            partial: 'partly done',
+            failed: 'failed'
+          } as Record<string, string>
+        )[operation.status] ?? operation.status)
+      : ''
+  );
+  const startLabel = $derived(
+    operation
+      ? {
+          translate: 'Translate into',
+          generate: 'Generate speech in',
+          export: 'Export',
+          refresh_outputs: 'Renew the outputs of'
+        }[operation.action]
+      : ''
+  );
   function confirmationLabel(value: string) {
     return (
       (
         {
           external_provider:
-            'Allow the listed external providers to receive these inputs',
+            'Allow the services named above to receive the text',
           estimated_cost_unknown:
             'Accept that the provider cost estimate is unavailable',
           destructive_rerun: 'Accept the listed replacement of current results'
@@ -311,27 +400,31 @@
 <section class="surface rounded-2xl p-5">
   <h3 class="text-lg font-semibold">Selected languages</h3>
   <p class="muted mt-2 text-sm">
-    {selected.length} selected. Preview each action before submitting it. Translation
-    remains available for review; generation requires a reviewed, current speech plan.
+    {selected.length} selected. Each button shows first what it would do. Speech needs
+    a reviewed speech plan that matches the translation.
   </p>
   <div class="mt-4 flex flex-wrap items-center gap-3">
     <button
       type="button"
       class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
       disabled={busy || !selected.length}
-      onclick={() => preview('translate')}>Translate selected</button
+      onclick={() => preview('translate')}>{LOOK_BUTTONS.translate}</button
     >
     <button
       type="button"
       class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
       disabled={busy || !selected.length}
-      onclick={() => preview('generate')}>Generate selected</button
+      onclick={() => preview('generate')}>{LOOK_BUTTONS.generate}</button
     >
     <label class="text-sm"
-      >Export <select
-        class="rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2"
-        bind:value={exportKind}
-        disabled={busy}
+      >Speech <select class="input" bind:value={speechMode} disabled={busy}
+        ><option value="missing">What is missing</option><option value="all"
+          >Everything again</option
+        ></select
+      ></label
+    >
+    <label class="text-sm"
+      >Export <select class="input" bind:value={exportKind} disabled={busy}
         ><option value="subtitles">Translated SRT subtitles</option><option
           value="configured">Each language's output settings</option
         ></select
@@ -341,7 +434,7 @@
       type="button"
       class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
       disabled={busy || !selected.length}
-      onclick={() => preview('export')}>Export selected</button
+      onclick={() => preview('export')}>{LOOK_BUTTONS.export}</button
     >
   </div>
   {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
@@ -350,22 +443,25 @@
   {#if operation}
     <div class="mt-5 border-t border-[var(--line)] pt-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <h4 class="font-semibold capitalize">
-          {operation.action} · {operation.status}
-        </h4>
+        <h4 class="font-semibold">{heading}: {statusLabel}</h4>
         <button
           type="button"
           class="text-sm font-semibold text-[var(--accent)]"
           disabled={busy}
-          onclick={refresh}>Refresh progress</button
+          onclick={refresh}>Look again</button
         >
       </div>
       {#if operation.status === 'preview'}<p class="muted mt-2 text-sm">
-          {operation.child_job_count} eligible jobs. Preview expires {new Date(
-            operation.expires_at
-          ).toLocaleTimeString()}. {operation.expired
-            ? 'Create a fresh preview to continue.'
-            : ''}
+          {#if operation.expired}This look is too old to start from. {LOOK_BUTTONS[
+              operation.action
+            ]
+              ? `Press “${LOOK_BUTTONS[operation.action]}” once more.`
+              : 'Look at the outputs once more.'}{:else}You can start it from
+            here until
+            {new Date(operation.expires_at).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit'
+            })}.{/if}
         </p>{/if}
       <ul class="mt-3 space-y-3">
         {#each operation.children as child (child.branch_id)}
@@ -377,16 +473,29 @@
                   >{languageLabel(child.target_language)}</a
                 >{:else}<span class="font-semibold"
                   >{languageLabel(child.target_language)}</span
-                >{/if}<span>{child.state.replaceAll('_', ' ')}</span>
+                >{/if}<span>{childState(child)}</span>
             </div>
+            {#if blockCount(child)}<p class="muted mt-1">
+                {blockCount(child)}
+              </p>{/if}
+            {#if operation.status === 'preview'}
+              {#if sentTo(child)}<p class="muted mt-1 break-words">
+                  Sent to {sentTo(child)}.
+                </p>{/if}
+              {#each warningsOf(child) as warning (warning)}<p class="mt-1">
+                  {warning}
+                </p>{/each}
+            {/if}
             {#if child.reason || child.error?.message}<p
-                class="mt-1 text-[var(--danger)]"
+                class={child.state === 'existing'
+                  ? 'muted mt-1'
+                  : 'mt-1 text-[var(--danger)]'}
               >
                 {child.reason || child.error?.message}
               </p>{/if}
             {#if child.manual_resume_required}<p class="muted mt-1">
-                Continue the existing translation work in this language's
-                workspace. Completed batches are preserved.
+                Go on with the translation in this language's project. The parts
+                that are done stay.
               </p>{/if}
             {#if typeof child.progress === 'number' && ['running', 'queued', 'canceling'].includes(child.state)}<progress
                 class="mt-2 w-full"
@@ -394,24 +503,13 @@
                 max="1"
                 value={child.progress}
               ></progress>{/if}
-            {#if child.preview}<details class="mt-2">
-                <summary class="cursor-pointer font-semibold"
-                  >Captured inputs, settings and provider requirements</summary
-                >
-                <pre
-                  class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--paper)] p-3 text-xs">{JSON.stringify(
-                    child.preview,
-                    null,
-                    2
-                  )}</pre>
-              </details>{/if}
             {#if child.result?.download_url}<a
                 class="mt-2 inline-block font-semibold text-[var(--accent)]"
-                href={child.result.download_url}
+                href={projectLinkUrl(child.result.download_url)}
                 download>Download completed output</a
               >{:else if child.retained?.result?.download_url}<a
                 class="mt-2 inline-block font-semibold text-[var(--accent)]"
-                href={child.retained.result.download_url}
+                href={projectLinkUrl(child.retained.result.download_url)}
                 download>Download preserved output</a
               >{/if}
           </li>
@@ -429,26 +527,26 @@
           >{/each}
         <button
           type="button"
-          class="mt-4 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          class="mt-4 rounded-xl bg-[var(--action-bg)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           disabled={busy || !canExecute}
           onclick={execute}
-          >Submit {operation.eligible_count} eligible {operation.action} jobs</button
+          >{startLabel} {languageCount(operation.eligible_count)}</button
         >
       {:else if active}<button
           type="button"
           class="mt-4 rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           disabled={busy || operation.status === 'canceling'}
-          onclick={cancel}>Cancel unfinished work</button
+          onclick={cancel}>Stop what is not done</button
         >
         <p class="muted mt-2 text-xs">
-          Completed results are retained. Accepted agent translation batches may
-          need to be stopped in their existing workflow.
+          What is done stays. A translation that an assistant is working on may
+          have to be stopped in its own project.
         </p>
       {:else if ['partial', 'failed', 'canceled'].includes(operation.status)}<button
           type="button"
           class="mt-4 rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold"
           disabled={busy}
-          onclick={retry}>Preview retry of unfinished languages</button
+          onclick={retry}>Try the others again</button
         >{/if}
       {#if operation.action === 'export' && operation.status !== 'preview'}
         <div class="mt-5 border-t border-[var(--line)] pt-4">
@@ -506,7 +604,7 @@
                 onclick={makeBundle}>Prepare ZIP</button
               >
               {#if bundle?.status === 'ready' && bundle.content_url}<a
-                  class="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-white"
+                  class="rounded-lg bg-[var(--action-bg)] px-3 py-2 text-sm font-semibold text-white"
                   href={projectLinkUrl(bundle.content_url)}
                   download>Download ZIP</a
                 >{:else if bundle && ['queued', 'running', 'retrying', 'cancel_requested'].includes(bundle.status)}<span

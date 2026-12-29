@@ -233,7 +233,7 @@
     align-items: baseline;
     gap: 0.4rem;
     margin-bottom: 0.2rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     color: var(--muted);
   }
   .block-direction button {
@@ -261,7 +261,7 @@
     text-align: left;
   }
   .phrase-quote {
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     overflow-wrap: anywhere;
   }
   .phrase-note:focus-visible {
@@ -275,7 +275,7 @@
     border: 1px dashed var(--line);
     border-radius: 0.4rem;
     background: var(--accent-soft);
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     user-select: none;
   }
 </style>

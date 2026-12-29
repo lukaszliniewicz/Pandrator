@@ -21,8 +21,10 @@ from pandrator.web.models import (
     SessionRecord,
     SessionSource,
     SourceAsset,
+    TranslationProject,
 )
 from pandrator.web.projects.identity import create_session_project
+from pandrator.web.workflow_stages import matches_active_media_edit_revision
 
 
 def _long_span_native_transcript():
@@ -104,6 +106,48 @@ class MediaEditServiceTests(unittest.TestCase):
             self.assertEqual(before, service._revision_snapshot(revision))
             self.assertEqual(content_hash, revision.content_hash)
             self.assertEqual(service._content_hash(before), service._content_hash(service._revision_snapshot(revision)))
+
+    def test_readiness_refuses_an_audio_only_source_with_captions(self):
+        media = self._register("sound.wav", "upload", b"audio", "wav")
+        self._attach(media, "primary", "audio")
+        captions = self._register(
+            "sound.srt", "captions", "1\n00:00:00,000 --> 00:00:01,000\nhello world\n", "srt"
+        )
+        self._attach(captions, "transcript", "srt")
+        self.assertFalse(self._service().state(self.session_id)["readiness"]["ready"])
+
+    def test_prepare_stores_the_source_frame_rate_in_revision_evidence(self):
+        import shutil
+        import subprocess
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("FFmpeg required")
+        from pandrator.web.media_edit import MediaEditService
+        from pandrator.web.media_process import probe_media_timeline
+
+        source = self.paths.root / "timed.mp4"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+             "-i", "color=black:s=160x90:r=25:d=2", "-f", "lavfi",
+             "-i", "sine=f=440:d=2", "-c:v", "libx264",
+             "-preset", "ultrafast", "-c:a", "aac", str(source)],
+            check=True, capture_output=True,
+        )
+        media = self.artifacts.register(
+            source, kind="mp4", role="upload", session_id=self.session_id
+        )
+        self._attach(media, "primary", "video")
+        captions = self._register(
+            "timed.srt", "captions", "1\n00:00:00,000 --> 00:00:01,000\nhello world\n", "srt"
+        )
+        self._attach(captions, "transcript", "srt")
+        service = MediaEditService(
+            self.database, self.artifacts, lambda _sid: self.paths.sessions,
+            duration_probe=probe_media_timeline,
+        )
+        plan = service.prepare(self.session_id)["plan"]
+        self.assertEqual(2000, plan["duration_ms"])
+        self.assertEqual(25.0, plan["evidence"]["source_frame_rate"])
 
     def test_partial_preparation_warns_and_exposes_missing_caption_edges(self):
         captions = self.paths.root / "partial.srt"
@@ -1294,17 +1338,70 @@ class MediaEditServiceTests(unittest.TestCase):
             parent_ids=[subtitles.id],
         )
 
-        service.update(
+        with self.database.session() as session:
+            languages = TranslationProject(
+                project_root_id=session.get(SessionRecord, self.session_id).project_id,
+                source_session_id=self.session_id,
+                name="Languages",
+                source_language="en",
+                checkpoint_artifact_id=subtitles.id,
+                source_content_hash=subtitles.content_hash,
+                source_media_edit_revision_id=revision["revision_id"],
+                source_media_edit_content_hash=revision["content_hash"],
+            )
+            session.add(languages)
+            session.flush()
+            languages_id = languages.id
+
+        def assert_current(plan, *ids):
+            with self.database.session() as session:
+                active = session.get(MediaEditPlanRevision, plan["revision_id"])
+                for artifact_id in ids:
+                    artifact = session.get(Artifact, artifact_id)
+                    self.assertEqual("current", artifact.state)
+                    self.assertTrue(matches_active_media_edit_revision(artifact, active))
+
+        # New instructions alone write a revision, and the render belongs to it.
+        instructed = service.update(
             self.session_id,
             revision["revision"],
             keep_ranges=revision["keep_ranges"],
             instructions="A changed edit decision.",
-        )
+        )["plan"]
+        self.assertNotEqual(revision["revision_id"], instructed["revision_id"])
+        assert_current(instructed, media.id, subtitles.id, correction.id)
+        with self.database.session() as session:
+            languages = session.get(TranslationProject, languages_id)
+            self.assertEqual(
+                (instructed["revision_id"], instructed["content_hash"]),
+                (
+                    languages.source_media_edit_revision_id,
+                    languages.source_media_edit_content_hash,
+                ),
+            )
 
+        # One other cut invalidates the render and everything made from it.
+        changed = service.update(
+            self.session_id,
+            instructed["revision"],
+            keep_ranges=[
+                dict(item, start_ms=item["start_ms"] + 100) for item in revision["keep_ranges"]
+            ],
+            instructions="A changed edit decision.",
+        )["plan"]
         with self.database.session() as session:
             self.assertEqual("stale", session.get(Artifact, media.id).state)
             self.assertEqual("stale", session.get(Artifact, subtitles.id).state)
             self.assertEqual("stale", session.get(Artifact, correction.id).state)
+
+        # Going back to the first cuts takes the render up again.
+        back = service.update(
+            self.session_id,
+            changed["revision"],
+            keep_ranges=revision["keep_ranges"],
+            instructions="Back to the first cuts.",
+        )["plan"]
+        assert_current(back, media.id, subtitles.id)
 
     def test_successive_proposals_preserve_cuts_labels_reasons_and_history(self):
         media = self._register("media.mp4", "upload", b"media", "video")
@@ -1371,6 +1468,18 @@ class MediaEditServiceTests(unittest.TestCase):
             self.session_id, 5, keep_ranges=[{"start_ms": 0, "end_ms": 5000}],
         )["plan"]
         self.assertEqual([(0, 5000)], [(r["start_ms"], r["end_ms"]) for r in restored["keep_ranges"]])
+
+        # A render started before these changes and finished after them is not this edit.
+        def finished(name, revision):
+            self._register(name, "media_edit_media", b"cut", "video", metadata={
+                "media_edit_revision_id": revision["revision_id"],
+                "content_hash": revision["content_hash"], "duration_ms": 5040,
+            })
+            return service.state(self.session_id)["rendered"]
+
+        self.assertIsNone(finished("late.mp4", first))
+        # The length is that of the file, which is cut at whole frames.
+        self.assertEqual(5040, finished("own.mp4", restored)["duration_ms"])
         self.assertEqual([], service.list_cuts(self.session_id)["cuts"])
 
     def test_cumulative_proposal_cannot_remove_the_remaining_recording(self):
@@ -1476,6 +1585,14 @@ class MediaEditServiceTests(unittest.TestCase):
         )
         with self.assertRaises(MediaEditInputsChanged):
             service.prepare(self.session_id)
+
+    def test_cp1250_editorial_caption_gets_a_clear_utf8_message(self):
+        artifact = self._register(
+            "polish.srt", "upload", "Dzień dobry.".encode("cp1250"), "srt"
+        )
+        path = self.artifacts.resolve(artifact.id)[1]
+        with self.assertRaisesRegex(ValueError, "polish.srt.*UTF-8"):
+            self._service()._parse_editorial(path, None, 5000, external=True)
 
 
 if __name__ == "__main__":

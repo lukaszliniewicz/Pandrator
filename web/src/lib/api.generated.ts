@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Issue a one-use 30-minute password setup link. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption. */
+        /** @description Issue a one-use password setup link, valid for a day for a first password and for 30 minutes afterwards. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption. */
         post: operations["issueUserPasswordReset"];
         delete?: never;
         options?: never;
@@ -492,6 +492,23 @@ export interface paths {
         put?: never;
         /** @description Redeem the one-use bearer from a reset link and set a password. Revokes affected credentials and does not sign the recipient in. Requires no browser session or CSRF cookie. */
         post: operations["redeemPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Say whose link this is and until when it works. Uses nothing up. Requires no browser session or CSRF cookie. */
+        post: operations["checkPasswordReset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1450,6 +1467,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["claimMediaEditDispatchBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/media-edit-dispatch-runs/{runId}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["terminateMediaEditDispatchRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4467,6 +4500,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/source-cleaning-dispatch-runs/{runId}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["terminateSourceCleaningDispatchRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sources": {
         parameters: {
             query?: never;
@@ -4605,6 +4654,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["claimSpeechOptimizationDispatchBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/speech-optimization-dispatch-runs/{runId}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["terminateSpeechOptimizationDispatchRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5739,6 +5804,25 @@ export interface components {
              */
             named_user_access?: boolean;
         };
+        /** AccountResetCheckRequest */
+        AccountResetCheckRequest: {
+            /** Token */
+            token: string;
+        };
+        /** AccountResetCheckResponse */
+        AccountResetCheckResponse: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** First Password */
+            first_password: boolean;
+            /** Login Name */
+            login_name: string;
+        };
         /** AccountResetIssueRequest */
         AccountResetIssueRequest: {
             /** Expected Auth Revision */
@@ -5836,7 +5920,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.22.0
+             * @default 0.22.1
              */
             application_version?: string;
             /** Canonical Origin */
@@ -7314,6 +7398,36 @@ export interface components {
             /** Translations */
             translations: components["schemas"]["DispatchTranslationItem"][];
         };
+        /**
+         * EditingDispatchRunTerminationRequest
+         * @description Cancel or supersede one open editing dispatch run.
+         *
+         *     Every field has a default so a bare Cancel request works; a newer
+         *     assistant sends optional fields only when their value differs from it.
+         */
+        EditingDispatchRunTerminationRequest: {
+            /**
+             * Action
+             * @default cancelled
+             * @enum {string}
+             */
+            action?: "cancelled" | "superseded";
+            /**
+             * Expected Status
+             * @default null
+             */
+            expected_status?: string | null;
+            /**
+             * Reason
+             * @default Cancelled.
+             */
+            reason?: string;
+            /**
+             * Replacement Run Id
+             * @default null
+             */
+            replacement_run_id?: string | null;
+        };
         /** EnableCollaborationRequest */
         EnableCollaborationRequest: {
             /** Expected Revision */
@@ -8598,6 +8712,12 @@ export interface components {
              * @enum {string}
              */
             export_kind?: "configured" | "subtitles";
+            /**
+             * Mode
+             * @default missing
+             * @enum {string}
+             */
+            mode?: "missing" | "all";
             /**
              * Outputs
              * @default null
@@ -14786,6 +14906,72 @@ export interface operations {
             };
         };
     };
+    checkPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountResetCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Completed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountResetCheckResponse"];
+                };
+            };
+            /** @description Invalid account or reset request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Account revision or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata exceeds 16 KiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request fields */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getAuthStatus: {
         parameters: {
             query?: never;
@@ -16638,6 +16824,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MediaEditDispatchBatchClaimResponse"];
                 };
+            };
+        };
+    };
+    terminateMediaEditDispatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditingDispatchRunTerminationRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -26385,6 +26618,53 @@ export interface operations {
             };
         };
     };
+    terminateSourceCleaningDispatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditingDispatchRunTerminationRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     listSourceAssets: {
         parameters: {
             query?: {
@@ -26634,6 +26914,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SpeechOptimizationDispatchBatchClaimResponse"];
                 };
+            };
+        };
+    };
+    terminateSpeechOptimizationDispatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditingDispatchRunTerminationRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -17,6 +17,7 @@ from .access.source_management_policy import (
 from .domain_blueprints import DomainBlueprints
 from .http_session_access import require_session_action
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .request_errors import error_message, not_found_response
 from .route_context import RouteContext
 from .settings_policy import RevisionConflict
 from .source_management import (
@@ -173,12 +174,12 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
 
     def failure(error):
         if isinstance(error, KeyError):
-            return error_response(
-                "not_found", "Session, source or speech-plan revision not found.", 404
+            return not_found_response(
+                error, "Project, source or speech plan not found.", error_response
             )
         if isinstance(error, (RevisionConflict, IdempotencyConflict, IdempotencyInProgress)):
             return error_response("revision_conflict", str(error), 409)
-        return error_response("validation_error", str(error), 422)
+        return error_response("validation_error", error_message(error), 422)
 
     def mutate(session_id, operation_id, payload, action, *, extra_action=None):
         key = request.headers.get("Idempotency-Key", "")

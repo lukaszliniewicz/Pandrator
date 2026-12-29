@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from sqlalchemy import select
@@ -27,6 +28,8 @@ from pandrator.web.models import (
     SourceRecord,
 )
 from pandrator.web.openapi import build_openapi_document
+from pandrator.web.source_management import _validate_source
+from pandrator.web.subtitle_sources import _write_new_file
 from tests.web_test_support import prepare_web_test_data_root
 
 SOURCE = b"1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n"
@@ -238,12 +241,42 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
     def test_changed_preexisting_derivative_is_never_overwritten_or_removed(self):
         self.destination.parent.mkdir(parents=True, exist_ok=True)
         self.destination.write_text("A user changed this file.", encoding="utf-8")
-        before = self.snapshot()
-        with self.assertRaisesRegex(ValueError, "derivative has changed"):
-            self.adopt()
-        self.assertEqual(self.snapshot(), before)
+        adopted = self.adopt()
+        _artifact, path = self.services["artifacts"].resolve(adopted["artifact_id"])
+        self.assertNotEqual(path, self.destination)
+        self.assertIn("Hello, world.", path.read_text(encoding="utf-8"))
         self.assertEqual(self.destination.read_text(), "A user changed this file.")
         self.assertEqual(self.source.read_bytes(), SOURCE)
+
+    def test_a_drive_without_hard_links_overwrites_nothing_either(self):
+        publication = "rename" if os.name == "nt" else "link"
+        with patch.object(os, publication, side_effect=PermissionError("no links here")):
+            self.adopt()
+        self.assertIn("Hello, world.", self.destination.read_text(encoding="utf-8"))
+        with self.assertRaises(FileExistsError):
+            _write_new_file(self.destination, "another writer's")
+        self.assertIn("Hello, world.", self.destination.read_text(encoding="utf-8"))
+
+    def test_a_disk_that_is_still_full_when_the_file_is_closed_leaves_no_half(self):
+        target = self.destination.with_name("half.srt")
+        real_open = Path.open
+
+        def open_on_a_full_disk(path, *args, **kwargs):
+            handle = real_open(path, *args, **kwargs)
+            close = handle.close
+
+            def refuse():
+                close()
+                raise OSError("No space left on device")
+
+            handle.flush = refuse
+            handle.close = refuse
+            return handle
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with patch.object(Path, "open", open_on_a_full_disk), self.assertRaises(OSError):
+            _write_new_file(target, "complete")
+        self.assertFalse(target.exists())
 
     def test_matching_preexisting_derivative_survives_failed_registration(self):
         # Retain a complete candidate from an earlier failed database attempt.
@@ -369,3 +402,41 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
             )
         generated = json.loads((Path(__file__).resolve().parents[1] / "openapi.json").read_text())
         self.assertEqual(generated["paths"][path]["post"], operation)
+
+    @unittest.skipIf(os.name == "nt", "Hard links are only used on POSIX drives")
+    def test_link_permission_error_falls_back_to_replace(self):
+        def refuse_link(source, destination, *args, **kwargs):
+            raise PermissionError("hard links are not supported on this drive")
+
+        with patch.object(os, "link", refuse_link):
+            adopted = self.adopt()
+        self.assertFalse(adopted["reused"])
+        self.assertIn(b"Hello, world.", self.destination.read_bytes())
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def test_cp1250_subtitle_source_gets_a_clear_utf8_message(self):
+        polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
+        self.source.write_bytes(polish)
+        with self.assertRaisesRegex(ValueError, "legacy-source.srt.*UTF-8"):
+            self.adopt()
+        self.assertEqual(self.source.read_bytes(), polish)
+
+    def test_cp1250_replacement_subtitle_gets_a_clear_utf8_message(self):
+        polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
+        self.source.write_bytes(polish)
+        artifact = self.services["artifacts"].register(self.source, kind="srt", role="upload")
+        with self.database.session() as session:
+            asset = SourceAsset(
+                workspace_id=artifact.workspace_id,
+                artifact_id=artifact.id,
+                display_name="napisy.srt",
+                kind="srt",
+            )
+            session.add(asset)
+            session.flush()
+            asset_id = asset.id
+        services = SimpleNamespace(paths=self.services["paths"])
+        with self.database.session() as session:
+            with self.assertRaisesRegex(ValueError, "legacy-source.srt.*UTF-8"):
+                _validate_source(services, session, asset_id, "primary")
+

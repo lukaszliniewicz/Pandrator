@@ -70,7 +70,6 @@ from .models import (
     OutputAssembly,
     Segment,
     SessionRecord,
-    SessionSetting,
     SessionSource,
     SourceAsset,
     TimedWord,
@@ -894,16 +893,6 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             )
             outcome_value = dict(outcome.value_json or {}) if outcome else {}
             transformations = workflow_transformations(session, session_id, outcome, self.database)
-            translation_setting = session.get(
-                SessionSetting,
-                (session_id, "translation"),
-            )
-            persisted_translation_settings = (
-                dict(translation_setting.value_json or {})
-                if translation_setting is not None
-                and isinstance(translation_setting.value_json, dict)
-                else {}
-            )
         input_choices = resolve_workflow_inputs(record, outcome_value)
         stage_settings = (
             stage_settings_from_input(payload["stage_settings"])
@@ -1007,18 +996,16 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 input_choices,
                 transformations,
             )
-            source = None
-            if definition.key == "translate":
-                for persisted_source_id in (
-                    str(settings.get("source_artifact_id") or ""),
-                    str(persisted_translation_settings.get("source_artifact_id") or ""),
-                ):
-                    if source is None and persisted_source_id:
-                        source = self._persisted_translation_input(
-                            session_id,
-                            persisted_source_id,
-                            **output_access_options(source_context),
-                        )
+            requested_source_id = (
+                str(settings.get("source_artifact_id") or "")
+                if definition.key == "translate"
+                else ""
+            )
+            source = self._requested_translation_input(
+                session_id,
+                requested_source_id,
+                **output_access_options(source_context),
+            )
             if source is None:
                 source = self._latest_stage_input(
                     session_id, input_roles,
@@ -2069,6 +2056,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             else requested_language
         )
         routing = dict(getattr(transcription_result, "routing", {}) or {})
+        raw_check = routing.get("language_check")
+        language_check = (
+            {key: raw_check.get(key) for key in ("used", "heard", "share", "message")}
+            if isinstance(raw_check, dict)
+            else None
+        )
         artifact = self.artifacts.register(
             output_path,
             kind="srt",
@@ -2157,6 +2150,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             "overlaps_unresolved": int(
                 getattr(transcription_result, "overlaps_unresolved", 0) or 0
             ),
+            "language_check": language_check,
         }
 
     def _begin_agentic_operation(
@@ -3208,7 +3202,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         created = False
         committed = False
         settings = {"max_points": max_points, "start_ms": waveform.start_ms,
-                    "end_ms": waveform.end_ms}
+                    "end_ms": waveform.end_ms, "timeline": 2}
         try:
             with destination.open("x", encoding="utf-8") as output:
                 created = True
@@ -3235,7 +3229,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     metadata={"source_artifact_id": current.id,
                               "duration_ms": waveform.duration_ms,
                               "start_ms": waveform.start_ms, "end_ms": waveform.end_ms,
-                              "max_points": max_points,
+                              "max_points": max_points, "timeline": 2,
                               "analysis_sample_rate_hz": waveform.analysis_sample_rate_hz},
                     _prepared=prepared,
                 )

@@ -88,8 +88,9 @@ export const publicLinkApi = {
         ...json(body),
         headers: {
           'Content-Type': 'application/json',
-          ...attempt.headersFor(id, body),
-          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
+          ...(idempotencyKey
+            ? { 'Idempotency-Key': idempotencyKey }
+            : attempt.headersFor(id, body))
         }
       }
     ),

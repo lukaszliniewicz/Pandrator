@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -32,13 +33,15 @@ def register_audio_import_routes(app: DomainBlueprints, context: RouteContext) -
     retry = MutationIdempotency(context)
 
     def upload(*, voice_reference: bool):
+        # Bound the body before Werkzeug parses multipart data; 50 MiB plus form overhead.
+        request.max_content_length = MAX_AUDIO_BYTES + 65536
         access = guards.access_context()
         scope_name = "Voice reference" if voice_reference else "Sound import"
         requested_workspace = None
         if voice_reference:
             if "session_id" in request.args:
                 return guards.error_response(
-                    "validation_error", "Session scope is not available for voice references.", 422
+                    "validation_error", "Project scope is not available for voice references.", 422
                 )
             try:
                 requested_workspace = scope_identifier(request.args.get("workspace_id"))
@@ -47,7 +50,7 @@ def register_audio_import_routes(app: DomainBlueprints, context: RouteContext) -
         else:
             if "session_id" in request.args:
                 return guards.error_response(
-                    "validation_error", "Session scope is not available for sound imports.", 422
+                    "validation_error", "Project scope is not available for sound imports.", 422
                 )
             requested_workspace = request.args.get("workspace_id")
             if requested_workspace is not None and (
@@ -95,12 +98,15 @@ def register_audio_import_routes(app: DomainBlueprints, context: RouteContext) -
         if request.method == "POST" and file is None:
             return guards.error_response("validation_error", "An audio file is required.", 422)
         stream = file.stream if file is not None else request.stream
+        suffix = Path(name).suffix
+        if not re.fullmatch(r"\.[A-Za-z0-9]{1,16}", suffix):
+            suffix = ""
         upload_root = services.paths.root / "sounds" / "uploads"
         upload_root.mkdir(parents=True, exist_ok=True)
         prepared = None
         try:
             with tempfile.TemporaryDirectory(prefix="audio-", dir=upload_root) as temporary:
-                stage = Path(temporary) / name
+                stage = Path(temporary) / f"upload{suffix}"
                 size = 0
                 with stage.open("xb") as destination:
                     while chunk := stream.read(1024 * 1024):

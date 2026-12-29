@@ -64,7 +64,7 @@ Instructions:
 6. Every replacement must be complete, corrected plain text. Do not include IDs that are only context.
 7. If prior corrected context is provided, use it only for continuity. Operate only on the `cue_id` values present in the current array; {identity_policy}
 8. {cue_context_policy}
-9. Overlapping cues from different speakers can be legitimate simultaneous speech. Preserve meaningful speech. You may delete a very short, inconsequential interjection only when it obscures a longer utterance, and remove one copy of clearly duplicated near-identical ASR text that occupies the same time span.
+9. {overlap_policy}
 10. Correction style policy ({correction_style}):
 {correction_style_policy}
 11. {known_speakers_policy}
@@ -160,8 +160,11 @@ def parse_correction_operations(response_text: str) -> list[dict[str, Any]]:
                 f"Correction operation {operation_index} has unsupported action "
                 f"'{action or '<blank>'}'."
             )
-        has_canonical_ids = "cue_ids" in operation
-        ids = operation.get("cue_ids" if has_canonical_ids else "ids")
+        ids = operation.get("cue_ids")
+        if ids is None:
+            # An in-flight answer may still use the old field name; its values
+            # are cue IDs rather than batch-local positions.
+            ids = operation.get("ids")
         texts = operation.get("texts")
         speakers = operation.get("speakers", [])
         if not isinstance(ids, list) or not ids:
@@ -205,9 +208,7 @@ def parse_correction_operations(response_text: str) -> list[dict[str, Any]]:
         normalized_operation = {
             "action": action,
             "cue_ids": normalized_ids,
-            "id_namespace": (
-                "source_revision_cue" if has_canonical_ids else "legacy_batch_local"
-            ),
+            "id_namespace": "source_revision_cue",
             "texts": list(texts),
         }
         for field_name in ("split_boundary_ids", "new_turn_boundary_ids", "starts_new_turn"):
@@ -225,19 +226,13 @@ def _operation_source_ids(
     block: list[dict[str, Any]],
     operation: Mapping[str, Any],
 ) -> list[int]:
-    """Resolve canonical source IDs while accepting the pre-contract local form."""
+    """Return canonical source cue IDs from a correction operation."""
 
+    del block
     raw_ids = operation.get("cue_ids")
     if raw_ids is None:
         raw_ids = operation.get("ids", [])
-        namespace = "legacy_batch_local"
-    else:
-        namespace = str(operation.get("id_namespace") or "source_revision_cue")
-    ids = [int(value) for value in raw_ids or []]
-    if namespace != "legacy_batch_local":
-        return ids
-    source_ids = [int(item["index"]) for item in block]
-    return [source_ids[value - 1] if 1 <= value <= len(source_ids) else value for value in ids]
+    return [int(value) for value in raw_ids or []]
 
 
 def validate_correction_operations(
@@ -744,6 +739,16 @@ def build_correction_task_instructions(
             if logical_passages
             else "they identify cues in the pinned source revision and are not batch-local positions."
         ),
+        overlap_policy=(
+            "Overlapping cues from different speakers can be legitimate simultaneous "
+            "speech. Preserve meaningful speech; do not delete any cues."
+            if no_remove_subtitles
+            else "Overlapping cues from different speakers can be legitimate simultaneous "
+            "speech. Preserve meaningful speech. You may delete a very short, "
+            "inconsequential interjection only when it obscures a longer utterance, "
+            "and remove one copy of clearly duplicated near-identical ASR text that "
+            "occupies the same time span."
+        ),
         deletion_policy=(
             '   - "delete": do not use this action; every input cue must be preserved.'
             if no_remove_subtitles
@@ -910,6 +915,10 @@ def _coerce_completion_content_and_cost(result: Any) -> tuple[str, float, str]:
     except (TypeError, ValueError):
         normalized_cost = 0.0
     return content, normalized_cost, str(getattr(result, "cost_source", "") or "")
+
+
+def _completion_finish_reason(result: Any) -> str:
+    return str(getattr(result, "finish_reason", "") or "").strip().lower()
 
 
 def _merge_completion_usage(totals: dict[str, Any], result: Any) -> None:
@@ -1197,16 +1206,20 @@ def correct_srt_content(
         block_provider_response_count = 0
         block_cost_sources: list[str] = []
         block_usage: dict[str, Any] = {}
+
+        def spent_so_far() -> llm_handler.ChatCompletionResult | None:
+            return llm_handler.completion_result_summary(
+                model=resolved.model_name,
+                cost=block_cost,
+                response_count=block_provider_response_count,
+                cost_sources=block_cost_sources,
+                usage=block_usage,
+            )
+
         for attempt in range(1, MAX_CORRECTION_ATTEMPTS + 1):
             if cancel_event is not None and cancel_event.is_set():
                 raise llm_handler.interrupted_error(
-                    llm_handler.completion_result_summary(
-                        model=resolved.model_name,
-                        cost=block_cost,
-                        response_count=block_provider_response_count,
-                        cost_sources=block_cost_sources,
-                        usage=block_usage,
-                    ),
+                    spent_so_far(),
                     "LLM correction was canceled.",
                 )
             with progress_lock:
@@ -1250,24 +1263,23 @@ def correct_srt_content(
             try:
                 result = completion(**completion_kwargs)
             except (llm_handler.LLMRequestError, InterruptedError) as error:
-                llm_handler.carry_completion_usage(
-                    error,
-                    llm_handler.completion_result_summary(
-                        model=resolved.model_name,
-                        cost=block_cost,
-                        response_count=block_provider_response_count,
-                        cost_sources=block_cost_sources,
-                        usage=block_usage,
-                    ),
-                )
+                llm_handler.carry_completion_usage(error, spent_so_far())
                 raise
             content, cost, cost_source = _coerce_completion_content_and_cost(result)
+            cut_off = _completion_finish_reason(result) == "length"
             _merge_completion_usage(block_usage, result)
             block_cost += cost
             if cost_source and cost_source not in block_cost_sources:
                 block_cost_sources.append(cost_source)
             block_response_count += 1
             block_provider_response_count += llm_handler._result_response_count(result)
+            if cut_off:
+                failure = ValueError(
+                    f"Failed to correct subtitle block {block_number}: "
+                    "the response was cut off by the token limit."
+                )
+                llm_handler.carry_completion_usage(failure, spent_so_far())
+                raise failure
             try:
                 if not content:
                     raise ValueError("LLM correction returned an empty response.")
@@ -1359,10 +1371,12 @@ def correct_srt_content(
             except ValueError as error:
                 last_protocol_error = error
                 if attempt == MAX_CORRECTION_ATTEMPTS:
-                    raise ValueError(
+                    failure = ValueError(
                         f"Failed to correct subtitle block {block_number} after "
                         f"{MAX_CORRECTION_ATTEMPTS} attempts: {error}"
-                    ) from error
+                    )
+                    llm_handler.carry_completion_usage(failure, spent_so_far())
+                    raise failure from error
                 logger.warning(
                     "Correction attempt %d/%d failed for subtitle block %d: %s",
                     attempt,

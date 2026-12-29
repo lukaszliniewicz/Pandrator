@@ -5,23 +5,33 @@
    phantom utilities and change the committed CSS bundle. */
 @source '.';
 
+/* Three corners and no print smaller than 13 pixels, whatever a page asks for. */
+@theme {
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+}
+
 :root {
   color-scheme: light;
   font-family:
-    Inter,
     ui-sans-serif,
     system-ui,
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
     sans-serif;
-  color: #302b28;
-  background: #f2ede3;
+  color: #26242b;
+  background: #f4f4f6;
+  accent-color: var(--accent);
   font-synthesis: none;
-  --paper: #fbf7ef;
-  --paper-strong: #fffdf8;
-  --ink: #302b28;
-  --speaker-narrator: #827970;
+  --paper: #f4f4f6;
+  --paper-strong: #ffffff;
+  --ink: #26242b;
+  --speaker-narrator: #76727e;
   --speaker-lightness: 42%;
   --speaker-1: #7952b3;
   --speaker-2: #007b80;
@@ -31,19 +41,22 @@
   --speaker-6: #688522;
   --speaker-7: #a7770a;
   --speaker-8: #6360c5;
-  --muted: #756d66;
-  --line: #ded3c2;
+  --muted: #66616e;
+  --line: #d9d8de;
+  --field-line: #8b8794;
   --accent: #7858a6;
   --action-bg: #7858a6;
   --action-hover: #65478f;
-  --accent-soft: #ede4f7;
-  --success: #4e775f;
-  --warning: #9b6c2f;
-  --danger: #a8322a;
-  --danger-soft: #f8e4de;
-  --surface-soft: #f8f3e9;
+  --accent-soft: #ece7f5;
+  --success: #2f7050;
+  --warning: #8a5a12;
+  --success-soft: #e6f1eb;
+  --warning-soft: #f8efdd;
+  --danger: #b3261e;
+  --danger-soft: #fbeceb;
+  --surface-soft: #ececf0;
   --search-match: rgb(240 180 40 / 0.55);
-  --shadow: 0 18px 45px rgb(64 46 31 / 0.09);
+  --shadow: 0 18px 45px rgb(38 36 43 / 0.16);
 }
 
 :root[data-theme='dark'] {
@@ -63,19 +76,22 @@
   --speaker-6: #b4cd76;
   --speaker-7: #e8c465;
   --speaker-8: #aba5ff;
-  --muted: #aaa3b3;
+  --muted: #b3acbc;
   --line: #47424f;
-  --accent: #a486d1;
+  --field-line: #857f90;
+  --accent: #b79be0;
   --action-bg: #604184;
   --action-hover: #6d4a96;
-  --accent-soft: #453a55;
-  --success: #79ad8a;
+  --accent-soft: #403650;
+  --success: #8fc3a0;
   --warning: #d5a667;
-  --danger: #ee9a8f;
-  --danger-soft: #4b3034;
-  --surface-soft: #322f38;
+  --success-soft: #33443b;
+  --warning-soft: #463b2d;
+  --danger: #f2a09a;
+  --danger-soft: #4a3034;
+  --surface-soft: #3a3641;
   --search-match: rgb(214 150 30 / 0.55);
-  --shadow: 0 20px 52px rgb(0 0 0 / 0.24);
+  --shadow: 0 20px 52px rgb(0 0 0 / 0.42);
 }
 
 ::highlight(search-match) {
@@ -96,13 +112,7 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(
-      circle at 78% -10%,
-      color-mix(in srgb, var(--accent) 12%, transparent),
-      transparent 32rem
-    ),
-    var(--paper);
+  background: var(--paper);
   color: var(--ink);
 }
 body::-webkit-scrollbar,
@@ -128,7 +138,7 @@ body::-webkit-scrollbar-thumb:hover,
 .modal-panel {
   max-height: min(94vh, 58rem);
   overflow: hidden;
-  border-radius: 1.5rem;
+  border-radius: 1rem;
 }
 .modal-scroll {
   min-height: 0;
@@ -220,7 +230,7 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   justify-content: center;
   gap: 0.45rem;
   border: 1px solid transparent;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   padding: 0.62rem 0.9rem;
   color: var(--ink);
   font-size: 0.8125rem;
@@ -246,6 +256,14 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
 .btn-primary:hover {
   background: var(--action-hover);
 }
+.btn-danger {
+  border-color: #b3261e;
+  background: #b3261e;
+  color: #fff;
+}
+.btn-danger:hover {
+  background: #98201a;
+}
 .btn-secondary {
   border-color: var(--line);
   background: color-mix(in srgb, var(--paper-strong) 86%, transparent);
@@ -254,12 +272,10 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   min-height: 2.25rem;
   padding: 0.45rem 0.65rem;
   color: var(--muted);
-  font-size: 0.75rem;
 }
 .btn-sm {
   min-height: 2.25rem;
   padding: 0.5rem 0.7rem;
-  font-size: 0.75rem;
 }
 .btn-icon {
   width: 2.55rem;
@@ -286,15 +302,33 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
 }
 
 .surface {
-  background: color-mix(in srgb, var(--paper-strong) 94%, transparent);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-}
-.surface[role='dialog'] {
   background: var(--paper-strong);
+  border: 1px solid var(--line);
+}
+/* Only what floats above the page has a shadow. */
+.surface:is([role='dialog'], [role='alertdialog'], [role='menu'], dialog) {
+  box-shadow: var(--shadow);
 }
 .muted {
   color: var(--muted);
+}
+
+/* Without a border, browsers draw their own green on grey. */
+progress {
+  appearance: none;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+progress::-webkit-progress-value {
+  background: var(--accent);
+}
+progress::-moz-progress-bar {
+  background: var(--accent);
 }
 
 /* Keep native radio behavior; the tile carries the visible control states. */
@@ -344,13 +378,31 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
     min-width: 0;
     max-width: 100%;
     min-height: 2.75rem;
-    border: 1px solid var(--line);
-    border-radius: 0.65rem;
+    border: 1px solid var(--field-line);
+    border-radius: 0.5rem;
     background: var(--paper-strong);
-    padding: 0.6rem 0.75rem;
+    padding: 0.55rem 0.75rem;
     color: var(--ink);
     font-size: 1rem;
     font-weight: 400;
+  }
+  .input:hover:not(:disabled, [aria-invalid='true']) {
+    border-color: var(--accent);
+  }
+  .input:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  .input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  .input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+  .input-sm {
+    min-height: 2.25rem;
+    padding: 0.35rem 0.6rem;
   }
   textarea.input {
     line-height: 1.5;
@@ -358,7 +410,7 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   ::file-selector-button {
     margin-right: 0.75rem;
     border: 1px solid var(--line);
-    border-radius: 0.65rem;
+    border-radius: 0.5rem;
     background: var(--paper-strong);
     padding: 0.5rem 0.8rem;
     font-size: 0.8125rem;
@@ -376,20 +428,18 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
     .input {
       font-size: 0.875rem;
     }
+    .input-sm {
+      font-size: 0.8125rem;
+    }
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .lift {
-    transition:
-      transform 160ms ease,
-      border-color 160ms ease,
-      box-shadow 160ms ease;
+    transition: border-color 160ms ease;
   }
   .lift:hover {
-    transform: translateY(-2px);
     border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
-    box-shadow: 0 20px 50px rgb(64 46 31 / 0.13);
   }
 }
 
@@ -399,7 +449,7 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   }
   .modal-panel {
     max-height: calc(100dvh - 1rem);
-    border-radius: 1.1rem;
+    border-radius: 1rem;
   }
 }
 
@@ -415,7 +465,6 @@ body:has([data-review-workspace]:modal, [data-workspace-tools]:modal) {
   }
 }
 
-/* Functional section labels, without decorative uppercase overlines. */
 .section-label {
   font-size: 0.875rem;
   font-weight: 600;

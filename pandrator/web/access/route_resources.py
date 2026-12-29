@@ -62,6 +62,7 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     "/dispatch-batches/<batch_id>/submit": ("dispatch_batch", frozenset({"POST"})),
     "/media-edit-dispatch-runs/<run_id>": ("media_dispatch_run", frozenset({"GET"})),
     "/media-edit-dispatch-runs/<run_id>/claim": ("media_dispatch_run", frozenset({"POST"})),
+    "/media-edit-dispatch-runs/<run_id>/terminate": ("media_dispatch_run", frozenset({"POST"})),
     "/media-edit-dispatch-batches/<batch_id>/renew": ("media_dispatch_batch", frozenset({"POST"})),
     "/media-edit-dispatch-batches/<batch_id>/release": (
         "media_dispatch_batch",
@@ -70,6 +71,10 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     "/media-edit-dispatch-batches/<batch_id>/submit": ("media_dispatch_batch", frozenset({"POST"})),
     "/speech-optimization-dispatch-runs/<run_id>": ("speech_dispatch_run", frozenset({"GET"})),
     "/speech-optimization-dispatch-runs/<run_id>/claim": (
+        "speech_dispatch_run",
+        frozenset({"POST"}),
+    ),
+    "/speech-optimization-dispatch-runs/<run_id>/terminate": (
         "speech_dispatch_run",
         frozenset({"POST"}),
     ),
@@ -87,6 +92,7 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "/source-cleaning-dispatch-runs/<run_id>": ("source_dispatch_run", frozenset({"GET"})),
     "/source-cleaning-dispatch-runs/<run_id>/claim": ("source_dispatch_run", frozenset({"POST"})),
+    "/source-cleaning-dispatch-runs/<run_id>/terminate": ("source_dispatch_run", frozenset({"POST"})),
     "/source-cleaning-dispatch-batches/<batch_id>/renew": (
         "source_dispatch_batch",
         frozenset({"POST"}),
@@ -303,8 +309,8 @@ def require_route_access(
         return
     try:
         _require_item_access(session, context, kind, arguments, action)
-    except KeyError:
-        raise KeyError(f"{_NAMES[kind]} not found.") from None
+    except KeyError as error:
+        raise KeyError(f"{_NAMES[kind]} not found.") from error
 
 
 def _require_item_access(

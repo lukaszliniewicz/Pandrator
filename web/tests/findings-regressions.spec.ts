@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 
+/** What the server answers when a version is chosen; it is not the workflow. */
+const receipt = (stageKey: string, artifactId: string, revision: number) => ({
+  stage_key: stageKey,
+  artifact_id: artifactId,
+  revision,
+  restored: { [stageKey]: artifactId },
+  cleared: []
+});
+
 async function signIn(page: Page) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
@@ -168,7 +177,7 @@ test('comparison opens selected captions across separate revision-1 documents an
     .click();
   const review = page.getByRole('dialog', { name: 'Compare and refine' });
   await expect(
-    review.getByText('Editing translation r1 · en · Selected project captions')
+    review.getByText('Editing translation r1 · en · exports use this version')
   ).toBeVisible();
   await expect.poll(() => requests).toEqual([['translation-v2']]);
   await review.getByRole('button', { name: /^Tools/ }).click();
@@ -179,7 +188,7 @@ test('comparison opens selected captions across separate revision-1 documents an
     .selectOption('translation-v1');
   await expect(
     review.getByText(
-      'Editing translation r1 · en · Different from selected project captions'
+      'Editing translation r1 · en · exports use another version'
     )
   ).toBeVisible();
   expect(selected).toBe('translation-v2');
@@ -199,14 +208,14 @@ test('comparison opens selected captions across separate revision-1 documents an
     .getByRole('button', { name: 'Compare subtitles', exact: true })
     .click();
   await expect(
-    review.getByText('Editing translation r1 · en · Selected project captions')
+    review.getByText('Editing translation r1 · en · exports use this version')
   ).toBeVisible();
   await review.getByRole('button', { name: 'Close subtitle review' }).click();
   selected = 'translation-v2';
   await page.goto(`/sessions/${session.id}/text?review=translation-v1`);
   await expect(
     review.getByText(
-      'Editing translation r1 · en · Different from selected project captions'
+      'Editing translation r1 · en · exports use another version'
     )
   ).toBeVisible();
   expect(mutations).toEqual([]);
@@ -316,7 +325,9 @@ test('earlier subtitle columns are read-only until used as the output, and stale
       });
       selected = String(body.artifact_id);
       selectionRevision += 1;
-      await route.fulfill({ json: workflowPayload() });
+      await route.fulfill({
+        json: receipt('translate', selected, selectionRevision)
+      });
     }
   );
   await page.route(`**${endpoint}/subtitles/catalog`, (route) =>
@@ -427,7 +438,7 @@ test('earlier subtitle columns are read-only until used as the output, and stale
   await review.getByRole('button', { name: 'Save revision' }).click();
   await expect(
     review.getByText(
-      'This version changed while you were editing. Reload to see the latest; your edits are kept until you leave the page.'
+      'Somebody saved a newer version while you were editing. Nothing of yours is lost.'
     )
   ).toBeVisible();
   await expect(review).not.toContainText(
@@ -544,7 +555,9 @@ test('using an earlier version blocks switching while pending and a failed refre
       selected = String(body.artifact_id);
       selectionRevision += 1;
       failNextReview = true;
-      await route.fulfill({ json: workflowPayload() });
+      await route.fulfill({
+        json: receipt('translate', selected, selectionRevision)
+      });
     }
   );
   await page.route(`**${endpoint}/subtitles/catalog`, (route) =>
@@ -780,7 +793,9 @@ test('a failed workflow refresh after selecting a version keeps the selection', 
       selected = String(body.artifact_id);
       selectionRevision += 1;
       failWorkflow = true;
-      await route.fulfill({ json: workflowPayload() });
+      await route.fulfill({
+        json: receipt('translate', selected, selectionRevision)
+      });
     }
   );
   await page.route(`**${endpoint}/subtitles/catalog`, (route) =>

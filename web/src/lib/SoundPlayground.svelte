@@ -72,7 +72,7 @@
   let requestGeneration = 0;
   let recentRequest = 0;
   let polling = false;
-  let generationAttempt = new ApiMutationAttempt();
+  const generationAttempt = new ApiMutationAttempt();
   const saveAttempt = new ApiMutationAttempt();
   const importAttempt = new ApiMutationAttempt();
   const availableModels = $derived(
@@ -259,7 +259,7 @@
       const result = await soundCandidate(id, workspaceId);
       if (!alive || request !== requestGeneration) return null;
       if (candidate?.id !== result.id) {
-        name = result.provenance.display_name ?? '';
+        name = (result.provenance.display_name ?? '').replace(/\.\w{2,4}$/, '');
         tags = '';
       }
       candidate = result;
@@ -394,9 +394,6 @@
         generationAttempt,
         workspaceId
       );
-      // A confirmed admission ends this attempt. Unknown-outcome retries keep
-      // its key and omitted seed so the server replays the resolved seed.
-      generationAttempt = new ApiMutationAttempt();
       batch = receipt.candidates ?? [
         {
           candidate_id: receipt.candidate_id,
@@ -639,7 +636,7 @@
             <label class="block text-sm font-medium"
               >Create
               <select
-                class="sound-field mt-2"
+                class="input block w-full mt-2"
                 value={kind}
                 onchange={(event) =>
                   selectKind(event.currentTarget.value as SoundKind)}
@@ -651,7 +648,7 @@
             <label class="block text-sm font-medium sm:col-span-1 lg:col-span-2"
               >Model
               <select
-                class="sound-field mt-2"
+                class="input block w-full mt-2"
                 value={modelId}
                 onchange={(event) => selectModel(event.currentTarget.value)}
                 disabled={!availableModels.length}
@@ -716,7 +713,7 @@
           <label class="block text-sm font-medium"
             >Description
             <textarea
-              class="sound-field mt-2"
+              class="input block w-full mt-2"
               bind:this={promptInput}
               bind:value={prompt}
               rows="4"
@@ -762,7 +759,7 @@
                   class="muted font-normal">(optional)</span
                 >{/if}
               <textarea
-                class="sound-field mt-2"
+                class="input block w-full mt-2"
                 bind:value={lyrics}
                 rows="5"
                 maxlength="16000"
@@ -777,7 +774,7 @@
                 : selectedModel?.family === 'minimax_h3'
                   ? 'Approximate duration (seconds)'
                   : 'Duration (seconds)'}<input
-                class="sound-field mt-1 max-w-32"
+                class="input block w-full mt-1 max-w-32"
                 type="number"
                 bind:value={duration}
                 min={selectedModel?.duration.minimum ?? 1}
@@ -789,7 +786,7 @@
             >
             <label class="block text-sm"
               >Candidates<input
-                class="sound-field mt-1 max-w-24"
+                class="input block w-full mt-1 max-w-24"
                 type="number"
                 bind:value={candidateCount}
                 min="1"
@@ -801,7 +798,7 @@
             <label class="block text-sm"
               >Run on
               <select
-                class="sound-field mt-1"
+                class="input block w-full mt-1"
                 bind:value={backend}
                 disabled={!selectedModel}
               >
@@ -849,7 +846,7 @@
                   label="Seed"
                   description="Leave blank for a random seed. Several candidates use one random base and distinct following seeds. Set a seed to compare or repeat the same settings; changing the model, backend or software can change the result."
                 /> <span class="muted">(optional)</span><input
-                  class="sound-field mt-1"
+                  class="input block w-full mt-1"
                   type="number"
                   bind:value={seed}
                   min="0"
@@ -865,7 +862,7 @@
                   label="CPU threads"
                   description="CPU workers used by local audio generation, including CPU work on a GPU backend. Start with Pandrator’s default and increase gradually if needed; too many threads can compete with other applications. This controls computation, not the intended sound or style."
                 /><input
-                  class="sound-field mt-1"
+                  class="input block w-full mt-1"
                   type="number"
                   bind:value={threads}
                   min="1"
@@ -1075,7 +1072,7 @@
                           <div class="grid gap-3 sm:grid-cols-2">
                             <label class="block text-sm"
                               >Name<input
-                                class="sound-field mt-1"
+                                class="input block w-full mt-1"
                                 bind:this={nameInput}
                                 bind:value={name}
                                 required
@@ -1089,7 +1086,7 @@
                             <label class="block text-sm"
                               >Tags <span class="muted">(comma separated)</span
                               ><input
-                                class="sound-field mt-1"
+                                class="input block w-full mt-1"
                                 bind:value={tags}
                                 placeholder="kitchen, steam"
                               /></label
@@ -1143,14 +1140,6 @@
     height: max(34rem, 72dvh);
   }
 
-  .sound-field {
-    display: block;
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 0.55rem;
-    padding: 0.6rem 0.7rem;
-    background: var(--paper-strong);
-  }
   .sound-error {
     color: var(--danger);
     border-color: color-mix(in srgb, currentColor 35%, var(--line));

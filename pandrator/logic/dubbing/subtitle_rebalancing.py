@@ -14,6 +14,7 @@ from math import ceil
 from typing import Any
 
 from .natural_boundaries import CLOSING_MARKS
+from .speaker_presence import document_has_speaker_labels
 from .subtitle_finalization import (
     SubtitleFinalizationConfig,
     wrap_subtitle_text,
@@ -122,13 +123,14 @@ def _signature(item: dict[str, Any]) -> tuple[Any, ...]:
     return tuple(item.get(field) for field in ("speaker", *_REVIEW_FIELDS))
 
 
-def _same_signature(window: list[dict[str, Any]]) -> bool:
+def _same_signature(
+    window: list[dict[str, Any]], *, labels_expected: bool = True
+) -> bool:
     if not window:
         return False
-    speaker = window[0].get("speaker")
-    return bool(speaker) and all(
-        _signature(item) == _signature(window[0]) for item in window
-    )
+    if labels_expected and not window[0].get("speaker"):
+        return False
+    return all(_signature(item) == _signature(window[0]) for item in window)
 
 
 def _interval(item: dict[str, Any]) -> tuple[int, int]:
@@ -563,6 +565,7 @@ def rebalance_display_cues(
     *,
     timing_words: list[dict[str, Any]] | None = None,
     match_source_words: bool = False,
+    labels_expected: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Repartition a bounded local run of display cues when it improves score.
 
@@ -572,6 +575,8 @@ def rebalance_display_cues(
 
     if not values:
         return []
+    if labels_expected is None:
+        labels_expected = document_has_speaker_labels(values, timing_words)
     output: list[dict[str, Any]] = []
     cursor = 0
     all_intervals = [_interval(item) for item in values]
@@ -583,7 +588,7 @@ def rebalance_display_cues(
             if cursor + count > len(values):
                 continue
             window = values[cursor : cursor + count]
-            if not _same_signature(window):
+            if not _same_signature(window, labels_expected=labels_expected):
                 continue
             intervals = [_interval(item) for item in window]
             window_start = intervals[0][0]

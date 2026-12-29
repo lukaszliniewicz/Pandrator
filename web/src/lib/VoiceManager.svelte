@@ -86,7 +86,10 @@
     workspaceId?: string;
     sessionId?: string;
     canEdit?: boolean;
-    onvoicepublished?: (providerVoiceId: string) => void;
+    onvoicepublished?: (
+      providerVoiceId: string,
+      from?: { service_id: string; model?: string | null }
+    ) => void;
   } = $props();
   let activeView = $state<'references' | 'prebuilt'>('references');
   const scope: SpeechCatalogueScope = $derived({ workspaceId, sessionId });
@@ -504,7 +507,7 @@
       notice = `${savedNotice} The library could not refresh automatically: ${errorMessage(caught)}`;
     }
     if (providerVoiceId && serviceId === 'audio_cpp')
-      onvoicepublished?.(providerVoiceId);
+      onvoicepublished?.(providerVoiceId, { service_id: serviceId });
   }
 
   async function saveVoice() {
@@ -1296,7 +1299,7 @@
       notice = linked
         ? `${voice.name} is linked to its newest local sample for ${provider.name}.`
         : `${voice.name} is ready in ${provider.name} as “${providerVoiceId}”.`;
-      onvoicepublished?.(providerVoiceId);
+      onvoicepublished?.(providerVoiceId, { service_id: provider.id });
     } catch (caught) {
       if (current())
         report(
@@ -1531,7 +1534,7 @@
   {#if activeView === 'references'}
     {#if error}<div
         role="alert"
-        class="mb-4 flex items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
+        class="mb-4 flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
       >
         <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span>
       </div>{/if}
@@ -1549,7 +1552,7 @@
           >Voice cloning provider<select
             bind:value={selectedProviderService}
             disabled={publishing}
-            class="min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal disabled:opacity-40"
+            class="input min-w-0 max-w-full"
             ><option value="">Choose a provider</option
             >{#each cloningProviders as service}<option value={service.id}
                 >{service.name}{service.available === false
@@ -1602,8 +1605,7 @@
                 ? 'voice-name-required'
                 : undefined}
               placeholder="New voice"
-              class:border-red-500={nameRequired}
-              class="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+              class="input min-w-0 flex-1"
             /><button
               type="submit"
               disabled={creatingVoice || !canEdit || !workspaceId}
@@ -1665,7 +1667,7 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <h2 class="text-2xl font-semibold">{selected.name}</h2>
                   {#if selected.bundled}<span
-                      class="rounded-full bg-[var(--accent-soft)] px-2 py-1 text-[0.65rem] font-bold uppercase tracking-wide text-[var(--accent)]"
+                      class="rounded-full bg-[var(--accent-soft)] px-2 py-1 text-xs font-bold text-[var(--accent)]"
                       >Bundled</span
                     >{/if}
                 </div>
@@ -1676,12 +1678,12 @@
             <div class="flex flex-wrap items-center justify-end gap-2">
               {#if !selected.bundled}{#if !profileManaged}<button
                     onclick={() => (editingVoice = !editingVoice)}
-                    class="stt-control font-semibold"
+                    class="btn btn-sm btn-secondary"
                     disabled={!canEdit}><Pencil size={15} /> Edit voice</button
                   >{/if}<button
                   onclick={requestDeleteVoice}
                   disabled={deletingVoice || !canEdit}
-                  class="stt-control font-semibold text-[var(--danger)] disabled:opacity-40"
+                  class="btn btn-sm btn-secondary text-[var(--danger)]"
                   ><Trash2 size={15} />
                   {deletingVoice ? 'Deleting…' : 'Delete voice'}</button
                 >{/if}
@@ -1701,20 +1703,17 @@
               <label class="text-xs font-semibold"
                 >Name<input
                   bind:value={editName}
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+                  class="input mt-1 w-full"
                 /></label
               ><label class="text-xs font-semibold"
                 >Language<input
                   bind:value={editLanguage}
                   placeholder="en"
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
+                  class="input mt-1 w-full"
                 /></label
               ><label class="text-xs font-semibold sm:col-span-2"
                 >Voice category
-                <select
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
-                  bind:value={editCategory}
-                >
+                <select class="input mt-1 w-full" bind:value={editCategory}>
                   {#each voiceCategories as category}<option value={category}
                       >{category}</option
                     >{/each}
@@ -1723,8 +1722,7 @@
                 >Description<textarea
                   bind:value={editDescription}
                   rows="2"
-                  class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
-                ></textarea></label
+                  class="input mt-1 w-full"></textarea></label
               >
               <div class="flex justify-end gap-2 sm:col-span-2">
                 <button onclick={() => (editingVoice = false)} class="btn"
@@ -1801,7 +1799,7 @@
                     transcribingCount > 0 ||
                     recording ||
                     savingRecording}
-                  class="mt-1 block w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal sm:w-52"
+                  class="input mt-1 block w-full min-w-0 max-w-full sm:w-52"
                 >
                   {#if !LANGUAGE_OPTIONS.some((item) => item.value === sampleLanguage)}<option
                       value={sampleLanguage}>{sampleLanguage}</option
@@ -1848,6 +1846,7 @@
             <div class="mb-5 flex flex-wrap items-center justify-end gap-3">
               <div class="stt-toolbar">
                 <select
+                  class="input input-sm"
                   bind:value={enginePreference}
                   disabled={!canTranscribe || transcribingCount > 0}
                   aria-label="Transcription model"
@@ -1880,6 +1879,7 @@
                     )}>{sttModelLabel('moss', 'MOSS Diarize 0.9B')}</option
                   ></select
                 ><select
+                  class="input input-sm"
                   bind:value={modelQuantization}
                   disabled={!canTranscribe || transcribingCount > 0}
                   aria-label="Transcription model precision"
@@ -1892,6 +1892,7 @@
                     >{:else}<option value="q8_0">Q8_0 · recommended</option
                     ><option value="q4_k">Q4_K</option>{/if}</select
                 ><select
+                  class="input input-sm"
                   bind:value={computeBackend}
                   disabled={!canTranscribe || transcribingCount > 0}
                   aria-label="Transcription compute backend"
@@ -2025,7 +2026,7 @@
                       >
                         <span>{item.service?.name ?? item.serviceId}</span>
                         <span
-                          class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[0.65rem] uppercase tracking-wide"
+                          class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs"
                           >{item.registration.status ?? 'registered'}</span
                         >
                       </div>
@@ -2045,7 +2046,7 @@
                         disabled={!canEdit ||
                           !workspaceId ||
                           Boolean(removingProviders[item.serviceId])}
-                        class="flex items-center gap-2 rounded-xl border border-red-400/50 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
+                        class="flex items-center gap-2 rounded-xl border border-[var(--danger)]/40 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
                       >
                         {#if removingProviders[item.serviceId]}<LoaderCircle
                             size={14}
@@ -2103,7 +2104,7 @@
                   starting ||
                   recording ||
                   stopping}
-                class="min-w-48 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
+                class="input min-w-48"
                 ><option value="">Default microphone</option
                 >{#each devices as device}<option value={device.deviceId}
                     >{device.label ||
@@ -2117,13 +2118,13 @@
                     !devices.length ||
                     starting ||
                     !canRecord}
-                  class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-40"
+                  class="btn btn-danger"
                   ><Mic size={16} />
                   {starting ? 'Connecting…' : 'Record'}</button
                 >{:else}<button
                   onclick={stopRecording}
                   disabled={stopping}
-                  class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-60"
+                  class="btn btn-danger"
                   ><Square size={15} />
                   {stopping ? 'Finishing…' : `Stop · ${seconds}s`}</button
                 >{/if}
@@ -2150,7 +2151,7 @@
                     !workspaceId ||
                     selected.bundled ||
                     savingRecording}
-                  class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 font-semibold text-white disabled:opacity-50"
+                  class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2 font-semibold text-white disabled:opacity-50"
                   ><Save size={16} />
                   {savingRecording
                     ? cleanupNoise
@@ -2205,7 +2206,7 @@
                 <div class="mb-3 flex flex-wrap items-center gap-2">
                   <h4 class="font-semibold">Sample {sampleIndex + 1}</h4>
                   <span
-                    class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide"
+                    class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold"
                     >{sample.available === false
                       ? 'Missing audio'
                       : 'Ready'}</span
@@ -2305,8 +2306,7 @@
                     disabled={selected.bundled}
                     rows="3"
                     placeholder="Transcript will remain unsaved until you review it."
-                    class="mt-3 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 text-sm"
-                  ></textarea>
+                    class="input mt-3 w-full"></textarea>
                   <div class="mt-2 flex justify-end">
                     <button
                       onclick={() => saveTranscript(sample)}
@@ -2314,7 +2314,7 @@
                         !workspaceId ||
                         selected.bundled ||
                         !transcripts[sample.id]?.trim()}
-                      class="flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                      class="flex items-center gap-2 rounded-lg bg-[var(--action-bg)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
                       ><Save size={14} /> Save reviewed transcript</button
                     >
                   </div>
@@ -2478,7 +2478,7 @@
           type="button"
           onclick={deleteVoice}
           disabled={deletingVoice || !canEdit}
-          class="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          class="btn btn-danger"
           >{#if deletingVoice}<LoaderCircle
               size={16}
               class="animate-spin"
@@ -2521,7 +2521,6 @@
     justify-content: flex-end;
     gap: 0.5rem;
   }
-  .stt-toolbar select,
   .stt-control {
     display: inline-flex;
     min-height: 2.75rem;
@@ -2546,7 +2545,7 @@
   }
   .vad-threshold output {
     text-align: right;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
     font-weight: 700;
   }

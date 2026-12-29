@@ -9,7 +9,10 @@
 </script>
 
 {#if settingsStale || identityUnknown}
-  <div class="rounded-xl border border-amber-500/40 p-3 text-sm" role="status">
+  <div
+    class="rounded-xl border border-[var(--warning)]/40 p-3 text-sm"
+    role="status"
+  >
     <p class="font-semibold">
       Some recordings use earlier or unverified settings.
     </p>

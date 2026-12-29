@@ -316,6 +316,37 @@ class ExportInputResolutionTests(unittest.TestCase):
         _exported, output = self.artifacts.resolve(result["artifact_ids"][0])
         self.assertEqual(original.read_bytes(), output.read_bytes())
 
+    def test_export_without_a_run_refuses_an_assembly_of_another_format(self):
+        self.prepare_audiobook()
+        with self.database.session() as session:
+            artifact = session.scalar(
+                select(Artifact)
+                .where(
+                    Artifact.session_id == self.session.id,
+                    Artifact.role == "assembled_audio",
+                )
+            )
+            artifact.relative_path = artifact.relative_path.replace(
+                "assembled.wav", "assembled.m4b"
+            )
+        payload = self.queued_payload()
+        payload.pop("export_contract")
+        payload["settings"]["format"] = "mp3"
+        self.assert_rejected_before_output(
+            payload,
+            "This narration was assembled as M4B. Assemble it again to export it as MP3.",
+        )
+        payload["settings"]["format"] = "m4b"
+        from pandrator.web.export_inputs import resolve_export_inputs
+
+        inputs = resolve_export_inputs(self.handlers, payload)
+        self.assertEqual(
+            1, len(inputs.assembled_audio_candidates)
+        )
+        self.assertTrue(
+            inputs.assembled_audio_candidates[0].relative_path.endswith(".m4b")
+        )
+
     def test_unpinned_audiobook_export_rejects_ambiguous_assemblies(self):
         self.prepare_audiobook()
         second = self.session_dir / "assembled-second.wav"

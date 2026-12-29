@@ -2,6 +2,7 @@ import importlib
 import os
 import shutil
 import subprocess
+import time
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BUNDLED_FFMPEG_CANDIDATES = (
@@ -10,6 +11,9 @@ BUNDLED_FFMPEG_CANDIDATES = (
 )
 
 _FFMPEG_SUBTITLES_SUPPORT_CACHE: dict[str, bool] = {}
+# Programs that did not answer in time, and when it is worth asking them again.
+_ASK_AGAIN_AT: dict[str, float] = {}
+_ASK_AGAIN_AFTER_SECONDS = 600
 
 
 def _normalize_executable_cache_key(executable: str) -> str:
@@ -31,6 +35,8 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
     cached = _FFMPEG_SUBTITLES_SUPPORT_CACHE.get(cache_key)
     if cached is not None:
         return cached
+    if time.monotonic() < _ASK_AGAIN_AT.get(cache_key, 0.0):
+        return False
 
     supported = False
     try:
@@ -43,11 +49,14 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
                 "-h",
                 "filter=subtitles",
             ],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             universal_newlines=True,
             encoding="utf-8",
             errors="replace",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         probe_output = str(probe.stdout or "")
         lowered_output = probe_output.lower()
@@ -56,7 +65,12 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
             and "unknown filter 'subtitles'" not in lowered_output
             and "no such filter" not in lowered_output
         )
-    except (FileNotFoundError, OSError):
+    except subprocess.TimeoutExpired:
+        # A slow start (a virus scanner, a network drive) says nothing about the program,
+        # but an export must not wait for it every time while another one works.
+        _ASK_AGAIN_AT[cache_key] = time.monotonic() + _ASK_AGAIN_AFTER_SECONDS
+        return False
+    except OSError:
         supported = False
 
     _FFMPEG_SUBTITLES_SUPPORT_CACHE[cache_key] = supported

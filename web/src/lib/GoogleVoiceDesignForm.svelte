@@ -4,7 +4,7 @@
   import { voiceApi } from './admin-api';
   import { jobApi } from './domain-api';
   import type { GoogleVoiceDesignReceipt, TtsService } from './api-models';
-  import { errorMessage } from './errors';
+  import { errorMessage, impossibleAnswer } from './errors';
   import { ApiError, createId } from './api';
   import LanguageSelect from './LanguageSelect.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
@@ -92,9 +92,7 @@
         );
         if (!current()) return;
         if (queued.workspace_id !== workspace)
-          throw new Error(
-            'The saved request returned a different workspace. Check Activity & logs before trying again.'
-          );
+          throw impossibleAnswer('the voice design is of another workspace');
         jobId = queued.id;
         onqueued(queued.voice_id);
       }
@@ -218,7 +216,7 @@
           disabled={busy || requested}
           maxlength="255"
           placeholder="e.g. Warm storyteller"
-          class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+          class="input mt-1 w-full"
         />
       </label>
       <label class="text-sm font-semibold"
@@ -226,7 +224,7 @@
         <select
           bind:value={model}
           disabled={busy || requested}
-          class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 font-normal"
+          class="input mt-1 w-full"
         >
           {#each models.filter((id) => service.models?.includes(id)) as id}
             <option value={id}
@@ -248,7 +246,7 @@
         <select
           bind:value={category}
           disabled={busy || requested}
-          class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-3 font-normal"
+          class="input mt-2 w-full"
         >
           <option value="unspecified">Unspecified</option><option value="female"
             >Female</option
@@ -269,8 +267,7 @@
         maxlength="4000"
         rows="4"
         placeholder="A warm, thoughtful storyteller in her 50s, with a gentle Polish accent and a clear, softly textured voice."
-        class="mt-1 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal leading-relaxed"
-      ></textarea>
+        class="input mt-1 w-full resize-y leading-relaxed"></textarea>
       <span class="muted mt-1 block text-xs font-normal"
         >Define lasting traits such as age, timbre and accent. Add emotion for
         each passage later through Speech direction.</span
@@ -286,7 +283,7 @@
     </p>
     {#if error}<p
         role="alert"
-        class="rounded-xl border border-red-400/40 p-3 text-sm text-[var(--danger)]"
+        class="rounded-xl border border-[var(--danger)]/40 p-3 text-sm text-[var(--danger)]"
       >
         {error}
       </p>{/if}

@@ -72,7 +72,7 @@
 <fieldset {disabled} class="min-w-0">
   <legend class="text-sm font-semibold">{label}</legend>
   <label
-    class="mt-2 flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2"
+    class="mt-2 flex items-center gap-2 rounded-xl border border-[var(--field-line)] bg-[var(--paper-strong)] px-3 py-2"
   >
     <Search size={16} class="muted shrink-0" />
     <input

@@ -77,10 +77,12 @@ def test_generation_preview_is_metadata_only_and_json_serializable(case: Any) ->
 
     assert len(calls) == 1
     assert calls[0]["retain_speech_inputs"] is False
+    assert calls[0]["stale_only"] is True
+    assert calls[0]["expected_selection_hash"]
     stored = _stored_preview(case, operation["id"])
     capture = stored["captures"][branch["id"]]
-    prepared = capture["prepared"]
-    assert "_speech_preparation" not in prepared
+    assert "prepared" not in capture
+    assert "snapshot_guard" in capture["generation_guard"]
     json.dumps(stored, sort_keys=True)
 
 
@@ -185,10 +187,8 @@ def test_generation_child_prepares_fresh_outside_writer_and_cleans_after_commit(
         and seen_actor == actor
         for session_id, writer_depth, seen_actor in state["guards"]
     )
-    assert not any(
-        key == "_test_process_local_sentinel"
-        for key in preview_before["captures"][branch["id"]]["prepared"]
-    )
+    assert "prepared" not in preview_before["captures"][branch["id"]]
+    json.dumps(preview_before, sort_keys=True)
     assert _stored_preview(case, operation["id"]) == preview_before
     assert len(jobs(case)) == 1
 
@@ -236,9 +236,12 @@ def test_generation_capture_drift_blocks_child_and_cleans_preparation(
 
 
 def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> None:
-    _branch, operation, _revision_id = _generation_preview(case)
+    branch, operation, revision_id = _generation_preview(case)
     child = operation["children"][0]
     generation = case.services.generation
+    losing = generation.prepare_start(
+        branch["session_id"], speech_plan_revision_id=revision_id, stale_only=True
+    )
     first = case.operations._start_child(
         operation["id"],
         child,
@@ -263,25 +266,16 @@ def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> N
         )
     assert ordinary_replay == first
 
-    prepare_start = generation.prepare_start
-    cleanup_prepared_start = generation.cleanup_prepared_start
-    losing_preparations: list[dict[str, Any]] = []
-    cleaned: list[dict[str, Any]] = []
-
-    def prepare_spy(session_id: str, **kwargs: Any) -> dict[str, Any]:
-        prepared = prepare_start(session_id, **kwargs)
-        prepared["snapshot_guard"] = "drift-after-concurrent-winner"
-        losing_preparations.append(prepared)
-        return prepared
-
-    def cleanup_spy(prepared: dict[str, Any]) -> None:
-        cleaned.append(prepared)
-        cleanup_prepared_start(prepared)
-
+    # The first look finds nothing yet; the winner is there once the loser has prepared.
+    receipts = iter([{}])
     with (
-        patch.object(case.operations, "_receipt", return_value=None),
-        patch.object(generation, "prepare_start", side_effect=prepare_spy),
-        patch.object(generation, "cleanup_prepared_start", side_effect=cleanup_spy),
+        patch.object(
+            case.operations, "_receipt", side_effect=lambda *_args: next(receipts, first)
+        ),
+        patch.object(generation, "prepare_start", return_value=losing) as prepared,
+        patch.object(
+            generation, "cleanup_prepared_start", wraps=generation.cleanup_prepared_start
+        ) as cleaned,
     ):
         concurrent_winner = case.operations._start_child(
             operation["id"],
@@ -291,9 +285,9 @@ def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> N
             _accepted_confirmations(operation),
         )
 
+    prepared.assert_called_once()
+    cleaned.assert_called_once_with(losing)
     assert concurrent_winner == first
-    assert len(losing_preparations) == 1
-    assert cleaned == losing_preparations
     assert len(jobs(case)) == job_count
 
 

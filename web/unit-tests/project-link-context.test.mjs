@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { after, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const bundle = await build({
@@ -118,4 +119,28 @@ test('leaving a link removes its tab selector without altering normal request cr
   assert.equal(saved.size, 0);
   assert.equal(headers.get('X-CSRF-Token'), 'owner-csrf');
   assert.equal(headers.has('X-Pandrator-Project-Link'), false);
+});
+
+test('media and downloads that the browser fetches itself name the link', async () => {
+  // A plain element or link sends no header, so its address must say it.
+  const { globSync, readFileSync } = await import('node:fs');
+  // Not the address's path: a space in it is written %20, and nothing is found.
+  const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const native =
+    /<(?:a|audio|video|img|iframe|source|track|embed)\b(?:[^>]|=>)*?\s(?:src|href)=\{([^}]*(?:\$\{[^}]*\}[^}]*)*)\}/g;
+  const own = /\/api\/v1\/|\b(?:download|content|preview)_url\b/;
+  const bare = [];
+  const sources = globSync('**/*.{svelte,ts}', { cwd: root });
+  assert.ok(sources.length > 50);
+  for (const file of sources) {
+    const text = readFileSync(root + file, 'utf8');
+    const found = [
+      ...text.matchAll(native),
+      ...text.matchAll(/new Audio\(\s*([^;]*?)\);/g)
+    ];
+    for (const [, value] of found)
+      if (own.test(value) && !value.includes('projectLinkUrl('))
+        bare.push(`${file}: ${value.trim()}`);
+  }
+  assert.deepEqual(bare, []);
 });

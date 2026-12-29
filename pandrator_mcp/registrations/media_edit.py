@@ -30,6 +30,7 @@ from ..schemas import (
     SubmitMediaEditDispatchBatchInput,
     UpdateMediaEditArguments,
 )
+from ..schemas.workflow_controls import TerminateMediaEditDispatchRunInput
 from ..tools import (
     claim_media_edit_dispatch_batch,
     create_media_edit_dispatch_run,
@@ -48,6 +49,7 @@ from ..tools import (
     submit_media_edit_dispatch_batch,
     update_media_edit,
 )
+from ..tools.workflow_controls import terminate_media_edit_dispatch_run
 from ..waits import WAIT_DESCRIPTION
 
 
@@ -606,5 +608,41 @@ def register_media_edit_dispatch_tools(
                 "lease_token": lease_token,
                 "result": result,
                 "idempotency_key": idempotency_key,
+            },
+        )
+
+    @server.tool(
+        name="pandrator_terminate_media_edit_dispatch_run",
+        title="Cancel or supersede a passive media-edit run",
+        annotations=write_action,
+    )
+    def media_edit_dispatch_terminate_tool(
+        run_id: str,
+        idempotency_key: Annotated[
+            str,
+            Field(
+                min_length=8,
+                max_length=200,
+                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
+            ),
+        ],
+        expected_status: NativeNullableString = None,
+        action: Literal["cancelled", "superseded"] = "cancelled",
+        reason: str = "Cancelled.",
+        replacement_run_id: NativeNullableString = None,
+    ) -> dict[str, Any]:
+        """Terminate an open media-edit run so the session can change sources or be deleted."""
+
+        return _call_with_validated_input(
+            terminate_media_edit_dispatch_run,
+            runtime,
+            TerminateMediaEditDispatchRunInput,
+            {
+                "run_id": run_id,
+                "idempotency_key": idempotency_key,
+                **({"expected_status": expected_status} if expected_status is not None else {}),
+                **({"action": action} if action != "cancelled" else {}),
+                **({"reason": reason} if reason != "Cancelled." else {}),
+                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
             },
         )

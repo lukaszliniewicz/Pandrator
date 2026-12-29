@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 from pandrator.logic.cancellable_process import ProcessCancelled, run_cancellable
 
+from .step_progress import StepProgress, heartbeat_progress
+
 Progress = Callable[[float, str | None], None]
 
 
@@ -108,12 +110,18 @@ def _run_labeled_command(
     cancel_event: threading.Event,
     *,
     before_io: Callable[[], None] | None = None,
+    step: StepProgress | None = None,
+    detail: str | None = None,
 ) -> None:
     # Keep the authority callback outside this command-failure handler so a
     # callback error cannot be translated into a rendering/codec failure.
     _check_video_command_start(cancel_event, before_io)
     try:
-        _run_video_command_after_start(command, cancel_event)
+        if step is not None:
+            with heartbeat_progress(step, detail or label, ceiling=0.88):
+                _run_video_command_after_start(command, cancel_event)
+        else:
+            _run_video_command_after_start(command, cancel_event)
     except subprocess.CalledProcessError as error:
         reason = _failure_reason(error, "FFmpeg returned a non-zero exit status.")
         raise RuntimeError(f"{label} failed: {reason}") from error
@@ -130,13 +138,18 @@ def _run_with_fallback(
     progress: Progress,
     cancel_event: threading.Event,
     before_io: Callable[[], None] | None = None,
+    step: StepProgress | None = None,
 ) -> bool:
     """Try stream copy once; return whether the compatibility transcode ran."""
     # The callback remains outside the remux-failure handler. Even a callback
     # that raises CalledProcessError must propagate unchanged without fallback.
     _check_video_command_start(cancel_event, before_io)
     try:
-        _run_video_command_after_start(command, cancel_event)
+        if step is not None:
+            with heartbeat_progress(step, "Mixing video streams", ceiling=0.67):
+                _run_video_command_after_start(command, cancel_event)
+        else:
+            _run_video_command_after_start(command, cancel_event)
     except subprocess.CalledProcessError as remux_error:
         if not _encoder_available(options):
             reason = _failure_reason(
@@ -146,13 +159,18 @@ def _run_with_fallback(
                 f"{remux_error_label} and the selected "
                 f"{options.encoder} fallback encoder is unavailable: {reason}"
             ) from remux_error
-        progress(0.68, progress_detail)
+        if step is not None:
+            step(0.68, progress_detail)
+        else:
+            progress(0.68, progress_detail)
         check_video_cancelled(cancel_event)
         _run_labeled_command(
             fallback_command(),
             f"{fallback_error_label} with {options.encoder}",
             cancel_event,
             before_io=before_io,
+            step=step,
+            detail="Encoding the video",
         )
         return True
     return False
@@ -179,13 +197,15 @@ def render_soft_subtitle_video(
         tail_extension_seconds=tail_extension_seconds if transcode_video else 0.0,
         drop_chapters=True, **_encoding_kwargs(options),
     )
-    progress(
+    step = StepProgress(progress, value=0.65)
+    step(
         0.65,
-        "Transcoding media with selectable subtitles"
-        if transcode_video else "Rendering web-optimized media with selectable subtitles",
+        "Encoding the video with selectable subtitles"
+        if transcode_video else "Mixing selectable subtitles into the video",
     )
     if transcode_video:
-        run_video_command(command, cancel_event, before_io=before_io)
+        with heartbeat_progress(step, "Encoding the video", ceiling=0.88):
+            run_video_command(command, cancel_event, before_io=before_io)
         return True
     return _run_with_fallback(
         command,
@@ -200,10 +220,11 @@ def render_soft_subtitle_video(
         options,
         remux_error_label="Selectable-subtitle MP4 remuxing failed",
         fallback_error_label="Selectable-subtitle fallback",
-        progress_detail="Stream-copy subtitle mux was unavailable; transcoding a web-compatible MP4",
+        progress_detail="Stream-copy subtitle mux was unavailable; encoding a web-compatible MP4",
         progress=progress,
         cancel_event=cancel_event,
         before_io=before_io,
+        step=step,
     )
 
 
@@ -234,12 +255,15 @@ def render_burned_subtitle_video(
         tail_extension_seconds=tail_extension_seconds,
         drop_chapters=True, **_encoding_kwargs(burn_options),
     )
-    progress(0.65, "Rendering burned subtitles into video")
+    step = StepProgress(progress, value=0.65)
+    step(0.65, "Encoding the video with burned subtitles")
     _run_labeled_command(
         command,
         f"Burned-subtitle transcoding with {options.encoder}",
         cancel_event,
         before_io=before_io,
+        step=step,
+        detail="Encoding the video",
     )
 
 
@@ -257,12 +281,15 @@ def render_transcoded_video(
         tail_extension_seconds=tail_extension_seconds,
         drop_chapters=True, **_encoding_kwargs(options),
     )
-    progress(0.65, "Transcoding video output")
+    step = StepProgress(progress, value=0.65)
+    step(0.65, "Encoding the video")
     _run_labeled_command(
         command,
         f"Video transcoding with {options.encoder}",
         cancel_event,
         before_io=before_io,
+        step=step,
+        detail="Encoding the video",
     )
 
 
@@ -276,11 +303,12 @@ def render_web_video(
         build_web_optimized_remux_command,
     )
 
-    progress(
+    step = StepProgress(progress, value=0.65)
+    step(
         0.65,
-        f"Optimizing frozen-tail media for web playback (+{tail_extension_ms} ms)"
+        f"Encoding the video with a frozen tail (+{tail_extension_ms} ms)"
         if tail_extension_ms > 0
-        else "Optimizing media for web playback without video transcoding",
+        else "Preparing the web-optimized video",
     )
     command = build_web_optimized_remux_command(
         str(source), str(destination), ffmpeg_executable=options.ffmpeg_executable,
@@ -296,8 +324,9 @@ def render_web_video(
         options,
         remux_error_label="Web-optimized MP4 remuxing failed",
         fallback_error_label="Web-compatible video fallback",
-        progress_detail="Stream-copy remux was unavailable; transcoding a web-compatible MP4",
+        progress_detail="Stream-copy remux was unavailable; encoding a web-compatible MP4",
         progress=progress,
         cancel_event=cancel_event,
         before_io=before_io,
+        step=step,
     )

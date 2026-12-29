@@ -371,6 +371,7 @@ test('keeps a review draft across reload, loads a file only when it matches and 
     mimeType: 'application/json',
     buffer: draftFile({})
   });
+  await page.getByRole('button', { name: 'Use the file' }).click();
   await expect(
     page.getByText('Corrections loaded from the file.', { exact: true })
   ).toBeVisible();
@@ -513,6 +514,8 @@ test('blocks submission while a corrections file is still being read', async ({
   await page.evaluate(() =>
     (window as unknown as { __releaseImport: () => void }).__releaseImport()
   );
+  await expect(passage).toHaveValue('Submitted before import.');
+  await page.getByRole('button', { name: 'Use the file' }).click();
   await expect(passage).toHaveValue('Imported later.');
   await expect(
     page.getByRole('button', { name: /Submit corrections/ })
@@ -823,4 +826,102 @@ test('shows the stale-target warning before review and at submission and shows t
   await expect(
     page.getByRole('alert').filter({ hasText: warning })
   ).toBeVisible();
+});
+
+test('a loaded file keeps what was typed elsewhere and asks about the same passage', async ({
+  page
+}) => {
+  const passage = (number: number) => ({
+    id: `segment-${number}`,
+    ordinal: number - 1,
+    start_ms: number * 1000,
+    end_ms: number * 1000 + 900,
+    text: `Original ${number}.`
+  });
+  await openReview(page, {
+    preview: { total: 3, items: [1, 2, 3].map(passage) }
+  });
+  const field = (number: number) =>
+    page.getByLabel(`Translation passage ${number}`, { exact: true });
+  const loadFile = (changes: { segment_id: string; text: string }[]) =>
+    page.locator('input[type="file"]').setInputFiles({
+      name: 'corrections.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          link_id: LINK_ID,
+          target_artifact_id: ARTIFACT_ID,
+          expected_source_hash: TARGET_HASH,
+          reviewer_label: '',
+          submission_key: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          submission_signature: payloadSignature(changes, ''),
+          changes
+        })
+      )
+    });
+  await field(1).fill('Typed one.');
+  await loadFile([{ segment_id: 'segment-2', text: 'File two.' }]);
+  await expect(field(2)).toHaveValue('File two.');
+  await expect(field(1)).toHaveValue('Typed one.');
+  await loadFile([
+    { segment_id: 'segment-1', text: 'File one.' },
+    { segment_id: 'segment-3', text: 'File three.' }
+  ]);
+  const question = page.getByRole('alertdialog', {
+    name: 'Which text should stay?'
+  });
+  await expect(question).toContainText('one passage');
+  await question.getByRole('button', { name: 'Keep mine' }).click();
+  await expect(field(1)).toHaveValue('Typed one.');
+  await expect(field(2)).toHaveValue('File two.');
+  await expect(field(3)).toHaveValue('File three.');
+});
+
+test('a new page of passages opens at its first passage and says where it is', async ({
+  page
+}) => {
+  await openReview(page);
+  await page.route(
+    new RegExp(`/api/v1/public-links/${LINK_ID}/review(?:\\?.*)?$`),
+    (route) => {
+      const from = Number(
+        new URL(route.request().url()).searchParams.get('offset') ?? 0
+      );
+      return route.fulfill({
+        json: {
+          link_id: LINK_ID,
+          project_id: PROJECT_ID,
+          label: 'Polish reviewer',
+          mode: 'review_translation',
+          target_artifact_id: ARTIFACT_ID,
+          target_hash: TARGET_HASH,
+          document_revision: 1,
+          target_is_head: true,
+          head_revision: 1,
+          total: 120,
+          offset: from,
+          limit: 50,
+          items: Array.from(
+            { length: Math.min(50, 120 - from) },
+            (_, index) => ({
+              id: `segment-${from + index + 1}`,
+              ordinal: from + index,
+              start_ms: null,
+              end_ms: null,
+              text: `Text ${from + index + 1}.`
+            })
+          )
+        }
+      });
+    }
+  );
+  await page.reload();
+  const bar = page.getByRole('navigation', { name: 'Translation pages' });
+  await expect(bar).toContainText('Passages 1 to 50 of 120');
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await bar.getByRole('button', { name: 'Next' }).click();
+  await expect(bar).toContainText('Passages 51 to 100 of 120');
+  await expect(
+    page.getByLabel('Translation passage 51', { exact: true })
+  ).toBeInViewport();
 });

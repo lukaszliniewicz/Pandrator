@@ -1474,7 +1474,8 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             )
         )
         self.assertNotIn("audio_timeline", artifact.metadata_json)
-        self.assertTrue(all("start_frame" not in item and "end_frame" not in item for item in artifact.metadata_json["takes"]))
+        self.assertTrue(all("start_frame" in item and "end_frame" in item
+                            for item in artifact.metadata_json["takes"]))
         with self.database.session() as session:
             assembly = session.get(OutputAssembly, queued["id"])
             self.assertNotIn("audio_timeline", assembly.settings_json)

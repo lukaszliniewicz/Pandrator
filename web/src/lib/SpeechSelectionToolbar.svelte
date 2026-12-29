@@ -227,7 +227,7 @@
     padding: 0 0.4rem;
     border-right: 1px solid var(--line);
     color: var(--muted);
-    font-size: 0.68rem;
+    font-size: 0.8125rem;
   }
   .selection-toolbar button {
     display: flex;

@@ -90,7 +90,7 @@ opens instead. Removing Pandrator from the Manager removes both entries.
 The application, services, caches, and user data are placed inside the chosen
 workspace, but user data is kept separate from replaceable runtime slots.
 The Manager does not install operating-system packages. Calibre is optional
-and needed only for MOBI conversion.
+and needed to read DOCX and MOBI files; get it from calibre-ebook.com.
 
 ## Linux desktop
 

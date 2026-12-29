@@ -289,7 +289,7 @@
 <div class="space-y-3">
   <div>
     <div
-      class="mb-1 flex items-center justify-between text-[.65rem] font-semibold uppercase tracking-[.12em] text-[var(--muted)]"
+      class="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--muted)]"
     >
       <span>Whole recording</span><span>red = removed</span>
     </div>
@@ -330,7 +330,7 @@
       {/each}
     </div>
     <div
-      class="mt-1 flex justify-between text-[.6rem] tabular-nums text-[var(--muted)]"
+      class="mt-1 flex justify-between text-xs tabular-nums text-[var(--muted)]"
     >
       <span>{formatAxis(0)}</span>
       <span>{formatAxis(durationMs / 2)}</span>
@@ -339,7 +339,7 @@
   </div>
   <div>
     <div
-      class="mb-1 flex items-center justify-between text-[.65rem] font-semibold uppercase tracking-[.12em] text-[var(--muted)]"
+      class="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--muted)]"
     >
       <span>Playhead detail</span><span
         >{Math.round(windowMs / 1000)} second window</span
@@ -389,13 +389,13 @@
           role="status"
         >
           <span
-            class="rounded-full bg-[var(--paper-strong)]/90 px-2.5 py-1 text-[.62rem] font-semibold text-[var(--muted)] shadow-sm"
+            class="rounded-full bg-[var(--paper-strong)]/90 px-2.5 py-1 text-xs font-semibold text-[var(--muted)] shadow-sm"
             >Loading detail…</span
           >
         </div>{/if}
     </div>
     <div
-      class="mt-1 flex justify-between text-[.6rem] tabular-nums text-[var(--muted)]"
+      class="mt-1 flex justify-between text-xs tabular-nums text-[var(--muted)]"
     >
       <span>{formatAxis(detailStart)}</span>
       <span>{formatAxis((detailStart + detailEnd) / 2)}</span>
@@ -418,7 +418,7 @@
 
 <style>
   .boundary-handle {
-    --handle-color: color-mix(in srgb, #dc4b4b 82%, var(--ink));
+    --handle-color: color-mix(in srgb, var(--danger) 82%, var(--ink));
     position: absolute;
     z-index: 2;
     top: 0;

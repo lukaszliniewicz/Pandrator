@@ -100,7 +100,7 @@
 
 <style>
   .markup-reference {
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     line-height: 1.6;
   }
   summary {
@@ -121,7 +121,7 @@
     color: var(--muted);
   }
   code {
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     color: var(--ink);
     overflow-wrap: anywhere;
   }

@@ -10,6 +10,7 @@
     initialView = 'references',
     initialService = '',
     initialModel = '',
+    currentModel = '',
     initialVoice = '',
     workspaceId,
     sessionId,
@@ -21,12 +22,16 @@
     initialView?: 'references' | 'prebuilt';
     initialService?: string;
     initialModel?: string;
+    currentModel?: string;
     initialVoice?: string;
     workspaceId?: string;
     sessionId?: string;
     castingLabel?: string;
     onselect?: (voice: CatalogVoice) => void;
-    onvoicepublished?: (providerVoiceId: string) => void;
+    onvoicepublished?: (
+      providerVoiceId: string,
+      from?: { service_id: string; model?: string | null }
+    ) => void;
   } = $props();
   let library = $state<VoiceCatalogLibrary>();
   const selectedWorkspaceId = $derived(
@@ -75,6 +80,7 @@
           {initialView}
           {initialService}
           {initialModel}
+          {currentModel}
           {initialVoice}
           workspaceId={selectedWorkspaceId}
           {sessionId}

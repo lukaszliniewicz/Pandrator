@@ -20,6 +20,7 @@
   import type { PDFDocumentProxy } from 'pdfjs-dist';
   import type { PageViewport } from 'pdfjs-dist/types/src/display/page_viewport';
   import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+  import pdfjsFiles from 'virtual:pdfjs-files';
   import GuidedTour from './GuidedTour.svelte';
   import PdfPageThumbnail from './PdfPageThumbnail.svelte';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
@@ -63,7 +64,7 @@
     source: { id: string; filename: string };
     onclose: () => void;
   } = $props();
-  let metadata = $state<Metadata | null>(null);
+  let inspected = $state.raw<Metadata | null>(null);
   let document = $state<PDFDocumentProxy | null>(null);
   let canvas = $state<HTMLCanvasElement>();
   let tourOpen = $state(false);
@@ -117,6 +118,20 @@
     whiteouts: [],
     deleted_pages: []
   });
+  // The side of a page follows from the plan, so Undo turns the sets back too.
+  const metadata = $derived.by<Metadata | null>(() => {
+    if (!inspected) return null;
+    const first = plan.first_page_side;
+    const second = first === 'right' ? 'left' : 'right';
+    return {
+      ...inspected,
+      first_page_side: first,
+      pages: inspected.pages.map((page) => ({
+        ...page,
+        side: page.original_page % 2 ? second : first
+      }))
+    };
+  });
   let undoStack = $state<Plan[]>([]);
   let redoStack = $state<Plan[]>([]);
   let resultMessage = $state('');
@@ -167,14 +182,17 @@
     try {
       loadingTask = pdfjs.getDocument({
         url: projectLinkUrl(`/api/v1/artifacts/${source.id}/content`),
-        withCredentials: true
+        withCredentials: true,
+        wasmUrl: `${pdfjsFiles}wasm/`,
+        cMapUrl: `${pdfjsFiles}cmaps/`,
+        cMapPacked: true
       });
       const [nextMetadata, nextDocument] = await Promise.all([
         pdfApi.inspect<Metadata>(source.id, plan.first_page_side),
         loadingTask.promise
       ]);
       if (!active) return;
-      metadata = nextMetadata;
+      inspected = nextMetadata;
       document = nextDocument;
     } catch (caught) {
       if (active) error = errorMessage(caught);
@@ -495,10 +513,10 @@
     render();
   }
 
-  async function changeSide() {
+  function changeSide() {
     pushUndo();
     plan.first_page_side = plan.first_page_side === 'right' ? 'left' : 'right';
-    metadata = await pdfApi.inspect<Metadata>(source.id, plan.first_page_side);
+    render();
   }
 
   async function applyEdits() {
@@ -626,7 +644,7 @@
                 bind:value={pageSelection}
                 oninput={render}
                 placeholder="1-3, 7"
-                class="w-24 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1"
+                class="input input-sm w-24"
               /></label
             >{/if}<label class="muted flex items-center gap-2 px-2 text-xs"
             >Stack opacity<input
@@ -659,13 +677,14 @@
                 }}
                 class:selected={selectedPage === page.original_page}
                 class:deleted={plan.deleted_pages.includes(page.original_page)}
+                data-page-side={page.side}
                 class="page-chip relative rounded-xl border border-[var(--line)] p-2 text-left"
                 >{#if document}<PdfPageThumbnail
                     {document}
                     pageIndex={page.original_page}
                   />{/if}
                 <div class="px-1 text-sm font-semibold">{page.page_number}</div>
-                <div class="muted px-1 text-[.6rem] uppercase">{page.side}</div>
+                <div class="muted px-1 text-xs">{page.side}</div>
                 <span
                   onclick={(event) => {
                     event.stopPropagation();
@@ -676,7 +695,7 @@
                   role="button"
                   tabindex="0"
                   aria-label={`Delete page ${page.page_number}`}
-                  class="absolute right-1.5 top-1.5 rounded-md bg-[var(--paper)]/80 p-1 hover:bg-red-500/15"
+                  class="absolute right-1.5 top-1.5 rounded-md bg-[var(--paper)]/80 p-1 hover:bg-[var(--danger-soft)]"
                   ><Trash2 size={13} /></span
                 ></button
               >{/each}
@@ -686,11 +705,11 @@
     </fieldset>{/snippet}
   {#snippet notices()}
     {#if error}<div
-        class="mx-auto mb-4 max-w-3xl rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm"
+        class="mx-auto mb-4 max-w-3xl rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-3 text-sm"
       >
         {error}
       </div>{/if}{#if resultMessage}<div
-        class="mx-auto mb-4 flex max-w-3xl items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 p-3 text-sm"
+        class="mx-auto mb-4 flex max-w-3xl items-center gap-2 rounded-xl border border-[var(--success)]/40 bg-[var(--success-soft)] p-3 text-sm"
       >
         <Check size={16} />{resultMessage}
       </div>{/if}
@@ -771,7 +790,7 @@
     gap: 0.4rem;
     border-radius: 0.6rem;
     padding: 0.5rem 0.7rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 650;
     color: var(--muted);
   }
@@ -791,12 +810,13 @@
     opacity: 0.35;
     text-decoration: line-through;
   }
+  /* The page of a PDF stays white in the dark theme too, so these colours do not follow it. */
   .selection-box {
-    border: 2px solid var(--accent);
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border: 2px solid #7858a6;
+    background: rgb(120 88 166 / 0.12);
   }
   .selection-box.mask {
-    border-color: #c14343;
+    border-color: #b3261e;
     background: rgb(255 255 255 / 0.82);
   }
 </style>

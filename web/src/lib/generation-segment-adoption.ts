@@ -1,3 +1,4 @@
+import { impossibleAnswer } from './errors';
 import type { GenerationSegment } from './api-models';
 
 /**
@@ -76,9 +77,7 @@ export function adoptUpdatedSegment(
     // Edit copy: the new segment ID must arrive with its new plan revision.
     // Without the pin the response cannot be adopted safely.
     if (!updated.plan_revision_id) {
-      throw new Error(
-        'The segment edit returned a new block without its new speech-plan revision. Reload before regenerating.'
-      );
+      throw impossibleAnswer('an edited segment came without its plan');
     }
     // A new segment ID must never inherit the old row's take IDs: take
     // identity is per segment. Takes stay cleared until the reload delivers
@@ -126,9 +125,7 @@ export function adoptUpdatedSegments(
     // Copied rows without exactly one owning revision cannot be adopted:
     // the pin would be ambiguous and regenerating could target the wrong
     // revision's text.
-    throw new Error(
-      'The segment edits returned an inconsistent set of speech-plan revisions. Reload before regenerating.'
-    );
+    throw impossibleAnswer('edited segments came with several plans');
   }
   const byPrevious = new Map(
     copies.map((item) => [item.previous_segment_id as string, item])
