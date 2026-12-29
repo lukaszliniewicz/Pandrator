@@ -184,6 +184,11 @@
       Boolean(sourceSession?.allowed_actions?.includes('edit')) &&
       Boolean(appState.principal?.scopes.includes('app.run'))
   );
+  const copyRefusal = $derived(
+    sourceSession?.workflow_kind === 'audiobook'
+      ? 'Audiobook projects cannot be copied yet.'
+      : undefined
+  );
   const canUsePublicLinks = $derived(
     appState.publicLinksConfigured &&
       !appState.projectLink &&
@@ -676,8 +681,12 @@
       <div class="flex flex-wrap items-end gap-3">
         {#if canCopyProject}<button
             class="btn btn-secondary"
+            disabled={copyRefusal !== undefined}
+            title={copyRefusal}
             onclick={() => void openCopying()}
-            ><Copy size={16} />Copy to workspace</button
+            ><Copy size={16} />Copy to workspace{#if copyRefusal}<span
+                class="sr-only">. {copyRefusal}</span
+              >{/if}</button
           >{/if}
         {#if canManageViewing || canUsePublicLinks}<button
             class="btn btn-secondary"

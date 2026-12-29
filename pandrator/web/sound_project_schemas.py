@@ -11,6 +11,14 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+# Where a sound goes is measured in the recording of the passage with these words.
+WORD_ANCHORS = frozenset({"after_word", "next_pause"})
+WORDS_NEED_AN_AUDIOBOOK = (
+    "Sounds are placed after a word in audiobooks only. Choose a place before or after the "
+    "passage, or a time in the source."
+)
+
+
 class SoundAnchor(_Strict):
     kind: Literal["before_segment", "after_segment", "source_time", "after_word", "next_pause"]
     segment_id: str | None = Field(default=None, min_length=1, max_length=36)

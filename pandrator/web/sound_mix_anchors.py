@@ -19,7 +19,7 @@ from .sound_mix_inputs import (
     _variant_normalized_frames,
 )
 from .sound_mix_plan import _integer
-from .sound_project_schemas import SoundPlayback
+from .sound_project_schemas import WORD_ANCHORS, WORDS_NEED_AN_AUDIOBOOK, SoundPlayback
 
 
 class _NeedsPlacement(ValueError):
@@ -63,7 +63,7 @@ def _take_row_for_cue(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     anchor = cue["anchor_json"]
     kind = str(anchor.get("kind") or "")
-    resolution = anchor.get("resolution") if kind in {"after_word", "next_pause"} else None
+    resolution = anchor.get("resolution") if kind in WORD_ANCHORS else None
     requested_take = (
         str((resolution or {}).get("take_id") or "") if isinstance(resolution, dict) else ""
     )
@@ -133,7 +133,7 @@ def _resolve_anchor(
         return frame, {"kind": kind, "time_seconds": float(seconds), "frame": frame}
     if kind not in {"before_segment", "after_segment", "after_word", "next_pause"}:
         raise _NeedsPlacement
-    if kind in {"after_word", "next_pause"}:
+    if kind in WORD_ANCHORS:
         if snapshot["session"]["workflow_kind"] != "audiobook":
             raise _NeedsPlacement
         resolution = anchor.get("resolution")
@@ -214,8 +214,8 @@ def _resolve_anchor(
     return frame, pin
 
 
-def _needs_placement_message(cue: dict[str, Any], snapshot: dict[str, Any]) -> str:
-    """Name the sound and the passage, so that a person can find them."""
+def _cue_name(cue: dict[str, Any], snapshot: dict[str, Any]) -> str:
+    """The sound and the passage beside it, so that a person can find them."""
 
     anchor = cue["anchor_json"]
     kind = str(anchor.get("kind") or "")
@@ -226,14 +226,25 @@ def _needs_placement_message(cue: dict[str, Any], snapshot: dict[str, Any]) -> s
         opening = textwrap.shorten(passage["text"], 50, placeholder="…")
         # A chapter marker has no words of its own to quote.
         where = f'passage {passage["number"]}' + (f' ("{opening}")' if opening else "")
-    if kind in {"after_word", "next_pause"}:
+    if kind in WORD_ANCHORS:
         where = f'"{anchor.get("quote")}"' + (f" in {where}" if where else "")
-        advice = "Choose Resolve word placements in Sounds & Music, or place it again."
-    else:
-        advice = "Edit it in Sounds & Music and place it again."
     if where:
         where = (" before " if kind == "before_segment" else " after ") + where
-    return f'The sound "{variant.get("name") or "Sound"}"{where} needs a place. {advice}'
+    elif kind == "source_time":
+        where = f' at {float(anchor.get("time_seconds") or 0):g} s'
+    return f'The sound "{variant.get("name") or "Sound"}"{where}'
+
+
+def _needs_placement_message(cue: dict[str, Any], snapshot: dict[str, Any]) -> str:
+    word = str(cue["anchor_json"].get("kind") or "") in WORD_ANCHORS
+    if word and snapshot["session"]["workflow_kind"] != "audiobook":
+        return f"{_cue_name(cue, snapshot)} cannot be used. {WORDS_NEED_AN_AUDIOBOOK}"
+    advice = (
+        "Press Find the words in the recordings in Project sounds & music, or place it again."
+        if word
+        else "Edit it in Sounds & Music and place it again."
+    )
+    return f"{_cue_name(cue, snapshot)} needs a place. {advice}"
 
 
 def _cue_snapshots(
@@ -293,10 +304,14 @@ def _cue_snapshots(
         expected_source_frames = _variant_normalized_frames(variant, rate)
         if expected_source_frames is not None and playback.trim_end_seconds is not None:
             if round(playback.trim_end_seconds * rate) > expected_source_frames:
-                raise ValueError(f"Sound cue {cue_id} trim exceeds the source audio duration.")
+                raise ValueError(
+                    f"{_cue_name(cue, snapshot)} is trimmed past its own end. "
+                    "Correct where it stops in Sounds & Music."
+                )
         prepared_cues.append(
             {
                 "cue_id": cue_id,
+                "name": _cue_name(cue, snapshot),
                 "variant_id": variant["id"],
                 "artifact_id": artifact["id"],
                 "content_hash": artifact["content_hash"],

@@ -22,6 +22,7 @@ from pandrator.web import sound_mix_manifest
 from pandrator.web.artifacts import ArtifactService, sha256_file
 from pandrator.web.database import Database, upgrade_database
 from pandrator.web.job_execution import current_job_lease
+from pandrator.web.job_identity import job_creation_ownership
 from pandrator.web.jobs import JobQueue
 from pandrator.web.media_process import MediaProcessCancelled, MediaProcessResult
 from pandrator.web.models import (
@@ -206,13 +207,14 @@ class SoundMixDomain:
         project: dict[str, Any],
         anchor: dict[str, Any],
         playback: dict[str, Any],
+        revision: int = 0,
     ) -> str:
         with self.database.immediate_session() as session:
             result = self.service.project_sounds.add_in_session(
                 session,
                 project["session_id"],
                 {
-                    "expected_revision": 0,
+                    "expected_revision": revision,
                     "variant_id": self.variant_id,
                     "anchor": anchor,
                     "playback": playback,
@@ -369,6 +371,53 @@ def test_admission_reuses_job_and_status_uses_at_most_three_selects(
     assert status["job_id"] == first["job_id"]
 
 
+def test_status_says_why_the_sounds_are_not_in_the_recording(domain: SoundMixDomain) -> None:
+    project = domain.create_session("audiobook", 16000, with_takes=True)
+    domain.add_cue(
+        project,
+        {"kind": "before_segment", "segment_id": project["segment_ids"][1]},
+        {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0},
+    )
+    session_id, base_id = project["session_id"], project["base"].id
+
+    def finished(**values: Any) -> None:
+        with domain.database.immediate_session() as session:
+            owner = job_creation_ownership(session, session_id=session_id)
+            session.add(
+                Job(
+                    session_id=session_id, workspace_id=owner.workspace_id,
+                    project_id=owner.project_id, finished_at=utcnow(), **values,
+                )
+            )
+
+    assert domain.service.get_status(session_id, base_id)["error"] is None
+    # The assembly kept its speech and left the sounds out, with the reason in its result.
+    finished(
+        kind="generation.assemble", status="succeeded",
+        result_json={"artifact_id": base_id, "sound_mix_error": "The bell has no place."},
+    )
+    status = domain.service.get_status(session_id, base_id)
+    assert (status["status"], status["error"]) == ("idle", "The bell has no place.")
+    assert domain.service.get_status(session_id)["error"] is None
+
+    prepared = domain.service.prepare(session_id, base_id)
+    finished(
+        kind="sound.mix", status="failed", payload_json=dict(prepared.payload),
+        error_message="The bell cannot be read.",
+    )
+    status = domain.service.get_status(session_id, base_id)
+    assert (status["status"], status["error"]) == ("failed", "The bell cannot be read.")
+
+    # Another set of sounds: the reason belonged to the one before.
+    domain.add_cue(
+        project,
+        {"kind": "after_segment", "segment_id": project["segment_ids"][1]},
+        {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0},
+        revision=1,
+    )
+    assert domain.service.get_status(session_id, base_id)["error"] is None
+
+
 def test_insert_between_frozen_takes_remaps_chapters_and_exact_cache(
     domain: SoundMixDomain,
 ) -> None:
@@ -471,12 +520,12 @@ def test_timed_overlay_applies_trim_gain_fades_without_extending_base(
 @pytest.mark.parametrize(
     ("anchor_time", "offset_ms", "fade_ms", "message"),
     [
-        (0.1, -200, 0, "before frame zero"),
-        (1.3, 0, 0, "fixed-timeline overlay"),
-        (0.25, 0, 700, "Fade lengths cannot exceed"),
+        (0.1, -200, 0, r'^The sound "Sound" at 0.1 s would start before the recording'),
+        (1.5, 0, 0, r'^The sound "Sound" at 1.5 s would start where the recording ends'),
+        (0.25, 0, 700, r'^The sound "Sound" at 0.25 s is shorter than its fade'),
     ],
 )
-def test_invalid_overlay_offsets_overruns_and_fades_fail(
+def test_a_sound_that_cannot_be_mixed_is_named_with_its_place(
     domain: SoundMixDomain,
     anchor_time: float,
     offset_ms: int,
@@ -546,7 +595,7 @@ def test_after_word_resolution_uses_frozen_take_and_exact_synthesized_text_hash(
         anchor = dict(cue.anchor_json)
         anchor["resolution"] = {**anchor["resolution"], "artifact_id": "different-artifact"}
         cue.anchor_json = anchor
-    with pytest.raises(ValueError, match="placement"):
+    with pytest.raises(ValueError, match="needs a place"):
         domain.service.prepare(project["session_id"], project["base"].id)
 
     with domain.database.immediate_session() as session:
@@ -561,7 +610,7 @@ def test_after_word_resolution_uses_frozen_take_and_exact_synthesized_text_hash(
             ).hexdigest(),
         }
         cue.anchor_json = anchor
-    with pytest.raises(ValueError, match="placement"):
+    with pytest.raises(ValueError, match="needs a place"):
         domain.service.prepare(project["session_id"], project["base"].id)
 
     with domain.database.immediate_session() as session:
@@ -574,7 +623,7 @@ def test_after_word_resolution_uses_frozen_take_and_exact_synthesized_text_hash(
             "transcript_hash": transcript_hash,
         }
         cue.anchor_json = anchor
-    with pytest.raises(ValueError, match="placement"):
+    with pytest.raises(ValueError, match="needs a place"):
         domain.service.prepare(project["session_id"], project["base"].id)
 
 
@@ -598,20 +647,41 @@ def test_a_message_quotes_only_passages_of_its_own_project(domain: SoundMixDomai
         assert ("Requested first text" in str(refusal.value)) is quoted
 
 
-def test_timed_word_anchor_is_refused_without_take_to_assembly_mapping(
-    domain: SoundMixDomain,
-) -> None:
-    project = domain.create_session("voiceover", 16000, with_takes=True)
+def test_a_sound_longer_than_the_recording_is_cut_and_reported(domain: SoundMixDomain) -> None:
+    project = domain.create_session("voiceover", 12000, with_takes=False)
     cue_id = domain.add_cue(
         project,
-        {
-            "kind": "after_word",
-            "segment_id": project["segment_ids"][0],
-            "quote": "word",
-            "occurrence": 1,
-        },
-        {"mode": "overlay", "fade_in_ms": 0, "fade_out_ms": 0},
+        {"kind": "source_time", "time_seconds": 1.3},
+        {"mode": "overlay", "trim_start_seconds": 0.125, "trim_end_seconds": 0.75,
+         "fade_in_ms": 0, "fade_out_ms": 0},
     )
+    artifact = _render(domain, project)
+    mix = artifact.metadata_json["sound_mix"]
+    (clip,) = mix["clips"]
+    assert (clip["start_frame"], clip["end_frame"]) == (10400, 12000)
+    assert mix["shortened_cues"] == [{"cue_id": cue_id, "cut_frames": 3400}]
+    assert mix["limited_samples"] == 0
+
+
+def test_a_word_placed_sound_of_a_voiceover_says_what_to_do(domain: SoundMixDomain) -> None:
+    project = domain.create_session("voiceover", 16000, with_takes=True)
+    word = {
+        "kind": "after_word",
+        "segment_id": project["segment_ids"][0],
+        "quote": "word",
+        "occurrence": 1,
+    }
+    playback = {"mode": "overlay", "fade_in_ms": 0, "fade_out_ms": 0}
+    with pytest.raises(ValueError, match="after a word in audiobooks only"):
+        domain.add_cue(project, word, playback)
+    # Earlier versions accepted it, measured the place and called it ready.
+    cue_id = domain.add_cue(
+        project, {"kind": "after_segment", "segment_id": project["segment_ids"][0]}, playback
+    )
+    with domain.database.immediate_session() as session:
+        saved = session.scalar(select(ProjectSoundCue).where(ProjectSoundCue.logical_id == cue_id))
+        assert saved is not None
+        saved.anchor_json = word
     take_hash = domain.artifacts.resolve(project["take_artifact_ids"][0])[0].content_hash
     with domain.database.immediate_session() as session:
         cue = session.scalar(select(ProjectSoundCue).where(ProjectSoundCue.logical_id == cue_id))
@@ -631,8 +701,20 @@ def test_timed_word_anchor_is_refused_without_take_to_assembly_mapping(
             },
         }
         cue.placement_status = "ready"
-    with pytest.raises(ValueError, match="placement"):
+    with pytest.raises(ValueError, match='The sound "Sound" after "word" in passage 1.*cannot be used'):
         domain.service.prepare(project["session_id"], project["base"].id)
+
+    def change(revision: int, **changes: Any) -> dict[str, Any]:
+        with domain.database.immediate_session() as session:
+            return domain.service.project_sounds.update_in_session(
+                session, project["session_id"], cue_id,
+                {"expected_revision": revision, "anchor": word, "playback": playback, **changes},
+            )
+
+    with pytest.raises(ValueError, match="after a word in audiobooks only"):
+        change(1, included=True)
+    assert change(1, included=False)["revision"] == 2
+    domain.service.prepare(project["session_id"], project["base"].id)
 
 
 def test_worker_payload_is_path_free_and_changed_fingerprint_is_rejected(

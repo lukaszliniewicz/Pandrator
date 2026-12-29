@@ -5,16 +5,20 @@ import shutil
 import threading
 import wave
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import numpy as np
 import pytest
 
 from pandrator.web.media_process import MediaProcessCancelled
+from pandrator.web.sound_mix_limiter import PeakLimiter
 from pandrator.web.sound_mix_plan import (
+    SoundClipError,
     build_sound_mix_plan,
     map_base_frame,
     remap_audio_metadata,
+    shortened_cues,
 )
 from pandrator.web.sound_mix_render import (
     MAX_RENDER_BLOCK_FRAMES,
@@ -148,12 +152,42 @@ def test_fixed_timeline_rejects_insertions_and_overrunning_overlays() -> None:
             [_clip("insert", anchor=2, source_frames=1, mode="insert")],
             fixed_timeline=True,
         )
-    with pytest.raises(ValueError, match="fixed-timeline overlay"):
-        _plan(
-            8,
-            [_clip("overrun", anchor=6, source_frames=2, offset=1)],
-            fixed_timeline=True,
-        )
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_an_overlay_ends_with_the_recording_and_fades_out(fixed: bool) -> None:
+    rate = 8000
+    clips = [
+        _clip("long", anchor=rate, source_frames=60 * rate, fade_in_frames=4 * rate),
+        _clip("a little", anchor=9 * rate, source_frames=rate + 80),
+        _clip("fits", anchor=0, source_frames=rate),
+    ]
+    plan = _plan(10 * rate, clips, fixed_timeline=fixed)
+    assert plan["total_frames"] == 10 * rate
+    long, little, fits = plan["clips"]
+    assert (long["start_frame"], long["end_frame"]) == (rate, 10 * rate)
+    assert long["trim_end_frame"] == 9 * rate and long["fade_out_frames"] == 2 * rate
+    # What is hardly cut is hardly faded.
+    assert little["end_frame"] == 10 * rate and little["fade_out_frames"] == 80
+    assert fits["trim_end_frame"] == rate and fits["fade_out_frames"] == 0
+    assert shortened_cues(plan, clips) == [
+        {"cue_id": "long", "cut_frames": 51 * rate}, {"cue_id": "a little", "cut_frames": 80},
+    ]
+
+
+@pytest.mark.parametrize(
+    "clip,reason",
+    [
+        ({"anchor": 8, "source_frames": 2}, "start where the recording ends"),
+        ({"anchor": 1, "source_frames": 2, "offset": -2}, "start before the recording"),
+        ({"anchor": 1, "source_frames": 2, "trim_start_frame": 2}, "nothing left after trimming"),
+        ({"anchor": 1, "source_frames": 2, "fade_in_frames": 3}, "shorter than its fade"),
+    ],
+)
+def test_a_sound_that_cannot_be_placed_is_named(clip: dict[str, Any], reason: str) -> None:
+    with pytest.raises(SoundClipError, match=reason) as refused:
+        _plan(8, [_clip("fits", anchor=0, source_frames=1), _clip("bell", **clip)])
+    assert refused.value.cue_id == "bell"
 
 
 def test_duplicate_cue_ids_are_rejected() -> None:
@@ -202,7 +236,7 @@ def test_renderer_preserves_speech_and_places_trimmed_insertion_after_offset(
     assert result["frames"] == 12
     assert result["sample_rate"] == 8000
     assert result["channels"] == 1
-    assert result["clipped_samples"] == 0
+    assert result["limited_samples"] == 0
     assert result["mix_signature"] == plan["mix_signature"]
 
 
@@ -388,7 +422,7 @@ def test_renderer_uses_bounded_wave_reads(tmp_path: Path) -> None:
     assert max(requested) <= MAX_RENDER_BLOCK_FRAMES
 
 
-def test_renderer_counts_saturated_output_samples(tmp_path: Path) -> None:
+def test_renderer_lowers_what_would_be_cut(tmp_path: Path) -> None:
     base = tmp_path / "base.wav"
     effect = tmp_path / "effect.wav"
     output = tmp_path / "clipped.wav"
@@ -404,8 +438,39 @@ def test_renderer_counts_saturated_output_samples(tmp_path: Path) -> None:
         cancel_event=threading.Event(),
     )
 
-    assert _read_pcm(output) == [32767] * 4
-    assert result["clipped_samples"] == 2
+    quiet, loud = _read_pcm(output)[:2]
+    assert 29000 < loud < 29300 and loud == _read_pcm(output)[2]
+    # The proportion between speech and sound stays.
+    assert abs(loud / quiet - (1 + 10 ** (12 / 20))) < 0.01
+    assert result["limited_samples"] == 2
+
+
+def _loud_mix(rate: int, seconds: int) -> np.ndarray:
+    times = np.arange(rate * seconds) / rate
+    mix = 26000 * np.sin(2 * np.pi * 220 * times)
+    for start in (0.0, 2.9999, 3.3, seconds - 0.05):
+        part = slice(int(start * rate), int(start * rate) + rate // 10)
+        mix[part] += 24000 * np.sin(2 * np.pi * 331 * times[part])
+    return np.column_stack((mix, mix * 0.5))
+
+
+@pytest.mark.parametrize("rate", [8000, 24000, 44100])
+@pytest.mark.parametrize("block", [997, 65536])
+def test_the_limiter_cuts_nothing_and_leaves_the_rest_alone(rate: int, block: int) -> None:
+    mix = _loud_mix(rate, 8)
+    limiter = PeakLimiter(rate)
+    parts = [limiter.push(mix[at: at + block]) for at in range(0, len(mix), block)]
+    pcm = np.frombuffer(b"".join([*parts, limiter.finish()]), dtype="<i2").reshape(-1, 2)
+    assert len(pcm) == len(mix)
+    assert np.abs(pcm.astype(int)).max() <= 32768 * 10 ** (-1 / 20) + 1
+    assert limiter.limited_samples == np.count_nonzero((mix > 32767) | (mix < -32768))
+    # Between 4 s and 7 s no peak is near.
+    quiet = slice(4 * rate, 7 * rate)
+    assert np.array_equal(pcm[quiet], np.rint(mix[quiet]).astype("<i2"))
+    # The loudness moves smoothly: no jump from one sample to the next.
+    heard = np.abs(mix[:, 0]) > 4000
+    gain = pcm[heard, 0] / mix[heard, 0]
+    assert np.abs(np.diff(gain)).max() < 0.02
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="audio normalization requires FFmpeg")

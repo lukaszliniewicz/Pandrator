@@ -6,7 +6,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import threading
 import uuid
 from collections.abc import Callable
@@ -37,7 +36,7 @@ from .credential_identity import credential_namespace
 from .credentials import hydrate_stt_settings, hydrate_tts_settings, redact_inline_secrets
 from .database import Database
 from .job_execution import current_job_lease
-from .media_process import run_media_process
+from .media_process import MediaProcessError, run_media_process
 from .models import Artifact, Voice, VoiceSample, new_id, utcnow
 from .settings_identity import workspace_setting_in_workspace
 from .voice_library import (
@@ -260,6 +259,23 @@ def transcribe_voice(
             shutil.rmtree(operation_dir, ignore_errors=True)
 
 
+def _convert_recording(command: list[str], cancel_event: threading.Event) -> None:
+    """One FFmpeg step of preparing a voice, which can be cancelled and says why it failed."""
+    try:
+        run_media_process(
+            command,
+            cancel_event=cancel_event,
+            timeout_seconds=media_work_timeout_seconds(None),
+        )
+    except MediaProcessError as error:
+        if "Invalid data found when processing input" not in str(error):
+            raise
+        raise ValueError(
+            "The recording could not be read: it is damaged, or it is no sound file. Open it "
+            "in another program and save it again, for example as WAV."
+        ) from error
+
+
 def normalize_voice_recording(
     context: VoiceWorkflowContext,
     payload: dict[str, Any],
@@ -417,18 +433,7 @@ def normalize_voice_recording(
                 str(resampled),
             ]
             recheck()
-            if reference_trim is not None:
-                run_media_process(resample_command, cancel_event=cancel_event)
-            else:
-                subprocess.run(
-                    resample_command,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=media_work_timeout_seconds(None),
-                )
+            _convert_recording(resample_command, cancel_event)
             if cancel_event.is_set():
                 return {}
             # Imported lazily so the default path never requires the
@@ -492,18 +497,7 @@ def normalize_voice_recording(
             str(destination),
         ]
         recheck()
-        if reference_trim is not None:
-            run_media_process(command, cancel_event=cancel_event)
-        else:
-            subprocess.run(
-                command,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=media_work_timeout_seconds(None),
-            )
+        _convert_recording(command, cancel_event)
         if cancel_event.is_set():
             return {}
         recheck()
@@ -549,9 +543,10 @@ def normalize_voice_recording(
                 if (
                     current_source is None
                     or current_source.state == "deleted"
+                    # The file itself was read a moment ago, before the database was
+                    # locked for everybody else.
                     or str(current_source.content_hash or "").strip().casefold()
                     != expected_source_hash
-                    or sha256_file(source_path) != expected_source_hash
                 ):
                     raise ValueError(
                         "The selected voice-reference source changed before publication."

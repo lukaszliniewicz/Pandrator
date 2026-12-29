@@ -1084,7 +1084,6 @@ def _run_generation(
                     base_url=tts_urls["kobold_qwen_base_url"],
                     verified=verified_qwen_voices,
                     workspace_id=workspace_id,
-                    cancel_event=cancel_event,
                 )
                 batch_contexts[segment_id] = {
                     "text": str(seed["text"]),
@@ -1336,7 +1335,6 @@ def _run_generation(
                             base_url=tts_urls["kobold_qwen_base_url"],
                             verified=verified_qwen_voices,
                             workspace_id=workspace_id,
-                            cancel_event=cancel_event,
                         )
                     _assert_current_audio_identity(segment_id)
 
@@ -1414,7 +1412,7 @@ def _run_generation(
                         context._ensure_qwen_cloned_voice(
                             prepared, base_url=tts_urls["kobold_qwen_base_url"],
                             verified=verified_qwen_voices,
-                            workspace_id=workspace_id, cancel_event=cancel_event,
+                            workspace_id=workspace_id,
                         )
                         _assert_current_audio_identity(segment_id)
                         return synthesize_request(

@@ -61,7 +61,6 @@ class EnsureQwenVoiceProtocol(Protocol):
         *,
         base_url: str,
         verified: set[str],
-        cancel_event: threading.Event,
         workspace_id: str | None = None,
     ) -> None: ...
 

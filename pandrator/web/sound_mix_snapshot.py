@@ -22,7 +22,7 @@ from .sound_mix_inputs import (
 )
 from .sound_mix_manifest import _base_geometry
 
-SOUND_MIX_RENDERER_VERSION = "sound-mix-render-v1"
+SOUND_MIX_RENDERER_VERSION = "sound-mix-render-v2"
 
 
 @dataclass(frozen=True, slots=True)

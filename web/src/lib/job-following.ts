@@ -12,7 +12,7 @@ type Following<T> = {
   every?: number;
 };
 
-export function jobIsActive(job: Pick<JobRecord, 'status'>) {
+export function jobIsActive(job: { status: string }) {
   return ['queued', 'running', 'retrying', 'cancel_requested'].includes(
     job.status
   );

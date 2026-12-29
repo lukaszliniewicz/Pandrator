@@ -129,7 +129,7 @@ def sample_case(case, monkeypatch):
             routing={},
         )
 
-    monkeypatch.setattr(workflow_voice.subprocess, "run", ffmpeg)
+    monkeypatch.setattr(workflow_voice, "run_media_process", ffmpeg)
     monkeypatch.setattr(
         "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata", transcribe
     )

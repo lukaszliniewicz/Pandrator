@@ -45,7 +45,7 @@ def normalization(case, monkeypatch):
         shutil.copyfile(Path(command[command.index("-i") + 1]), destination)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(workflow_voice.subprocess, "run", ffmpeg)
+    monkeypatch.setattr(workflow_voice, "run_media_process", ffmpeg)
     return SimpleNamespace(case=case, members=members, services=services, voice=voice,
         sid=sid, aid=aid, original=original, preview=preview, calls=calls)
 

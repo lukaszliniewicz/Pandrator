@@ -24,10 +24,10 @@ from .models import Artifact, AudioTake
 from .settings_policy import RevisionConflict
 from .sound_project_commands import assert_revision, latest_cues, validate_sound_cue_workspaces
 from .sound_project_queries import current_header
+from .sound_project_schemas import WORD_ANCHORS, WORDS_NEED_AN_AUDIOBOOK
 from .sound_resolution_freshness import active_rows, current_ready
 from .workspace_settings import WorkspaceSettingsService
 
-WORD_KINDS = frozenset({"after_word", "next_pause"})
 REFINEMENT_SETTINGS = {
     "version": BOUNDARY_REFINEMENT_VERSION,
     "quiet_dbfs": -55.0,
@@ -114,8 +114,10 @@ def capture(
     cues = latest_cues(session, plan)
     validate_sound_cue_workspaces(session, session_id, cues)
     word_cues = {
-        cue["logical_id"]: cue for cue in cues if cue["anchor_json"].get("kind") in WORD_KINDS
+        cue["logical_id"]: cue for cue in cues if cue["anchor_json"].get("kind") in WORD_ANCHORS
     }
+    if word_cues and record.workflow_kind != "audiobook":
+        raise ValueError(WORDS_NEED_AN_AUDIOBOOK)
     if cue_ids is None:
         included = [cue for cue in cues if cue["included"] and cue["logical_id"] in word_cues]
         segment_ids = {

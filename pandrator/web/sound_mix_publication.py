@@ -26,7 +26,12 @@ from .sound_mix_claims import (
     _stale_exact_duplicates,
     _validate_claim,
 )
-from .sound_mix_plan import build_sound_mix_plan, remap_audio_metadata
+from .sound_mix_plan import (
+    SoundClipError,
+    build_sound_mix_plan,
+    remap_audio_metadata,
+    shortened_cues,
+)
 from .sound_mix_render import fit_wav_frames, normalize_mix_audio, render_sound_mix
 from .sound_mix_snapshot import (
     SOUND_MIX_RENDERER_VERSION,
@@ -200,14 +205,21 @@ def render_prepared(
                     0.04 + 0.18 * (index + 1) / len(prepared.cues),
                     f"Normalized sound {index + 1} of {len(prepared.cues)}",
                 )
-            frame_plan = build_sound_mix_plan(
-                base_frames=prepared.base_frames,
-                rate=prepared.rate,
-                channels=prepared.channels,
-                base_content_hash=prepared.base_content_hash,
-                clips=_plan_clips(prepared, clip_frames),
-                fixed_timeline=prepared.fixed_timeline,
-            )
+            clips = _plan_clips(prepared, clip_frames)
+            try:
+                frame_plan = build_sound_mix_plan(
+                    base_frames=prepared.base_frames,
+                    rate=prepared.rate,
+                    channels=prepared.channels,
+                    base_content_hash=prepared.base_content_hash,
+                    clips=clips,
+                    fixed_timeline=prepared.fixed_timeline,
+                )
+            except SoundClipError as error:
+                name = next(
+                    cue["name"] for cue in prepared.cues if cue["cue_id"] == error.cue_id
+                )
+                raise ValueError(f"{name} {error.reason}") from error
             mix_signature = stable_hash(
                 {
                     "sound_plan_id": prepared.sound_plan_id,
@@ -273,6 +285,8 @@ def render_prepared(
                 "insertions": frame_plan["insertions"],
                 "clips": frame_plan["clips"],
                 "renderer_version": SOUND_MIX_RENDERER_VERSION,
+                "shortened_cues": shortened_cues(frame_plan, clips),
+                "limited_samples": render_result["limited_samples"],
                 "frame_plan": frame_plan,
             }
             mixed_metadata["sound_mix"] = sound_mix

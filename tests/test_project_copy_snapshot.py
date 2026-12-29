@@ -249,7 +249,7 @@ def test_review_holds_belong_to_the_instance_and_are_not_copied(copy_case):
     snapshot = _capture(case)
     assert snapshot.ready, snapshot.blockers
     state = json.loads(snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    assert state["schema_version"] == COPY_STATE_VERSION == 17
     assert "translation_branch_holds" not in state["rows"]
     assert "Live review label" not in snapshot.state_json
 
@@ -666,6 +666,7 @@ def test_saved_unsupported_domains_are_counted_without_their_bodies(copy_case):
                     source_form="never-copy-pronunciation",
                     normalized_form="never-copy-pronunciation",
                     phonetic="saved",
+                    status="suggested",
                 ),
                 m.SubtitleEvidence(
                     session_id=sid,
@@ -689,9 +690,10 @@ def test_saved_unsupported_domains_are_counted_without_their_bodies(copy_case):
     snapshot = _capture(case)
     assert {
         ("unsupported_state", "generation_plans"),
-        ("unsupported_state", "pronunciation_entries"),
         ("unsupported_state", "knowledge_ledgers"),
     } <= set(snapshot.blockers)
+    # Nobody has reviewed that pronunciation: it stays here and stops nothing.
+    assert json.loads(snapshot.state_json)["rows"]["pronunciation_entries"] == []
     assert "never-copy-" not in snapshot.state_json
     assert json.loads(snapshot.state_json)["rows"]["subtitle_evidence"] == []
     assert all(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import stat
 import threading
 import uuid
@@ -21,7 +20,7 @@ from .access.contracts import ProjectAction
 from .access.sound_generation_policy import require_sound_generation_access
 from .access.sound_library_policy import require_sound_library_workspace
 from .accounts.execution_actor import UserActor, current_execution_actor
-from .artifacts import ArtifactService
+from .artifacts import ArtifactService, link_or_copy
 from .database import Database
 from .jobs import JobQueue
 from .models import Artifact
@@ -173,7 +172,7 @@ def run_generate(
                 if registered is not None:
                     continue
                 try:
-                    os.link(output_path, destination)
+                    link_or_copy(output_path, destination)
                 except FileExistsError:
                     continue
                 published_path = destination

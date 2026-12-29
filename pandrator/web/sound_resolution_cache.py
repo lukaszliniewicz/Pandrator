@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +14,12 @@ from sqlalchemy.orm import Session
 from pandrator.logic.book_timing import AlignedBookText
 from pandrator.runtime import DataPaths
 
-from .artifacts import ArtifactService, PreparedArtifactRegistration, sha256_file
+from .artifacts import (
+    ArtifactService,
+    PreparedArtifactRegistration,
+    link_or_copy,
+    sha256_file,
+)
 from .models import Artifact, ArtifactEdge
 from .sound_generation_worker_support import _remove_if_same, _rollback_cleanup
 from .sound_resolution_snapshot import REFINEMENT_SETTINGS, WorkItem, digest
@@ -130,7 +134,7 @@ def publish_cache(
         if before_io is not None:
             before_io()
         try:
-            os.link(staged, destination)
+            link_or_copy(staged, destination)
         except FileExistsError:
             continue
         stat = destination.lstat()

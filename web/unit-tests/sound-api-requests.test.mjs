@@ -61,7 +61,7 @@ test('sound JSON mutations reach the server as JSON and retries keep their ident
   });
 });
 
-test('project sound placement, restore and rendering send revisioned JSON', async (t) => {
+test('project sound placement and rendering send revisioned JSON', async (t) => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(
@@ -79,11 +79,6 @@ test('project sound placement, restore and rendering send revisioned JSON', asyn
   };
   await projects.changeProjectSound('project', 7, cue);
   assert.deepEqual(requests.at(-1).body, { expected_revision: 7, ...cue });
-  await projects.restoreProjectSounds('project', 8, 'old-plan');
-  assert.deepEqual(requests.at(-1).body, {
-    expected_revision: 8,
-    source_plan_id: 'old-plan'
-  });
   await projects.runProjectSounds('project', 9, 'render', 'base-audio');
   assert.deepEqual(requests.at(-1).body, {
     expected_revision: 9,
@@ -103,4 +98,22 @@ test('sound imports let the browser supply the multipart boundary', async (t) =>
     new File(['audio'], 'kettle.wav'),
     new ApiMutationAttempt()
   );
+});
+
+test('the state of a mix is told in words, with the reason of a failure', () => {
+  const mix = (status, more = {}) =>
+    projects.soundMixText({ status, artifact_id: null, job_id: null, ...more });
+  assert.equal(mix('inactive'), '');
+  assert.equal(mix('ready'), '');
+  assert.match(mix('ready', { shortened_cue_ids: ['music'] }), /fade out/);
+  assert.match(
+    mix('failed', { error: 'The clip “Rain” is empty.' }),
+    /could not be mixed.*The clip “Rain” is empty\.$/
+  );
+  assert.match(
+    mix('idle', { error: 'The clip “Rain” is empty.' }),
+    /no sounds in it yet.*“Rain”/
+  );
+  for (const status of ['idle', 'queued', 'running', 'stale', 'canceled'])
+    assert.doesNotMatch(mix(status), /idle|queued|stale|canceled/);
 });

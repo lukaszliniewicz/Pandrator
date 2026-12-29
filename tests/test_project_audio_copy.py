@@ -358,7 +358,8 @@ def test_unsupported_recordings_remain_counted_body_omitted(editorial, defect):
     snapshot = capture(p)
     state = json.loads(snapshot.state_json)
     assert not snapshot.ready
-    assert state["unsupported_counts"]["audio_takes"] == 1
+    named = "converted_takes" if defect == "rvc" else "audio_takes"
+    assert state["unsupported_counts"][named] == 1
     assert state["unsupported_counts"]["generation_plans"] == 1
     assert state["rows"]["audio_takes"] == []
     assert all(state["rows"][family] == [] for family in SPEECH_FAMILIES)
