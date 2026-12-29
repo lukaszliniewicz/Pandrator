@@ -543,7 +543,10 @@ test('the workflow dialog saves again after half a save and after somebody else 
     next.transformations.generate_audio = false;
   });
   await save.click();
-  await expect(dialog.getByRole('alert')).toContainText('changed elsewhere');
+  // Beside the notice that there is no RVC on this computer.
+  await expect(
+    dialog.getByRole('alert').filter({ hasText: 'changed elsewhere' })
+  ).toBeVisible();
   await save.click();
   await expect(dialog).toHaveCount(0);
   expect((await outcome()).value.transformations.rvc).toBe(false);

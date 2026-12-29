@@ -6,7 +6,6 @@
     Play,
     Sparkles
   } from '@lucide/svelte';
-  import { ApiError } from './api';
   import { remember, remembered } from './browser-storage';
   import StageInputPicker from './StageInputPicker.svelte';
   import SessionSourceCard from './SessionSourceCard.svelte';
@@ -24,7 +23,7 @@
   import { useSessionContext } from './session-context';
   import SpeechPlanSettings from './SpeechPlanSettings.svelte';
   import StageSettingsDialog from './StageSettingsDialog.svelte';
-  import { errorMessage, needsVoiceChoice } from './errors';
+  import { errorMessage, isConflict, needsVoiceChoice } from './errors';
   import { useProjectInterface } from './project-interface.svelte';
   import { jobApi, sessionApi } from './domain-api';
   import type {
@@ -603,7 +602,7 @@
     } catch (caught) {
       const reason = errorMessage(caught);
       error = reason;
-      if (!(caught instanceof ApiError && caught.status === 409)) return;
+      if (!isConflict(caught)) return;
       // Somebody else chose meanwhile: the next try starts from what is there now.
       await load({ initial: false });
       if (turn === planActions)

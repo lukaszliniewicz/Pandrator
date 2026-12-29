@@ -84,7 +84,9 @@ test('lines are joined at the same places as in the export', () => {
     ['한국\n사람', 4.5],
     ['船\nabc', 2.5],
     ['ab \n cd', 2.5],
-    ['𠮷\n𠮷', 2]
+    ['𠮷\n𠮷', 2],
+    ["船。\n's avonds", 7],
+    ['ㄅ\n˪', 2]
   ]) {
     const captions = [{ start_ms: 0, end_ms: 1000, text }];
     assert.equal(
@@ -111,7 +113,7 @@ test('an ideographic space at a line break counts, as in the export', () => {
   assert.equal(problem?.speed, 3);
 });
 
-test('a long run of spaces does not hold up typing', () => {
+test('a long run of spaces or of lines does not hold up typing', () => {
   const limits = {
     max_chars_per_second: 1,
     max_chars_per_line: 20,
@@ -119,12 +121,16 @@ test('a long run of spaces does not hold up typing', () => {
     min_duration_ms: 500,
     wide_characters: false
   };
-  const text = `a${' '.repeat(200_000)}b`;
   const started = performance.now();
-  const problem = findCaptionProblems(
-    [{ start_ms: 0, end_ms: 1000, text }],
-    limits
-  ).get(0);
-  assert.equal(problem?.speed, 3);
-  assert.ok(performance.now() - started < 2000);
+  for (const [text, characters] of [
+    [`a${' '.repeat(200_000)}b`, 3],
+    ['a\n'.repeat(200_000), 399_999]
+  ]) {
+    const captions = [{ start_ms: 0, end_ms: 1000, text }];
+    assert.equal(
+      findCaptionProblems(captions, limits).get(0)?.speed,
+      characters
+    );
+  }
+  assert.ok(performance.now() - started < 4000);
 });

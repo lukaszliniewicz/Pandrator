@@ -15,10 +15,13 @@ const CJK =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 // Half-width kana take half the room; full-width signs a whole one.
 const WIDE =
-  /(?![\uff61-\uffdc\p{Regional_Indicator}])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Emoji_Presentation}\u3000-\u30ff\uff01-\uff60\uffe0-\uffe6]/u;
+  /(?![\u02ea\u02eb\uff61-\uffdc\p{Regional_Indicator}])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Emoji_Presentation}\u3000-\u30ff\uff01-\uff60\uffe0-\uffe6]/u;
 const HANGUL = /\p{Script=Hangul}/u;
-const UNSPACED =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。，．！？：；（）［］｛｝「」『』【】〈〉《》〔〕]/u;
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const CJK_PUNCTUATION =
+  /[、。，．！？：；（）［］｛｝「」『』【】〈〉《》〔〕]/u;
+// Words such as 'I or 't, which open with an apostrophe.
+const APOSTROPHE_WORD = /^['’]\p{L}/u;
 const INVISIBLE = /^[\p{M}\p{Cf}]+$/u;
 
 let graphemes: Intl.Segmenter | undefined;
@@ -46,23 +49,28 @@ function withoutOuterSpace(text: string) {
   return text.slice(start, end);
 }
 
-/** Joins lines as the export does: Chinese and Japanese take no space, Korean does. */
+/** As in the export: Chinese and Japanese take no space at a line break, Korean does. */
+function separator(left: string, right: string) {
+  const before = [...left.slice(-2)].at(-1)!;
+  const seam = before + [...right.slice(0, 2)][0];
+  if (seam.includes('\u3000')) return '';
+  if (APOSTROPHE_WORD.test(right) && !UNSPACED.test(before + right[1]))
+    return ' ';
+  if (HANGUL.test(seam)) return ' ';
+  return UNSPACED.test(seam) || CJK_PUNCTUATION.test(seam) ? '' : ' ';
+}
+
 function joinLines(text: string) {
-  let joined = '';
+  const parts: string[] = [];
+  let previous = '';
   for (const line of text.split('\n')) {
     const words = withoutOuterSpace(line);
     if (!words) continue;
-    if (joined) {
-      const seam = [...joined.slice(-2)].at(-1)! + [...words.slice(0, 2)][0];
-      if (
-        !seam.includes('\u3000') &&
-        (!UNSPACED.test(seam) || HANGUL.test(seam))
-      )
-        joined += ' ';
-    }
-    joined += words;
+    if (previous) parts.push(separator(previous, words));
+    parts.push(words);
+    previous = words;
   }
-  return joined;
+  return parts.join('');
 }
 
 /**

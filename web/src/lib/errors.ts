@@ -34,6 +34,11 @@ export function isNoAnswer(caught: unknown): boolean {
   );
 }
 
+/** Somebody else changed it in the meantime, so what is shown here is old. */
+export function isConflict(caught: unknown): boolean {
+  return caught instanceof Error && 'status' in caught && caught.status === 409;
+}
+
 /** The start was refused because nothing says which speech model to use. */
 export function needsVoiceChoice(caught: unknown): boolean {
   return (
