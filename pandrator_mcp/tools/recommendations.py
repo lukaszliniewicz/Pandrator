@@ -51,6 +51,7 @@ def _session_translation_project(
 # The stages whose subtitles or text a model's run may start from.
 _CORRECTION_INPUTS = ("transcribe", "edit_media")
 _TRANSLATION_INPUTS = (*_CORRECTION_INPUTS, "correct")
+_SUBTITLE_ROLES = frozenset({"transcription", "media_edit_subtitles", "correction"})
 _SPEECH_TEXT_INPUTS = (*_TRANSLATION_INPUTS, "translate", "clean_source", "prepare_text")
 
 
@@ -73,6 +74,22 @@ def _named_inputs(workflow: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
         if chosen:
             named.append(f"{key}={chosen}")
     return named
+
+
+def _selected_subtitles(workflow: dict[str, Any], keys: tuple[str, ...]) -> dict[str, str]:
+    """The subtitles these stages lead to, for a run that would choose the newest otherwise."""
+
+    stages = {
+        str(item.get("key") or ""): item.get("artifact") or {}
+        for item in workflow.get("stages") or []
+        if isinstance(item, dict)
+    }
+    for named in reversed(_named_inputs(workflow, keys)):
+        key, _, chosen = named.partition("=")
+        artifact = stages.get(key) or {}
+        if artifact.get("id") == chosen and artifact.get("role") in _SUBTITLE_ROLES:
+            return {"source_artifact_id": chosen}
+    return {}
 
 
 def _works_on(
@@ -339,6 +356,7 @@ def recommend_next_steps(
                 "arguments": {
                     "session_id": arguments.session_id,
                     "kind": "correction",
+                    **_selected_subtitles(workflow, _CORRECTION_INPUTS),
                     "idempotency_key": _key(
                         "correct", session_id, _works_on(workflow, session, _CORRECTION_INPUTS)
                     ),
@@ -354,6 +372,7 @@ def recommend_next_steps(
                 "arguments": {
                     "session_id": arguments.session_id,
                     "kind": "translation",
+                    **_selected_subtitles(workflow, _TRANSLATION_INPUTS),
                     "idempotency_key": _key(
                         "translate", session_id, _works_on(workflow, session, _TRANSLATION_INPUTS)
                     ),

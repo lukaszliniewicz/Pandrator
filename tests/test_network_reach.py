@@ -580,6 +580,16 @@ def test_an_allowed_address_with_a_zone_is_allowed_on_that_interface_only(monkey
         reach.require("speech.example", 11434)
 
 
+@pytest.mark.parametrize("written", ["http://[fe80::1%25{}]:11434", "[fe80::1%25{}]:11434"])
+@pytest.mark.parametrize("zone", ["1", "eth0"])
+def test_a_zone_written_as_in_a_url_is_the_one_the_call_sends(written, zone):
+    stored = normalize_allowed_address(written.format(zone))
+    assert stored == f"[fe80::1%{zone}]:11434"
+    reach = NetworkReach(frozenset({stored}))
+    reach.require(f"fe80::1%{zone}", 11434)
+    reach.require_url(f"http://[fe80::1%25{zone}]:11434/v1")
+
+
 def test_an_allowed_name_outside_ascii_is_allowed_as_the_call_sends_it(monkeypatch):
     looked_up = []
     monkeypatch.setattr(

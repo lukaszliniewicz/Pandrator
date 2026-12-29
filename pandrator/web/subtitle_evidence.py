@@ -144,7 +144,11 @@ def _failure_category(error: BaseException) -> str:
     if status in {401, 403} or _SIGN_IN.search(text):
         return "The service did not accept its key. The person who runs Pandrator can check it."
     if isinstance(error, SourceMissing):
-        return "The source recording is missing. Add it to the project again, then repeat the check."
+        return (
+            "The recording that belongs to these subtitles is missing. Add it to the project "
+            "again. If the subtitles were transcribed from it here, transcribe the new file "
+            "too, then repeat the check."
+        )
     if isinstance(error, FileNotFoundError) or _MODEL_MISSING.search(text):
         return "The model for this check is not installed."
     if "language" in text.lower():

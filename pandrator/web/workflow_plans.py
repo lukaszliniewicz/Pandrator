@@ -120,6 +120,9 @@ def canonical_digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+# The audio of the current recordings that a plan described, for its execution only.
+_DESCRIBED_RECORDINGS = "_described_recordings_artifact_id"
+
 # Step decisions whose work the executor performs rather than reusing a
 # stored artifact.
 _RUN_DECISIONS = frozenset({"run", "rerun_explicit"})
@@ -2172,8 +2175,11 @@ class WorkflowExecutionPlanService:
             speech_timing = None
             reviewed_assembly_artifact_id = ""
         planned_export = resolved.payload.get("settings")
+        described_recordings = ""
         if isinstance(planned_export, dict) and exports_current_recordings(planned_export):
             # The export job binds what it assembles or finds; see the resolution.
+            # The audio described here is only asked for again when the plan runs.
+            described_recordings = named_artifact_id or ""
             reviewed_assembly_artifact_id = ""
         chosen_run = (
             export_audio.get("chosen_run")
@@ -2665,6 +2671,8 @@ class WorkflowExecutionPlanService:
             planned_settings if isinstance(planned_settings, dict) else {},
             reviewed_assembly_artifact_id,
         )
+        if described_recordings:
+            execution_payload[_DESCRIBED_RECORDINGS] = described_recordings
         if continuation:
             reused = {
                 str(item["stage"])
@@ -2906,6 +2914,21 @@ class WorkflowExecutionPlanService:
                         "plan_stale",
                         "The assembled audio this export plan measured was "
                         "replaced or removed. Plan the export again.",
+                    )
+            described = str(execution_payload.get(_DESCRIBED_RECORDINGS) or "")
+            if described:
+                execution_payload = {
+                    key: value
+                    for key, value in execution_payload.items()
+                    if key != _DESCRIBED_RECORDINGS
+                }
+                # Choosing another recording marks this audio outdated.
+                recordings = db_session.get(Artifact, described)
+                if recordings is None or recordings.state != "current":
+                    raise WorkflowPlanError(
+                        "plan_stale",
+                        "Another recording was chosen after this export was planned. "
+                        "Plan the export again.",
                     )
             if execution_guard is not None:
                 execution_guard(db_session)

@@ -105,29 +105,41 @@ if TYPE_CHECKING:
 
 
 def _keep_converted_take(
-    session: Session, session_id: str, segment: GenerationSegment, run_id: str, take_id: str
+    session: Session,
+    session_id: str,
+    segment: GenerationSegment,
+    run_id: str,
+    take_id: str,
+    expected_selection: dict[str, Any] | None,
 ) -> None:
     """Have a conversion run play a recording that is in its voice already."""
 
+    from .generation_edit_audio import selection_is_unchanged
     from .output_assembly_lifecycle import mark_output_assemblies_stale
+    from .speech_plan_audio_reuse import take_words_match
 
     session.execute(
         insert(generation_run_takes_table)
         .prefix_with("OR IGNORE")
         .values(run_id=run_id, block_id=segment.id, take_id=take_id)
     )
-    take = session.get_one(AudioTake, take_id)
-    if take.is_active:
-        return
-    # It was converted into another voice since: this recording plays again.
-    for item in session.scalars(
+    takes = session.scalars(
         select(AudioTake).where(AudioTake.generation_segment_id == segment.id)
-    ):
-        item.is_active = item.id == take_id
-        item.revision += 1
-    segment.revision += 1
+    ).all()
+    selected = next((item for item in takes if item.is_active), None)
+    if selected is None or selected.id != take_id:
+        if not selection_is_unchanged(selected, expected_selection):
+            return  # Somebody chose another recording while this run was waiting.
+        # It was converted into another voice since: this recording plays again.
+        for item in takes:
+            item.is_active = item.id == take_id
+            item.revision += 1
+        segment.revision += 1
+        mark_output_assemblies_stale(session, session_id)
+    take = session.get_one(AudioTake, take_id)
+    metadata = session.get_one(Artifact, take.artifact_id).metadata_json
+    segment.status = "stale" if take_words_match(metadata, segment) is False else "completed"
     segment.updated_at = utcnow()
-    mark_output_assemblies_stale(session, session_id)
 
 
 def _spoken_text_for_request(
@@ -1276,7 +1288,12 @@ def _run_generation(
                 raise KeyError(segment_id)
             if segment_id in already_converted:
                 _keep_converted_take(
-                    session, session_id, segment, output_run_id, already_converted[segment_id]
+                    session,
+                    session_id,
+                    segment,
+                    output_run_id,
+                    already_converted[segment_id],
+                    (settings_snapshot.get("generation_selection_guards") or {}).get(segment_id),
                 )
                 own_write(session)
                 kept_seen += 1

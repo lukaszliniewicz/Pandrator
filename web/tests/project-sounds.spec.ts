@@ -273,6 +273,23 @@ test('a sound without a place gets a new one in the list', async ({ page }) => {
   });
 });
 
+test('another volume does not confirm a place that is still to be checked', async ({
+  page
+}) => {
+  const { id, server } = await project(page);
+  await page.goto(`/sessions/${id}/generation`);
+  await open(page);
+  await panel(page).getByRole('button', { name: 'Edit Rain' }).click();
+  const picker = page.getByRole('dialog', { name: 'Edit sound or music' });
+  await picker.getByText('Gain, trim and fades').click();
+  await picker.getByLabel('Gain (dB)').fill('-9');
+  await picker.getByRole('button', { name: 'Save cue' }).click();
+  await expect(picker).toHaveCount(0);
+  expect(server.changes).toHaveLength(1);
+  expect(server.changes[0]).toMatchObject({ playback: { gain_db: -9 } });
+  expect(server.changes[0]).not.toHaveProperty('anchor');
+});
+
 test('every saved sound can be reached', async ({ page }) => {
   const { id, server } = await project(page);
   await page.goto(`/sessions/${id}/generation`);

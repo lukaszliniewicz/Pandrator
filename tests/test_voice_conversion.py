@@ -12,6 +12,7 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.logic import rvc_handler
+from pandrator.web import plan_blocks
 from pandrator.web.generation_summary import get_generation_summary
 from pandrator.web.jobs import Worker
 from pandrator.web.models import Artifact, AudioTake, GenerationRun, Job
@@ -333,3 +334,39 @@ def test_the_voice_a_recording_was_made_with_is_chosen_again_without_converting(
 
     assert services.converted == []
     assert [kind for kind, _length in active(case)] == ["tts_rvc", "tts_rvc", "tts_rvc"]
+
+
+def test_a_choice_made_while_a_conversion_waits_stays(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
+    run(case, operation="rvc", run_override=other)
+    first = page(case)["items"][0]
+    spoken = next(take for take in first["takes"] if take["kind"] == "tts")
+    started = case._start(
+        operation="rvc",
+        run_override=CONVERT,
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
+    case.app.extensions["pandrator"]["services"].generation.select_take(
+        first["id"], spoken["id"], page(case)["items"][0]["revision"]
+    )
+    work(case)
+
+    assert [kind for kind, _length in active(case)] == ["tts", "tts_rvc", "tts_rvc"]
+    with stored(case, started["id"]) as (record, job):
+        assert (record.status, job.status) == ("completed", "succeeded")
+
+
+def test_a_recording_that_plays_again_completes_its_passage(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    with case.database.session() as session:
+        for item in page(case)["items"]:
+            plan_blocks.block_by_id(session, item["id"]).status = "ready"
+
+    again = run(case, operation="rvc", run_override=CONVERT)
+
+    assert {item["status"] for item in page(case)["items"]} == {"completed"}
+    with stored(case, again) as (record, _job):
+        assert record.status == "completed"

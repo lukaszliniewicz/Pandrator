@@ -84,6 +84,7 @@
         : { ...anchor }
     )
   );
+  const openedAt = untrack(() => publicSoundAnchor(position));
   let playback = $state<SoundPlayback>(
     untrack(() =>
       cue
@@ -167,7 +168,18 @@
       await changeProjectSound(
         sessionId,
         revision,
-        { variant_id: selected.id, anchor: cleanAnchor, playback, included },
+        {
+          variant_id: selected.id,
+          // A place that was neither chosen nor changed here stays as it is
+          // stored: sending it would confirm one that is still to be checked.
+          ...(cue &&
+          !moved &&
+          JSON.stringify(cleanAnchor) === JSON.stringify(openedAt)
+            ? {}
+            : { anchor: cleanAnchor }),
+          playback,
+          included
+        },
         cue?.logical_id,
         attempt
       );

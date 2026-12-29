@@ -289,6 +289,33 @@ def test_a_new_input_gives_a_recommended_run_a_new_key():
     assert not set(keys("transcript-2").values()) & set(first.values())
 
 
+def test_a_recommended_run_works_on_the_subtitles_that_were_chosen():
+    """Not on the newest ones, which a run without a source would take."""
+
+    def stage(key: str, artifact_id: str, role: str) -> dict:
+        item = _stage(key, artifact_id, "completed")
+        return {**item, "artifact": {**item["artifact"], "role": role}}
+
+    def sources(*stages: dict) -> dict[str, str | None]:
+        result = _subtitles_recommendation(
+            "Correct and translate the subtitles",
+            [*stages, _stage("correct"), _stage("translate")],
+        )
+        return {
+            step["arguments"]["kind"]: step["arguments"].get("source_artifact_id")
+            for step in result["steps"]
+            if step["tool"] == "pandrator_create_dispatch_run"
+        }
+
+    transcript = stage("transcribe", "older", "transcription")
+    assert sources(transcript) == {"correction": "older", "translation": "older"}
+    edited = stage("edit_media", "edited", "media_edit_subtitles")
+    assert set(sources(transcript, edited).values()) == {"edited"}
+    # A file that is no subtitles is never named as such.
+    video = stage("edit_media", "video", "edited_media")
+    assert set(sources(transcript, video).values()) == {"older"}
+
+
 def test_a_key_without_a_named_input_follows_the_revision():
     goal = "Correct the subtitles"
     stages = [{"key": "transcribe", "status": "completed"}, {"key": "correct", "status": "ready"}]

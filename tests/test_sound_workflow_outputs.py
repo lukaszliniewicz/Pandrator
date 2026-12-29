@@ -339,12 +339,13 @@ def test_book_assembly_keeps_dry_receipt_and_reports_pending_mix(case):
     assert mixed["sound_mix_status"] == "ready"
     assert mixed["paths"] == dry_result["paths"]
 
-    pending_context = _context(
-        case,
-        callback=lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            ValueError("Sound cues still need placement.")
-        ),
-    )
+    asked = []
+
+    def refuse(*_args, expected_revision, **_kwargs):
+        asked.append(expected_revision)
+        raise ValueError("Sound cues still need placement.")
+
+    pending_context = _context(case, callback=refuse)
     pending = finish_sound_assembly(
         pending_context,
         dry_result,
@@ -362,6 +363,8 @@ def test_book_assembly_keeps_dry_receipt_and_reports_pending_mix(case):
             .order_by(ProjectSoundPlan.revision.desc())
         )
     assert pending["sound_mix_plan_id"] == plan_id
+    # The mix is asked for the sounds that were read: a later error is not theirs.
+    assert asked == [1]
     assert pending["paths"] == dry_result["paths"]
 
     subtitle_session = _session(case, "subtitles", "Subtitle-only assembly")

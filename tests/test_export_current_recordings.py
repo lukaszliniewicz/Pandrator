@@ -85,17 +85,18 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         self._post(f"sessions/{self.session_id}/generation-runs", {"operation": "generate"}, 202)
         self._work(duration_ms)
 
-    def _choose_older_first_passage(self) -> None:
+    def _choose_older_first_passage(self, *, newest: bool = False) -> None:
         with self.database.session() as session:
             segment = session.scalar(
                 select(m.GenerationSegment).where(m.GenerationSegment.ordinal == 0)
             )
-            older = session.scalars(
+            takes = session.scalars(
                 select(m.AudioTake)
                 .where(m.AudioTake.generation_segment_id == segment.id)
                 .order_by(m.AudioTake.created_at)
-            ).first()
-            path = f"generation-segments/{segment.id}/takes/{older.id}/select"
+            ).all()
+            chosen = takes[-1 if newest else 0]
+            path = f"generation-segments/{segment.id}/takes/{chosen.id}/select"
             revision = segment.revision
         self._post(path, {}, 200, **{"If-Match": f'"{revision}"'})
 
@@ -349,6 +350,19 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         )
         self._work()
         self.assertEqual(3, len(self._exports()))
+
+        # The plan described this audio; after another choice it is asked for again.
+        plan = self._post(path, body, 201)
+        self._choose_older_first_passage(newest=True)
+        refused = self._post(
+            f"workflow-plans/{plan['plan_id']}/execute",
+            {
+                "plan_digest": plan["plan_digest"],
+                "accepted_confirmations": plan["required_confirmations"],
+            },
+            409,
+        )
+        self.assertEqual("plan_stale", refused["error"]["code"])
 
 
 if __name__ == "__main__":

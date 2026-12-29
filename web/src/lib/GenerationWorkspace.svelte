@@ -372,6 +372,8 @@
   let speechCapabilities = $state<SpeechCapabilities>();
   let inspector = $state<SpeechInspectorController>();
   let soundControls = $state<ProjectSoundControls>();
+  /** Sounds belong to the present text, not to the recording of an earlier run. */
+  const soundsEditable = $derived(!simpleMode && !selectedRunId);
   let mixedAssemblyArtifactId = $state<string | null>(null);
   let soundMixProblem = $state('');
   const returningSound = untrack(() => {
@@ -3377,7 +3379,7 @@
         bind:this={soundControls}
         {sessionId}
         {workflowKind}
-        editable={!simpleMode && !selectedRunId}
+        editable={soundsEditable}
         baseArtifactId={selectedAssembly?.artifact_id}
         onmixchange={(mix) => {
           mixedAssemblyArtifactId =
@@ -4357,8 +4359,12 @@
               {speechPreviews}
               soundCues={soundControls?.store.cues ?? {}}
               onvisiblesegments={(ids) => soundControls?.store.show(ids)}
-              onsound={(item) => soundControls?.addSegment(item)}
-              onsoundedit={(cue) => soundControls?.editCue(cue)}
+              onsound={soundsEditable && soundControls
+                ? (item) => soundControls?.addSegment(item)
+                : undefined}
+              onsoundedit={soundsEditable
+                ? (cue) => soundControls?.editCue(cue)
+                : undefined}
               {speechCapabilities}
               performanceEnabled={Boolean(
                 directionTtsSettings
@@ -4483,10 +4489,12 @@
     selection={speechSelection}
     multiVoice={projectMultiVoice}
     onopen={openSelectedInspector}
-    onsound={(selection) => {
-      soundControls?.addSelection(selection);
-      speechSelection = null;
-    }}
+    onsound={soundsEditable
+      ? (selection) => {
+          soundControls?.addSelection(selection);
+          speechSelection = null;
+        }
+      : undefined}
     onclose={() => {
       const anchor = speechSelection?.anchor;
       speechSelection = null;

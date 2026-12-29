@@ -30,6 +30,31 @@ const largeFile = (name, size = 40 * MIB) => ({
   slice: (start, end) => new Blob([new Uint8Array(end - start)])
 });
 
+/** The locks that browsers share between tabs; Node has them from 24.5 on only. */
+function shareLocks(t) {
+  const held = new Set();
+  const locks = {
+    async request(name, _options, use) {
+      if (held.has(name)) return use(null);
+      held.add(name);
+      try {
+        return await use({ name });
+      } finally {
+        held.delete(name);
+      }
+    }
+  };
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { locks }
+  });
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'navigator', before);
+    else delete globalThis.navigator;
+  });
+}
+
 const failure = (status, code) =>
   Response.json({ error: { code, message: code } }, { status });
 
@@ -253,6 +278,7 @@ test('two uploads of the same file at once do not share one', async (t) => {
 
 test('stopping an upload leaves the same one in another tab alone', async (t) => {
   const kept = keepInMemory(t);
+  shareLocks(t);
   const other = await openTab('second');
   const file = largeFile('video.mp4');
   const controller = new AbortController();

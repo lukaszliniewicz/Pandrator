@@ -450,7 +450,7 @@ def test_other_accounts_get_the_kind_of_failure_and_the_log_the_cause(case, monk
             (CloudSTTConfigurationError("PRIVATE needs an API key from /home/luke/keys"), "key"),
             (FileNotFoundError("/home/luke/PRIVATE.gguf"), "not installed"),
             (ValueError("PRIVATE cannot hear this language"), "language of the recording"),
-            (SourceMissing("/home/luke/PRIVATE.wav"), "source recording is missing"),
+            (SourceMissing("/home/luke/PRIVATE.wav"), "these subtitles is missing"),
             (NoSpeechFound("PRIVATE nothing"), "No speech"),
             (RuntimeError("PRIVATE endpoint"), "could not be completed"),
         )

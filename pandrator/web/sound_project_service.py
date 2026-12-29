@@ -138,7 +138,7 @@ class ProjectSoundService:
                 session, anchor_input, playback_input, record.workflow_kind, active,
                 included=not same_place or included,
             )
-            # The picker sends the place with every change, also when only the gain differs.
+            # An assistant may send the place with every change, also when only the gain differs.
             if same_place:
                 retain_resolution = playback["mode"] == cue["playback_json"].get("mode")
                 anchor.update(

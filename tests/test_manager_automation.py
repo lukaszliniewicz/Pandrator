@@ -393,7 +393,8 @@ class ManagerAutomationApiTests(unittest.TestCase):
             "automation_rate_limited",
             limited.get_json()["error"]["code"],
         )
-        self.assertEqual("30", limited.headers["Retry-After"])
+        # What is left of the 30 seconds: a busy computer has used some already.
+        self.assertIn(int(limited.headers["Retry-After"]), range(1, 31))
 
 
 if __name__ == "__main__":

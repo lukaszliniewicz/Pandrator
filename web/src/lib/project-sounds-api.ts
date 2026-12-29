@@ -77,7 +77,8 @@ export function changeProjectSound(
   revision: number,
   cue: {
     variant_id: string;
-    anchor: SoundAnchor;
+    /** Left out, a sound keeps its place and what is known of it. */
+    anchor?: SoundAnchor;
     playback: SoundPlayback;
     included: boolean;
   },

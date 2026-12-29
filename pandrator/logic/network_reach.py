@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from functools import wraps
 from threading import Lock
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _THIS_COMPUTER = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -93,7 +93,7 @@ def resolved_addresses(host: str, port: int) -> list[str]:
 
 def _host_and_port(url: str) -> tuple[str, int]:
     parsed = urlsplit(url)
-    host = str(parsed.hostname or "")
+    host = _written_host(parsed)
     if parsed.scheme not in {"http", "https", "ws", "wss"} or not host:
         raise ValueError("Give the address in full, for example http://192.168.1.20:11434.")
     return host, parsed.port or (443 if parsed.scheme in {"https", "wss"} else 80)
@@ -119,11 +119,20 @@ def _spelled(host: str, port: int) -> str:
         pass
     if address in _THIS_COMPUTER:
         address, percent, zone = "localhost", "", ""
-    # In a URL the sign before a zone may itself be written as %25.
-    if zone.startswith("25") and zone[2:3] and not zone[2:3].isdigit():
-        zone = zone[2:]
     host = f"{address}{percent}{zone}"
     return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def _written_host(parsed: SplitResult) -> str:
+    """The host of a written address, with a zone as the call sends it.
+
+    The sign before a zone is itself written as %25 in a URL. ``requests`` reads
+    it so whenever something follows, a number too.
+    """
+    address, percent, zone = str(parsed.hostname or "").partition("%")
+    if zone.startswith("25") and len(zone) > 2:
+        zone = zone[2:]
+    return f"{address}{percent}{zone}"
 
 
 def _same_place(host: str, port: int) -> str:
@@ -150,7 +159,7 @@ def normalize_allowed_address(value: object) -> str:
         port = parsed.port
     except ValueError as error:
         raise ValueError(hint) from error
-    host = str(parsed.hostname or "")
+    host = _written_host(parsed)
     if port is None and parsed.scheme in {"http", "https"}:
         port = 443 if parsed.scheme == "https" else 80
     if (
