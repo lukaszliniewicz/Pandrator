@@ -219,8 +219,10 @@
     planBusy = true;
     error = '';
     try {
+      // A refresh that began earlier must not put its older plan back.
+      const request = ++planRequest;
       const current = await speechPlanState(session.id, { summary: true });
-      speechPlan = current;
+      if (request === planRequest) speechPlan = current;
       if (!chosen || current.selected_revision_id !== chosen)
         throw new Error(
           'The selected speech plan changed. Review its selection before generating.'
@@ -587,8 +589,8 @@
   async function chooseStageArtifact(stage: Stage, artifactId: string) {
     if (!artifactId || artifactId === stage.selected_artifact_id) return;
     error = '';
+    const turn = ++planActions;
     try {
-      planActions += 1;
       workflowStore.chosen(
         await sessionApi.selectStageArtifact(
           session.id,
@@ -599,10 +601,13 @@
       );
       await load({ initial: false });
     } catch (caught) {
+      const reason = errorMessage(caught);
+      error = reason;
+      if (!(caught instanceof ApiError && caught.status === 409)) return;
       // Somebody else chose meanwhile: the next try starts from what is there now.
-      if (caught instanceof ApiError && caught.status === 409)
-        await load({ initial: false });
-      error = errorMessage(caught);
+      await load({ initial: false });
+      if (turn === planActions)
+        error = [reason, workflowStore.error].filter(Boolean).join(' ');
     }
   }
 

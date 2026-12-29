@@ -35,18 +35,34 @@ export function characterCount(text: string, wide = CJK.test(text)) {
   return count;
 }
 
+const SPACE = /[^\S\u3000]/;
+
+/** An ideographic space belongs to the text and is counted by the export too. */
+function withoutOuterSpace(text: string) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && SPACE.test(text[start])) start += 1;
+  while (end > start && SPACE.test(text[end - 1])) end -= 1;
+  return text.slice(start, end);
+}
+
 /** Joins lines as the export does: Chinese and Japanese take no space, Korean does. */
 function joinLines(text: string) {
-  return text.replace(
-    /[^\S\n\u3000]*\n[^\S\u3000]*/g,
-    (gap: string, at: number, whole: string) => {
-      const seam =
-        ([...whole.slice(Math.max(0, at - 2), at)].at(-1) ?? '') +
-        ([...whole.slice(at + gap.length, at + gap.length + 2)][0] ?? '');
-      if (seam.includes('\u3000')) return '';
-      return UNSPACED.test(seam) && !HANGUL.test(seam) ? '' : ' ';
+  let joined = '';
+  for (const line of text.split('\n')) {
+    const words = withoutOuterSpace(line);
+    if (!words) continue;
+    if (joined) {
+      const seam = [...joined.slice(-2)].at(-1)! + [...words.slice(0, 2)][0];
+      if (
+        !seam.includes('\u3000') &&
+        (!UNSPACED.test(seam) || HANGUL.test(seam))
+      )
+        joined += ' ';
     }
-  );
+    joined += words;
+  }
+  return joined;
 }
 
 /**
@@ -60,10 +76,7 @@ export function findCaptionProblems(
   const problems = new Map<number, CaptionProblem>();
   if (!limits) return problems;
   for (const [index, caption] of captions.entries()) {
-    const text = joinLines(caption.text)
-      // An ideographic space belongs to the text and is counted by the export too.
-      .replace(/[^\S\u3000]+/g, ' ')
-      .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+    const text = joinLines(caption.text).replace(/[^\S\u3000]+/g, ' ');
     const duration = caption.end_ms - caption.start_ms;
     if (!text || !(duration > 0)) continue;
     const count = characterCount(

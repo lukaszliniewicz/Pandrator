@@ -110,3 +110,21 @@ test('an ideographic space at a line break counts, as in the export', () => {
   ).get(0);
   assert.equal(problem?.speed, 3);
 });
+
+test('a long run of spaces does not hold up typing', () => {
+  const limits = {
+    max_chars_per_second: 1,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: false
+  };
+  const text = `a${' '.repeat(200_000)}b`;
+  const started = performance.now();
+  const problem = findCaptionProblems(
+    [{ start_ms: 0, end_ms: 1000, text }],
+    limits
+  ).get(0);
+  assert.equal(problem?.speed, 3);
+  assert.ok(performance.now() - started < 2000);
+});

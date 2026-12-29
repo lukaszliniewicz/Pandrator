@@ -466,6 +466,7 @@ test('the workflow dialog saves again after half a save and after somebody else 
   const { id, headers } = await project(page);
   const outcomeUrl = `/api/v1/sessions/${id}/outcome-plan`;
   type Outcome = {
+    workflow_kind: string;
     transformations: Record<string, boolean>;
     inputs: Record<string, string>;
   };
@@ -533,4 +534,17 @@ test('the workflow dialog saves again after half a save and after somebody else 
   const { value } = await outcome();
   expect(value.transformations.correct).toBe(false);
   expect(value.inputs.generation).toBe('source');
+
+  // A voiceover becomes subtitles elsewhere: nothing for speech stays on unseen.
+  await open.click();
+  await dialog.getByRole('checkbox', { name: 'Create RVC variants' }).check();
+  await change((next) => {
+    next.workflow_kind = 'subtitles';
+    next.transformations.generate_audio = false;
+  });
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('changed elsewhere');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect((await outcome()).value.transformations.rvc).toBe(false);
 });

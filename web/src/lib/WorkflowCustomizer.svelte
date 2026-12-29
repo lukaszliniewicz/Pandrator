@@ -79,18 +79,23 @@
       inputs.generation = correct ? 'correction' : 'source';
   }
 
+  /** Subtitles have no switches for speech, so none may stay on unseen. */
+  function withoutSpeech() {
+    deliverables.voiceover = false;
+    transformations.generate_audio = false;
+    transformations.rvc = false;
+    transformations.deterministic_normalization = false;
+    transformations.llm_tts_document_optimization = false;
+    transformations.llm_tts_optimization = false;
+  }
+
   function setWorkflowKind(kind: 'subtitles' | 'voiceover') {
     if (!payload?.value) return;
     payload.value.workflow_kind = kind;
     deliverables.audiobook = false;
     if (kind === 'subtitles') {
       deliverables.subtitles = true;
-      deliverables.voiceover = false;
-      transformations.generate_audio = false;
-      transformations.rvc = false;
-      transformations.deterministic_normalization = false;
-      transformations.llm_tts_document_optimization = false;
-      transformations.llm_tts_optimization = false;
+      withoutSpeech();
       payload.value.export = {
         ...(payload.value.export ?? {}),
         mode: 'subtitles',
@@ -229,6 +234,7 @@
       merged.llm_tts_document_optimization = document;
       merged.llm_tts_optimization = !document;
     }
+    if (payload.value.workflow_kind === 'subtitles') withoutSpeech();
     takeInputsThatExist();
     if (mySource !== beforeSource) sourceLanguage = mySource;
     if (myTarget !== beforeTarget) targetLanguage = myTarget;
