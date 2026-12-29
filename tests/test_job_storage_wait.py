@@ -205,7 +205,8 @@ def test_pressure_wait_retries_same_job_and_retires_effects(
         assert current.error_code is None
         assert current.error_message is None
         assert current.progress_detail is None
-        assert current.progress == pytest.approx(0.4)
+        # A claimed attempt starts its progress afresh.
+        assert current.progress == pytest.approx(0.0)
         effects.append("completed")
         return {"effect_count": len(effects)}
 
@@ -276,32 +277,33 @@ def test_cancel_requested_storage_pressure_uses_cancellation_path(
     assert waiting_events == []
 
 
-def test_expired_and_stale_leases_cannot_defer_or_mutate_successor(job_runtime) -> None:
+def test_a_passed_lease_can_defer_but_a_taken_over_claim_cannot(job_runtime) -> None:
     database, queue = job_runtime
     job = queue.enqueue("storage.wait.fence", max_attempts=3)
-    expired_claim = queue.claim("worker-old")
-    assert expired_claim is not None
+    first_claim = queue.claim("worker-old")
+    assert first_claim is not None
 
     with database.immediate_session() as session:
         row = session.get(Job, job.id)
         assert row is not None
         row.lease_expires_at = utcnow() - timedelta(seconds=1)
 
-    assert not queue.defer_for_storage(
+    # A passed clock alone does not revoke this claim's storage wait.
+    assert queue.defer_for_storage(
         job.id,
         "worker-old",
-        lease_generation=expired_claim.lease_generation,
-        detail="expired claim",
+        lease_generation=first_claim.lease_generation,
+        detail="waiting for space",
     )
-    expired = queue.get(job.id)
-    assert expired.status == "running"
-    assert expired.lease_owner == "worker-old"
-    assert expired.lease_generation == expired_claim.lease_generation
+    deferred = queue.get(job.id)
+    assert deferred.status == "queued"
+    with database.immediate_session() as session:
+        session.get(Job, job.id).available_at = None
 
     successor = queue.claim("worker-new")
     assert successor is not None
     assert successor.id == job.id
-    assert successor.lease_generation == expired_claim.lease_generation + 1
+    assert successor.lease_generation == first_claim.lease_generation + 1
     with database.immediate_session() as session:
         row = session.get(Job, job.id)
         assert row is not None
@@ -312,7 +314,7 @@ def test_expired_and_stale_leases_cannot_defer_or_mutate_successor(job_runtime) 
     assert not queue.defer_for_storage(
         job.id,
         "worker-old",
-        lease_generation=expired_claim.lease_generation,
+        lease_generation=first_claim.lease_generation,
         detail="stale claim",
     )
     current = queue.get(job.id)

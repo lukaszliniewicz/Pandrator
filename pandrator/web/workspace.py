@@ -41,7 +41,6 @@ from .installed_speech_model import ManagerInventory, keep_installed_model
 from .job_execution import current_job_lease
 from .job_lane_kinds import is_quick_selection
 from .jobs import JobQueue
-from .model_base import as_utc
 from .models import (
     Artifact,
     AudioTake,
@@ -53,14 +52,12 @@ from .models import (
     Job,
     OutputAssembly,
     SessionRecord,
-    SpeechPlanReview,
     Voice,
     generation_run_takes_table,
     utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .performance_plans import adopted_plan_fits, follow_block_edits
-from .plan_revision_operations import written_by_an_edit
 from .project_segment_settings import PreparedSegmentSpeechWrite
 from .project_segment_speech import retained_voice_projection
 from .project_settings_policy import validate_project_speech_preferences
@@ -74,11 +71,14 @@ from .settings_policy import (
     RevisionConflict,
     _merge,
     _secret_free,
+    adapt_runtime_settings,
     stable_hash,
     without_zero_chapter_pauses,
 )
 from .sound_project_revisions import unplace_edited_words
 from .speech_boundaries import record_pause_metadata
+from .speech_plan_audio_reuse import take_words_match
+from .speech_plan_state import plan_has_edits, plan_is_reviewed
 from .speech_plan_workspace import (
     HISTORICAL_PLAN_MESSAGE,
     SEGMENT_CHANGED_MESSAGE,
@@ -145,12 +145,15 @@ def _job_voiced_every_block(job: Job) -> bool:
     )
 
 
-def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+def output_assembly_settings_snapshot(
+    snapshot: dict[str, Any], *, session_name: str | None = None
+) -> dict[str, Any]:
     """Return the settings that materially define assembled audio.
 
     ``generation_run_id`` selects the take snapshot and is stored separately on
     ``OutputAssembly``. It must not change the settings hash for otherwise
-    identical assembly parameters.
+    identical assembly parameters. ``session_name`` resolves the default
+    output title, so renaming the project makes earlier exports out of date.
     """
 
     output = dict(snapshot.get("output") or {})
@@ -163,14 +166,18 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
         "genre",
         "language",
         "cover_artifact_id",
+        "resolved_title",
     )
     audio = without_zero_chapter_pauses(snapshot.get("audio") or {})
     # Preserve the assembly hashes of runs saved before this opt-in existed.
     if audio.get("trailing_breath_removal_enabled") is False:
         audio.pop("trailing_breath_removal_enabled")
+    resolved_output = {key: output.get(key) for key in assembly_output_keys}
+    if session_name is not None:
+        resolved_output["resolved_title"] = str(output.get("title") or session_name)
     return {
         "audio": audio,
-        "output": {key: output.get(key) for key in assembly_output_keys},
+        "output": resolved_output,
         # Bumped whenever assembly output changes for settings that did not
         # change, so an assembly built by an earlier algorithm stops matching
         # and is rebuilt at the next export. Version 2 trims the silence
@@ -179,8 +186,10 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
     }
 
 
-def output_assembly_settings_hash(snapshot: dict[str, Any]) -> str:
-    return stable_hash(output_assembly_settings_snapshot(snapshot))
+def output_assembly_settings_hash(
+    snapshot: dict[str, Any], *, session_name: str | None = None
+) -> str:
+    return stable_hash(output_assembly_settings_snapshot(snapshot, session_name=session_name))
 
 
 def _require_live_inline_job_lease(
@@ -198,15 +207,13 @@ def _require_live_inline_job_lease(
     ):
         raise RevisionConflict("The inline job lease is no longer current.")
     job = session.get(Job, job_id)
-    expires = job.lease_expires_at if job is not None else None
     if (
         job is None
         or job.session_id != session_id
         or job.status != "running"
         or job.lease_owner != lease["owner_id"]
         or job.lease_generation != lease["lease_generation"]
-        or expires is None
-        or as_utc(expires) <= utcnow()
+        or job.lease_expires_at is None
     ):
         raise RevisionConflict("The inline job lease is no longer current.")
 
@@ -232,27 +239,22 @@ def _settings_source_mode(
 
 
 def _settings_source_revision_ids(
-    session: Session, revision_id: str | None, *, limit: int = 50
+    session: Session, revision_id: str | None
 ) -> set[str]:
     """The bound plan revision and its ancestry, for a replayed settings source.
 
     A generation plan keeps its revision history in ``parent_revision_id``, so
     a run from before a plan edit is still a legitimate settings source for the
     current revision as long as it belongs to the same plan in the same
-    session.  The walk is bounded so a corrupt or cyclic chain cannot stall
-    admission.
+    session.  The visited set ends a corrupt or cyclic chain.
     """
 
     revisions: set[str] = set()
     current = revision_id
-    steps = 0
-    while current and steps < limit:
-        if current in revisions:
-            break
+    while current and current not in revisions:
         revisions.add(current)
         revision = session.get(GenerationPlanRevision, current)
         current = revision.parent_revision_id if revision is not None else None
-        steps += 1
     return revisions
 
 
@@ -386,7 +388,11 @@ def expected_output_assembly_snapshot(
 
     from .speech_boundaries import resolve_run_boundaries
 
-    snapshot = output_assembly_settings_snapshot(resolved_settings_snapshot)
+    project = session.get(SessionRecord, run.session_id)
+    snapshot = output_assembly_settings_snapshot(
+        resolved_settings_snapshot,
+        session_name=str(project.name or "") if project is not None else None,
+    )
     snapshot["speech_boundaries"] = resolve_run_boundaries(
         session,
         run.plan_revision_id,
@@ -430,6 +436,7 @@ def output_assembly_matches(
     expected_settings_hash: str,
     expected_plan_revision_id: str,
     earlier_boundaries: Callable[[], dict[str, Any] | None] | None = None,
+    file_title: str | None = None,
 ) -> bool:
     """Use one compatibility-aware freshness rule for every export path.
 
@@ -466,6 +473,25 @@ def output_assembly_matches(
         # The stored render was produced by different assembly code, so its
         # output for the same settings is not the one the caller expects.
         return False
+    stored_output = stored_resolved.get("output")
+    stored_output = stored_output if isinstance(stored_output, dict) else {}
+    expected_output = expected_snapshot.get("output") or {}
+    expected_title = expected_output.get("resolved_title")
+    if "resolved_title" not in stored_output and expected_title is not None:
+        # Exports finished before the resolved title entered the snapshot stay
+        # current when the title written into their file is the resolved one;
+        # where the file's title is not known, keep the old comparison.
+        if file_title is not None and str(file_title) != str(expected_title):
+            return False
+        legacy_expected = {
+            **expected_snapshot,
+            "output": {key: value for key, value in expected_output.items() if key != "resolved_title"},
+        }
+        legacy_hash = output_assembly_settings_hash(legacy_expected)
+        return (
+            assembly.settings_hash == legacy_hash
+            or output_assembly_settings_hash(stored_resolved) == legacy_hash
+        )
     return (
         assembly.settings_hash == expected_settings_hash
         or output_assembly_settings_hash(stored_resolved)
@@ -492,9 +518,7 @@ def find_matching_output_assembly(
         run,
         resolved_settings_snapshot,
     )
-    expected_settings_hash = output_assembly_settings_hash(
-        resolved_settings_snapshot
-    )
+    expected_settings_hash = output_assembly_settings_hash(expected_snapshot)
     filters = [
         OutputAssembly.session_id == session_id,
         OutputAssembly.generation_run_id == run.id,
@@ -521,6 +545,12 @@ def find_matching_output_assembly(
             session, run.plan_revision_id, run.settings_snapshot_json or {}
         )
     )
+    def file_title(candidate: OutputAssembly) -> str | None:
+        artifact = session.get(Artifact, candidate.artifact_id)
+        info = (artifact.metadata_json or {}).get("metadata") if artifact is not None else None
+        title = info.get("title") if isinstance(info, dict) else None
+        return str(title) if isinstance(title, str) else None
+
     match = next(
         (
             candidate
@@ -532,6 +562,7 @@ def find_matching_output_assembly(
                 expected_settings_hash=expected_settings_hash,
                 expected_plan_revision_id=run.plan_revision_id,
                 earlier_boundaries=earlier_boundaries,
+                file_title=file_title(candidate),
             )
         ),
         None,
@@ -975,6 +1006,7 @@ class GenerationService(GenerationHistoryReader):
                         else segment.silence_after_ms
                     )
                 pause_metadata["silence_override_ms"] = max(0, int(changes["silence_after_ms"]))
+        old_optimized_text = segment.optimized_text
         old_effective_speech = segment.optimized_text or segment.text
         old_speech_xml = (segment.speech_plan_json or {}).get("speech_xml")
         explicit_optimized = "optimized_text" in changes
@@ -1105,9 +1137,37 @@ class GenerationService(GenerationHistoryReader):
                     characters=characters,
                 ).xml
                 segment.speech_plan_json = speech_plan
-        audio_stale = new_effective_speech != old_effective_speech or any(
-            key in changes for key in ("voice_id", "voice", "language")
-        )
+        text_changed_from_effective = new_effective_speech != old_effective_speech
+        spoken_still_current = not text_changed_from_effective
+        if text_changed_from_effective:
+            # One passage edited alone brings no takes with it, as a batch does.
+            if completed_takes is None:
+                completed_takes = list(
+                    session.scalars(
+                        select(AudioTake).where(
+                            AudioTake.generation_segment_id == segment.id,
+                            AudioTake.status == "completed",
+                        )
+                    ).all()
+                )
+            active_take = next(
+                (take for take in completed_takes if take.is_active), None
+            )
+            artifact = (
+                session.get(Artifact, active_take.artifact_id)
+                if active_take is not None and active_take.artifact_id
+                else None
+            )
+            metadata = (artifact.metadata_json or {}) if artifact is not None else {}
+            # Without a record of its words, an edited passage counts as changed. So does
+            # one whose spoken form was edited, unless the recording speaks just that.
+            spoken_still_current = metadata.get("synthesized_text") == new_effective_speech or (
+                segment.optimized_text == old_optimized_text
+                and take_words_match(metadata, segment) is True
+            )
+        audio_stale = (
+            text_changed_from_effective and not spoken_still_current
+        ) or any(key in changes for key in ("voice_id", "voice", "language"))
         if audio_stale:
             segment.status = "stale"
             takes = completed_takes
@@ -1122,6 +1182,8 @@ class GenerationService(GenerationHistoryReader):
                 )
             for take in takes:
                 take.status = "stale"
+        elif text_changed_from_effective and spoken_still_current:
+            segment.status = "completed"
         assembly_changed = not _ASSEMBLY_CHANGE_KEYS.isdisjoint(changes)
         if mark_assemblies and assembly_changed:
             plan_revision = session.get(GenerationPlanRevision, segment.plan_revision_id)
@@ -1563,14 +1625,21 @@ class GenerationService(GenerationHistoryReader):
             item.is_active = item.id == take_id
             item.revision += 1
         segment.revision += 1
-        segment.status = "completed" if take is not None else "ready"
-        segment.updated_at = utcnow()
         plan_revision = session.get(GenerationPlanRevision, segment.plan_revision_id)
         plan = (
             session.get(GenerationPlan, plan_revision.plan_id)
             if plan_revision
             else None
         )
+        if take is None:
+            segment.status = "ready"
+        else:
+            artifact = session.get(Artifact, take.artifact_id) if take.artifact_id else None
+            metadata = (artifact.metadata_json or {}) if artifact is not None else {}
+            segment.status = (
+                "stale" if take_words_match(metadata, segment) is False else "completed"
+            )
+        segment.updated_at = utcnow()
         if plan is not None:
             mark_output_assemblies_stale(session, plan.session_id)
         return {
@@ -1747,9 +1816,10 @@ class GenerationService(GenerationHistoryReader):
                 )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
-            reviewed = bool(current and (session.get(SpeechPlanReview, current.id) or written_by_an_edit(current.operation_json) or (current.settings_json or {}).get("_prepared_for_review") or session.scalar(
-                select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == current_id, GenerationSegment.revision > 1).limit(1)
-            )))
+            reviewed = bool(
+                current
+                and (plan_is_reviewed(session, current) or plan_has_edits(session, current))
+            )
             if speech_plan_revision_id and speech_plan_revision_id != current_id:
                 historical_revision = session.get(
                     GenerationPlanRevision, speech_plan_revision_id
@@ -1987,7 +2057,15 @@ class GenerationService(GenerationHistoryReader):
                     session,
                     revision_id,
                     snapshot,
-                    explicit=bool(speech_plan_revision_id),
+                    guard_revision=bool(speech_plan_revision_id),
+                    preserve_words=(
+                        operation == "regenerate"
+                        or bool(
+                            speech_plan_revision_id
+                            and plan is not None
+                            and speech_plan_revision_id != plan.active_revision_id
+                        )
+                    ),
                     allow_without_speaker_plan=(
                         allow_without_speaker_plan or operation == "rvc"
                     ),
@@ -2213,6 +2291,8 @@ class GenerationService(GenerationHistoryReader):
                         "run_override": run_override,
                     },
                 )
+            active = session.get(GenerationPlanRevision, bound_revision_id)
+            plan_reviewed = active is not None and plan_is_reviewed(session, active)
         public = {
             key: selection[key]
             for key in (
@@ -2239,6 +2319,15 @@ class GenerationService(GenerationHistoryReader):
         public["provider_preflight"] = generation_provider_preflight(
             self.database, resolved, session_id=session_id
         )
+        text_settings = adapt_runtime_settings("text", dict(resolved.get("text") or {}))
+        if plan_reviewed and bool(text_settings.get("llm_tts_optimization")):
+            public["optimization_skipped"] = {
+                "code": "reviewed_speech_plan",
+                "message": (
+                    "Speech optimisation is skipped because this speech plan was reviewed. "
+                    "Its reviewed wording and pronunciation entries are used instead."
+                ),
+            }
         return public
 
     def _start_source(
@@ -3094,7 +3183,7 @@ class GenerationService(GenerationHistoryReader):
                     root.cancel_requested = False
                     root.status = "paused"
                     root.updated_at = utcnow()
-                revoke_regeneration_batons(session, root.id)
+                revoke_regeneration_batons(session, root.id, root.session_id)
                 self.jobs.request_cancel_in_session(session, job.id)
                 return {"id": run.id, "job_id": job.id, "status": "paused"}
             if run.status not in {"queued", "running", "pausing", "paused"}:
@@ -3106,7 +3195,7 @@ class GenerationService(GenerationHistoryReader):
             # An explicit pause wins over a temporary pause requested by a
             # targeted regeneration. Remove the child's durable resume marker
             # so it cannot revive the source run behind the user's back.
-            revoke_regeneration_batons(session, run.id)
+            revoke_regeneration_batons(session, run.id, run.session_id)
             return {"id": run.id, "job_id": run.job_id, "status": run.status}
 
     def resume(self, run_id: str) -> dict[str, Any]:
@@ -3528,8 +3617,10 @@ class GenerationService(GenerationHistoryReader):
 
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.RUN)
-            if session.get(SessionRecord, session_id) is None:
+            project = session.get(SessionRecord, session_id)
+            if project is None:
                 raise KeyError(session_id)
+            session_name = str(project.name or "")
             run = session.get(GenerationRun, generation_run_id) if generation_run_id else None
             if generation_run_id and (run is None or run.session_id != session_id):
                 raise KeyError(generation_run_id)
@@ -3553,7 +3644,7 @@ class GenerationService(GenerationHistoryReader):
                 run_override=run_override,
             )
         include_sounds = (snapshot.get("output") or {}).get("include_sounds", True)
-        snapshot = output_assembly_settings_snapshot(snapshot)
+        snapshot = output_assembly_settings_snapshot(snapshot, session_name=session_name)
         settings_hash = stable_hash(snapshot)
         output_format = str(
             (snapshot.get("output") or {}).get("format") or "wav"

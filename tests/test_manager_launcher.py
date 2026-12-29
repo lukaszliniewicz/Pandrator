@@ -2642,6 +2642,10 @@ class DesktopEntryTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertEqual("second", opened.read_text(encoding="ascii").strip())
+        # The shell lets go of the shortcut a moment after it has opened it.
+        while folder.exists() and time.monotonic() < deadline + 30:
+            shutil.rmtree(folder, ignore_errors=True)
+            time.sleep(0.1)
 
     def test_a_windows_without_a_shortcut_still_lists_pandrator(self):
         from pandrator_manager.desktop_entry import install_desktop_entry

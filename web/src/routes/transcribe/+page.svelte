@@ -409,8 +409,6 @@
   });
 </script>
 
-<svelte:head><title>Quick Transcribe · Pandrator</title></svelte:head>
-
 {#if pendingLeave}<ChoiceDialog
     title={uploading ? 'Leave during the upload?' : 'Discard this recording?'}
     description={uploading

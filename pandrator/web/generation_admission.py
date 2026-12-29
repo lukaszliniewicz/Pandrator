@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import UTC, datetime
 from typing import Any, Callable
 
 from sqlalchemy import or_, select
@@ -24,7 +23,6 @@ from .models import (
     SessionRecord,
     SessionSetting,
     WorkspaceSetting,
-    utcnow,
 )
 from .project_settings_policy import validate_project_speech_preferences
 from .schemas import GenerationStartRequest
@@ -40,10 +38,6 @@ STALE_INPUTS_MESSAGE = (
 
 class GenerationAdmissionStaleInputs(ValueError):
     """The admission's database snapshot no longer matches its inputs."""
-
-
-def _aware(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _settings_revision_guard(session, session_id: str) -> str:
@@ -231,7 +225,6 @@ def run_generation_admission(
             or job.lease_generation != lease["lease_generation"]
             or job.status != "running"
             or job.lease_expires_at is None
-            or _aware(job.lease_expires_at) <= utcnow()
             or cancel_event.is_set()
         ):
             raise RuntimeError("Generation admission lease or cancellation changed.")

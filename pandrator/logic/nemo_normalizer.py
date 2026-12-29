@@ -11,6 +11,8 @@ import time
 from collections.abc import Callable
 from importlib import metadata
 
+import regex
+
 from . import text_pipeline_cache
 from .preparation_control import PreparationStopped, raise_if_stopped
 
@@ -71,7 +73,9 @@ _LANGUAGE_NAMES = {
 }
 
 _CHAPTER_MARKER = "[[Chapter]]"
-_PROTECTED_BOUNDARY_RE = re.compile(r"(\[\[Chapter\]\]|\r?\n+)")
+# A chapter marker carries its whole title on one line; that line is the
+# book's own wording and must not be rewritten by the reading rules.
+_PROTECTED_BOUNDARY_RE = re.compile(r"(\[\[Chapter\]\][^\r\n]*|\r?\n+)")
 _NON_WHITESPACE_RE = re.compile(r"\S+")
 _INTERNAL_TOKEN_MARKUP_RE = re.compile(r"\b(?:tokens?|name|cardinal|ordinal|date|time)\s*\{")
 _LEADING_APOSTROPHE_WORD_RE = re.compile(r"(?<!\w)(['’])([^\W\d_]+)")
@@ -93,6 +97,51 @@ _NORMALIZER_OPTIONS = {
     "punct_pre_process": False,
     "punct_post_process": False,
 }
+
+# Abbreviated units whose dot is part of the abbreviation, not a sentence end.
+# English inch/pound/foot units and the metric units are language-specific so a
+# dot in ordinary prose (including a lower-case next sentence) is never lost.
+_INTERNATIONAL_MEASURE_UNITS = (
+    "kg", "g", "mg", "cm", "mm", "km", "m", "ml", "l", "min", "sec", "hr", "hrs",
+)
+_MEASURE_UNITS: dict[str, tuple[str, ...]] = {
+    "en": ("lbs", "oz", "ft", "in", "yd", "mi", "sq", "cu", *_INTERNATIONAL_MEASURE_UNITS),
+    "de": ("std", "sek", "min", "stk", "mio", "mdb", *_INTERNATIONAL_MEASURE_UNITS),
+    "es": ("seg", "min", "h", "km", "m", "cm", "mm", "kg", "g", "mg", "l", "ml"),
+    "fr": ("sec", "min", "h", "km", "m", "cm", "mm", "kg", "g", "mg", "l", "ml"),
+    "hi": ("मी", "सेमी", "किमी", "किग्रा", "ग्रा", "मिन", "सेक", *_INTERNATIONAL_MEASURE_UNITS),
+    "hu": ("perc", "mp", "óra", "kg", "g", "cm", "mm", "km", "m", "l", "ml"),
+    "it": ("sec", "min", "h", "km", "m", "cm", "mm", "kg", "g", "mg", "l", "ml"),
+    "ja": ("cm", "mm", "km", "kg", "g", "mg", "ml", "l", "分", "秒", "時間"),
+    "ko": ("cm", "mm", "km", "kg", "g", "mg", "ml", "l", "분", "초", "시간"),
+    "pt": ("seg", "min", "h", "km", "m", "cm", "mm", "kg", "g", "mg", "l", "ml"),
+    "ar": ("سم", "مم", "كم", "كجم", "جم", "د", "ث", *_INTERNATIONAL_MEASURE_UNITS),
+    "hy": ("սմ", "մմ", "կմ", "կգ", "գ", "ր", "վ", *_INTERNATIONAL_MEASURE_UNITS),
+}
+
+
+def _measure_dot_pattern(language: str) -> regex.Pattern[str] | None:
+    units = _MEASURE_UNITS.get(language)
+    if not units:
+        return None
+    alternatives = "|".join(re.escape(unit) for unit in sorted(units, key=len, reverse=True))
+    # Only a number followed by an abbreviated unit with a dot and either a
+    # comma or a space plus a Unicode lower-case letter: the sentence is still
+    # going on, so that dot belongs to the unit and not to a sentence end.
+    return regex.compile(
+        rf"(?<=\d)\s*(?i:{alternatives})\.(?=\s+\p{{Ll}}|,)"
+    )
+
+
+def _remove_expanded_measure_dots(text: str, language: str) -> str:
+    """Drop the abbreviation dot of a measured unit in the source, before TN.
+
+    It is decided on the source text; NeMo's answer is never rewritten.
+    """
+    pattern = _measure_dot_pattern(language)
+    if pattern is None:
+        return text
+    return pattern.sub(lambda match: match.group(0)[:-1], text)
 
 
 # A text is normalised in worker processes when at least this many of its
@@ -296,7 +345,9 @@ def _call_normalizer(normalizer, core: str) -> str:
     )
 
 
-def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> str:
+def _normalize_body_segment(
+    normalize_core: Callable[[str], str], body: str, language: str
+) -> str:
     if not body or not body.strip():
         return body
 
@@ -308,7 +359,8 @@ def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> 
         return body
 
     try:
-        normalized = normalize_core(core)
+        # The source is returned as it was whenever NeMo gives no answer.
+        normalized = normalize_core(_remove_expanded_measure_dots(core, language))
     except PreparationStopped:
         raise
     except _NormalizerUnavailable:
@@ -327,7 +379,7 @@ def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> 
 
 
 def _normalize_body_with_literal_apostrophes(
-    normalize_core: Callable[[str], str], body: str
+    normalize_core: Callable[[str], str], body: str, language: str
 ) -> str:
     matches = [
         match
@@ -335,19 +387,23 @@ def _normalize_body_with_literal_apostrophes(
         if match.group(2) and match.group(2)[0].islower()
     ]
     if not matches:
-        return _normalize_body_segment(normalize_core, body)
+        return _normalize_body_segment(normalize_core, body, language)
 
     normalized_parts = []
     cursor = 0
     for match in matches:
-        normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:match.start()]))
+        normalized_parts.append(
+            _normalize_body_segment(normalize_core, body[cursor:match.start()], language)
+        )
         normalized_parts.append(match.group(0))
         cursor = match.end()
-    normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:]))
+    normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:], language))
     return "".join(normalized_parts)
 
 
-def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
+def _normalize_unit(
+    normalize_core: Callable[[str], str], text: str, language: str
+) -> str:
     if not text or not text.strip():
         return text
 
@@ -358,11 +414,11 @@ def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
     if not body:
         return text
 
-    normalized = _normalize_body_with_literal_apostrophes(normalize_core, body)
+    normalized = _normalize_body_with_literal_apostrophes(normalize_core, body, language)
     return f"{leading}{normalized}{trailing}"
 
 
-def _cores_of(pieces: list[str]) -> list[str]:
+def _cores_of(pieces: list[str], language: str) -> list[str]:
     """Every core the normalising pass over ``pieces`` will ask NeMo for, in order.
 
     The same functions as the real pass walk the text, with a stand-in that
@@ -375,10 +431,10 @@ def _cores_of(pieces: list[str]) -> list[str]:
         return "-"
 
     for piece in pieces:
-        if piece == _CHAPTER_MARKER or piece.lstrip("\r\n") == "":
+        if piece.startswith(_CHAPTER_MARKER) or piece.lstrip("\r\n") == "":
             continue
         for unit in _split_long_unit(piece):
-            _normalize_unit(record, unit)
+            _normalize_unit(record, unit, language)
     return cores
 
 
@@ -551,7 +607,7 @@ def normalize_text_for_tts(
     output = []
     with _NORMALIZER_LOCK:
         pieces = [piece for piece in _PROTECTED_BOUNDARY_RE.split(text) if piece]
-        missing = list(dict.fromkeys(_cores_of(pieces)))
+        missing = list(dict.fromkeys(_cores_of(pieces, nemo_language)))
         normalizer = None
         if cache is not None and digest is not None:
             missing = [core for core in missing if not cache.holds(digest, core)]
@@ -580,9 +636,12 @@ def normalize_text_for_tts(
 
         for protected_piece in pieces:
             raise_if_stopped()
-            if protected_piece == _CHAPTER_MARKER or protected_piece.lstrip("\r\n") == "":
+            if protected_piece.startswith(_CHAPTER_MARKER) or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue
-            output.extend(_normalize_unit(normalize_core, unit) for unit in _split_long_unit(protected_piece))
+            output.extend(
+                _normalize_unit(normalize_core, unit, nemo_language)
+                for unit in _split_long_unit(protected_piece)
+            )
 
     return "".join(output)

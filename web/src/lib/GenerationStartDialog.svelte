@@ -15,6 +15,7 @@
   } from './generation-start';
   import type { GenerationRun } from './api-models';
   import type { AdmissionProgress } from './generation-admission';
+  import { changedBlockSettings } from './narration-block-settings';
 
   let {
     sessionId,
@@ -89,7 +90,12 @@
               'The selected speech plan changed. Close and reopen generation.'
             );
           preparedPlanRevisionId = result.speech_plan_revision_id;
-          narrationMessage = result.status === 'current' ? '' : result.message;
+          narrationMessage =
+            result.status === 'current'
+              ? ''
+              : result.status === 'preserved' && result.changed_settings?.length
+                ? `${result.message} Changed since: ${changedBlockSettings(result.changed_settings)}.`
+                : result.message;
           narrationReady = true;
         })
         .catch((caught: unknown) => {
@@ -472,8 +478,8 @@
             Regenerates blocks whose recordings no longer match {settingsSourceRunId
               ? 'the saved'
               : 'the current'}
-            voice or settings, plus any missing, edited, or failed blocks. Matching
-            completed recordings are kept.
+            voice, settings or pronunciations, plus any missing, edited, or failed
+            blocks. Matching completed recordings are kept.
           </span>
         </span>
       </label>
@@ -561,6 +567,14 @@
             {settingsSourceRunId ? 'Saved run settings' : 'Current settings'}: {preview
               .settings_summary.service} · {preview.settings_summary.model} · voice
             {preview.settings_summary.voice}
+          </p>
+        {/if}
+        {#if preview.optimization_skipped}
+          <p
+            class="mt-2 text-xs"
+            data-testid="generation-start-optimization-skipped"
+          >
+            {preview.optimization_skipped.message}
           </p>
         {/if}
         {#if preview.provider_preflight?.credential_origin}

@@ -205,6 +205,13 @@ export type TranslationProjectBranch = {
     speech_plan: ProjectReadiness;
     generation: ProjectReadiness;
     exports: { configured: ProjectReadiness; subtitles: ProjectReadiness };
+    tts_route?: {
+      service?: string | null;
+      model?: string | null;
+      voice?: string | null;
+      /** Taken over from defaults, and nobody knows that it speaks this language. */
+      to_confirm?: boolean;
+    };
   };
 };
 
@@ -356,6 +363,8 @@ export type GenerationSummary = {
   plan_source_role?: string | null;
   total: number;
   included_total: number;
+  /** Passages whose selected recording says an older text. */
+  changed_after_recording?: number;
   active_run: GenerationActivitySummary | null;
   assembly: GenerationActivitySummary | null;
 };
@@ -1073,6 +1082,8 @@ export type SettingsPayload = {
   effective: Record<string, unknown>;
   override: Record<string, unknown>;
   global?: Record<string, unknown>;
+  /** Where each value comes from: the project, the workspace, the book. */
+  origins?: Record<string, string>;
   subtitle_profiles?: Record<string, SubtitleLanguageProfile | null>;
   subtitle_automatic_profiles?: Record<string, SubtitleLanguageProfile | null>;
   context?: {
@@ -1597,6 +1608,8 @@ export type AudioTake = {
   }[];
   assembly_silences?: { at_ms: number; duration_ms: number }[];
   is_reused?: boolean;
+  /** Whether it says the words the passage has now. */
+  is_current?: boolean;
 };
 
 type SpeechBlockSourceCue = {
@@ -1642,6 +1655,8 @@ export type GenerationSegment = {
   previous_segment_id?: string | null;
   ordinal: number;
   node_kind: 'paragraph' | 'heading' | 'chapter_marker' | 'subtitle_cue';
+  /** Why it stays a passage of its own; null where it can be merged. */
+  merge_blocked_reason?: string | null;
   paragraph_break_after: boolean;
   speaker?: string | null;
   text: string;
@@ -1688,6 +1703,14 @@ export type GenerationSegment = {
   marked: boolean;
   removed: boolean;
   status: string;
+  /** Why the last attempt gave no recording, in the words of the service. */
+  failure?: {
+    message: string;
+    kind?: string | null;
+    run_id?: string | null;
+    /** A new recording failed, and the passage kept the one before. */
+    kept_previous?: boolean;
+  } | null;
   revision: number;
   takes: AudioTake[];
 };
@@ -1865,6 +1888,15 @@ export type GenerationRun = {
   progress_detail?: string | null;
   pause_requested?: boolean;
   cancel_requested?: boolean;
+  /** Passages without a recording because every attempt failed. */
+  failed_count?: number;
+  /** The first fifty of them, in the order of the book. */
+  failed_segment_ids?: string[];
+  /** Passages whose new recording failed, so that they keep the one before. */
+  kept_previous_count?: number;
+  kept_previous_segment_ids?: string[];
+  /** Their places in the book, counted from 0. */
+  kept_previous_ordinals?: number[];
   settings_hash?: string;
   /** Only on a run that was read in full. */
   settings_snapshot?: Record<string, unknown>;

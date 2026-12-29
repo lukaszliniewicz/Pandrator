@@ -17,7 +17,6 @@ from pandrator.logic.dubbing.srt_utils import (
     clean_caption_markup,
     compose_srt,
     parse_srt,
-    read_caption_text,
     split_speaker_label,
 )
 
@@ -218,7 +217,10 @@ def adopt_subtitle_source_in_session(
                 "imported_cues": metadata.get("imported_cues", 0),
                 "reused": True,
             }
-    text = read_caption_text(path)
+    from pandrator.logic.text_reading import read_text_file
+
+    read = read_text_file(path)
+    text = read.text
     cues = parse_subtitle_source(text, kind)
     content = compose_srt(cues)
     # An immutable content-addressed derivative avoids duplicate uploads, makes
@@ -296,6 +298,7 @@ def adopt_subtitle_source_in_session(
         "revision": 1,
         "source_artifact_id": source.id,
         "imported_cues": len(cues),
+        **read.report,
         "reused": False,
     }
 

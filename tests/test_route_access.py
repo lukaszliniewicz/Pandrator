@@ -384,6 +384,7 @@ FOR_MANAGERS = {
 
 # Reading that finds nothing here, or answers only the account that began the work.
 NOT_FOR_THE_VIEWER = {
+    "GET /sessions/<session_id>/sources/<artifact_id>/left-out",
     "GET /translation-branches/<branch_id>/passages",
     "GET /translation-project-operations/<operation_id>",
     "GET /workflow-plans/<plan_id>",

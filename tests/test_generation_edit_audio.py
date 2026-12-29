@@ -332,6 +332,11 @@ def test_cancel_queued_replacement_releases_temporary_pause(case):
     generation = case.app.extensions["pandrator"]["generation"]
     result = generation.cancel(child["id"])
     assert result["status"] == "canceled"
+    # No queue transition releases the parent in its own transaction.
+    with case.database.session() as session:
+        assert session.get(GenerationRun, child["id"]).resume_source_on_completion
+        assert session.get(GenerationRun, original["id"]).status == "pausing"
+    case.app.extensions["pandrator"]["jobs"].reconcile()
     with case.database.session() as session:
         root = session.get(GenerationRun, original["id"])
         assert root.status == "queued"
@@ -371,6 +376,7 @@ def test_cancel_last_replacement_transfers_resume_to_waiting_sibling(case):
                          speech_plan_revision_id=revision)
     generation = case.app.extensions["pandrator"]["generation"]
     generation.cancel(second["id"])
+    case.app.extensions["pandrator"]["jobs"].reconcile()
     with case.database.session() as session:
         assert session.get(GenerationRun, original["id"]).pause_requested
         assert session.get(GenerationRun, first["id"]).resume_source_on_completion
@@ -412,6 +418,7 @@ def test_terminal_replacement_waits_for_resumed_sibling(
             assert worker.run_once()
     elif terminal == "canceled":
         generation.cancel(second["id"])
+        services["jobs"].reconcile()
     else:
         with case._fake_tts([], [], batch_size=1):
             assert worker.run_once()
@@ -501,6 +508,7 @@ def test_running_sibling_consumes_permission_transferred_after_claim(case, edite
                 Job, first["job_id"]
             ).payload_json
         generation.cancel(second["id"])
+        handlers.jobs.reconcile()
         with case.database.session() as session:
             assert session.get(GenerationRun, first["id"]).resume_source_on_completion
             assert session.get(Job, first["job_id"]).payload_json[
@@ -1441,6 +1449,29 @@ def test_reconcile_copies_the_same_takes_as_the_full_scan(case, monkeypatch):
     # Batches of two make every batched load span several batches, as a long plan does.
     monkeypatch.setattr(generation_edit_audio, "_BATCH", 2)
     assert _reconcile_outcome(case, inherit_edit_copy_audio, revision_id) == expected
+
+
+@pytest.mark.usefixtures("host_execution_actor")
+def test_a_reconcile_after_the_run_ended_keeps_its_pronunciation_setting(case):
+    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.pronunciations import PronunciationLibrary
+
+    revision_id = _build_edit_copy_with_two_ancestors(case)
+    with case.database.immediate_session() as session:
+        for run in session.scalars(select(GenerationRun)):
+            run.status = "completed"
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "text": {"apply_reviewed_pronunciations": False},
+            }
+    PronunciationLibrary(case.database).create(
+        {"source_form": "Sentence", "phonetic": "sentens", "language": "und", "status": "reviewed"}
+    )
+
+    outcome = _reconcile_outcome(case, inherit_edit_copy_audio, revision_id)
+
+    # The late recording that matches its unchanged plain text stays current.
+    assert outcome["segments"][2] == ("completed", False)
 
 
 @pytest.mark.usefixtures("host_execution_actor")

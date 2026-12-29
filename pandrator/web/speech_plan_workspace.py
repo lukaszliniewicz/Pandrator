@@ -34,9 +34,31 @@ from .speech_plan_context import (
     plan_signature,
     signature_matches,
 )
+from .speech_plan_state import plan_is_reviewed
 
 if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
+
+
+def _wording_cannot_be_rewritten(
+    snapshot: Mapping[str, Any], rows: Collection[m.GenerationSegment]
+) -> bool:
+    """Whether a model may not rewrite this plan's words while they are spoken.
+
+    Speech markup points at exact words, and a cast was worked out from them. A run
+    with a model set to rewrite them would stop instead.
+    """
+
+    text = adapt_runtime_settings("text", dict(snapshot.get("text") or {}))
+    if not text.get("llm_tts_optimization"):
+        return False
+    cast_analysis = (
+        (snapshot.get("tts") or {}).get("casting_enabled")
+        and str(text.get("llm_tts_annotation_mode") or "off") != "off"
+    )
+    return bool(cast_analysis) or any(
+        (row.speech_plan_json or {}).get("speech_xml") for row in rows
+    )
 
 
 def freeze_speech_snapshot(
@@ -44,7 +66,8 @@ def freeze_speech_snapshot(
     revision_id: str,
     snapshot: dict[str, Any],
     *,
-    explicit: bool = False,
+    preserve_words: bool = False,
+    guard_revision: bool = False,
     allow_without_speaker_plan: bool = False,
     segment_ids: Collection[str] | None = None,
     cast_segment_ids: Collection[str] | None = None,
@@ -75,6 +98,10 @@ def freeze_speech_snapshot(
     With casting on, a revision that lost its lineage's speaker plan refuses the
     freeze unless it was acknowledged (``allow_without_speaker_plan`` for the
     request that acknowledges it).
+    ``preserve_words`` freezes the wording for a run that repeats exact words
+    from an existing run or settings source. ``guard_revision`` is for a start that
+    names the revision: the run is refused if the plan is edited before it begins,
+    and an unedited plan's wording stays open.
     ``_parsed_markup`` is shared with the cast freeze and the boundary freeze,
     so a block's markup is parsed once for both; without one each freeze keeps
     its own memo.
@@ -166,17 +193,15 @@ def freeze_speech_snapshot(
         and not int((snapshot.get("audio") or {}).get("voice_change_silence_ms") or 0)
         and len(segments) < len(active_rows)
     )
-    performance_frozen = bool(
-        revision is not None and freeze_generation_performance_snapshot(
-            session, revision_id, snapshot, cast_segment_ids=cast_segment_ids,
-            _cast_freeze_segment_ids=requested_ids if narrowed else None,
-            _missing_selection=_missing_audible_selection,
-            _root_binding=bind_root if defer_root else None,
-            _carried_snapshot=_carried_cast_snapshot,
-            refuse_review=True, review_scope=segment_ids,
-            _parsed_markup=parsed_markup,
-            _plan_signature=_plan_signature,
-        )
+    freeze_generation_performance_snapshot(
+        session, revision_id, snapshot, cast_segment_ids=cast_segment_ids,
+        _cast_freeze_segment_ids=requested_ids if narrowed else None,
+        _missing_selection=_missing_audible_selection,
+        _root_binding=bind_root if defer_root else None,
+        _carried_snapshot=_carried_cast_snapshot,
+        refuse_review=True, review_scope=segment_ids,
+        _parsed_markup=parsed_markup,
+        _plan_signature=_plan_signature,
     )
     if defer_root and not snapshot.get("generation_control_snapshot"):
         snapshot["tts"] = bind_root(session, tts, True)
@@ -198,16 +223,19 @@ def freeze_speech_snapshot(
     if narrowed:
         # Cut after the pause map, which reads every block's adopted markup.
         narrow_performance_snapshot(snapshot, requested_ids)
-    if revision is not None and (
-        explicit or performance_frozen or session.get(m.SpeechPlanReview, revision_id)
-        or (revision.settings_json or {}).get("_prepared_for_review")
-    ):
-        snapshot["speech_plan_frozen"] = True
+    frozen = revision is not None and (
+        preserve_words
+        or plan_is_reviewed(session, revision)
+        or _wording_cannot_be_rewritten(snapshot, active_rows)
+    )
+    if revision is not None and (frozen or guard_revision):
         snapshot["speech_plan_signature"] = (
             _plan_signature
             if _plan_signature is not None
             else plan_signature(session, revision_id)
         )
+    if frozen:
+        snapshot["speech_plan_frozen"] = True
         snapshot["text"] = {
             **dict(snapshot.get("text") or {}),
             "llm_tts_optimization": False,

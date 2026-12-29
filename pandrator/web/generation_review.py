@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON, UNDO_REPAIR_REASON
+from pandrator.logic.sentence_ends import AFTER_SENTENCE_RE
 
 from . import plan_blocks
 from .access.contracts import ProjectAction
@@ -109,6 +110,7 @@ def _reuse_counts() -> dict[str, int]:
         "generation_settings_changed": 0,
         "voice_reference_changed": 0,
         "performance_changed": 0,
+        "pronunciation_changed": 0,
         "not_generated": 0,
         "identity_unknown": 0,
     }
@@ -121,6 +123,7 @@ _REUSE_BUCKET_BY_REASON = {
     "generation_settings_changed": "generation_settings_changed",
     "voice_reference_changed": "voice_reference_changed",
     "performance_changed": "performance_changed",
+    "pronunciation_changed": "pronunciation_changed",
     "not_completed": "not_generated",
     "audio_unavailable": "not_generated",
     "audio_identity_unknown": "identity_unknown",
@@ -138,7 +141,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
     active block that is not reusable, and the four buckets beside it
     (settings changed, not generated, identity unknown, and reusable) add up to
     the active block count. A block that was never generated is *not* a settings
-    change.
+    change; a corrected pronunciation is counted as one.
     """
     from .workspace_settings import WorkspaceSettingsService
 
@@ -186,8 +189,10 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                     frozen_by_run,
                     take_reuse_reason,
                 )
+                from .pronunciation_marks import PronunciationMarks
 
                 audio_identity = AudioIdentityContext(session, _identity_snapshot)
+                pronunciations: dict[tuple[str, bool], PronunciationMarks] = {}
                 # A run speaks for the blocks it froze; the rest are counted
                 # under the run's settings with the cast and the speaker plan
                 # as they are now, as the block list judges them.
@@ -217,6 +222,8 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                         GenerationSegment.voice_id,
                         GenerationSegment.text,
                         GenerationSegment.optimized_text,
+                        GenerationSegment.optimization_status,
+                        GenerationSegment.optimization_source_hash,
                     ),
                 ).where(
                     GenerationSegment.plan_revision_id.in_(ids),
@@ -259,9 +266,12 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                         and take.status == "completed"
                         and artifact is not None
                     )
+                    # A block the run did not freeze is judged as a new start would
+                    # find it, pronunciations included.
+                    inside = frozen_by_run(_identity_snapshot, run_scope, segment)
                     if not complete:
                         expected: dict[str, Any] = {}
-                    elif frozen_by_run(_identity_snapshot, run_scope, segment):
+                    elif inside:
                         expected = audio_identity.for_segment(segment)
                     else:
                         if current_identity is None:
@@ -269,7 +279,18 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                                 session, settings_beyond_scope(_identity_snapshot)
                             )
                         expected = current_identity.for_segment(segment)
-                    reason = take_reuse_reason(segment, take, artifact, expected)
+                    marks_key = (segment.plan_revision_id, inside)
+                    if complete and marks_key not in pronunciations:
+                        pronunciations[marks_key] = PronunciationMarks(
+                            session,
+                            segment.plan_revision_id,
+                            _identity_snapshot
+                            if inside
+                            else settings_beyond_scope(_identity_snapshot),
+                        )
+                    reason = take_reuse_reason(
+                        segment, take, artifact, expected, pronunciations.get(marks_key),
+                    )
                     values = counts[segment.plan_revision_id]
                     bucket = _REUSE_BUCKET_BY_REASON.get(reason, "identity_unknown")
                     values[bucket] = values.get(bucket, 0) + 1
@@ -297,6 +318,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                     values["generation_settings_changed"]
                     + values["voice_reference_changed"]
                     + values["performance_changed"]
+                    + values["pronunciation_changed"]
                 )
                 reuse_fields: dict[str, Any] = {
                     "reusable_segment_count": values["reusable"],
@@ -307,6 +329,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                     "generation_settings_changed_segment_count": values["generation_settings_changed"],
                     "voice_reference_changed_segment_count": values["voice_reference_changed"],
                     "performance_changed_segment_count": values["performance_changed"],
+                    "pronunciation_changed_segment_count": values["pronunciation_changed"],
                     "not_generated_segment_count": values["not_generated"],
                     "identity_unknown_segment_count": values["identity_unknown"],
                     # Alias of settings_changed_segment_count, kept for clients
@@ -326,6 +349,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                     "generation_settings_changed_segment_count": None,
                     "voice_reference_changed_segment_count": None,
                     "performance_changed_segment_count": None,
+                    "pronunciation_changed_segment_count": None,
                     "not_generated_segment_count": None,
                     "identity_unknown_segment_count": None,
                     "audio_settings_stale_segment_count": None,
@@ -440,7 +464,7 @@ def resolve_split_boundary(segment: GenerationSegment, boundary: dict[str, Any],
     elif key == "after_sentence":
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError("The sentence number must be a positive integer.")
-        endings = list(re.finditer(r'[.!?。！？؟։…]+["”’»」』）)]*(?=\s|$)', text))
+        endings = list(AFTER_SENTENCE_RE.finditer(text))
         if value > len(endings):
             raise ValueError("The selected sentence boundary does not exist.")
         cursor = endings[value - 1].end()

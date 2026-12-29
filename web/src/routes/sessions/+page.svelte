@@ -229,8 +229,6 @@
   });
 </script>
 
-<svelte:head><title>Projects — Pandrator</title></svelte:head>
-
 <div class="mx-auto max-w-7xl">
   <header class="flex flex-wrap items-end justify-between gap-5">
     <div>

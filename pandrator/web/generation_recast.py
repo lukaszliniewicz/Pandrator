@@ -589,7 +589,7 @@ def prepare_recast(
         if not blocked:
             try:
                 freeze_speech_snapshot(
-                    session, revision_id, snapshot, explicit=True, cast_segment_ids=[]
+                    session, revision_id, snapshot, preserve_words=True, cast_segment_ids=[]
                 )
                 current_settings = performance_runtime_settings(snapshot)
             except ValueError as error:
@@ -598,9 +598,23 @@ def prepare_recast(
         frozen = snapshot.get("generation_control_snapshot") or {}
         entries = frozen.get("segments") or {}
         provenance = _recorded_snapshots(session, session_id, recorded)
-        recorded_segments = _load(
-            session, m.GenerationSegment, [value[3] for value in provenance.values()]
+        # Each recording belongs to the plan revision of the run that made it;
+        # a segment ID in a later revision's listing is a different row.
+        provenance_runs = _load(
+            session, m.GenerationRun, [value[2] for value in provenance.values()]
         )
+        by_revision: dict[str, list[str]] = {}
+        for value in provenance.values():
+            run = provenance_runs.get(value[2])
+            # A recording copied with its project has no run here; its block is one
+            # of those the plan lists now.
+            recorded_revision_id = run.plan_revision_id if run is not None else revision_id
+            by_revision.setdefault(recorded_revision_id, []).append(value[3])
+        recorded_segments: dict[str, Any] = {}
+        for recorded_revision_id, block_ids in by_revision.items():
+            recorded_segments.update(
+                plan_blocks.blocks_in_revision(session, recorded_revision_id, block_ids)
+            )
         context = AudioIdentityContext(session, snapshot)
         counts = {
             key: {
@@ -669,7 +683,7 @@ def prepare_recast(
                     historical_contexts[executor] = AudioIdentityContext(session, old_snapshot)
                     historical_snapshot_hashes[executor] = stable_hash(old_snapshot)
                 old_identity = actual_identity
-                recorded_segment = recorded_segments.get(recorded_segment_id)
+                recorded_segment = recorded_segments.get(recorded_segment_id or segment.id)
                 current_old_identity = (
                     historical_contexts[executor].for_segment(recorded_segment)
                     if recorded_segment

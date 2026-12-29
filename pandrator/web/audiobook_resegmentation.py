@@ -286,7 +286,13 @@ def project_split_markup(
             start=left,
             end=right,
             characters=characters,
-            boundary_after="continuation" if index == 0 else parsed.boundary_after,
+            boundary_after="continuation"
+            if index == 0
+            # A title's own chapter end gets the title's pause. The prose cut off
+            # it is no title, and must not end a chapter.
+            else "paragraph"
+            if segment.node_kind == "chapter_marker" and parsed.boundary_after == "chapter"
+            else parsed.boundary_after,
             include_end_events=index == 1,
         )
     projected_events = sum(
@@ -382,8 +388,8 @@ def prepare_resegmentation(
     selected = rows[first : first + len(ids)]
     if [row.id for row in selected] != ids:
         raise ValueError("Select contiguous segments in reading order.")
-    if any(row.node_kind in {"chapter_marker", "heading"} for row in selected):
-        raise ValueError("Resegment prose within a chapter; keep headings separate.")
+    if any(row.node_kind in plan_blocks.HEADING_NODE_KINDS for row in selected):
+        raise ValueError(plan_blocks.HEADING_RESEGMENT_REASON)
     for field in ("voice", "voice_id", "language", "speaker"):
         if len({getattr(row, field) for row in selected}) > 1:
             raise ValueError(

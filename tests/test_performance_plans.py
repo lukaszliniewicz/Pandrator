@@ -806,9 +806,15 @@ def test_real_generation_runner_applies_frozen_performance_to_each_short_request
 ):
     from pydub import AudioSegment
 
+    from pandrator.web.pronunciations import PronunciationLibrary
     from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
 
     adopt(case, edit(case, create(case)))
+    # The performance directs the words it was adopted for: a respelling waits.
+    PronunciationLibrary(case["services"]["database"]).create(
+        {"source_form": "defeat", "phonetic": "dih-feet", "language": "und",
+         "status": "reviewed"}
+    )
     service = case["services"]["generation"]
     handlers = case["services"]["workflow_handlers"]
     started = service.start(

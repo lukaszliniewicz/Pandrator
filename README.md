@@ -29,10 +29,10 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.1/PandratorManager-0.9.43-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.1/PandratorManager-0.9.43-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.2/PandratorManager-0.9.43-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.22.2/PandratorManager-0.9.43-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.22.1 / Manager 0.9.43
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.22.2 / Manager 0.9.43
 
 Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NVIDIA card Ubuntu 22.04 and Debian 12 also work. Reserve about 5 GB of free disk space for a first setup; a graphics card is optional.
 
@@ -40,16 +40,16 @@ Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NV
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.22.1
+## New in 0.22.2
 
-- **Sound, captions and picture stay in step**, also when the sound starts late, has gaps or was cut hundreds of times.
-- **Voices are told apart** in transcriptions with Whisper, Parakeet and Qwen.
-- **Subtitles.** Captions that are too fast, too long or too short are marked, and a translation opens beside its source.
-- **Long books.** Go to a passage by its number, find words in it, and let the page follow the voice.
-- **Nothing lost by accident.** Settings keep only what you changed, and a project moved to the trash comes back with one click.
-- **Several languages at once** make only the recordings that are missing or changed.
+- **Nothing left out unseen.** After cleaning, Pandrator lists what it left out of the narration and why, and one click puts a passage back.
+- **Books.** Paragraphs in PDFs stay whole, chapters are found in more books, and an audiobook takes title, author and cover from the EPUB.
+- **One bad passage** is marked with its reason, and the rest of the book goes on.
+- **Corrected a pronunciation?** Exactly the passages with that word are offered again.
+- **More languages.** Sentences stay whole in Hindi, Arabic, Urdu and others, and files in older encodings can be imported.
+- **Long work** goes on after the computer has been asleep, and Pandrator can tell you when it is done.
 
-The database does not change if you come from 0.21 or 0.22. See the [0.22.1 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.1) and [detailed changes](docs/release-changes-0.22.1.md). [0.22.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.0) made the first installation end with a spoken sentence and updates safer. **If your XTTS v2 is older than that, update it too.** [0.21.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.3) gave chapters their pauses and kept interrupted work. [0.21.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.1) corrected faults that lost text, edits or work: **if an audiobook made before it lacks a passage, clean the source again.** [0.21.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) shows which voice models suit your computer and brings in translations you have already approved; its first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead.
+The database does not change if you come from 0.21 or 0.22. See the [0.22.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.2) and [detailed changes](docs/release-changes-0.22.2.md). [0.22.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.1) keeps sound, captions and picture in step and tells speakers apart. [0.22.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.0) made the first installation end with a spoken sentence and updates safer. **If your XTTS v2 is older than that, update it too.** [0.21.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.3) gave chapters their pauses and kept interrupted work. [0.21.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.1) corrected faults that lost text, edits or work: **if an audiobook made before it lacks a passage, clean the source again.** [0.21.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) shows which voice models suit your computer and brings in translations you have already approved; its first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead.
 
 ## Try your first workflow
 
@@ -65,9 +65,10 @@ The database does not change if you come from 0.21 or 0.22. See the [0.22.1 rele
 
 Local models download separately on first setup; speed and memory requirements
 vary by engine and hardware. The Manager shows the available compute options.
-The Windows launcher is currently unsigned, so Windows may show an unknown
-publisher warning; the [installation guide](docs/getting-started/installation.md)
-explains this and the release checksums.
+The Windows launcher is not signed yet, so Windows may show **Windows protected
+your PC**: choose **More info**, then **Run anyway**. The
+[installation guide](docs/getting-started/installation.md) explains this and how
+to compare the checksum first.
 
 ### Choosing your first speech model
 

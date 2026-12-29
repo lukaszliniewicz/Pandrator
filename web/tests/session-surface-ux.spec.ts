@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function fixture(page: Page, reviewed = false) {
+async function fixture(page: Page, reviewed = false, sources: object[] = []) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
@@ -62,7 +62,7 @@ async function fixture(page: Page, reviewed = false) {
         workflow_kind: 'audiobook',
         workflow_preset: 'default',
         revision: 1,
-        sources: [],
+        sources,
         stages: [
           {
             number: 1,
@@ -208,5 +208,120 @@ test('generation has one primary opener and diagnostics do not crowd the card', 
   ).toBeVisible();
   await expect(details).toContainText('1,200');
   await expect(details.getByLabel('Model example-model')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+const SOURCE = {
+  id: 'source-1',
+  role: 'upload',
+  kind: 'text',
+  state: 'current',
+  relative_path: 'sources/book.txt',
+  filename: 'book.txt'
+};
+
+/** Answers the starts of a narration one after the other, and notes them; `held` keeps every answer but the first back. */
+async function answerStarts(
+  page: Page,
+  id: string,
+  errors: object[],
+  held?: Promise<void>
+) {
+  const bodies: Record<string, unknown>[] = [];
+  await page.route(
+    `**/api/v1/sessions/${id}/stages/generate_audio/run`,
+    async (route) => {
+      bodies.push(route.request().postDataJSON());
+      if (bodies.length > 1) await held;
+      const error = errors.shift();
+      if (error) await route.fulfill({ status: 409, json: { error } });
+      else
+        await route.fulfill({
+          status: 202,
+          json: { id: 'job-1', kind: 'workflow.run', status: 'queued' }
+        });
+    }
+  );
+  return bodies;
+}
+
+test('edited blocks are kept or prepared again as the person says', async ({
+  page
+}) => {
+  const { id, errors } = await fixture(page, true, [SOURCE]);
+  const refusal = {
+    code: 'speech_plan_settings_changed',
+    message: 'The text settings changed.',
+    details: {
+      changed_settings: ['max_sentence_length', 'max_segment_words', 'language']
+    }
+  };
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const bodies = await answerStarts(page, id, [refusal, refusal], held);
+  await page.goto(`/sessions/${id}`);
+  await page
+    .getByRole('button', { name: 'Automatic workflow', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Generate audio segments', exact: true })
+    .click();
+  const question = page.getByRole('dialog', {
+    name: 'Generate with the selected text?'
+  });
+  await expect(question).toContainText('Changed since: block length, language');
+  await question
+    .getByRole('button', { name: 'Generate with selected text' })
+    .click();
+  await expect(question).toBeHidden();
+  await expect.poll(() => bodies.length).toBe(2);
+  expect(bodies[1].reuse_stages).toEqual(['prepare_text']);
+  release();
+  // The second start is refused again, and this time the blocks are renewed.
+  await question.getByRole('button', { name: 'Refresh text first' }).click();
+  await expect.poll(() => bodies.length).toBe(3);
+  expect(bodies[2].rerun_stages).toEqual(['prepare_text']);
+  expect(bodies[2].reuse_stages).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test('a voice taken over from the defaults is asked about once', async ({
+  page
+}) => {
+  const { id, errors } = await fixture(page, true, [SOURCE]);
+  const bodies = await answerStarts(page, id, [
+    {
+      code: 'speech_voice_not_confirmed',
+      message: 'The voice was taken over from your defaults.',
+      details: {
+        route: { service: 'xtts', model: 'v2', voice: 'Ana' },
+        language: 'de'
+      }
+    }
+  ]);
+  await page.goto(`/sessions/${id}`);
+  await page
+    .getByRole('button', { name: 'Automatic workflow', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Generate audio segments', exact: true })
+    .click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Which voice speaks German?'
+  });
+  await expect(question).toContainText(
+    'The voice Ana was taken over from your defaults.'
+  );
+  await question.getByRole('button', { name: 'Keep this one' }).click();
+  await expect.poll(() => bodies.length).toBe(2);
+  expect(bodies[0].ask_about_voice).toBe(true);
+  const saved = await (
+    await page.request.get(`/api/v1/sessions/${id}/settings/tts`)
+  ).json();
+  expect(saved.override).toMatchObject({
+    service: 'xtts',
+    model: 'v2',
+    voice: 'Ana'
+  });
   expect(errors).toEqual([]);
 });

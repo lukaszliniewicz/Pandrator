@@ -33,18 +33,20 @@ from .models import (
 )
 from .projects.identity import session_project
 from .projects.source_identity import source_creation_workspace
+from .speech_plan_state import (
+    INFERRED_LANGUAGE_KEY,
+    PREPARATION_SETTINGS_KEY,
+    narration_options,
+    narration_preparation_settings,
+)
 from .workflow_source_context import GenerationPlanStoreProtocol as GenerationPlanStoreProtocol
 from .workflow_source_context import Progress as Progress
 from .workflow_source_context import (
     SourceCleaningProgressFactoryProtocol as SourceCleaningProgressFactoryProtocol,
 )
 from .workflow_source_context import SourceWorkflowContext as SourceWorkflowContext
-from .workflow_stages import _generation_segmentation_settings
 
 logger = logging.getLogger(__name__)
-
-# Where a prepared text records the settings that decided its blocks.
-PREPARATION_SETTINGS_KEY = "preparation_settings"
 
 
 def _check_source_ingress(
@@ -676,93 +678,6 @@ def narration_speech_settings(
     return {"service": "XTTS"}
 
 
-def _narration_options(
-    settings: Mapping[str, Any],
-    captured_tts: Mapping[str, Any],
-    budget: Mapping[str, Any],
-    source_language: str,
-    workflow_kind: str | None,
-) -> dict[str, Any]:
-    """The options the preprocessor cuts a narration text with."""
-    from .settings_policy import BUILTIN_DEFAULTS
-
-    text_defaults = BUILTIN_DEFAULTS["text"]
-    return {
-        "language": source_language,
-        # Segmentation is intentionally provider-independent.  This
-        # selects the shared multilingual sentence tokenizer only.
-        "tts_service": "XTTS",
-        "audiobook_preparation": workflow_kind == "audiobook",
-        "audiobook_dialogue_flow": settings.get(
-            "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
-        ),
-        "audiobook_sentence_packing": settings.get(
-            "audiobook_sentence_packing",
-            text_defaults["audiobook_sentence_packing"],
-        ),
-        "audiobook_sentence_packing_threshold": settings.get(
-            "audiobook_sentence_packing_threshold",
-            text_defaults["audiobook_sentence_packing_threshold"],
-        ),
-        "audiobook_dialogue_merge_allowed": not bool(captured_tts.get("casting_enabled")),
-        # XTTS remains the tokenizer choice for language-aware
-        # splitting; the captured provider budget controls only
-        # the target length.
-        "max_sentence_length": budget["target_chars"],
-        "max_segment_words": budget.get("target_words"),
-        "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
-        "enable_sentence_appending": bool(
-            settings.get(
-                "enable_sentence_appending",
-                text_defaults["enable_sentence_appending"],
-            )
-        ),
-        "enable_nemo_normalization": bool(
-            settings.get(
-                "enable_nemo_normalization",
-                text_defaults["enable_nemo_normalization"],
-            )
-        ),
-        "remove_diacritics": bool(
-            settings.get("remove_diacritics", text_defaults["remove_diacritics"])
-        ),
-        "remove_quotation_marks": bool(
-            settings.get(
-                "remove_quotation_marks",
-                text_defaults["remove_quotation_marks"],
-            )
-        ),
-        "normalize_all_caps": bool(
-            settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
-        ),
-    }
-
-
-def narration_preparation_settings(
-    settings: Mapping[str, Any],
-    captured_tts: Mapping[str, Any],
-    budget: Mapping[str, Any],
-    source_language: str,
-    workflow_kind: str | None,
-) -> dict[str, Any]:
-    """The settings that decide which blocks Segment narration makes of a text.
-
-    The preprocessor's options, and the settings the plan digest covers. Voice,
-    model and service are not among them: they count only through the lengths
-    they give a block. The value survives JSON, so a recorded one compares equal
-    to a fresh one.
-    """
-    compared = {
-        **_generation_segmentation_settings(dict(settings)),
-        "clause_silence_ms": settings.get("clause_silence_ms"),
-        **_narration_options(settings, captured_tts, budget, source_language, workflow_kind),
-    }
-    # The options carry the budget's lengths; the rest of it explains them. The
-    # service is always the same one.
-    del compared["audiobook_chunk_budget"], compared["tts_service"]
-    return json.loads(json.dumps(compared, default=str))
-
-
 def segment_narration(
     *,
     text: str,
@@ -820,7 +735,7 @@ def segment_narration(
                 text,
                 {
                     "source_file": str(source_path),
-                    **_narration_options(
+                    **narration_options(
                         settings, captured_tts, budget, source_language, workflow_kind
                     ),
                 },
@@ -876,6 +791,7 @@ def prepare_text(
     )
 
     from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
+    from pandrator.logic.dubbing.text_units import infer_cjk_language
 
     settings = dict(payload.get("settings") or {})
     if source_path.suffix.lower() not in {".txt", ".md"}:
@@ -887,7 +803,16 @@ def prepare_text(
         source_artifact_id,
         require_metadata=requires_source_metadata,
     )
-    text = source_path.read_text(encoding="utf-8-sig")
+    from pandrator.logic.text_reading import read_text_file
+
+    text_read = read_text_file(source_path)
+    text = text_read.text
+    damaged_note = (
+        f"Characters that could not be read in the text file: {text_read.damaged}. "
+        "Each appears as \ufffd. Check the text, or save the file as UTF-8 and prepare it again."
+        if text_read.damaged
+        else ""
+    )
     _check_text_preparation_access(
         context,
         session_id,
@@ -896,8 +821,14 @@ def prepare_text(
     )
     record = context._session_record(session_id)
     source_language = str(record.source_language or "auto")
+    inferred_language = ""
+    effective_language = source_language
+    if source_language.strip().lower() in {"auto", ""}:
+        inferred_language = infer_cjk_language(text)
+        if inferred_language:
+            effective_language = inferred_language
     captured_tts = narration_speech_settings(payload, settings)
-    budget = audiobook_chunk_budget(settings, captured_tts, source_language)
+    budget = audiobook_chunk_budget(settings, captured_tts, effective_language)
     _forward_text_preparation_progress(
         context,
         session_id,
@@ -957,7 +888,7 @@ def prepare_text(
             settings=settings,
             captured_tts=captured_tts,
             budget=budget,
-            source_language=source_language,
+            source_language=effective_language,
             workflow_kind=record.workflow_kind,
             supplied_markup=supplied_markup,
             characters=characters,
@@ -1007,7 +938,7 @@ def prepare_text(
     artifact_settings = dict(settings)
     artifact_settings["_audiobook_chunk_budget"] = deepcopy(budget)
     preparation_settings = narration_preparation_settings(
-        settings, captured_tts, budget, source_language, record.workflow_kind
+        settings, captured_tts, budget, effective_language, record.workflow_kind
     )
     _forward_text_preparation_progress(
         context,
@@ -1086,7 +1017,9 @@ def prepare_text(
             metadata={
                 "segment_count": len(prepared),
                 "segmentation": segmentation,
+                **text_read.report,
                 PREPARATION_SETTINGS_KEY: preparation_settings,
+                **({INFERRED_LANGUAGE_KEY: inferred_language} if inferred_language else {}),
             },
             _prepared=prepared_registration,
         )
@@ -1127,7 +1060,9 @@ def prepare_text(
             "segmentation_budget": budget,
             **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
             **({"not_carried": not_carried} if not_carried else {}),
+            **({"report": text_read.report} if text_read.report else {}),
+            **({"warnings": [damaged_note]} if damaged_note else {}),
         }
 
-    progress(1.0, "Narration segments ready")
+    progress(1.0, " ".join(["Narration segments ready.", damaged_note]) if damaged_note else "Narration segments ready")
     return result

@@ -8,11 +8,9 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 from typing import Any
 
+from .headings import STANDALONE_CHAPTER_RE, is_pdf_numbered_heading
 from .models import SourceBlock, SourceDocument
 from .pdf_native_layout import (
-    _CHAPTER_RE,
-    _MAJOR_SECTION_RE,
-    _NUMBERED_HEADING_RE,
     _is_explicit_chapter_heading_text,
     _is_major_section_heading_text,
     _is_structural_heading_text,
@@ -53,13 +51,59 @@ _COPYRIGHT_RE = re.compile(
 )
 
 
-_NON_NARRATIVE_HEADING_RE = re.compile(
-    r"^(?:(?:select\s+)?(?:bibliography|references|works cited|index|glossary|"
+_NON_NARRATIVE_PHRASES = (
+    r"(?:select\s+)?(?:bibliography|references|works cited|index|glossary|"
     r"notes?|footnotes?|endnotes?|colophon|copyright|list of abbreviations|abbreviations)|"
-    r"(?:other\s+)?works\s+(?:by|about)|"
-    r"(?:wykaz|spis)\s+skr[oó]t[oó]w|ключи|.*(?:мини[-*])?словар\w*)\b",
+    r"(?:other\s+)?works\s+(?:by|about)(?:\s+[\w-]+){0,3}|"
+    r"(?:wykaz|spis)\s+skr[oó]t[oó]w|ключи|.*(?:мини[-*])?словар\w*"
+)
+_NON_NARRATIVE_HEADING_RE = re.compile(
+    rf"^(?:{_NON_NARRATIVE_PHRASES})$",
     re.IGNORECASE,
 )
+_NON_NARRATIVE_HEADING_PHRASE_RE = re.compile(
+    rf"^(?:{_NON_NARRATIVE_PHRASES})\b",
+    re.IGNORECASE,
+)
+
+
+def _is_non_narrative_heading(
+    text: str,
+    *,
+    font_ratio: float,
+    y0: float,
+    is_content_opener: bool,
+    has_weight: bool,
+) -> bool:
+    """Two ways in: the phrase alone with size or place, or with a short tail
+    and no sentence end with size or weight."""
+    phrase_only = bool(
+        _NON_NARRATIVE_HEADING_RE.fullmatch(re.sub(r"\s*[:：]$", "", text))
+    )
+    phrase_match = _NON_NARRATIVE_HEADING_PHRASE_RE.match(text)
+    tail_words = (
+        len(text.split()) - len(phrase_match.group(0).split())
+        if phrase_match
+        else -1
+    )
+    phrase_with_tail = bool(
+        phrase_match
+        and 0 <= tail_words <= 8
+        and not re.search(r"[.!?…]$", text)
+    )
+    heading_place = font_ratio >= 1.15 or y0 < 0.35 or is_content_opener
+    heading_weight = font_ratio >= 1.15 or has_weight
+    return (phrase_only and heading_place) or (phrase_with_tail and heading_weight)
+
+
+def _has_heading_weight(block: SourceBlock) -> bool:
+    """Whether the block is set in a heavier weight than body type."""
+    fonts = block.attributes.get("fonts") or []
+    names = " ".join(str(font).lower() for font in fonts)
+    return any(
+        marker in names
+        for marker in ("bold", "black", "heavy", "semibold", "demi")
+    )
 
 
 _LATIN_LANGUAGE_STOPWORDS = {
@@ -302,10 +346,16 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             explicit_chapter and (block.page or 0) in chapter_outline_pages
         )
         numbered_heading = (
-            short and not likely_footnote and bool(_NUMBERED_HEADING_RE.match(text))
+            short and not likely_footnote and is_pdf_numbered_heading(text)
         )
         major_section = short and _is_major_section_heading_text(text)
-        non_narrative_section = short and bool(_NON_NARRATIVE_HEADING_RE.match(text))
+        non_narrative_section = short and _is_non_narrative_heading(
+            text,
+            font_ratio=font_ratio,
+            y0=y0,
+            is_content_opener=is_content_opener,
+            has_weight=_has_heading_weight(block),
+        )
         if short and font_ratio >= 1.45:
             heading_score += 0.65
             heading_reasons.append("substantially_larger_than_body_font")
@@ -841,6 +891,17 @@ def _annotate_page_continuations(document: SourceDocument) -> None:
             blocks_by_page[block.page].append(block)
 
     non_narrative_pages = _non_narrative_page_span(blocks_by_page)
+    book_words = {
+        word.lower()
+        for block in document.blocks
+        for word in re.findall(r"[^\W\d_]+", block.text, re.UNICODE)
+    }
+    # Words the book prints with a hyphen inside a line.
+    hyphenated = {
+        word.lower()
+        for block in document.blocks
+        for word in re.findall(r"(?<![^\W\d_])[^\W\d_]+(?:-[^\W\d_]+)+", block.text)
+    }
     pages = sorted(blocks_by_page)
     for previous_page, current_page in pairwise(pages):
         if current_page != previous_page + 1:
@@ -855,7 +916,9 @@ def _annotate_page_continuations(document: SourceDocument) -> None:
             continue
         if _has_structural_separator_before(blocks_by_page[current_page], current):
             continue
-        continuation = _page_continuation_details(previous, current)
+        continuation = _page_continuation_details(
+            previous, current, book_words, hyphenated
+        )
         if continuation is None:
             continue
         mode, reasons = continuation
@@ -988,7 +1051,10 @@ def _is_structural_page_separator(block: SourceBlock) -> bool:
 
 
 def _page_continuation_details(
-    previous: SourceBlock, current: SourceBlock
+    previous: SourceBlock,
+    current: SourceBlock,
+    book_words: set[str] | None = None,
+    hyphenated: set[str] | None = None,
 ) -> tuple[str, list[str]] | None:
     if (
         previous.role_score("tabular_region") >= 0.90
@@ -1040,8 +1106,27 @@ def _page_continuation_details(
         "matching_typography_and_left_margin",
     ]
     if _ends_with_split_hyphen(previous_text) and _starts_with_letter(current_text):
+        before_hyphen = re.search(r"[^\W\d_]+$", previous_text.rstrip()[:-1], re.UNICODE)
+        after_hyphen = re.match(r"[^\W\d_]+", current_text.lstrip(), re.UNICODE)
+        joined_word = (
+            (before_hyphen.group(0) + after_hyphen.group(0))
+            if before_hyphen and after_hyphen
+            else ""
+        )
+        # The same word in one piece elsewhere says the hyphen is the
+        # typesetter's, unless the book also writes it with the hyphen.
+        compound = (
+            f"{before_hyphen.group(0)}-{after_hyphen.group(0)}".lower()
+            if before_hyphen and after_hyphen
+            else ""
+        )
+        known_word = bool(
+            book_words is not None
+            and joined_word.lower() in book_words
+            and compound not in (hyphenated or ())
+        )
         return _continuation_join_mode(
-            previous_text, remove_printed_hyphen=False
+            previous_text, remove_printed_hyphen=known_word
         ), reasons + ["hyphenated_word_continues"]
     previous_method = str(previous.attributes.get("source_method") or "")
     if (
@@ -1388,9 +1473,10 @@ def _is_title_followed_by_byline(
             _looks_like_byline(candidate_text)
             and len(candidate_text) <= 90
             and candidate_font <= font_size * 0.88
-            and not _CHAPTER_RE.match(candidate_text)
-            and not _NUMBERED_HEADING_RE.match(candidate_text)
-            and not _MAJOR_SECTION_RE.match(candidate_text)
+            and not _is_structural_heading_text(candidate_text)
+            and not is_pdf_numbered_heading(candidate_text)
+            # "Introduction to Biology" under a chapter label names a section.
+            and not STANDALONE_CHAPTER_RE.match(candidate_text)
         ):
             return True
     return False

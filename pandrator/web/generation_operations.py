@@ -254,7 +254,7 @@ def _generation_run_coverage(
         )
         if revision_session_id != run.session_id:
             raise ValueError("The selected audio version does not belong to this session.")
-        if set(version_selection) != set(segment_ordinals):
+        if not set(version_selection) <= set(segment_ordinals):
             raise ValueError("The selected audio version does not cover this speech plan.")
         selected_take_ids = dict(version_selection)
     else:

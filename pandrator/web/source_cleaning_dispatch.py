@@ -18,6 +18,7 @@ from pandrator.logic.source_cleaning.agent import execute_tool_action
 from pandrator.logic.source_cleaning.deterministic import (
     extract_epub_with_diagnostics,
 )
+from pandrator.logic.source_cleaning.left_out import before_blocks
 from pandrator.logic.source_cleaning.operations import ALLOWED_METADATA_KEYS
 from pandrator.logic.source_cleaning.selectors import blocks_matching_selector
 
@@ -1036,6 +1037,9 @@ class SourceCleaningDispatchRunService:
                 deterministic_operations = (
                     source_cleaning.propose_embedded_chapter_operations(document)
                 )
+                document.left_out = before_blocks(
+                    list(extraction_result.left_out), baseline_text, document.blocks
+                )
             document.filename = _source_name(_source)
             if cancel_event.is_set():
                 self._mark_preparation_cancelled(run_id)
@@ -1081,7 +1085,8 @@ class SourceCleaningDispatchRunService:
                     or 0
                 )
                 if existing_count:
-                    if existing_count != len(_DISPATCH_PHASE_ORDER):
+                    # Its own number: an earlier version prepared one batch more.
+                    if existing_count != run.batch_count:
                         raise DispatchError(
                             "preparation_conflict",
                             "Prepared batches no longer match this run.",
@@ -1351,7 +1356,7 @@ class SourceCleaningDispatchRunService:
                     "retry_after_seconds": max(1, int((expires - now).total_seconds())),
                 },
             )
-        next_batch = next((item for item in batches if item.status == "ready"), None)
+        next_batch = self._skip_retired_batches(session, run, batches, now)
         if next_batch is None:
             raise DispatchError(
                 "run_not_claimable",
@@ -1375,6 +1380,31 @@ class SourceCleaningDispatchRunService:
         run.updated_at = now
         session.flush()
         return self._claim_response(run, next_batch)
+
+    @staticmethod
+    def _skip_retired_batches(
+        session: Session,
+        run: SourceCleaningDispatchRun,
+        batches: list[SourceCleaningDispatchBatch],
+        now: datetime,
+    ) -> SourceCleaningDispatchBatch | None:
+        """The next batch to work on; one of a phase that is gone counts as done.
+
+        A run prepared by an earlier version may hold a waiting batch for such a
+        phase. No packet can be built for it, so it would hold the run for good.
+        """
+        for item in batches:
+            if item.status != "ready":
+                continue
+            if item.phase in _DISPATCH_PHASE_ORDER:
+                return item
+            item.status = "completed"
+            item.accepted_at = now
+            item.updated_at = now
+            run.completed_batch_count += 1
+            run.updated_at = now
+            session.flush()
+        return None
 
     def renew_in_session(
         self,
@@ -2166,6 +2196,11 @@ class SourceCleaningDispatchRunService:
             max_replacement_chars=50_000,
             trusted_operations=len(operations),
         )
+        from .source_left_out import apply_kept_choices, get_choices
+
+        result.cleaned_text, result.left_out = apply_kept_choices(
+            get_choices(session, run.session_id), result.cleaned_text, result.left_out
+        )
         validation = source_cleaning.validate_cleaning_result(
             document,
             result,
@@ -2190,12 +2225,17 @@ class SourceCleaningDispatchRunService:
             document, operations, result, str(output_dir)
         )
         cleaned_path = Path(paths["cleaned_text"])
+        left_out_path = Path(paths["left_out"])
         prepared = self.artifacts.prepare_registration(
             cleaned_path, settings=dict(run.settings_json or {})
         )
+        left_out_prepared = self.artifacts.prepare_registration(left_out_path)
         parent_ids = [source.id]
         if run.baseline_artifact_id:
             parent_ids.append(run.baseline_artifact_id)
+        left_out_counts = source_cleaning.counts_by_reason(result.left_out)
+        source_words = document.source_word_count()
+        left_out_share = source_cleaning.word_share_left_out(source_words, result.left_out)
         artifact = self.artifacts.register_in_session(
             session,
             cleaned_path,
@@ -2206,30 +2246,33 @@ class SourceCleaningDispatchRunService:
             settings=dict(run.settings_json or {}),
             metadata={
                 "extraction": "passive_dispatch",
+                "left_out_counts": left_out_counts,
+                "left_out_word_share": left_out_share,
+                "left_out_source_words": source_words,
+                "left_out_reasons": source_cleaning.LEFT_OUT_REASONS,
                 "source_cleaning_dispatch_run_id": run.id,
                 "source_artifact_id": source.id,
                 "baseline_artifact_id": run.baseline_artifact_id,
                 "index_artifact_id": run.index_artifact_id,
                 "accepted_operation_count": len(operations),
                 "rejected_proposal_count": rejected,
-                "report": {
-                    **result.report,
-                    "validation": validation.to_dict(),
-                    "phase_summaries": [
-                        {
-                            "phase": batch.phase,
-                            "summary": dict(batch.normalized_output_json or {}).get(
-                                "summary", ""
-                            ),
-                            "confidence": dict(batch.normalized_output_json or {}).get(
-                                "confidence", 0.0
-                            ),
-                        }
-                        for batch in batches
-                    ],
-                },
             },
             _prepared=prepared,
+        )
+        self.artifacts.register_in_session(
+            session,
+            left_out_path,
+            kind="json",
+            role="left_out_list",
+            session_id=run.session_id,
+            parent_ids=[artifact.id],
+            metadata={
+                "clean_text_artifact_id": artifact.id,
+                "reasons": source_cleaning.LEFT_OUT_REASONS,
+                "counts": left_out_counts,
+                "word_share": left_out_share,
+            },
+            _prepared=left_out_prepared,
         )
         run.result_artifact_id = artifact.id
         run.accepted_operation_count = len(operations)

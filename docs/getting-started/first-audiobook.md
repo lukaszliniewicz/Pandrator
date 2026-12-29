@@ -42,8 +42,16 @@ PDF users should start with automatic OCR and change it only after inspecting
 the native result. EPUB users should verify spine order and chapter markers,
 especially in scholarly, illustrated, or unusually structured editions.
 
+**Left out of the narration** on the cleaning page lists what nobody reads aloud,
+such as the table of contents, notes, publishing details and page numbers. The
+passages stand there by reason, with their place in the book. **Read it after
+all** puts one back, and **Read all of these after all** a whole group. The list
+belongs to texts cleaned with Pandrator 0.22.2 or later; press **Clean the text
+again** to get it for an older project.
+
 Check chapter titles and metadata now. They affect navigation and M4B chapter
-markers later.
+markers later. Title, author, language and cover come from an EPUB unless you
+write your own.
 
 ## 3. Choose the model and voice
 
@@ -121,6 +129,17 @@ A redo during generation temporarily pauses that run. On completion, generation
 continues with segments missing a completed take from that same run, even if an
 older run has already generated them.
 
+**A passage that cannot be spoken** does not stop the book. It is marked **Not
+spoken** with the reason the speech service gave, and a notice above the list
+counts such passages. Change the text and use **Try again**, or **Leave out**.
+If only a new recording failed, the one before stays selected.
+
+**A recording made before its text was changed** is marked **Text changed**, or
+**Pronunciation changed** after a correction in the pronunciation list. Choose
+**Refresh changed audio** when you generate again, and Pandrator records these
+passages, those without a recording, and those recorded with another voice or
+other settings. The export page also says how many speak an older text.
+
 To remove an experiment, choose its run in **Audio view** and select **Delete
 run**. Confirmation removes that run's assembled audio, redo history and the
 audio takes it made, except takes that a later speech plan or another run uses:
@@ -132,8 +151,12 @@ The prompt explains known settings changes, source changes, or missing settings
 history. Choose **Refresh text first** to rerun the listed preparation steps.
 Automatic mode keeps selected text and only prepares missing steps.
 
-Closing the browser does not stop an active durable job. Reopen Pandrator from
-Manager and inspect the job rather than starting a duplicate run.
+Closing the browser does not stop a running job, and neither does a computer
+that sleeps: the work goes on when it wakes. Reopen Pandrator from the Manager
+and look at the job rather than starting a second one. The title of the browser
+tab shows the progress, and **Tell me when it is done** asks the browser for a
+message when work of more than a minute ends or fails. The message comes only
+while a tab with Pandrator is open.
 
 ## 6. Assemble and export
 

@@ -3712,6 +3712,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listLeftOutPassages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["putBackLeftOutPassages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/sources/{artifactId}/passages": {
         parameters: {
             query?: never;
@@ -5920,7 +5952,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.22.1
+             * @default 0.22.2
              */
             application_version?: string;
             /** Canonical Origin */
@@ -7464,6 +7496,26 @@ export interface components {
         };
         /** GenerationActivitySummary */
         GenerationActivitySummary: {
+            /**
+             * Error Message
+             * @default null
+             */
+            error_message?: string | null;
+            /**
+             * Failed Count
+             * @default 0
+             */
+            failed_count?: number;
+            /**
+             * Failed Ordinals
+             * @default []
+             */
+            failed_ordinals?: number[];
+            /**
+             * Failed Segment Ids
+             * @default []
+             */
+            failed_segment_ids?: string[];
             /** Id */
             id: string;
             /**
@@ -7471,6 +7523,21 @@ export interface components {
              * @default null
              */
             job_id?: string | null;
+            /**
+             * Kept Previous Count
+             * @default 0
+             */
+            kept_previous_count?: number;
+            /**
+             * Kept Previous Ordinals
+             * @default []
+             */
+            kept_previous_ordinals?: number[];
+            /**
+             * Kept Previous Segment Ids
+             * @default []
+             */
+            kept_previous_segment_ids?: string[];
             /** Progress */
             progress: number;
             /** Progress Detail */
@@ -7883,6 +7950,11 @@ export interface components {
             active_run: components["schemas"]["GenerationActivitySummary"] | null;
             assembly: components["schemas"]["GenerationActivitySummary"] | null;
             /**
+             * Changed After Recording
+             * @default 0
+             */
+            changed_after_recording?: number;
+            /**
              * Included Total
              * @description Nonexcluded blocks in the active plan.
              */
@@ -8088,6 +8160,31 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** LeftOutPutBackRequest */
+        LeftOutPutBackRequest: {
+            /** Entry Ids */
+            entry_ids?: string[];
+            /**
+             * Expected Clean Text Artifact Id
+             * @default null
+             */
+            expected_clean_text_artifact_id?: string | null;
+            /**
+             * Expected Content Hash
+             * @default null
+             */
+            expected_content_hash?: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason?: string | null;
+            /**
+             * Take Back
+             * @default false
+             */
+            take_back?: boolean;
         };
         /** LinkSubmissionDetailResponse */
         LinkSubmissionDetailResponse: {
@@ -24220,6 +24317,100 @@ export interface operations {
         responses: {
             /** @description Queued */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listLeftOutPassages: {
+        parameters: {
+            query?: {
+                reason?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+                artifactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putBackLeftOutPassages: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                sessionId: string;
+                artifactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeftOutPutBackRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded workflow result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision or lifecycle conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from sqlalchemy import select
 
 from pandrator.logic import elevenlabs_v4_audio, tts_handler
 from pandrator.logic.google_tts_audio import TtsNoAudioError, decode_google_wav_response
@@ -223,7 +224,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         )
         self.assertIn("SAFETY", finished["failed_segments"][0]["message"])
         self.assertIn(
-            "Skipped segment 2 of 3: the provider declined the text", details
+            "Skipped passage 2 of 3: the provider declined the text", details
         )
         with self.database.session() as session:
             self.assertEqual("partial", session.get(GenerationRun, run_id).status)
@@ -300,10 +301,11 @@ class RefusedSegmentRunTests(unittest.TestCase):
 
         session_id, _revision, _ids = self._create_case(texts=["Three", "Four"])
         started = self.generation.start(session_id, run_override=self._override(tts_batch_size=2))
-        with self.assertRaises(tts_handler.TtsGenerationError):
-            self._execute(started, still_busy, batch)
+        finished, _details = self._execute(started, still_busy, batch)
+        self.assertEqual("partial", finished["status"])
+        self.assertEqual(2, len(finished["failed_segments"]))
         with self.database.session() as session:
-            self.assertEqual("failed", session.get(GenerationRun, started["id"]).status)
+            self.assertEqual("partial", session.get(GenerationRun, started["id"]).status)
 
     def test_lost_ownership_while_skipping_writes_nothing(self):
         from pandrator.web import workflow_generation_execution as execution
@@ -357,14 +359,26 @@ class RefusedSegmentRunTests(unittest.TestCase):
         self.assertEqual("partial", finished["status"])
         self.assertEqual(4, len(finished["failed_segments"]))
 
-    def test_retryable_empty_audio_still_fails_the_run(self):
+    def test_retryable_empty_audio_marks_each_passage_failed_and_ends_partial(self):
         def synthesize(_text, _settings, **_kwargs):
             raise tts_handler.TtsGenerationError(
                 "budget expired", retryable=True, reason="no_audio"
             )
 
-        with self.assertRaises(tts_handler.TtsGenerationError):
-            self._run(["One", "Two"], synthesize)
+        _run_id, segment_ids, finished, _details = self._run(["One", "Two"], synthesize)
+        self.assertEqual("partial", finished["status"])
+        self.assertEqual(
+            sorted(segment_ids),
+            sorted(item["segment_id"] for item in finished["failed_segments"]),
+        )
+        with self.database.session() as session:
+            self.assertEqual(
+                ["failed", "failed"],
+                [
+                    plan_blocks.block_by_id(session, segment_id).status
+                    for segment_id in segment_ids
+                ],
+            )
 
     def test_run_fails_when_several_segments_in_a_row_return_no_audio(self):
         def synthesize(_text, _settings, **_kwargs):
@@ -376,6 +390,143 @@ class RefusedSegmentRunTests(unittest.TestCase):
 
         with self.assertRaises(tts_handler.TtsGenerationError):
             self._run(["One", "Two", "Three", "Four"], synthesize)
+
+    def test_regenerating_good_block_when_service_is_down_keeps_it_completed(self):
+        from pydub import AudioSegment
+
+        from pandrator.web import jobs as job_module
+        from pandrator.web.models import AudioTake, Job
+
+        def succeed(_text, _settings, **_kwargs):
+            return AudioSegment.silent(duration=20)
+
+        run_id, segment_ids, first, _details = self._run(["Alpha", "Bravo", "Charlie"], succeed)
+        self.assertEqual("completed", first["status"])
+        with self.database.session() as session:
+            session_id = session.get(GenerationRun, run_id).session_id
+            session.get(Job, session.get(GenerationRun, run_id).job_id).status = "succeeded"
+            original_take = session.scalar(
+                select(AudioTake.id).where(
+                    AudioTake.generation_segment_id == segment_ids[1],
+                    AudioTake.is_active.is_(True),
+                )
+            )
+        regenerated = self.generation.start(
+            session_id,
+            run_override=self._override(),
+            segment_ids=segment_ids[1:2],
+            generation_run_id=run_id,
+            operation="regenerate",
+        )
+        worker = job_module.Worker(
+            self.services["jobs"],
+            "regen-worker",
+            {"generation.run": self.handlers.handlers()["generation.run"]},
+        )
+
+        def down(_text, _settings, **_kwargs):
+            raise tts_handler.TtsGenerationError(
+                "The speech service declined the text (SAFETY).",
+                retryable=False,
+                reason="content_refused",
+            )
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=down),
+            patch.object(
+                self.handlers.tts_providers, "synthesis_capabilities",
+                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+            ),
+        ):
+            self.assertTrue(worker.run_once())
+
+        with self.database.session() as session:
+            self.assertEqual(
+                "completed", plan_blocks.block_by_id(session, segment_ids[1]).status
+            )
+            active_take = session.scalar(
+                select(AudioTake.id).where(
+                    AudioTake.generation_segment_id == segment_ids[1],
+                    AudioTake.is_active.is_(True),
+                )
+            )
+            self.assertEqual(original_take, active_take)
+            # The original full run stays completed; the earlier audio is kept.
+            self.assertEqual("completed", session.get(GenerationRun, run_id).status)
+            self.assertEqual(
+                "succeeded", session.get(Job, regenerated["job_id"]).status
+            )
+
+    def test_partial_run_with_timing_repair_on_keeps_its_message(self):
+        from pydub import AudioSegment
+
+        calls = []
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            if text == "Bravo":
+                raise tts_handler.TtsGenerationError(
+                    "Vertex AI declined to synthesise this text (SAFETY).",
+                    retryable=False,
+                    reason="content_refused",
+                )
+            return AudioSegment.silent(duration=20)
+
+        with patch(
+            "pandrator.web.workflow_handlers._voiceover_second_pass",
+            return_value="repair",
+        ):
+            _run_id, _segment_ids, finished, details = self._run(
+                ["Alpha", "Bravo", "Charlie"], synthesize
+            )
+        self.assertEqual("partial", finished["status"])
+        self.assertIn(
+            "Generation saved; 1 segment(s) remain, 1 declined or without audio",
+            details[-1],
+        )
+        self.assertFalse(any("Voiceover timing checked" in item for item in details))
+
+    def test_cancel_during_a_retry_wait_leaves_the_run_canceled(self):
+        from pandrator.web import jobs as job_module
+
+        session_id, _revision, segment_ids = self._create_case(texts=["Alpha", "Bravo"])
+        started = self.generation.start(session_id, run_override=self._override())
+        worker = job_module.Worker(
+            self.services["jobs"],
+            "cancel-worker",
+            {"generation.run": self.handlers.handlers()["generation.run"]},
+        )
+        requested = threading.Event()
+
+        def waiting(_text, _settings, **kwargs):
+            cancel = kwargs.get("cancel_event")
+            requested.set()
+            if cancel is not None:
+                cancel.wait(10)
+            return None
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=waiting),
+            patch.object(
+                self.handlers.tts_providers, "synthesis_capabilities",
+                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+            ),
+        ):
+            runner = threading.Thread(target=worker.run_once, daemon=True)
+            runner.start()
+            self.assertTrue(requested.wait(10))
+            self.services["jobs"].request_cancel(started["job_id"])
+            runner.join(timeout=10)
+
+        job = self.services["jobs"].get(started["job_id"])
+        self.assertEqual("canceled", job.status)
+        with self.database.session() as session:
+            self.assertEqual(
+                "canceled", session.get(GenerationRun, started["id"]).status
+            )
+            self.assertNotEqual(
+                "failed", plan_blocks.block_by_id(session, segment_ids[0]).status
+            )
 
 
 def test_exhausted_retry_budget_is_not_mistaken_for_a_refusal():

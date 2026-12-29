@@ -21,6 +21,8 @@ from .models import (
     GenerationSegment,
     utcnow,
 )
+from .pronunciations import ReviewedPronunciationCache
+from .speech_plan_audio_reuse import take_speaks_block_text
 
 _BATCH = 500
 
@@ -78,7 +80,7 @@ def running_edit_ancestor(session: Any, revision_id: str) -> GenerationRun | Non
         if candidate.cancel_requested:
             continue
         if candidate.status in {"paused", "pausing"} and not (
-            regeneration_baton_descendants(session, candidate.id)
+            regeneration_baton_descendants(session, candidate.id, candidate.session_id)
         ):
             continue  # An explicit user pause must remain an explicit pause.
         return candidate
@@ -130,21 +132,61 @@ def capture_selection_guards(session: Any, revision_id: str) -> dict[str, Any]:
     return guards
 
 
+def _latest_full_run(session: Any, revision: GenerationPlanRevision) -> GenerationRun | None:
+    """The last full run of this plan or the copies it came from, finished or not.
+
+    Its settings say how that audio was made when no run is going on any more.
+    """
+    return session.scalar(select(GenerationRun).where(
+        GenerationRun.plan_revision_id.in_(
+            [revision.id, *edit_copy_ancestors(session, revision)]
+        ),
+        GenerationRun.operation == "generate",
+        GenerationRun.output_generation_run_id.is_(None),
+    ).order_by(GenerationRun.sequence_number.desc()).limit(1))
+
+
+def _take_reuse_context(session: Any, revision_id: str):
+    """Snapshot and one reviewed-entry cache for a whole copy pass."""
+    revision = session.get(GenerationPlanRevision, revision_id)
+    plan = session.get(GenerationPlan, revision.plan_id) if revision else None
+    if plan is None:
+        return "", {}, None
+    ancestor = running_edit_ancestor(session, revision_id) or _latest_full_run(session, revision)
+    snapshot = (
+        ancestor.settings_snapshot_json
+        if ancestor is not None and isinstance(ancestor.settings_snapshot_json, dict)
+        else {}
+    )
+    cache = ReviewedPronunciationCache(session, session_id=plan.session_id)
+    return plan.session_id, snapshot, cache
+
+
 def _copy_take(
     session: Any, source: GenerationSegment, target: GenerationSegment,
     take: AudioTake, artifact: Artifact, existing: list[AudioTake],
     expected_selection: dict[str, Any] | None = None,
     *, allow_activation: bool = True,
+    reuse_context: tuple[str, dict[str, Any], Any] | None = None,
 ) -> bool:
     if target.removed or source.source_segment_ids_json != target.source_segment_ids_json:
         return False
     if any(item.artifact_id == take.artifact_id for item in existing):
         return False
     metadata = artifact.metadata_json or {}
-    matches = (
-        take.status == "completed" and _same_input(source, target)
-        and metadata.get("synthesized_text") == (target.optimized_text or target.text)
-    )
+    matches = take.status == "completed" and _same_input(source, target)
+    if matches:
+        _session_id, snapshot, cache = (
+            reuse_context
+            if reuse_context is not None
+            else _take_reuse_context(session, target.plan_revision_id)
+        )
+        matches = take_speaks_block_text(
+            metadata if isinstance(metadata, dict) else {},
+            target,
+            snapshot=snapshot,
+            cache=cache,
+        )
     # An already selected, current take is an editorial choice, not an invitation
     # for a later ancestor result to overwrite it.
     current = next((item for item in existing if item.is_active), None)
@@ -223,6 +265,7 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
             AudioTake.generation_segment_id.in_(target_ids[start:start + _BATCH])
         ).order_by(AudioTake.created_at, AudioTake.id)):
             existing_by_id.setdefault(value.generation_segment_id, []).append(value)
+    reuse_context = _take_reuse_context(session, revision_id)
     changed = 0
     for source_id, take_id, target_id in candidates:
         if source_id == target_id:
@@ -232,6 +275,7 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
         changed += _copy_take(
             session, sources[source_id], targets[target_id], take, artifacts[take.artifact_id],
             existing_by_id.setdefault(target_id, []),
+            reuse_context=reuse_context,
         )
     if changed:
         session.flush()
@@ -262,4 +306,5 @@ def publish_to_edit_copy(
         AudioTake.generation_segment_id == target.id
     )))
     return _copy_take(session, source, target, take, artifact, existing, expected_selection,
-                      allow_activation=allow_activation)
+                      allow_activation=allow_activation,
+                      reuse_context=_take_reuse_context(session, active.id))

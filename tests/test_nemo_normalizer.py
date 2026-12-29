@@ -60,7 +60,7 @@ def _long_text() -> str:
 
 def _cores_in(text: str) -> list[str]:
     pieces = [part for part in nemo_normalizer._PROTECTED_BOUNDARY_RE.split(text) if part]
-    return nemo_normalizer._cores_of(pieces)
+    return nemo_normalizer._cores_of(pieces, "en")
 
 
 def _normalized_with(text: str, workers: int) -> str:
@@ -149,8 +149,22 @@ class NeMoNormalizerTests(unittest.TestCase):
 
         result = nemo_normalizer.normalize_text_for_tts("[[Chapter]]Chapter 2\nPay 5 dollars.", "en")
 
-        self.assertEqual(result, "[[Chapter]]Chapter two\nPay five dollars.")
-        self.assertEqual(normalizer.normalize.call_count, 2)
+        self.assertEqual(result, "[[Chapter]]Chapter 2\nPay five dollars.")
+        self.assertEqual(normalizer.normalize.call_count, 1)
+
+    @patch("pandrator.logic.nemo_normalizer._get_normalizer")
+    def test_measure_dots_are_dropped_only_in_text_that_is_normalised(self, get_normalizer):
+        text = f"{nemo_normalizer._CHAPTER_MARKER}He is 6 ft. tall.\nShe is 5 ft. tall."
+        get_normalizer.return_value = None
+        self.assertEqual(text, nemo_normalizer.normalize_text_for_tts(text, "en"))
+
+        normalizer = MagicMock()
+        normalizer.normalize.side_effect = lambda core, **_kwargs: core
+        get_normalizer.return_value = normalizer
+        self.assertEqual(
+            f"{nemo_normalizer._CHAPTER_MARKER}He is 6 ft. tall.\nShe is 5 ft tall.",
+            nemo_normalizer.normalize_text_for_tts(text, "en"),
+        )
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")
     def test_unsupported_language_is_a_noop(self, get_normalizer):
@@ -786,6 +800,48 @@ class NeMoWorkerExitTests(unittest.TestCase):
             nemo_normalizer._exit_with_parent()
 
         thread.assert_not_called()
+
+
+def test_only_a_measured_unit_dot_is_removed_from_the_source():
+    untouched = [
+        ("en", "hello. how are you. fine, thanks. and you."),
+        ("en", "He sold it on eBay. eBay kept a share."),
+        ("en", "Mr. de la Cruz came at 5 p.m. and left"),
+        ("de", "usw. und so weiter"),
+        ("en", "It weighed 2 lbs. Then he left."),
+        ("en", "lbs. of tea"),
+    ]
+    for language, text in untouched:
+        assert nemo_normalizer._remove_expanded_measure_dots(text, language) == text
+    assert nemo_normalizer._remove_expanded_measure_dots(
+        "It weighed 2 lbs. of tea, and then some.", "en"
+    ) == "It weighed 2 lbs of tea, and then some."
+    assert nemo_normalizer._remove_expanded_measure_dots("He is 6 ft. tall.", "en") == (
+        "He is 6 ft tall."
+    )
+    assert nemo_normalizer._remove_expanded_measure_dots(
+        "Er war 2 Std. später da.", "de"
+    ) == "Er war 2 Std später da."
+
+
+def test_expanded_unit_keeps_no_full_stop_inside_a_sentence():
+    pytest.importorskip("nemo_text_processing")
+
+    assert nemo_normalizer.normalize_text_for_tts(
+        "It weighed 2 lbs. of tea, and then some.", "en"
+    ) == "It weighed two pounds of tea, and then some."
+    assert nemo_normalizer.normalize_text_for_tts("He is 6 ft. tall.", "en") == (
+        "He is six feet tall."
+    )
+    assert nemo_normalizer.normalize_text_for_tts("It weighed 2 lbs.", "en") == (
+        "It weighed two pounds."
+    )
+    assert nemo_normalizer.normalize_text_for_tts(
+        "hello. how are you. fine, thanks. and you.", "en"
+    ) == "hello. how are you. fine, thanks. and you."
+    assert nemo_normalizer.normalize_text_for_tts("usw. und so weiter", "de") == (
+        "usw. und so weiter"
+    )
 
 
 if __name__ == "__main__":

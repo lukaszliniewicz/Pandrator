@@ -134,7 +134,7 @@ def test_non_tts_case_distinctions_and_stored_key_bytes_are_retained(
         jobs.release_resources(b.id, "contender", lease_generation=b.lease_generation)
 
 
-def test_expired_legacy_claim_is_ignored_without_rewriting_it(
+def test_legacy_claim_of_an_ended_job_is_ignored_without_rewriting_it(
     queue: tuple[JobQueue, Database],
 ) -> None:
     jobs, database = queue
@@ -151,6 +151,12 @@ def test_expired_legacy_claim_is_ignored_without_rewriting_it(
             assert claim is not None
             claim.resource_key = "service:tts:XTTS"
             claim.expires_at = utcnow() - timedelta(seconds=1)
+        # The time alone frees nothing while its job runs.
+        assert not jobs.acquire_resources(
+            b.id, "contender", b.resource_keys_json, lease_generation=b.lease_generation
+        )
+        with database.session() as session:
+            session.get_one(Job, first.id).status = "failed"
         assert jobs.acquire_resources(
             b.id, "contender", b.resource_keys_json, lease_generation=b.lease_generation
         )

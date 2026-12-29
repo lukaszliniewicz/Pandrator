@@ -222,7 +222,7 @@ class VoiceoverRepairTests(unittest.TestCase):
                 and not snapshot.get("semantic_context_snapshot")
             ):
                 freeze_speech_snapshot(
-                    session, run.plan_revision_id, snapshot, explicit=True
+                    session, run.plan_revision_id, snapshot, preserve_words=True
                 )
                 run.settings_snapshot_json = snapshot
 

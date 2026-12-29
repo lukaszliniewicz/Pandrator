@@ -317,7 +317,8 @@ def test_real_provider_boundary_loss_stops_publication_with_only_own_failure_met
             elif change == "input":
                 session.get(m.DocumentRevision, case.revision_id).content_hash = "revision-two"
             else:
-                session.get(m.Job, job_id).lease_expires_at = m.utcnow() - timedelta(seconds=1)
+                # Another worker took the job over.
+                session.get(m.Job, job_id).lease_generation += 1
 
     case.hook = mutate
     work(case)

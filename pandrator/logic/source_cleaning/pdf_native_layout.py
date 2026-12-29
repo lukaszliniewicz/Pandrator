@@ -9,32 +9,21 @@ from collections.abc import Iterable
 from itertools import pairwise
 from typing import Any
 
-_CHAPTER_RE = re.compile(
-    r"^(?:chapter|book|part|volume|section|chapitre|kapitel|capitulo|rozdzia[lł]|cz[eę][sś][cć]|"
-    r"tom|ksi[eę]ga|prologue|epilogue|prolog|epilog|wst[eę]p|pos[lł]owie)\s+"
-    r"(?:[ivxlcdm]+|\d{1,4})\b",
-    re.IGNORECASE,
+from .headings import (
+    STANDALONE_LABELS,
+    is_pdf_numbered_heading,
+)
+from .headings import (
+    is_explicit_chapter_heading_text as _shared_explicit_chapter,
 )
 
+# The PDF's numbered-heading check is stricter than the agent tools'; the name
+# is kept for the inspection scripts that call all four users uniformly.
+is_numbered_heading = is_pdf_numbered_heading
 
-_NUMBERED_HEADING_RE = re.compile(
-    # A bare ``I `` is ordinarily a sentence pronoun, and OCR often inserts
-    # spaces into page numbers (``1 30``). Both were previously treated as
-    # numbered headings. Permit an undelimited form only for Arabic numbers
-    # followed by a word, while Roman numerals require an explicit delimiter.
-    r"^(?:\d{1,4}(?:[.)]\s+|\s*[-–—]\s+|\s+(?=[^\W\d_])\S+)|"
-    r"[ivxlcdm]{1,8}(?:[.)]\s+|\s*[-–—]\s+))",
-    re.IGNORECASE,
-)
-
-
-_MAJOR_SECTION_RE = re.compile(
-    r"^(?:acknowledg(?:e)?ments?|preface|foreword|introduction|prologue|epilogue|afterword|"
-    r"conclusion|appendi(?:x|ces)|postscript|chapter|book|part|volume|section|act|"
-    r"pr[eé]face|avant-propos|postface|chapitre|kapitel|vorwort|einleitung|nachwort|"
-    r"prolog|epilog|cap[ií]tulo|introducci[oó]n|pr[oó]logo|ep[ií]logo|"
-    r"wst[eę]p|przedmowa|pos[lł]owie|podzi[eę]kowania|rozdzia[lł]|cz[eę][sś][cć]|tom|ksi[eę]ga|"
-    r"предисловие|введение|послесловие|глава|часть)\b",
+_STANDALONE_SECTION_RE = re.compile(
+    rf"^(?:{STANDALONE_LABELS}|acknowledg(?:e)?ments?|foreword|afterword|"
+    r"conclusion|appendi(?:x|ces)|postscript|act)\b",
     re.IGNORECASE,
 )
 
@@ -537,7 +526,11 @@ def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     height = max(5.0, prev_box[3] - prev_box[1], box[3] - box[1])
     vertical_gap = box[1] - prev_box[3]
     left_gap = abs(box[0] - prev_box[0])
-    if _is_heading_like_line(previous) or _is_heading_like_line(current):
+    if _both_numbered_items(previous, current):
+        return False
+    if not _continues_running_paragraph(previous, current) and (
+        _is_heading_like_line(previous) or _is_heading_like_line(current)
+    ):
         return False
     previous_font = float(previous.get("font_size") or 0.0)
     current_font = float(current.get("font_size") or 0.0)
@@ -550,6 +543,51 @@ def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     if box[1] < prev_box[1] - height:
         return False
     return vertical_gap <= height * 1.15 and left_gap <= height * 2.5
+
+
+def _both_numbered_items(
+    previous: dict[str, Any], current: dict[str, Any]
+) -> bool:
+    """Whether two lines in a row each begin an item of a numbered list.
+
+    The numbers need not follow each other: a list may skip some. A year has
+    four digits, so a sentence that wraps onto one is not taken for a list
+    unless a full stop or bracket follows the number. ``3.14`` is a quantity.
+    """
+    return all(
+        re.match(r"^\s*(?:\d{1,4}(?:\.(?!\d)|\))|\d{1,3}\s)", str(line.get("text") or ""))
+        for line in (previous, current)
+    )
+
+
+def _continues_running_paragraph(
+    previous: dict[str, Any], current: dict[str, Any]
+) -> bool:
+    """Whether a line pattern belongs inside one running paragraph of a block.
+
+    A wrapped year or quantity such as ``1914 nobody remembered`` looks like a
+    numbered heading when seen alone. Inside a native text block it belongs to
+    the sentence above unless the typography changes or the previous line ended
+    short or at a sentence end.
+    """
+    previous_font = str(previous.get("font") or "")
+    current_font = str(current.get("font") or "")
+    if previous_font and current_font and previous_font != current_font:
+        return False
+    previous_size = float(previous.get("font_size") or 0.0)
+    current_size = float(current.get("font_size") or 0.0)
+    if previous_size and current_size and abs(previous_size - current_size) > 0.3:
+        return False
+    previous_text = _normalize_space(previous.get("text") or "")
+    if re.search(r"[.!?…:]$", previous_text):
+        return False
+    current_text = _normalize_space(current.get("text") or "")
+    if _is_major_section_heading_text(previous_text) and not current_text[:1].islower():
+        # A chapter or section heading above its first sentence.
+        return False
+    previous_width = float(previous["bbox"][2]) - float(previous["bbox"][0])
+    current_width = float(current["bbox"][2]) - float(current["bbox"][0])
+    return previous_width >= max(10.0, current_width * 0.75)
 
 
 def _same_visual_row(previous: dict[str, Any], current: dict[str, Any]) -> bool:
@@ -669,8 +707,7 @@ def _is_heading_like_line(line: dict[str, Any]) -> bool:
     if not text or len(text) > 180 or len(text.split()) > 18:
         return False
     return bool(
-        _is_explicit_chapter_heading_text(text)
-        or _NUMBERED_HEADING_RE.match(text)
+        is_pdf_numbered_heading(text)
         or _is_major_section_heading_text(text)
         or (len(text) >= 4 and text.isupper() and re.search(r"[^\W\d_]", text))
     )
@@ -681,35 +718,25 @@ def _is_structural_heading_text(text: str) -> bool:
     if not normalized or len(normalized) > 180 or len(normalized.split()) > 18:
         return False
     return bool(
-        _is_explicit_chapter_heading_text(normalized)
-        or _NUMBERED_HEADING_RE.match(normalized)
+        is_pdf_numbered_heading(normalized)
         or _is_major_section_heading_text(normalized)
     )
 
 
 def _is_explicit_chapter_heading_text(text: str) -> bool:
     """Accept a chapter label, not an ordinary sentence that cites a chapter."""
-    normalized = _normalize_space(text)
-    match = _CHAPTER_RE.match(normalized)
-    if not match:
-        return False
-    remainder = normalized[match.end() :].strip()
-    return bool(
-        not remainder
-        or remainder[0] in ".:;,-–—"
-        or normalized.isupper()
-    )
+    return _shared_explicit_chapter(_normalize_space(text))
 
 
 def _is_major_section_heading_text(text: str) -> bool:
     normalized = _normalize_space(text)
     if not normalized or not normalized[0].isupper():
         return False
-    match = _MAJOR_SECTION_RE.match(normalized)
+    if _is_explicit_chapter_heading_text(normalized):
+        return True
+    match = _STANDALONE_SECTION_RE.match(normalized)
     if not match:
         return False
-    if _CHAPTER_RE.match(normalized):
-        return _is_explicit_chapter_heading_text(normalized)
     remainder = normalized[match.end() :].strip()
     return bool(
         not remainder
@@ -724,10 +751,18 @@ def _join_lines(lines: list[dict[str, Any]]) -> str:
         current = _normalize_space(line["text"])
         if not current:
             continue
-        if text and re.search(r"[\w\u00c0-\u024f]-$", text) and re.match(r"^[a-z\u00df-\u024f]", current):
-            text = text[:-1] + current
-        else:
-            text = f"{text} {current}".strip()
+        if (
+            text
+            and len(text) >= 2
+            and text[-1] in {"-", "\u00ad"}
+            and text[-2].isalpha()
+        ):
+            if text.endswith("\u00ad") or current[0].islower():
+                text = text[:-1] + current
+                continue
+            text += current
+            continue
+        text = f"{text} {current}".strip()
     return text
 
 

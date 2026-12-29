@@ -384,6 +384,24 @@ def _latest_stage_agent_states(
     }
 
 
+def _current_job(continued: Job | None, own: Job | None) -> Job | None:
+    """Which job a stage's card shows: a live one first, then the newer one.
+
+    A stage that failed in a continued workflow and was started again on its
+    own shows that attempt.
+    """
+
+    return max(
+        (job for job in (continued, own) if job is not None),
+        key=lambda job: (
+            job.status in {"queued", "running", "pausing", "cancel_requested"},
+            job.created_at,
+            job.id,
+        ),
+        default=None,
+    )
+
+
 def build_workflow_snapshot(
     database: Database, session_id: str, *, access_context: AccessContext | None = None,
 ) -> dict[str, Any]:
@@ -619,6 +637,24 @@ def build_workflow_snapshot(
                 current.id,
             ):
                 job_by_kind[job.kind] = job
+        continue_job = job_by_kind.get("workflow.continue")
+        continue_payload = (
+            continue_job.payload_json
+            if continue_job is not None and isinstance(continue_job.payload_json, dict)
+            else {}
+        )
+        continue_target = str(continue_payload.get("target_stage") or "generate_audio")
+        from .workflow_stage_types import stage_key_from_input
+
+        continue_target_key = stage_key_from_input(continue_target)
+        stage_keys = [definition.key for definition in definitions]
+        # A run up to a later stage makes the narration on its way there.
+        continued_keys = {continue_target_key}
+        if (
+            continue_target_key in stage_keys
+            and "generate_audio" in stage_keys[: stage_keys.index(continue_target_key)]
+        ):
+            continued_keys.add("generate_audio")
         generation_plan_revision_id = (
             generation_run.plan_revision_id
             if generation_job is not None and generation_run is not None
@@ -696,7 +732,12 @@ def build_workflow_snapshot(
             active = (
                 generation_job
                 if definition.key == "generate_audio" and generation_job is not None
-                else job_by_kind.get(effective_definition.job_kind or "")
+                else _current_job(
+                    continue_job if definition.key in continued_keys else None,
+                    job_by_kind.get(effective_definition.job_kind or "")
+                    if effective_definition.job_kind != "workflow.continue"
+                    else None,
+                )
             )
             agent_kind = {
                 "correct": "correction",

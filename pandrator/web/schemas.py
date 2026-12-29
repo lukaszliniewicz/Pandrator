@@ -619,6 +619,14 @@ class SourcePassageRebuildRequest(StrictModel):
     source_passages: dict[str, Any] = Field(default_factory=dict)
 
 
+class LeftOutPutBackRequest(StrictModel):
+    entry_ids: list[str] = Field(default_factory=list, max_length=500)
+    reason: str | None = Field(default=None, max_length=80)
+    expected_clean_text_artifact_id: str | None = Field(default=None, max_length=80)
+    expected_content_hash: str | None = Field(default=None, max_length=256)
+    take_back: bool = False
+
+
 class SourceUpdateRequest(StrictModel):
     display_name: str = Field(min_length=1, max_length=255)
 
@@ -2124,6 +2132,7 @@ SCHEMA_MODELS = {
         SubtitleAlignRequest,
         SourcePassagePreviewRequest,
         SourcePassageRebuildRequest,
+        LeftOutPutBackRequest,
         GenerationPlanBatchRequest,
         SourceUpdateRequest,
         MediaEditPrepareRequest,

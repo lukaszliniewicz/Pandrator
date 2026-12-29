@@ -685,12 +685,17 @@ def test_preserves_authored_or_unknown_plans(case, change):
             }
     before = state(case)
     result = prepare(case)
-    assert result["status"] == "preserved"
-    assert result["message"]
-    assert state(case) == before
+    if change == "segment":
+        # Only the block's revision counter rose (a mark); that is run state,
+        # not a content edit, so the plan is still refreshed.
+        assert result["status"] == "queued"
+    else:
+        assert result["status"] == "preserved"
+        assert result["message"]
+        assert state(case) == before
 
 
-def test_plain_review_does_not_disable_automatic_refresh(case):
+def test_a_reviewed_plan_is_never_prepared_again_by_itself(case):
     with case.database.immediate_session() as unit:
         unit.add(
             m.SpeechPlanReview(
@@ -698,7 +703,12 @@ def test_plain_review_does_not_disable_automatic_refresh(case):
             )
         )
     switch(case, BREEZE)
-    assert prepare(case)["status"] == "queued"
+    before = state(case)
+    response = prepare(case)
+    assert response["status"] == "preserved"
+    assert "reviewed" in response["message"]
+    assert response["changed_settings"]
+    assert state(case) == before
 
 
 def test_explicit_historical_settings_and_other_workflow_are_read_only(case):
@@ -909,3 +919,30 @@ def test_plan_bound_sound_placements_are_preserved(case):
     before = state(case)
     assert prepare(case)["status"] == "preserved"
     assert state(case) == before
+
+
+def test_a_mark_alone_does_not_count_as_a_review_of_the_plan(case):
+    from pandrator.web.speech_plan_state import plan_has_edits
+    from pandrator.web.workspace import GenerationService
+
+    generation = GenerationService(
+        case.database, case.jobs, case.services.workspace_settings
+    )
+    with case.database.session() as unit:
+        segment = unit.scalar(
+            select(m.GenerationSegment)
+            .where(m.GenerationSegment.plan_revision_id == case.revision_id)
+            .order_by(m.GenerationSegment.ordinal)
+        )
+        assert not plan_has_edits(unit, case.revision_id)
+        segment_id, revision = segment.id, segment.revision
+    generation.update_segment(segment_id, revision, {"marked": True})
+    with case.database.session() as unit:
+        marked_revision = unit.scalar(
+            select(m.GenerationSegment.revision).where(m.GenerationSegment.id == segment_id)
+        )
+        assert marked_revision > revision
+        assert not plan_has_edits(unit, case.revision_id)
+    generation.update_segment(segment_id, marked_revision, {"text": "Changed display text."})
+    with case.database.session() as unit:
+        assert plan_has_edits(unit, case.revision_id)

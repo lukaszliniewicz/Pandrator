@@ -82,9 +82,26 @@ test('audiobook rows expose compact options and merge adjacent segments', async 
   });
   await page.keyboard.press('Escape');
   await expect(options).toBeHidden();
-  await page
-    .getByRole('button', { name: 'Merge segment 1 with next', exact: true })
-    .click();
+  // A heading stays a passage of its own, and the button says so.
+  const role = async (value: string) => {
+    await page
+      .getByRole('button', { name: 'Options for segment 1', exact: true })
+      .click();
+    await options
+      .getByRole('combobox', { name: 'Segment role', exact: true })
+      .selectOption(value);
+    await page.keyboard.press('Escape');
+  };
+  const merge = page.getByRole('button', {
+    name: 'Merge segment 1 with next',
+    exact: true
+  });
+  await role('heading');
+  await expect(merge).toBeDisabled();
+  await expect(merge).toHaveAttribute('title', /^A heading stays a passage/);
+  await role('paragraph');
+  await expect(merge).toBeEnabled();
+  await merge.click();
   await expect(table.locator('tbody tr[data-segment-id]')).toHaveCount(1);
   await expect(table.locator('.speech-editing-text')).toHaveText(
     'First passage. Second passage.'

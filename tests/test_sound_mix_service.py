@@ -716,7 +716,7 @@ def test_worker_renders_with_current_lease_and_returns_path_free_receipt(
     assert str(domain.paths.root) not in repr(receipt)
 
 
-def test_expired_lease_and_prepublication_cancellation_do_not_publish(
+def test_a_mix_another_worker_took_and_a_cancelled_one_do_not_publish(
     domain: SoundMixDomain,
 ) -> None:
     project = domain.audiobook
@@ -732,8 +732,8 @@ def test_expired_lease_and_prepublication_cancellation_do_not_publish(
         assert job is not None
         job.status = "running"
         job.lease_owner = "worker"
-        job.lease_generation = 6
-        job.lease_expires_at = utcnow() - timedelta(seconds=1)
+        job.lease_generation = 7
+        job.lease_expires_at = utcnow() + timedelta(minutes=2)
     payload = {
         **prepared.payload,
         "_job_id": admitted["job_id"],

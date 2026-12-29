@@ -118,13 +118,10 @@ def test_aliases_cannot_acquire_one_device_or_service_twice(queue, held_key, req
     assert jobs.claim("second") is None
 
 
-def test_expired_claim_does_not_hide_queued_work(queue):
+def test_released_claim_does_not_hide_queued_work(queue):
     jobs, database = queue
-    hold(jobs, ["gpu:0"])
-    with database.immediate_session() as unit:
-        claim = unit.get(ResourceClaim, "gpu:0")
-        assert claim is not None
-        claim.expires_at = utcnow() - timedelta(seconds=1)
+    owner = hold(jobs, ["gpu:0"])
+    jobs.release_resources(owner.id, "holder", lease_generation=owner.lease_generation)
     waiter = jobs.enqueue("next", resource_keys=["gpu:0"])
     chosen = jobs.claim("next-worker")
     assert chosen is not None and chosen.id == waiter.id

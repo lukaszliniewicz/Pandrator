@@ -33,6 +33,75 @@ class GenerationStartContext:
     _secret_free_tts_settings: Callable[[dict[str, Any]], dict[str, Any]]
 
 
+def run_settings_snapshot(
+    secret_free: Callable[[dict[str, Any]], dict[str, Any]],
+    settings: dict[str, Any],
+    resolved_snapshot: Any,
+    *,
+    source_artifact: Artifact,
+    plan_revision_id: str,
+) -> dict[str, Any]:
+    """The settings a workflow run records with, before its plan is frozen into them."""
+
+    snapshot = (
+        deepcopy(resolved_snapshot) if isinstance(resolved_snapshot, dict) else {}
+    )
+    snapshot = redact_inline_secrets(secret_free(snapshot))
+    # The resolved sections are the immutable source of truth. Merge the
+    # flattened stage values as compatibility aliases so direct Run Now
+    # choices (service, model, voice, and language) cannot be lost.
+    safe_settings = redact_inline_secrets(secret_free(settings))
+    snapshot["tts"] = {**dict(snapshot.get("tts") or {}), **safe_settings}
+    snapshot["audio"] = {**dict(snapshot.get("audio") or {}), **safe_settings}
+    snapshot["text"] = {
+        **dict(snapshot.get("text") or {}),
+        "llm_tts_optimization": bool(settings.get("llm_tts_optimization")),
+        "apply_reviewed_pronunciations": settings.get(
+            "apply_reviewed_pronunciations", True
+        ),
+        "use_existing_speech_plans": source_artifact.role == "tts_optimized",
+    }
+    snapshot["source_artifact_id"] = source_artifact.id
+    snapshot["speech_plan_revision_id"] = plan_revision_id
+    return snapshot
+
+
+def count_recorded_with_other_settings(
+    database: Database,
+    secret_free: Callable[[dict[str, Any]], dict[str, Any]],
+    settings: dict[str, Any],
+    resolved_snapshot: Any,
+    *,
+    source_artifact: Artifact,
+    plan_revision_id: str,
+    preserve_take_ids: dict[str, str],
+    stopped_run_id: str,
+) -> int:
+    """How many kept recordings a continuation with these settings would make again."""
+
+    from .generation_audio_identity import plan_audio_identities
+    from .generation_selection import recorded_with_other_settings
+    from .speech_plan_workspace import freeze_speech_snapshot
+
+    if not preserve_take_ids:
+        return 0
+    snapshot = run_settings_snapshot(
+        secret_free,
+        settings,
+        resolved_snapshot,
+        source_artifact=source_artifact,
+        plan_revision_id=plan_revision_id,
+    )
+    with database.session() as session:
+        freeze_speech_snapshot(session, plan_revision_id, snapshot)
+        identities = plan_audio_identities(
+            session, plan_revision_id, snapshot, segment_ids=list(preserve_take_ids)
+        )
+        return len(recorded_with_other_settings(
+            session, preserve_take_ids, identities, stopped_run_id
+        ))
+
+
 def run_reviewable_generation(
     context: GenerationStartContext,
     payload: dict[str, Any],
@@ -178,29 +247,32 @@ def run_reviewable_generation(
             "Create generation segments before starting audio generation."
         )
 
-    snapshot = (
-        deepcopy(resolved_snapshot) if isinstance(resolved_snapshot, dict) else {}
+    snapshot = run_settings_snapshot(
+        context._secret_free_tts_settings,
+        settings,
+        resolved_snapshot,
+        source_artifact=source_artifact,
+        plan_revision_id=plan_revision_id,
     )
-    snapshot = redact_inline_secrets(context._secret_free_tts_settings(snapshot))
-    # The resolved sections are the immutable source of truth. Merge the
-    # flattened stage values as compatibility aliases so direct Run Now
-    # choices (service, model, voice, and language) cannot be lost.
-    safe_settings = redact_inline_secrets(context._secret_free_tts_settings(settings))
-    snapshot["tts"] = {**dict(snapshot.get("tts") or {}), **safe_settings}
-    snapshot["audio"] = {**dict(snapshot.get("audio") or {}), **safe_settings}
-    snapshot["text"] = {
-        **dict(snapshot.get("text") or {}),
-        "llm_tts_optimization": bool(settings.get("llm_tts_optimization")),
-        "apply_reviewed_pronunciations": settings.get(
-            "apply_reviewed_pronunciations", True
-        ),
-        "use_existing_speech_plans": source_artifact.role == "tts_optimized",
-    }
-    snapshot["source_artifact_id"] = source_artifact.id
-    snapshot["speech_plan_revision_id"] = plan_revision_id
-    # A workflow run always voices the whole plan, so a later "Continue
-    # unfinished audio" completes one voiceover and gets its timing repair.
-    snapshot["generation_selection_scope"] = "plan"
+    missing_only = bool(payload.get("missing_only"))
+    completes_generation_run_id = str(
+        payload.get("completes_generation_run_id") or ""
+    )
+    if missing_only:
+        # A continuation of an interrupted voiceover speaks only what is
+        # missing and completes the run that stopped.
+        snapshot["missing_only"] = True
+        if completes_generation_run_id:
+            snapshot["completes_generation_run_id"] = completes_generation_run_id
+        # Without a run to complete (the plan was edited since it stopped),
+        # this run takes its place as the voiceover of the whole plan.
+        snapshot["generation_selection_scope"] = (
+            "completion" if completes_generation_run_id else "plan"
+        )
+    else:
+        # A workflow run voices the whole plan, so a later "Continue
+        # unfinished audio" completes one voiceover and gets its timing repair.
+        snapshot["generation_selection_scope"] = "plan"
     if expected_revision_id and expected_revision_id != plan_revision_id:
         raise RevisionConflict(
             "The selected speech plan revision changed before workflow generation could start."
@@ -217,9 +289,10 @@ def run_reviewable_generation(
     with context.database.session() as session:
         assert_current_revision(session, plan_revision_id)
         guard = snapshot_guard(session, session_id, plan_revision_id)
-        freeze_speech_snapshot(session, plan_revision_id, snapshot, explicit=bool(expected_revision_id))
+        freeze_speech_snapshot(
+            session, plan_revision_id, snapshot, guard_revision=bool(expected_revision_id)
+        )
         snapshot["generation_audio_identities"] = plan_audio_identities(session, plan_revision_id, snapshot)
-    frozen_hash = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     with context.database.immediate_session() as session:
         if cancel_event.is_set():
             # Stop before the run exists, so a cancel during the pass leaves no
@@ -229,6 +302,46 @@ def run_reviewable_generation(
             raise MediaProcessCancelled("Audio generation was canceled.")
         assert_current_revision(session, plan_revision_id)
         require_snapshot_guard(session, session_id, plan_revision_id, guard)
+        from .generation_edit_audio import capture_selection_guards
+
+        snapshot["generation_selection_guards"] = capture_selection_guards(
+            session, plan_revision_id
+        )
+        generate_segment_ids: list[str] = []
+        if missing_only:
+            from .generation_selection import (
+                compute_selection,
+                recorded_with_other_settings,
+            )
+
+            selection = compute_selection(
+                session, plan_revision_id, snapshot, "missing"
+            )
+            # A recording made with another voice or settings is made again
+            # with the missing ones, so that the voiceover has one voice.
+            wanted = set(selection["generate_segment_ids"]) | recorded_with_other_settings(
+                session,
+                selection["preserve_take_ids"],
+                snapshot["generation_audio_identities"],
+                completes_generation_run_id,
+            )
+            blocks = selection["row_state"]["segments"]
+            generate_segment_ids = sorted(wanted, key=lambda key: blocks[key]["ordinal"])
+            snapshot["generation_request_segment_ids"] = list(generate_segment_ids)
+            if not generate_segment_ids and not selection["total_count"]:
+                # A run that speaks nothing has a use only where it finishes the
+                # voiceover that stopped: its status and its timing repair.
+                raise ValueError(
+                    selection["blocked_reason"]
+                    or "There are no speech blocks to generate."
+                )
+        # Hash the frozen snapshot only after its selection guards and request
+        # ids are recorded, in the same order as the generation workspace.
+        frozen_hash = hashlib.sha256(
+            json.dumps(
+                snapshot, ensure_ascii=False, sort_keys=True, default=str
+            ).encode("utf-8")
+        ).hexdigest()
         sequence_number = (
             int(
                 session.scalar(
@@ -247,6 +360,7 @@ def run_reviewable_generation(
             sequence_number=sequence_number,
             operation="generate",
             status="queued",
+            output_generation_run_id=completes_generation_run_id or None,
             settings_snapshot_json=snapshot,
             settings_hash=frozen_hash,
         )
@@ -259,7 +373,7 @@ def run_reviewable_generation(
         return context.run_generation(
             {
                 "generation_run_id": run_id,
-                "segment_ids": [],
+                "segment_ids": generate_segment_ids,
                 "operation": "generate",
                 # The running job's heartbeats read pace and retries from the
                 # progress state opened under this ID.

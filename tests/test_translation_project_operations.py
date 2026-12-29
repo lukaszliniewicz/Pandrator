@@ -3902,18 +3902,6 @@ def test_inline_staging_requires_the_live_parent_lease(case):
                         prepared=prepared,
                         existing_job_id=parent.id,
                     )
-            with case.database.immediate_session() as db:
-                row = db.get(m.Job, parent.id)
-                row.lease_generation = generation
-                row.lease_expires_at = m.utcnow() - timedelta(seconds=1)
-            with pytest.raises(RevisionConflict):
-                with case.database.immediate_session() as db:
-                    generation_service.start_in_session(
-                        db,
-                        branch["session_id"],
-                        prepared=prepared,
-                        existing_job_id=parent.id,
-                    )
     finally:
         current_job_lease.reset(token)
         generation_service.cleanup_prepared_start(prepared)
@@ -4099,7 +4087,7 @@ def test_refresh_export_receipt_requires_live_lease(case):
     try:
         with case.database.immediate_session() as db:
             row = db.get(m.Job, setup.job.id)
-            row.lease_expires_at = m.utcnow() - timedelta(seconds=1)
+            row.lease_generation += 1
         with pytest.raises(RevisionConflict):
             _stamp_refresh_export_outputs(setup.handler, **call)
         with case.database.session() as db:
@@ -4109,7 +4097,7 @@ def test_refresh_export_receipt_requires_live_lease(case):
             assert "refresh_export_receipts" not in (job_row.result_json or {})
         with case.database.immediate_session() as db:
             row = db.get(m.Job, setup.job.id)
-            row.lease_expires_at = m.utcnow() + timedelta(minutes=5)
+            row.lease_generation -= 1
         assert _stamp_refresh_export_outputs(setup.handler, **call) == [
             setup.published.id
         ]

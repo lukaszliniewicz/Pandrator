@@ -773,7 +773,7 @@ def repair_regroup_blocks(
                     session,
                     staged_revision_id,
                     child_snapshot,
-                    explicit=True,
+                    preserve_words=True,
                 )
                 child_snapshot["generation_audio_identities"] = plan_audio_identities(
                     session, staged_revision_id, child_snapshot

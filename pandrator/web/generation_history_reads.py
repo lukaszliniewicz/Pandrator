@@ -1269,6 +1269,15 @@ class GenerationHistoryReader:
             for key in ("tts", "rvc", "selected_segment_override")
             if isinstance(snapshot.get(key), dict)
         }
+        from .generation_failure_reads import receipt_failures, run_failure_fields
+
+        failure_fields = run_failure_fields(
+            session,
+            receipt_failures(job.result_json if job is not None else None),
+            plan_revision_id=run.plan_revision_id,
+            run_status=run.status,
+            job_error_message=job.error_message if job is not None else None,
+        )
         payload = {
             "id": run.id,
             "session_id": run.session_id,
@@ -1298,9 +1307,7 @@ class GenerationHistoryReader:
             # needs only speech settings to seed an alternate take.  Do not
             # turn this list endpoint into a settings-data side channel.
             "settings_snapshot": modal_snapshot,
-            "error_message": job.error_message
-            if job and run.status == "failed"
-            else None,
+            **failure_fields,
             "take_count": take_count,
             "usage": usage_value,
             "progress_detail": job.progress_detail if job else None,

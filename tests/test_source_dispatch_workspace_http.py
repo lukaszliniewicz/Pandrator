@@ -178,7 +178,7 @@ def test_two_members_prepare_inspect_repair_finalize_and_read_after_creator_depa
     f, u = library, library.u
     seeded = seed(f, u.alice, u.ah, workspace=u.workspace_id)
     ready = prepare(f, seeded, monkeypatch)
-    assert ready["status"] == "ready" and ready["batch_count"] == 6
+    assert ready["status"] == "ready" and ready["batch_count"] == 5
     with f.case.database.immediate_session() as unit:
         unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.alice_id)))
     final = None

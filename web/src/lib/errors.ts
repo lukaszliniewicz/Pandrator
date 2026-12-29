@@ -47,3 +47,43 @@ export function needsVoiceChoice(caught: unknown): boolean {
     caught.code === 'speech_voice_not_chosen'
   );
 }
+
+/**
+ * The start was refused because the narration blocks were edited or reviewed
+ * and the settings that cut them have changed since: the names of those
+ * settings, or null for any other refusal.
+ */
+export function outdatedBlockSettings(caught: unknown): string[] | null {
+  if (
+    !(caught instanceof Error) ||
+    !('code' in caught) ||
+    caught.code !== 'speech_plan_settings_changed'
+  )
+    return null;
+  const details = 'details' in caught ? caught.details : null;
+  const changed =
+    details && typeof details === 'object' && 'changed_settings' in details
+      ? details.changed_settings
+      : null;
+  return Array.isArray(changed) ? changed.map(String) : [];
+}
+
+export type VoiceQuestion = {
+  route: { service?: string; model?: string; voice?: string };
+  language: string;
+};
+
+/**
+ * The start waits for an answer: the voice was only taken over from the
+ * defaults, and nobody knows whether it speaks the language of the dub.
+ */
+export function voiceToConfirm(caught: unknown): VoiceQuestion | null {
+  if (
+    !(caught instanceof Error) ||
+    !('code' in caught) ||
+    caught.code !== 'speech_voice_not_confirmed' ||
+    !('details' in caught)
+  )
+    return null;
+  return caught.details as VoiceQuestion;
+}

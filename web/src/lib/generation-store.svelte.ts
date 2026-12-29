@@ -42,7 +42,7 @@ export const SEGMENT_FILTER_OPTIONS: {
   { value: 'completed', label: 'Generated' },
   { value: 'queued', label: 'Queued' },
   { value: 'marked', label: 'Marked' },
-  { value: 'failed', label: 'Generation failed' },
+  { value: 'failed', label: 'Not spoken' },
   { value: 'stale', label: 'Stale' },
   { value: 'boundary_flags', label: 'Block flags' },
   { value: 'verification_issues', label: 'Verification issues' }

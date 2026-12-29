@@ -68,6 +68,28 @@ class ProjectionTests(unittest.TestCase):
         ):
             self.assertEqual(project(source, joined), source + "\n", source)
 
+    def test_japanese_split_and_joined_cues_get_no_manufactured_spaces(self):
+        split_source = "1\n00:00:01,000 --> 00:00:02,000\nこんにちは。元気ですか。\n"
+        split = parse_srt(
+            project_display_srt(
+                split_source,
+                {"segments": [row(0, "こんにちは。", [1]), row(1, "元気ですか。", [1])]},
+            )
+        )
+        self.assertEqual([cue.text for cue in split], ["こんにちは。元気ですか。"])
+
+        two_cues = (
+            "1\n00:00:01,000 --> 00:00:02,000\nこんにちは。\n\n"
+            "2\n00:00:03,000 --> 00:00:04,000\n元気ですか。\n"
+        )
+        joined = parse_srt(
+            project_display_srt(
+                two_cues,
+                {"segments": [row(0, "こんにちは。元気ですか。", [1, 2])]},
+            )
+        )
+        self.assertEqual([cue.text for cue in joined], ["こんにちは。", "元気ですか。"])
+
     def test_single_edited_cue_preserves_other_cues(self):
         cues = self.project(row(0, "Edited display", [1]))
         self.assertEqual([cue.text for cue in cues], [
@@ -79,6 +101,16 @@ class ProjectionTests(unittest.TestCase):
         cues = self.project(row(0, "Combined edit", [1, 2]))
         self.assertEqual([cue.text for cue in cues], ["Combined edit", "Untouched cue"])
         self.assertEqual((cues[0].start_ms, cues[0].end_ms), (1000, 4000))
+
+    def test_line_breaks_inside_a_reviewed_row_are_kept(self):
+        cues = self.project(row(0, "Edited\nover two lines", [1]))
+        self.assertEqual(cues[0].text, "Edited\nover two lines")
+        # Sent by a program that ends its lines as Windows does.
+        written = project_display_srt(
+            SOURCE_SRT, {"segments": [row(0, "Edited\r\nover two lines", [1])]}
+        )
+        self.assertNotIn("\r", written)
+        self.assertEqual(parse_srt(written)[0].text, "Edited\nover two lines")
 
     def test_unchanged_merged_block_keeps_individual_cues(self):
         cues = self.project(row(0, "First cue Second cue", [1, 2]))

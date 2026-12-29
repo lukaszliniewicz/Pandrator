@@ -23,6 +23,8 @@ import re
 
 from pandrator.constants import XTTS_LANGUAGES
 
+from ..sentence_ends import CLOSING_MARKS, STRONG_CLAUSE_MARKS, WEAK_CLAUSE_MARKS
+from ..sentence_ends import SENTENCE_ENDS as SENTENCE_TERMINALS
 from .languages import normalize_language_code
 
 #: Languages with first-class synthesis support.  Conjunction tables cover
@@ -314,12 +316,6 @@ CONJUNCTIONS: dict[str, list[str]] = {
     ],
 }
 
-SENTENCE_TERMINALS = frozenset(".!?…。！？।॥")
-STRONG_CLAUSE_MARKS = frozenset(";:\u2014\u2013；：")
-WEAK_CLAUSE_MARKS = frozenset(",\u060c\uff0c\u3001")
-
-CLOSING_MARKS = frozenset("\"'”’“‘»›«‹)]}」』》〟〕）］｝〉】")
-
 _CLOSING_PATTERN = "[" + re.escape("".join(sorted(CLOSING_MARKS))) + "]*"
 _SENTENCE_END_RE = re.compile(
     "[" + re.escape("".join(sorted(SENTENCE_TERMINALS))) + "]" + _CLOSING_PATTERN
@@ -543,6 +539,9 @@ def _sentence_end_is_genuine(text: str, end: int) -> bool:
     index = end - 1
     while index >= 0 and text[index] in CLOSING_MARKS:
         index -= 1
+    if index >= 0 and text[index] == "\uff0e":
+        # A full-width point between two digits is a decimal point.
+        return not (text[index - 1 : index].isdigit() and text[end : end + 1].isdigit())
     if index < 0 or text[index] != ".":
         return True
     if text[end:end + 1] == ".":

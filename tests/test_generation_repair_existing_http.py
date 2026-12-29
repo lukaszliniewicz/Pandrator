@@ -1556,7 +1556,16 @@ def test_timing_repair_stale_job_cannot_pause_completed_resumed_root(design):
         ),
         202,
     )
-    resume_claim = _claim(design, resumed["job_id"])
+    # The queue starts it only once the stopped one has ended. Here that one hangs, and
+    # its session was freed by hand.
+    with design.case.database.immediate_session() as session:
+        resume_claim = session.get_one(Job, resumed["job_id"])
+        resume_claim.status = "running"
+        resume_claim.lease_owner = "repair-http-worker"
+        resume_claim.lease_generation += 1
+        resume_claim.lease_expires_at = utcnow() + timedelta(minutes=5)
+        session.flush()
+        session.expunge(resume_claim)
     design.services.jobs.complete(
         resumed["job_id"],
         resume_claim.lease_owner,

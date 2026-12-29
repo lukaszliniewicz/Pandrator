@@ -278,7 +278,7 @@ def test_admitted_retry_survives_token_expiry(completed):
         "different_job",
         "generation",
         "owner",
-        "expired_lease",
+        "taken_over",
         "saved_actor",
         "revoked_token",
         "disabled_user",
@@ -303,8 +303,8 @@ def test_complete_journal_retry_rejects_missing_or_mismatched_proof(completed, d
         assert job is not None
         if defect == "owner":
             lease["owner_id"] = "different-worker"
-        elif defect == "expired_lease":
-            job.lease_expires_at = utcnow() - timedelta(seconds=1)
+        elif defect == "taken_over":
+            job.lease_generation += 1
         elif defect == "saved_actor":
             actor = unit.get(JobActorRecord, job.id)
             assert actor is not None

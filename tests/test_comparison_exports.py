@@ -569,6 +569,7 @@ def test_queued_worker_fences_sqlite_loaded_lease(
         assert job is not None and job.lease_expires_at is not None
         assert job.lease_expires_at.tzinfo is None
         if lease_state == "expired":
+            # A computer that slept: nobody else has taken the job.
             job.lease_expires_at = utcnow() - timedelta(seconds=1)
         elif lease_state == "stale_generation":
             job.lease_generation += 1
@@ -585,7 +586,7 @@ def test_queued_worker_fences_sqlite_loaded_lease(
         }
     )
     try:
-        if lease_state == "current":
+        if lease_state in {"current", "expired"}:
             result = render_comparison_export(
                 ComparisonExportContext(rig.database, rig.paths, rig.artifacts),
                 payload,

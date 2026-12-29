@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 from ebooklib import epub
 
-from pandrator.logic.file_handler import extract_text_from_epub
+from pandrator.logic.file_handler import extract_text_from_epub_with_left_out
 from pandrator.logic.source_cleaning.deterministic import (
-    extract_clean_epub,
+    extract_clean_epub_with_left_out,
     extract_epub_with_diagnostics,
 )
 from pandrator.logic.source_cleaning.deterministic.illustrations import is_visual_material_block
@@ -24,6 +24,7 @@ from pandrator.logic.source_cleaning.epub_narration import (
     _meaningful,
     prepare_narration_html,
 )
+from tests.epub_text import extract_clean_epub
 
 
 def blocks(markup, *, tables="headers", images="descriptions", language="en"):
@@ -338,11 +339,13 @@ def test_raw_structure_and_index_keep_source_markup_without_narration(tmp_path):
         assert not any(block["text"].startswith("Row 1") for block in raw_doc["blocks"])
 
 
-@pytest.mark.parametrize("entry", [extract_clean_epub, extract_epub_with_diagnostics, extract_text_from_epub])
+@pytest.mark.parametrize("entry", [
+    extract_clean_epub_with_left_out, extract_epub_with_diagnostics, extract_text_from_epub_with_left_out,
+])
 def test_public_api_modes_are_keyword_only_strict_and_forwarded(tmp_path, entry):
     path = write_epub(tmp_path / "modes.epub", '<p>Main prose.</p>' + TABLE + '<img alt="A valley"/>')
     value = entry(path, False, True, epub_table_mode="skip", epub_image_mode="skip")
-    text = value if isinstance(value, str) else value.text
+    text = value[0] if isinstance(value, tuple) else value.text
     assert "Main prose." in text and "Harvest" not in text and "valley" not in text
     with pytest.raises(ValueError, match="table mode"):
         entry("missing.epub", epub_table_mode="invalid")
@@ -433,6 +436,24 @@ def test_toc_map_ignores_page_landmark_blocks_but_keeps_real_toc_and_ncx(tmp_pat
     }
     path = write_epub(tmp_path / "real-toc.epub", "<p>Ordinary chapter prose.</p>")
     assert "[[Chapter]]Body" in extract_clean_epub(path)
+
+
+def test_a_list_of_illustrations_in_the_navigation_document_names_no_chapter():
+    from pandrator.logic.source_cleaning.deterministic.toc import build_global_toc_map
+
+    parser = EPUBHTMLParser("nav.xhtml")
+    parser.feed(
+        '<nav epub:type="toc"><ol><li><a href="body.xhtml#chapter">Real Chapter</a></li></ol></nav>'
+        '<nav epub:type="loi"><ol><li><a href="body.xhtml#plate">A MAP OF THE TOWN</a></li></ol></nav>'
+    )
+    parser.close()
+    structure = {
+        "spine": [{"href": "body.xhtml"}],
+        "nav_hrefs": ["nav.xhtml"],
+        "parsed_documents": {"nav.xhtml": {"blocks": parser.blocks}},
+    }
+
+    assert set(build_global_toc_map(structure)) == {"body.xhtml#chapter", "body.xhtml"}
 
 
 def test_structured_quoted_rows_do_not_merge_in_audiobook_preprocessing(tmp_path):

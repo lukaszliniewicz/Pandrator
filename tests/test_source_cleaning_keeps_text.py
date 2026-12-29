@@ -79,6 +79,37 @@ def cleaner(tmp_path_factory):
             lambda *_args: None,
             threading.Event(),
         )
+        from sqlalchemy import select
+
+        from pandrator.logic.source_cleaning.deterministic.parser import unpack_epub_structure
+        from pandrator.logic.source_cleaning.left_out import read_left_out
+        from pandrator.web.models import Artifact
+        from tests.left_out_assertions import (
+            assert_before_matches_cleaned_text,
+            assert_each_goes_back_to_its_own_place,
+            assert_words_accounted_for,
+        )
+
+        cleaned_text = paths.managed_path(result["path"]).read_text(encoding="utf-8")
+        structure = unpack_epub_structure(str(path))
+        source_text = "\n\n".join(
+            block["text"]
+            for doc in structure["parsed_documents"].values()
+            for block in doc["blocks"]
+        )
+        with database.snapshot_session() as unit:
+            list_artifact = unit.scalar(
+                select(Artifact).where(
+                    Artifact.session_id == project.id,
+                    Artifact.role == "left_out_list",
+                )
+            )
+            assert list_artifact is not None
+            left_out = read_left_out(paths.managed_path(list_artifact.relative_path))
+        rules = {"named_rules": ("footnote_marker",)}
+        assert_words_accounted_for(source_text, cleaned_text, left_out, **rules)
+        assert_before_matches_cleaned_text(cleaned_text, left_out)
+        assert_each_goes_back_to_its_own_place(source_text, cleaned_text, left_out, **rules)
         if prepare:
             # The blocks as the narrator gets them.
             result = handlers.prepare_text(
@@ -710,14 +741,21 @@ def test_a_reference_may_open_its_paragraph_in_the_same_file(cleaner, remove, ba
     assert lines[2:] == [LONDON]
 
 
-def test_only_the_label_of_a_note_goes_and_not_its_date(cleaner):
-    date = "1 January 1900 was a Monday."
+@pytest.mark.parametrize(
+    "note",
+    [
+        "1. 1 January 1900 was a Monday.",
+        # The page shows the number with a style sheet, so the note begins with a year.
+        "1914. It was the summer in which the war began.",
+    ],
+)
+def test_only_the_label_of_a_note_goes_and_not_its_date(cleaner, note):
     lines = cleaner([(
         "c.xhtml",
         f'<h1>Chapter 1</h1><p>{TREATY}<a epub:type="noteref" href="#fn1">1</a></p>'
-        f'<aside epub:type="footnote" id="fn1"><p class="heading">1. {date}</p></aside>',
+        f'<aside epub:type="footnote" id="fn1"><p class="heading">{note}</p></aside>',
     )])
-    assert lines[1] == f"{TREATY} [Footnote: {date}]"
+    assert lines[1] == f"{TREATY} [Footnote: {note.removeprefix('1. ')}]"
 
 
 @pytest.mark.parametrize("remove", [False, True])

@@ -88,3 +88,72 @@ test('the defaults keep a format and never the title of a book', async ({
     });
   }
 });
+
+test('the export form says which details the book itself gives', async ({
+  page
+}) => {
+  await signIn(page);
+  const { id } = await makeAudiobook(page, 'm4b');
+  const book = {
+    title: 'Letters from the Ferry',
+    artist: 'Marta Lis, Jan Lis',
+    cover_artifact_id: 'book-cover'
+  };
+  const saved: Record<string, unknown>[] = [];
+  await page.route(
+    `**/api/v1/sessions/${id}/settings/output`,
+    async (route) => {
+      if (route.request().method() === 'PATCH')
+        saved.push(route.request().postDataJSON().value);
+      const answer = await route.fetch();
+      const json = await answer.json();
+      const own = json.override ?? {};
+      for (const [key, value] of Object.entries(book))
+        if (!(key in own)) {
+          json.effective[key] = value;
+          json.origins = { ...json.origins, [key]: 'from the EPUB' };
+        }
+      await route.fulfill({ response: answer, json });
+    }
+  );
+  await page.route('**/api/v1/artifacts?*role=epub_cover*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'book-cover',
+            role: 'epub_cover',
+            kind: 'image',
+            state: 'current',
+            metadata_json: {}
+          }
+        ]
+      }
+    })
+  );
+  await page.goto(`/sessions/${id}/output`);
+  await page.getByText('Format and export settings').click();
+  const title = page.getByLabel(/^Title/);
+  await expect(title).toHaveValue(book.title);
+  await expect(page.getByLabel('Author / artist')).toHaveValue(book.artist);
+  await expect(page.getByText('From the EPUB', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Cover from the EPUB').first()).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath('book-details.png'),
+    fullPage: true
+  });
+
+  // An emptied field is a choice too, and stays empty.
+  await title.fill('');
+  await expect(page.getByText('From the EPUB', { exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove cover' }).click();
+  await expect(page.getByText('No cover selected')).toBeVisible();
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toMatchObject({ title: '', cover_artifact_id: '' });
+  expect(saved[0]).not.toHaveProperty('artist');
+  await page.reload();
+  await page.getByText('Format and export settings').click();
+  await expect(page.getByLabel(/^Title/)).toHaveValue('');
+  await expect(page.getByLabel('Author / artist')).toHaveValue(book.artist);
+});

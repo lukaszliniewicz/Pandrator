@@ -207,7 +207,7 @@ def validate_generation_language_payload(
                 session,
                 revision_id,
                 snapshot,
-                explicit=True,
+                preserve_words=True,
             )
         except ValueError as error:
             raise context.preflight_error_type()(str(error)) from error

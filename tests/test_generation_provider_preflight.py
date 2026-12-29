@@ -344,6 +344,7 @@ class GenerationProviderPreflightWorkspaceTests(unittest.TestCase):
             session_id, run_override=run_override
         )
 
+        self.assertEqual(0, self.database.engine.pool.checkedout())
         self.assertEqual("xtts", preview["provider_preflight"]["route_id"])
         self.assertFalse(preview["provider_preflight"]["access_checked"])
         with self.database.session() as session:

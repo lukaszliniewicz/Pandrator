@@ -143,7 +143,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertTrue(
             all(not hasattr(call.kwargs["config"], "max_tokens") for call in run_agent.call_args_list)
         )
-        self.assertEqual(configured_baselines, [[], [], [], [], baseline_operations])
+        self.assertEqual(configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations])
         self.assertTrue(
             all(
                 "Title" not in call.args[0].plain_text()
@@ -261,11 +261,10 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertEqual(
             resolve_phase_max_iterations(total=53),
             {
-                "metadata": 4,
-                "navigation": 11,
-                "boilerplate": 11,
-                "repeated_elements": 8,
-                "chapter_marking": 19,
+                "navigation": 12,
+                "boilerplate": 12,
+                "repeated_elements": 9,
+                "chapter_marking": 20,
             },
         )
 
@@ -1313,7 +1312,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("[[Chapter]]Contents", result.cleaned_text)
 
     def test_deterministic_epub_extract_strips_gutenberg_noise_before_chapter_marking(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_gutenberg_noise_epub_fixture())
         markers = re.findall(r"\[\[Chapter\]\]([^\n]+)", text)
@@ -1328,7 +1327,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("By Charles Dickens", text)
 
     def test_deterministic_epub_extract_keeps_by_narrative_but_removes_real_byline(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_byline_and_by_narrative_epub_fixture())
 
@@ -1348,11 +1347,8 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
     def test_deterministic_epub_extract_keeps_link_rich_narrative_chapter(self):
-        from pandrator.logic.source_cleaning.deterministic import (
-            extract_clean_epub,
-            parser,
-            toc,
-        )
+        from pandrator.logic.source_cleaning.deterministic import parser, toc
+        from tests.epub_text import extract_clean_epub
 
         epub_path = self._write_link_rich_narrative_epub_fixture()
         structure = parser.unpack_epub_structure(epub_path)
@@ -1373,7 +1369,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertIn("When evening arrived", text)
 
     def test_deterministic_epub_extract_recovers_legacy_table_cell_text_once(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_legacy_table_narrative_epub_fixture())
 
@@ -1430,7 +1426,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertIn("The first invented table-cell paragraph survives.", result.text)
 
     def test_deterministic_epub_marks_nav_backed_roman_and_semantic_numeric_chapters(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_nav_backed_roman_chapters_epub_fixture())
         markers = re.findall(r"\[\[Chapter\]\]([^\n]+)", text)
@@ -1438,7 +1434,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertEqual(["I", "II", "7"], markers)
 
     def test_deterministic_epub_preserves_endnotes_without_marking_note_chapters(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_navigation_endnote_range_epub_fixture())
 
@@ -1449,7 +1445,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertIn("2. Invented note two.", text)
 
     def test_deterministic_epub_chapter_marker_keeps_the_note_of_a_heading_without_its_number(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_chapter_heading_footnote_epub_fixture())
 
@@ -1524,7 +1520,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
     def test_deterministic_epub_extract_strips_visual_blocks_without_deduping_body_text(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_illustrated_duplicate_epub_fixture())
 
@@ -1535,7 +1531,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("A caption from a plate.", text)
 
     def test_deterministic_epub_extract_uses_semantic_classes_without_toc_or_headings(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_semantic_chapter_epub_fixture())
         markers = re.findall(r"\[\[Chapter\]\]([^\n]+)", text)
@@ -1545,7 +1541,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertIn("Drugi akapit powiesci.", text)
 
     def test_deterministic_epub_extract_uses_direct_structure_not_toc_fragments(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_structural_chapter_components_epub_fixture())
         markers = re.findall(r"\[\[Chapter\]\]([^\n]+)", text)
@@ -1648,7 +1644,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
     def test_deterministic_epub_extract_keeps_named_front_and_back_matter(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_named_matter_epub_fixture())
         markers = re.findall(r"\[\[Chapter\]\]([^\n]+)", text)
@@ -1658,7 +1654,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertIn("The author thanks", text)
 
     def test_deterministic_epub_extract_keeps_pagebreak_wrapped_prose_not_numeric_toc_entries(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_pagebreak_and_numeric_toc_epub_fixture())
         markers = re.findall(r"\[\[Chapter\]\]([^\n]+)", text)
@@ -1801,7 +1797,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
     def test_deterministic_epub_extract_does_not_create_chapter_for_image_only_toc_target(self):
-        from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
+        from tests.epub_text import extract_clean_epub
 
         text = extract_clean_epub(self._write_image_only_toc_target_epub_fixture())
 
@@ -3745,6 +3741,14 @@ class SourceCleaningGuardTests(unittest.TestCase):
         self.assertIn("Invalid API key provided", str(raised.exception))
         self.assertEqual(401, raised.exception.status_code)
 
+    def test_a_saved_choice_of_phases_is_read_without_the_retired_one(self):
+        chosen = ["metadata", "navigation", "boilerplate", "repeated_elements"]
+
+        budgets = resolve_phase_max_iterations({}, total=13, phase_names=chosen)
+
+        self.assertEqual(chosen[1:], list(budgets))
+        self.assertEqual(13, sum(budgets.values()), budgets)
+
     def test_phase_budget_of_an_empty_mapping_is_the_legacy_total(self):
         self.assertEqual(
             resolve_phase_max_iterations(total=10),
@@ -3760,7 +3764,7 @@ class SourceCleaningGuardTests(unittest.TestCase):
             budgets = resolve_phase_max_iterations({}, total=total)
             self.assertEqual(total, sum(budgets.values()), budgets)
         self.assertEqual(
-            {"metadata": 0, "navigation": 1, "boilerplate": 1, "repeated_elements": 1, "chapter_marking": 2},
+            {"navigation": 1, "boilerplate": 1, "repeated_elements": 1, "chapter_marking": 2},
             resolve_phase_max_iterations({}, total=5),
         )
 
@@ -3777,7 +3781,7 @@ class SourceCleaningGuardTests(unittest.TestCase):
             completion_func=complete,
         )
         self.assertLessEqual(len(calls), 2)
-        self.assertEqual(3, sum("was skipped: the limit of 2" in item for item in result.warnings))
+        self.assertEqual(2, sum("was skipped: the limit of 2" in item for item in result.warnings))
 
     def _finish_after(self, *responses, **config):
         replies = iter([*responses, '{"action": "finish", "operations": [], "confidence": 1}'])

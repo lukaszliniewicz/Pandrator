@@ -2,6 +2,7 @@
   import { managerApi } from './admin-api';
   import { appState } from './app-state.svelte';
   import type { JobRecord } from './api-models';
+  import WorkNoticesButton from './WorkNoticesButton.svelte';
 
   let {
     jobs,
@@ -95,11 +96,14 @@
         >See activity and logs</a
       >
     </p>{/if}
-  {#if running.length || queued.length}<p class="mb-4 text-sm">
+  {#if running.length || queued.length}<div
+      class="mb-4 flex flex-wrap items-center gap-3 text-sm"
+    >
       <a href="/activity" class="font-semibold text-[var(--accent)]"
         >{running.length} running, {queued.length} waiting</a
       >
-    </p>{/if}
+      <WorkNoticesButton />
+    </div>{/if}
 {:else}
   <div aria-label="Background work status" class="space-y-1 text-sm">
     <p>{running.length} running · {queued.length} queued</p>
@@ -118,10 +122,5 @@
         {:else}Worker health is unknown. Check setup if queued work does not
           start.{/if}
       </p>{/if}
-    <a
-      href="/activity"
-      class="inline-block text-xs font-semibold text-[var(--accent)]"
-      >Inspect activity and logs</a
-    >
   </div>
 {/if}

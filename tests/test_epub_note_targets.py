@@ -246,7 +246,7 @@ def test_extract_shares_one_note_document_index(monkeypatch) -> None:
     monkeypatch.setattr(footnotes, "build_backlink_map", capture_backlink_map)
     monkeypatch.setattr(footnotes, "reposition_footnotes_in_document", capture_reposition)
 
-    result = deterministic.extract_clean_epub("fixture.epub")
+    result, _left_out = deterministic.extract_clean_epub_with_left_out("fixture.epub")
 
     assert result == "Body text."
     assert len(created_indexes) == 1

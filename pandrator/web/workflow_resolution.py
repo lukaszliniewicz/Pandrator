@@ -30,16 +30,19 @@ from .models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
-    GenerationSegment,
     MediaEditPlan,
     MediaEditPlanRevision,
     OutcomePlan,
     SessionRecord,
-    SpeechPlanReview,
 )
 from .outcome_plans import resolve_workflow_inputs
-from .plan_revision_operations import written_by_an_edit
 from .source_resolution import resolve_media_source
+from .speech_plan_state import (
+    plan_has_edits,
+    plan_is_reviewed,
+    prepare_text_flat_settings,
+    refuse_outdated_edited_plan,
+)
 from .workflow_generation_preflight import validate_generation_language_payload_for_session
 from .workflow_inputs import workflow_transformations
 from .workflow_resolution_types import ResolvedWorkflowStage
@@ -221,6 +224,11 @@ def resolve_workflow_stage_in_session(
     reuse_stages = [
         str(value)
         for value in (run_values.pop("reuse_stages", []) or [])
+        if str(value)
+    ]
+    rerun_stages = [
+        str(value)
+        for value in (run_values.pop("rerun_stages", []) or [])
         if str(value)
     ]
     structured_override = {
@@ -576,9 +584,10 @@ def resolve_workflow_stage_in_session(
     if stage_key == "generate_audio":
         generation_plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         generation_revision = session.get(GenerationPlanRevision, generation_plan.active_revision_id) if generation_plan and generation_plan.active_revision_id else None
-        if generation_input_selected and generation_revision is not None and (session.get(SpeechPlanReview, generation_revision.id) or written_by_an_edit(generation_revision.operation_json) or (generation_revision.settings_json or {}).get("_prepared_for_review") or session.scalar(
-            select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == generation_revision.id, GenerationSegment.revision > 1).limit(1)
-        )):
+        if generation_input_selected and generation_revision is not None and (
+            plan_is_reviewed(session, generation_revision)
+            or plan_has_edits(session, generation_revision)
+        ):
             payload["speech_plan_revision_id"] = generation_revision.id
     if stage_key == "export":
         from .export_subtitle_selection import capture_subtitle_track_snapshot
@@ -784,6 +793,16 @@ def resolve_workflow_stage_in_session(
             )
         if reuse_stages:
             payload["reuse_stages"] = reuse_stages
+        if rerun_stages:
+            payload["rerun_stages"] = rerun_stages
+        if stage_key == "generate_audio":
+            refuse_outdated_edited_plan(
+                session,
+                session_id,
+                prepare_text_flat_settings(flattened, resolved.get("tts")),
+                reuse_stages=reuse_stages,
+                rerun_stages=rerun_stages,
+            )
         stage_resource_keys = resource_keys(session_id, stage_key, flattened)
         if any(
             bool(transformations.get(key))

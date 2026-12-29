@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any, cast
 
+from pandrator.logic.sentence_ends import (
+    SENTENCE_ENDS,
+    STRONG_CLAUSE_MARKS,
+    WEAK_CLAUSE_MARKS,
+)
 from pandrator.logic.speaker_labels import strip_matching_speaker_label
 
 from .models import SpeechBlock, SubtitleSegment
@@ -474,14 +479,14 @@ def _break_cost(
         return 30.0
     terminal = before.rstrip('\"\'»”’)]}')
     last = terminal[-1:] or before[-1]
-    complete = last in ".!?\u2026\u3002\uff01\uff1f\u0964\u0965"
+    complete = last in SENTENCE_ENDS
     if last == "." and period_is_non_boundary(before, after):
         # A decimal point or abbreviation is not a finished thought.
         complete = False
     cost = -24.0 if complete else 6.0
-    if last in ";:\u2014\u2013\uff1b\uff1a":
+    if last in STRONG_CLAUSE_MARKS:
         cost -= 5.0
-    elif last in ",\u060c\uff0c\u3001":
+    elif last in WEAK_CLAUSE_MARKS:
         # A comma often introduces an apposition, not a complete thought.
         cost += 10.0
     if position in preferred_breaks:

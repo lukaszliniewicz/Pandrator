@@ -4,7 +4,10 @@
   import { Check, Play, Square } from '@lucide/svelte';
   import { jobApi, sessionApi } from '$lib/domain-api';
   import type { AgentRun, AgentStep, SessionSource } from '$lib/api-models';
-  import { follow } from '$lib/job-following';
+  import ChoiceDialog from '$lib/ChoiceDialog.svelte';
+  import { follow, followJob } from '$lib/job-following';
+  import { cleanedText, leftOutSummary } from '$lib/left-out';
+  import LeftOutList from '$lib/LeftOutList.svelte';
   import SettingsPanel from '$lib/SettingsPanel.svelte';
   import { onDestroy, onMount } from 'svelte';
 
@@ -19,11 +22,14 @@
 
   let loadError = $state('');
   let acting = $state(false);
+  let cleaned = $state<ReturnType<typeof cleanedText>>(undefined);
+  let askingAgain = $state(false);
+  let cleaningNow = $state(false);
   let watching: AbortController | undefined;
-  let left = false;
+  const leaving = new AbortController();
   onDestroy(() => {
-    left = true;
     watching?.abort();
+    leaving.abort();
   });
 
   const STATUS_LABELS: Record<string, string> = {
@@ -53,6 +59,7 @@
         );
         selectedSource ||= sources[0]?.artifact_id ?? '';
         runs = (await sessionApi.agentRuns(sessionId, 'source_cleaning')).items;
+        await loadCleaned();
       }
       sourceProfile = profile;
     } catch (caught) {
@@ -62,9 +69,13 @@
     if (runs[0]) await selectRun(runs[0]);
   }
 
+  async function loadCleaned() {
+    cleaned = cleanedText((await sessionApi.workflow(sessionId)).stages);
+  }
+
   /** Show a run, and keep up with it until it ends or another one is shown. */
   async function selectRun(run: AgentRun) {
-    if (left) return;
+    if (leaving.signal.aborted) return;
     watching?.abort();
     const controller = new AbortController();
     watching = controller;
@@ -115,7 +126,24 @@
     next ??= selectedRun ?? undefined;
     if (next) await selectRun(next);
   }
-  const run = () =>
+  /** Clean the text as the settings say: the step the overview runs too. */
+  async function clean() {
+    askingAgain = false;
+    error = '';
+    cleaningNow = true;
+    try {
+      const started = await sessionApi.runStage(sessionId, 'clean_source', {});
+      const job = await followJob(started.id, { signal: leaving.signal });
+      if (job.status === 'failed')
+        error = job.error_message || 'The text could not be cleaned.';
+      await loadCleaned();
+    } catch (caught) {
+      if (!leaving.signal.aborted) error = errorMessage(caught);
+    } finally {
+      cleaningNow = false;
+    }
+  }
+  const cleanWithModel = () =>
     act(async () => {
       const settings = await sessionApi.settings(sessionId, 'source_cleaning');
       return sessionApi.createAgentRun(
@@ -130,9 +158,12 @@
       return undefined;
     });
   const accept = () =>
-    act(async () =>
-      selectedRun ? sessionApi.acceptAgentRun(selectedRun.id) : undefined
-    );
+    act(async () => {
+      if (!selectedRun) return undefined;
+      const accepted = await sessionApi.acceptAgentRun(selectedRun.id);
+      await loadCleaned();
+      return accepted;
+    });
   function warningsFor(step: AgentStep) {
     const warnings = step.output_json?.warnings;
     return Array.isArray(warnings) ? warnings.map(String) : [];
@@ -165,40 +196,74 @@
 {:else}<div class="space-y-5">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h2 class="text-2xl font-semibold">Source cleaning</h2>
-        <p class="muted mt-2">
-          Inspect deterministic extraction and the agentic phase loop without
-          exposing private model reasoning.
+        <h2 class="text-2xl font-semibold">Text cleaning</h2>
+        <p class="muted mt-2 max-w-2xl">
+          A narration leaves out what nobody reads aloud, such as the table of
+          contents, publishing details and page numbers.
         </p>
       </div>
-      <div class="flex gap-2">
-        <select bind:value={selectedSource} class="input"
-          >{#each sources as source}<option value={source.artifact_id}
-              >{source.display_name}</option
-            >{/each}</select
-        >{#if isRunning(selectedRun)}<button
-            onclick={stop}
-            disabled={acting}
-            class="action text-[var(--danger)]"
-            ><Square size={15} /> Stop</button
-          >{:else}<button
-            onclick={run}
-            disabled={!selectedSource || acting}
-            class="action bg-[var(--action-bg)] text-white disabled:opacity-40"
-            ><Play size={15} /> Run cleaning</button
-          >{/if}
-      </div>
+      <button
+        onclick={() => (cleaned ? (askingAgain = true) : void clean())}
+        disabled={!sources.length || cleaningNow || isRunning(selectedRun)}
+        class="btn btn-primary"
+        ><Play size={15} />
+        {cleaningNow
+          ? 'Cleaning the text…'
+          : cleaned
+            ? 'Clean the text again'
+            : 'Clean the text'}</button
+      >
     </div>
     {#if error}<p role="alert" class="text-sm text-[var(--danger)]">
         {error}
-      </p>{/if}<SettingsPanel
+      </p>{/if}
+    {#if cleaned}
+      {@const summary = leftOutSummary(cleaned.metadata_json)}
+      <section class="surface rounded-2xl p-5" aria-labelledby="left-out-title">
+        <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="left-out-title" class="text-lg font-semibold">
+            Left out of the narration
+          </h3>
+          {#if summary}<p class="muted text-sm">{summary}</p>{/if}
+        </div>
+        <LeftOutList
+          {sessionId}
+          artifactId={cleaned.id}
+          onchanged={() => void loadCleaned()}
+        />
+      </section>
+    {/if}
+    <SettingsPanel
       {sessionId}
       section="source_cleaning"
-      title="Extraction and agentic loop"
+      title="How the text is cleaned"
     />
     <div class="grid gap-5 lg:grid-cols-[18rem_1fr]">
       <aside class="surface rounded-2xl p-4">
-        <div class="section-label mb-3">Runs</div>
+        <h3 class="font-semibold">Cleaning with a language model</h3>
+        <p class="muted mt-1 text-sm">
+          For a text the rules cannot tidy. Nothing changes until you accept the
+          result.
+        </p>
+        <div class="my-3 flex flex-col items-start gap-2">
+          {#if sources.length > 1}<select
+              bind:value={selectedSource}
+              class="input"
+              aria-label="Text to clean"
+              >{#each sources as source}<option value={source.artifact_id}
+                  >{source.display_name}</option
+                >{/each}</select
+            >{/if}{#if isRunning(selectedRun)}<button
+              onclick={stop}
+              disabled={acting}
+              class="btn btn-secondary text-[var(--danger)]"
+              ><Square size={15} /> Stop</button
+            >{:else}<button
+              onclick={cleanWithModel}
+              disabled={!selectedSource || acting || cleaningNow}
+              class="btn btn-secondary">Try a language model</button
+            >{/if}
+        </div>
         {#each runs as item}<button
             onclick={() => selectRun(item)}
             class:active={selectedRun?.id === item.id}
@@ -206,16 +271,12 @@
             ><strong>{STATUS_LABELS[item.status] ?? item.status}</strong><span
               >{new Date(item.created_at ?? '').toLocaleString()}</span
             ></button
-          >{:else}<p class="muted text-sm">No agentic runs yet.</p>{/each}
+          >{/each}
       </aside>
       <section class="surface rounded-2xl p-5">
         <div class="flex justify-between">
           <div>
-            <div class="section-label">Agent audit</div>
-            <p class="muted mt-2 text-sm">
-              Phase summaries, operations, validation warnings, tool results,
-              and costs. Chain-of-thought is never stored.
-            </p>
+            <h3 class="font-semibold">What it did</h3>
           </div>
           {#if selectedRun?.status === 'completed'}<button
               onclick={accept}
@@ -230,6 +291,9 @@
             This cleaning did not finish. The document is as it was; you can run
             it again.
             {selectedRun.error_message ?? ''}
+            {#if /language model|provider/i.test(selectedRun.error_message ?? '')}<a
+                href="/providers">Open Providers & services</a
+              >{/if}
           </p>{/if}
         <div class="mt-5 space-y-3">
           {#each steps as step}<article
@@ -246,15 +310,28 @@
                 >
                   {#each warningsFor(step) as warning}<li>{warning}</li>{/each}
                 </ul>{/if}
-            </article>{:else}<p class="muted text-sm">
-              {isRunning(selectedRun)
-                ? 'The steps appear here as they are done.'
-                : 'Select a completed run to inspect its structured audit.'}
-            </p>{/each}
+            </article>{:else}{#if selectedRun?.status !== 'failed'}<p
+                class="muted text-sm"
+              >
+                {isRunning(selectedRun)
+                  ? 'The steps appear here as they are done.'
+                  : runs.length
+                    ? 'This run has no steps.'
+                    : 'The steps of a cleaning with a language model appear here.'}
+              </p>{/if}{/each}
         </div>
       </section>
     </div>
   </div>{/if}
+
+{#if askingAgain}<ChoiceDialog
+    title="Clean the text again?"
+    description="The new text takes the place of the present one. What you put back stays in. Speech that was prepared from the present text has to be prepared again."
+    choices={[
+      { label: 'Clean again', primary: true, onselect: () => void clean() }
+    ]}
+    oncancel={() => (askingAgain = false)}
+  />{/if}
 
 <style>
   .action {

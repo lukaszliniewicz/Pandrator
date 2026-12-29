@@ -15,6 +15,7 @@ import {
   type SpeechCatalogueScope
 } from './speech-catalogue-api';
 import type { GenerationControls } from './generation-controls';
+import type { LeftOutPage, LeftOutRestored } from './left-out';
 import {
   admitGeneration,
   type AdmissionProgress
@@ -524,6 +525,33 @@ export const sessionApi = {
       'get',
       WorkflowSnapshot
     >('/api/v1/sessions/{sessionId}/workflow', 'get', { path: { sessionId } }),
+  /** The passages that cleaning left out of a text, by reason. */
+  leftOut: (
+    sessionId: string,
+    artifactId: string,
+    page: { reason?: string; offset?: number; limit: number }
+  ) => {
+    const query = new URLSearchParams({ limit: String(page.limit) });
+    if (page.reason) query.set('reason', page.reason);
+    if (page.offset) query.set('offset', String(page.offset));
+    return apiJson<LeftOutPage>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(artifactId)}/left-out?${query}`
+    );
+  },
+  /** Put passages back into the text, or forget that they were put back. */
+  restoreLeftOut: (
+    sessionId: string,
+    artifactId: string,
+    body: Record<string, unknown>
+  ) =>
+    apiJson<LeftOutRestored>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(artifactId)}/left-out/restore`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
+    ),
   settings: (sessionId: string, section: string) =>
     typedApiJson<
       '/api/v1/sessions/{sessionId}/settings/{section}',

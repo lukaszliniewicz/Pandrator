@@ -1,11 +1,9 @@
 import re
-import unicodedata
 from functools import lru_cache
 
 import hasami
 import regex
 from sentence_splitter import SentenceSplitter
-from unidecode import unidecode
 
 from . import nemo_normalizer, sentence_segmenter
 from .dialogue_flow import classify_dialogue_paragraphs
@@ -20,6 +18,9 @@ from .dubbing.text_units import (
 )
 from .narration_packing import preserve_sentence_boundaries
 from .preparation_control import report_share
+from .sentence_ends import CLOSING_MARKS as CLOSING_TERMINAL_PUNCTUATION
+from .sentence_ends import GREEK_QUESTION_MARKS
+from .sentence_ends import SENTENCE_ENDS as TERMINAL_PUNCTUATION
 
 CHAPTER_MARKER = "[[Chapter]]"
 CHAPTER_LINE_RE = re.compile(rf"(?m)^[ \t]*{re.escape(CHAPTER_MARKER)}[^\n]*$")
@@ -44,14 +45,20 @@ CLOSING_SPLIT_PUNCTUATION = "\"')]}“‘”’»›」』》〟〞〃）］｝�
 # ASCII `;`, which elsewhere is a clause mark (see _terminal_punctuation_for).
 _LETTER = regex.compile(r"\p{L}")
 _GREEK_LETTER = regex.compile(r"(?=\p{Greek})\p{L}")
-TERMINAL_PUNCTUATION = frozenset(".!?…。！？｡．‥⋯﹒﹖﹗\u037e")
 REPLACEABLE_TRAILING_PUNCTUATION = frozenset(",;:")
-GREEK_QUESTION_MARKS = frozenset(";")
 TRAILING_CUTOFF_DASHES = ("—", "–", "--")
-CLOSING_TERMINAL_PUNCTUATION = frozenset(
-    "\"'“‘”’»›」』》〟〞〃)]}）］｝〕】〉》〘〙〚〛"
-)
 OPENING_NARRATION_QUOTES = frozenset("‘‚‛“„‟«‹「『《〝")
+
+# Latin letters that do not decompose into a base letter plus a combining mark.
+_NON_DECOMPOSING_LATIN = str.maketrans({
+    "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D",
+    "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+})
+
+
+def strip_latin_accents(text: str) -> str:
+    """Remove accents from Latin letters only; leave every other script alone."""
+    return strip_latin_diacritics(text).translate(_NON_DECOMPOSING_LATIN)
 
 SENTENCE_SPLITTER_SUPPORTED_LANGUAGES = {
     "ca",
@@ -583,17 +590,10 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
     chunk = re.sub(r'\t', ' ', chunk)
 
     if remove_diacritics:
-        if contains_cjk(chunk):
-            chunk = strip_latin_diacritics(chunk)
-        else:
-            chunk = ''.join(char for char in chunk if not unicodedata.combining(char))
-            chunk = unidecode(chunk)
+        chunk = strip_latin_accents(chunk)
 
     if remove_quotation_marks:
         chunk = strip_quotation_marks(chunk)
-
-    if normalize_all_caps:
-        chunk = normalize_all_caps_words(chunk)
 
     processed_sentences = []
 
@@ -617,7 +617,10 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
             continue
 
         for paragraph_text in re.split(r"\n{2,}", block["text"]):
-            body_text = _ensure_line_terminal_punctuation(paragraph_text.strip(), language)
+            paragraph_text = paragraph_text.strip()
+            if normalize_all_caps:
+                paragraph_text = normalize_all_caps_words(paragraph_text)
+            body_text = _ensure_line_terminal_punctuation(paragraph_text, language)
             if not body_text:
                 continue
 
@@ -706,8 +709,6 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     if source_file.endswith(".pdf") and not pdf_preprocessed:
         chunk = _isolate_scene_gap_markers(chunk, scene_gap_marker)
 
-    chunk_contains_cjk = contains_cjk(chunk)
-
     processed_sentences = []
     characters_done = 0
 
@@ -720,15 +721,9 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
             if not title:
                 continue
             if remove_diacritics:
-                if chunk_contains_cjk:
-                    title = strip_latin_diacritics(title)
-                else:
-                    title = ''.join(char for char in title if not unicodedata.combining(char))
-                    title = unidecode(title)
+                title = strip_latin_accents(title)
             if remove_quotation_marks:
                 title = strip_quotation_marks(title)
-            if normalize_all_caps:
-                title = normalize_all_caps_words(title)
             processed_sentences.append(
                 {
                     "original_sentence": title,
@@ -762,13 +757,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
                 continue
 
             if remove_diacritics:
-                if chunk_contains_cjk:
-                    paragraph_text = strip_latin_diacritics(paragraph_text)
-                else:
-                    paragraph_text = ''.join(
-                        char for char in paragraph_text if not unicodedata.combining(char)
-                    )
-                    paragraph_text = unidecode(paragraph_text)
+                paragraph_text = strip_latin_accents(paragraph_text)
             if remove_quotation_marks:
                 paragraph_text = strip_quotation_marks(paragraph_text)
             if normalize_all_caps:
@@ -1595,16 +1584,16 @@ def _audiobook_candidate_fits(text, max_chars, max_words, max_tokenizer_bytes):
     return True
 
 def _join_chapter_titles(titles: list[str]) -> str:
+    """Join neighbouring headings as the book wrote them, with no added full stop."""
     text = ""
     for title in titles:
         next_text = title.strip()
         if not next_text:
             continue
-        if text and not re.search(r'[.!?]$', text):
-            text += "."
-        text += (" " if text else "") + next_text
-    if text and not re.search(r'[.!?]$', text):
-        text += "."
+        if text:
+            text += (" " if _ends_with_terminal_punctuation(text) else ": ") + next_text
+        else:
+            text = next_text
     return text.strip()
 
 

@@ -7,7 +7,6 @@ import threading
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -570,7 +569,6 @@ def test_revocation_at_effect_boundaries_preserves_only_authorized_prior_work(
         "root",
         "owner",
         "generation",
-        "expired",
         "missing_injected",
         "forged_injected",
         "missing_context",
@@ -595,7 +593,7 @@ def test_actual_lease_and_payload_binding_are_required(speech, wrong):
         job,
         payload,
     ):
-        if wrong in {"source", "owner", "generation", "expired"}:
+        if wrong in {"source", "owner", "generation"}:
             with f.database.immediate_session() as unit:
                 managed = unit.get(m.Job, job.id)
                 assert managed is not None
@@ -606,10 +604,8 @@ def test_actual_lease_and_payload_binding_are_required(speech, wrong):
                     }
                 elif wrong == "owner":
                     managed.lease_owner = "replacement"
-                elif wrong == "generation":
-                    managed.lease_generation += 1
                 else:
-                    managed.lease_expires_at = m.utcnow() - timedelta(seconds=1)
+                    managed.lease_generation += 1
         if wrong in {"kind", "session", "root"}:
             with f.database.immediate_session() as unit:
                 unit.execute(

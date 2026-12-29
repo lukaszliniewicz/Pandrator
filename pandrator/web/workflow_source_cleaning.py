@@ -137,13 +137,17 @@ def _pipeline_summary(pipeline: Any) -> dict[str, Any]:
             {
                 "name": phase.phase_name,
                 "phase_description": phase.phase_description,
-                "status": "stopped" if phase.stopped else "completed",
+                "status": (
+                    "stopped"
+                    if phase.stopped
+                    else ("completed_with_warnings" if phase.warnings else "completed")
+                ),
                 "iterations": phase.iterations,
                 "max_iterations": phase.max_iterations,
                 "operation_count": len(operations),
                 "operation_types": sorted(
                     {
-                        str(item.get("type") or item.get("operation") or "edit")
+                        str(item.get("op") or item.get("type") or item.get("operation") or "edit")
                         for item in operations
                         if isinstance(item, dict)
                     }
@@ -160,7 +164,9 @@ def _pipeline_summary(pipeline: Any) -> dict[str, Any]:
         "stopped": bool(getattr(pipeline, "stopped", False)),
         "warnings": list(getattr(pipeline, "warnings", None) or []),
         "llm_usage": dict(getattr(pipeline, "llm_usage", None) or {}),
-        "audit_files": "source_cleaning/cleaning_rules.json, cleaning_report.json, diff.patch",
+        "audit_files": (
+            "source_cleaning/cleaning_rules.json, cleaning_report.json, left_out.json, diff.patch"
+        ),
     }
 
 
@@ -312,24 +318,74 @@ def clean_source(
         ocr_language=str(settings.get("pdf_ocr_language") or "auto"),
         ocr_dpi=int(settings.get("pdf_ocr_dpi") or 200),
     )
+    from pandrator.logic.source_cleaning.left_out import (
+        LEFT_OUT_REASONS,
+        LeftOut,
+        before_blocks,
+        counts_by_reason,
+        finalize_left_out,
+        word_share_left_out,
+        words_left_out,
+        write_left_out,
+    )
+
     deterministic_operations: list[dict[str, Any]] = []
     baseline_text = ""
+    text_read: Any | None = None
     pdf_document: Any | None = None
+    left_out_entries: list[LeftOut] = []
     progress(0.05, "Extracting source text")
     extension = source_path.suffix.lower()
     if extension == ".txt":
         prove()
-        cleaned_text = source_path.read_text(encoding="utf-8-sig")
+        from pandrator.logic.text_reading import read_text_file
+
+        text_read = read_text_file(source_path)
+        cleaned_text = text_read.text
         baseline_text = cleaned_text
+        from pandrator.logic.source_cleaning.deterministic.boilerplate import (
+            PROJECT_GUTENBERG_END_RE,
+            PROJECT_GUTENBERG_START_RE,
+        )
+
+        start_match = PROJECT_GUTENBERG_START_RE.search(cleaned_text)
+        if start_match:
+            removed = cleaned_text[: start_match.end()].strip()
+            if removed:
+                left_out_entries.append(
+                    LeftOut(
+                        removed,
+                        "publishing_details",
+                        "before Chapter 1",
+                        file=source_path.name,
+                        before_index=0,
+                    )
+                )
+            cleaned_text = cleaned_text[start_match.end() :].strip()
+        end_match = PROJECT_GUTENBERG_END_RE.search(cleaned_text)
+        if end_match:
+            removed = cleaned_text[end_match.start() :].strip()
+            if removed:
+                left_out_entries.append(
+                    LeftOut(
+                        removed,
+                        "publishing_details",
+                        "at the end",
+                        file=source_path.name,
+                    )
+                )
+            cleaned_text = cleaned_text[: end_match.start()].strip()
+        left_out_entries = finalize_left_out(left_out_entries, cleaned_text, name_places=False)
     elif extension == ".epub":
         prove()
-        cleaned_text = file_handler.extract_text_from_epub(
+        cleaned_text, epub_left_out = file_handler.extract_text_from_epub_with_left_out(
             str(source_path),
             remove_footnotes=bool(settings.get("remove_footnotes", False)),
             filter_citations=bool(settings.get("filter_citations", True)),
             epub_table_mode=settings.get("epub_table_mode", "rows"),
             epub_image_mode=settings.get("epub_image_mode", "skip"),
         )
+        left_out_entries.extend(epub_left_out)
         baseline_text = cleaned_text
     elif extension == ".pdf":
         ingestion_dir = session_dir() / "source_ingestion"
@@ -359,11 +415,13 @@ def clean_source(
         prove()
         baseline_text = document.plain_text()
         prove()
-        cleaned_text = source_cleaning.apply_cleaning_operations(
+        by_rules = source_cleaning.apply_cleaning_operations(
             document,
             deterministic_operations,
             trusted_operations=len(deterministic_operations),
-        ).cleaned_text
+        )
+        cleaned_text = by_rules.cleaned_text
+        left_out_entries = by_rules.left_out
     elif extension in {".docx", ".mobi"}:
         extracted = operation_dir() / f"{source_path.stem}_extracted.txt"
         prove()
@@ -379,7 +437,10 @@ def clean_source(
         if reason is not None:
             raise RuntimeError(reason)
         prove()
-        cleaned_text = extracted.read_text(encoding="utf-8-sig")
+        from pandrator.logic.text_reading import read_text_file
+
+        text_read = read_text_file(extracted)
+        cleaned_text = text_read.text
         baseline_text = cleaned_text
     else:
         raise ValueError(f"Unsupported document type: {extension or 'unknown'}")
@@ -387,9 +448,15 @@ def clean_source(
     if cancel_event.is_set():
         return {}
     progress(0.38, "Source extraction complete")
+    # Counted once: no edit of a model and no passage put back changes the source.
+    source_words = len(baseline_text.split()) + (
+        words_left_out(left_out_entries) if extension == ".epub" else 0
+    )
     extraction = "deterministic"
     source_warnings = list(pdf_document.warnings) if pdf_document is not None else []
     report: dict[str, Any] = {"warnings": source_warnings} if source_warnings else {}
+    if text_read is not None:
+        report.update(text_read.report)
     validation_errors: list[str] = []
     # Without any text there is nothing for a model to clean.
     if baseline_text.strip() and bool(settings.get("agentic", False)):
@@ -438,6 +505,9 @@ def clean_source(
                 source_path=str(source_path),
                 filename=source_path.name,
             )
+        if extension != ".pdf":
+            # A PDF is cleaned again from its first block, with the rules' own operations.
+            document.left_out = before_blocks(left_out_entries, cleaned_text, document.blocks)
         prove()
         llm_settings, model_name = build_llm_settings(
             context.database,
@@ -555,14 +625,15 @@ def clean_source(
             remove_footnotes=bool(settings.get("remove_footnotes", False)),
         )
         cleaned_text = cleaning_result.cleaned_text
+        left_out_entries = cleaning_result.left_out
         report = {
+            **(text_read.report if text_read is not None else {}),
             **cleaning_result.report,
             "pipeline": _pipeline_summary(pipeline),
             "validation": validation.to_dict(),
             "warnings": source_warnings
             + pipeline.warnings
-            + validation.warnings
-            + cleaning_result.warnings,
+            + validation.warnings,
         }
         validation_errors = list(validation.errors)
         audit_dir = session_dir() / "source_cleaning"
@@ -576,6 +647,23 @@ def clean_source(
         extraction = "agentic"
     if not cleaned_text.strip():
         raise ValueError(_why_empty(source_path.name, baseline_text, pdf_document))
+    prove()
+    from .source_left_out import apply_kept_choices, get_choices
+
+    with context.database.snapshot_session() as unit:
+        cleaned_text, left_out_entries = apply_kept_choices(
+            get_choices(unit, session_id), cleaned_text, left_out_entries
+        )
+    left_out_counts = counts_by_reason(left_out_entries)
+    left_out_share = word_share_left_out(source_words, left_out_entries)
+    report["left_out_counts"] = left_out_counts
+    report["left_out_word_share"] = left_out_share
+    if left_out_share > 0.15:
+        report.setdefault("warnings", []).append(
+            f"About {round(left_out_share * 100)}% of the words of {source_path.name} "
+            "were left out of the narration; you can put passages back from the left-out list."
+        )
+    validation_errors = list(report.get("validation", {}).get("errors") or [])
     if validation_errors:
         raise ValueError(
             f"The cleaned text of {source_path.name} did not pass the check: "
@@ -591,20 +679,57 @@ def clean_source(
     destination = operation_dir() / f"{source_path.stem}_cleaned.txt"
     prove()
     destination.write_text(cleaned_text, encoding="utf-8", newline="\n")
+    left_out_path = operation_dir() / f"{source_path.stem}_left_out.json"
+    prove()
+    write_left_out(left_out_path, left_out_entries)
     prove()
     baseline_prepared = context.artifacts.prepare_registration(baseline_path)
     prove()
     clean_prepared = context.artifacts.prepare_registration(destination, settings=settings)
     prove()
+    left_out_prepared = context.artifacts.prepare_registration(left_out_path)
+    prove()
     if cancel_event.is_set():
         return {}
-    with context.database.immediate_session() as session:
+    # Books imported before 0.22.2 get their details with the next cleaning. Read
+    # them last, so that a cleaning that fails or is stopped leaves no cover behind.
+    from .epub_source_metadata import cover_kept_on_success, prepare_epub_book_metadata
+
+    found_epub_metadata: dict[str, Any] = {}
+    legacy_cover_path = None
+    if extension == ".epub":
+        with context.database.snapshot_session() as unit:
+            source_row = unit.get(Artifact, source_id)
+            known = source_row is not None and bool(
+                (source_row.metadata_json or {}).get("epub_metadata")
+            )
+        if not known:
+            found_epub_metadata, legacy_cover_path = prepare_epub_book_metadata(
+                source_path, context.paths
+            )
+    with (
+        cover_kept_on_success(legacy_cover_path),
+        context.database.immediate_session() as session,
+    ):
         require_source_cleaning_access(
             session,
             session_id,
             source_id,
             agent_run_id=agent_run_id,
         )
+        if found_epub_metadata:
+            from .epub_source_metadata import attach_prepared_epub_metadata
+
+            source_row = session.get(Artifact, source_id)
+            if source_row is None:
+                raise KeyError("Source artifact not found.")
+            attach_prepared_epub_metadata(
+                session,
+                context.artifacts,
+                source_row,
+                found_epub_metadata,
+                legacy_cover_path,
+            )
         baseline_artifact = context.artifacts.register_in_session(
             session,
             baseline_path,
@@ -625,10 +750,28 @@ def clean_source(
             settings=settings,
             metadata={
                 "extraction": extraction,
-                "report": report,
+                "left_out_counts": left_out_counts,
+                "left_out_word_share": left_out_share,
+                "left_out_source_words": source_words,
+                "left_out_reasons": LEFT_OUT_REASONS,
                 "requested_settings": redact_inline_secrets(settings),
             },
             _prepared=clean_prepared,
+        )
+        context.artifacts.register_in_session(
+            session,
+            left_out_path,
+            kind="json",
+            role="left_out_list",
+            session_id=session_id,
+            parent_ids=[artifact.id],
+            metadata={
+                "clean_text_artifact_id": artifact.id,
+                "reasons": LEFT_OUT_REASONS,
+                "counts": left_out_counts,
+                "word_share": left_out_share,
+            },
+            _prepared=left_out_prepared,
         )
         artifact_id, artifact_path = artifact.id, artifact.relative_path
         if agent_run_id:
@@ -655,7 +798,7 @@ def clean_source(
                     if not isinstance(operation_types, list):
                         operation_types = sorted(
                             {
-                                str(item.get("type") or item.get("operation") or "edit")
+                                str(item.get("op") or item.get("type") or item.get("operation") or "edit")
                                 for item in operations
                                 if isinstance(item, dict)
                             }
@@ -669,15 +812,20 @@ def clean_source(
                             ordinal=ordinal,
                             phase=str(
                                 safe_phase.get("name")
+                                or safe_phase.get("phase_name")
                                 or safe_phase.get("phase")
                                 or f"Phase {ordinal + 1}"
                             ),
                             status=str(safe_phase.get("status") or "completed"),
                             summary=str(
                                 safe_phase.get("summary")
+                                or safe_phase.get("phase_description")
                                 or f"{operation_count} proposed operation(s), {len(warnings)} warning(s)."
                             ),
-                            input_json={"operation_count": operation_count},
+                            input_json={
+                                "operation_count": operation_count,
+                                "max_iterations": safe_phase.get("max_iterations"),
+                            },
                             output_json={
                                 "warnings": warnings,
                                 "operation_types": operation_types,

@@ -35,12 +35,21 @@ ProgressCallback = Callable[[str], None]
 # ---------------------------------------------------------------------------
 
 PHASE_ORDER = [
-    "metadata",
     "navigation",
     "boilerplate",
     "repeated_elements",
     "chapter_marking",
 ]
+
+# A phase that was dropped: the title and author are read from the file itself.
+# Saved runs and saved choices of phases may still name it.
+RETIRED_PHASES = frozenset({"metadata"})
+
+
+def current_phase_names(names: list[str]) -> list[str]:
+    """A choice of phases, read without the ones that are gone."""
+    return [name for name in names if name not in RETIRED_PHASES]
+
 
 PHASE_DESCRIPTIONS = {
     "metadata": "Metadata extraction",
@@ -89,16 +98,14 @@ _PHASE_OVERVIEW_COMPONENTS: dict[str, frozenset[str]] = {
 
 # Fraction of total budget allocated to each phase
 _PHASE_BUDGET_WEIGHTS = {
-    "metadata": 0.08,
-    "navigation": 0.22,
-    "boilerplate": 0.22,
-    "repeated_elements": 0.16,
-    "chapter_marking": 0.32,
+    "navigation": 0.24,
+    "boilerplate": 0.24,
+    "repeated_elements": 0.18,
+    "chapter_marking": 0.34,
 }
 
 # Hard minimum iterations per phase (ensures even tiny budgets are useful)
 _PHASE_MIN_ITERATIONS = {
-    "metadata": 3,
     "navigation": 4,
     "boilerplate": 4,
     "repeated_elements": 3,
@@ -151,7 +158,7 @@ def run_cleaning_pipeline(
     document via apply_cleaning_operations(document, result.all_operations).
     """
     resolved = config or SourceCleaningPipelineConfig()
-    phase_names = resolved.phase_names or PHASE_ORDER
+    phase_names = current_phase_names(resolved.phase_names or PHASE_ORDER)
     budgets = resolve_phase_max_iterations(
         resolved.phase_max_iterations,
         total=resolved.total_max_iterations,
@@ -315,7 +322,7 @@ def resolve_phase_max_iterations(
     phase_names: list[str] | None = None,
 ) -> dict[str, int]:
     """Return complete, clamped phase limits, optionally migrating a legacy total."""
-    names = list(phase_names or PHASE_ORDER)
+    names = current_phase_names(list(phase_names or PHASE_ORDER))
     distributed = _distribute_budget(int(total or 53), names)
     # An empty mapping is what the settings store holds by default: it sets no limit,
     # so the total still decides the phases.

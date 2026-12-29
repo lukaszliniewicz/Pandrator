@@ -7,7 +7,7 @@ from flask import g, jsonify, request
 from .access.contracts import ProjectAction
 from .domain_blueprints import DomainBlueprints
 from .http_session_access import require_session_action
-from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .idempotency import IdempotencyConflict, IdempotencyInProgress, IdempotencyService
 from .route_context import RouteContext
 from .schemas import (
     WorkflowPlanCreateRequest,
@@ -150,6 +150,12 @@ def register_workflow_plan_routes(
         identity = services.identity.snapshot(
             observed_origin=request.url_root
         )
+        from .workflows import StageAlreadyRunning
+
+        try:
+            IdempotencyService.validate_key(request.headers.get("Idempotency-Key"))
+        except ValueError as error:
+            return error_response("idempotency_key_required", str(error), 400)
         try:
             result, status_code, replayed = plans.execute(
                 principal=principal,
@@ -161,11 +167,21 @@ def register_workflow_plan_routes(
             )
         except KeyError:
             return error_response("not_found", "Workflow execution plan not found.", 404)
-        except ValueError as error:
+        except StageAlreadyRunning as error:
             return error_response(
-                "idempotency_key_required",
+                error.code,
                 str(error),
-                400,
+                409,
+                {"job_id": error.job_id, "stage": error.stage_key},
+            )
+        except ValueError as error:
+            # Enqueue or maintenance refusals that a retry can pass are
+            # conflicts; everything else is a validation fault.
+            status = 409 if "maintenance" in str(error).lower() else 422
+            return error_response(
+                "validation_error" if status == 422 else "maintenance_active",
+                str(error),
+                status,
             )
         except IdempotencyConflict as error:
             return error_response(error.code, str(error), 409)

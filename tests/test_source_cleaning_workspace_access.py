@@ -124,7 +124,7 @@ def test_non_actor_failure_receipt_uses_the_payload_job_id(library, monkeypatch)
                     target,
                     source,
                     _job_id=job_id,
-                    settings={"agentic": True, "phase_names": ["metadata"]},
+                    settings={"agentic": True, "phase_names": ["boilerplate"]},
                 ),
                 Mock(),
                 threading.Event(),
@@ -166,12 +166,13 @@ def test_trusted_none_keeps_original_callbacks_and_omits_completion_adapter(libr
         require_source_cleaning_access(unit, "ignored", "ignored", agent_run_id="ignored")
         result = clean_source(
             context,
-            _payload(target, source, settings={"agentic": True, "phase_names": ["metadata"]}),
+            _payload(target, source, settings={"agentic": True, "phase_names": ["boilerplate"]}),
             progress,
             cancel,
         )
     assert unit.mock_calls == []
-    snapshots.assert_not_called()
+    # One read, of the passages a person has put back; none to ask for access.
+    snapshots.assert_called_once_with()
     resolver.assert_called_once_with(source.id)
     assert [call.args for call in fraction.call_args_list] == [
         (progress, 0.05, 0.35),
@@ -360,7 +361,7 @@ def test_swallowed_progress_denial_stops_pipeline_and_cannot_publish(library, mo
     with execution_actor_scope(actor), pytest.raises((AccessDenied, SessionNotFound)):
         clean_source(
             _context(f),
-            _payload(target, source, settings={"agentic": True, "phase_names": ["metadata"]}),
+            _payload(target, source, settings={"agentic": True, "phase_names": ["boilerplate"]}),
             progress,
             cancel,
         )
@@ -396,7 +397,7 @@ def test_publication_failure_rolls_back_both_artifacts_run_and_steps(library, mo
                     target,
                     source,
                     agent_run_id=run_id,
-                    settings={"agentic": True, "phase_names": ["metadata"]},
+                    settings={"agentic": True, "phase_names": ["boilerplate"]},
                 ),
                 Mock(),
                 threading.Event(),
@@ -505,7 +506,7 @@ def test_actual_adapter_records_response_once_before_retry_denial(library, monke
                 settings={
                     "agentic": True,
                     "model_name": selected_model,
-                    "phase_names": ["metadata"],
+                    "phase_names": ["boilerplate"],
                 },
             ),
             Mock(),

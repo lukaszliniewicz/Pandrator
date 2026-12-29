@@ -17,6 +17,7 @@ from .installed_speech_model import ManagerInventory, keep_installed_model
 from .job_identity import job_ownership
 from .jobs import JobQueue
 from .models import Job
+from .voice_confirmation import refuse_unconfirmed_voice
 from .workflow_generation_preflight import validate_generation_language_payload_for_session
 from .workflow_resolution import (
     resolve_workflow_stage_in_session,
@@ -34,6 +35,7 @@ from .workflow_stages import (
     MEDIA_EDIT_STAGES,
     SUBTITLE_STAGES,
 )
+from .workspace_settings import WorkspaceSettingsService
 
 # A job in one of these states still holds or awaits its run.
 _ACTIVE_JOB_STATUSES = ("queued", "running", "cancel_requested")
@@ -57,7 +59,7 @@ class StageAlreadyRunning(ValueError):
 
 
 def _require_idle_stage(
-    session: Session, session_id: str, stage_key: str, resolved: ResolvedWorkflowStage
+    session: Session, session_id: str, stage_key: str, workflow_kind: str
 ) -> None:
     """Refuse a run of a stage that has a queued or running job in the session.
 
@@ -73,8 +75,10 @@ def _require_idle_stage(
         "audiobook": AUDIOBOOK_STAGES,
         "subtitles": SUBTITLE_STAGES,
         "media_edit": MEDIA_EDIT_STAGES,
-    }.get(resolved.workflow_kind, DUBBING_STAGES)
-    definition = next(item for item in stages if item.key == stage_key)
+    }.get(workflow_kind, DUBBING_STAGES)
+    definition = next((item for item in stages if item.key == stage_key), None)
+    if definition is None:
+        return
     kinds = {"workflow.continue", definition.job_kind}
     if stage_key == "generate_audio":
         kinds.update(_GENERATION_JOB_KINDS)
@@ -115,8 +119,6 @@ class WorkflowService:
         """
         if self.manager_bridge is None or stage_key not in {"prepare_text", "generate_audio"}:
             return
-        from .workspace_settings import WorkspaceSettingsService
-
         keep_installed_model(
             WorkspaceSettingsService(self.database),
             self.manager_bridge,
@@ -210,7 +212,7 @@ class WorkflowService:
             settings,
         )
         with self.database.immediate_session() as session:
-            _require_idle_stage(session, session_id, stage_key, resolved)
+            _require_idle_stage(session, session_id, stage_key, resolved.workflow_kind)
             return self.jobs.enqueue_in_session(
                 session, resolved.job_kind, resolved.payload, session_id=session_id,
                 resource_keys=list(resolved.resource_keys),
@@ -219,8 +221,13 @@ class WorkflowService:
     def run_stage_for_user(
         self, context: AccessContext, session_id: str, stage_key: str,
         settings: dict[str, Any] | None = None,
+        *,
+        ask_about_voice: bool = False,
     ) -> Job:
-        """Resolve before the writer, then recheck current RUN at enqueue."""
+        """Resolve before the writer, then recheck current RUN at enqueue.
+
+        ``ask_about_voice`` is set by the pages, which can put the question.
+        """
         if type(context) is not AccessContext:
             raise TypeError("An access context is required.")
         with execution_actor_scope(context.actor):
@@ -228,6 +235,15 @@ class WorkflowService:
         resolved = self.resolve_stage(
             session_id, stage_key, settings, access_context=context,
         )
+        if ask_about_voice and stage_key == "generate_audio":
+            with self.database.session() as session:
+                refuse_unconfirmed_voice(
+                    session,
+                    WorkspaceSettingsService(self.database),
+                    session_id,
+                    resolved.payload,
+                    run_values=settings,
+                )
         with self.database.immediate_session() as session:
             require_session_access(session, context, session_id, ProjectAction.RUN)
             with execution_actor_scope(context.actor):
@@ -240,7 +256,7 @@ class WorkflowService:
                         str(resolved.payload.get("source_artifact_id") or ""),
                         payload=resolved.payload,
                     )
-                _require_idle_stage(session, session_id, stage_key, resolved)
+                _require_idle_stage(session, session_id, stage_key, resolved.workflow_kind)
                 return self.jobs.enqueue_in_session(
                     session, resolved.job_kind, resolved.payload, session_id=session_id,
                     resource_keys=list(resolved.resource_keys),

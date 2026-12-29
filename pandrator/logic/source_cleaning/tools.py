@@ -7,35 +7,15 @@ from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import unquote
 
+from .headings import (
+    NUMBERED_HEADING_PATTERN,
+    is_explicit_chapter_heading_text,
+    is_minor_section_heading,
+    is_numbered_heading,
+)
 from .models import SearchHit, SourceBlock, SourceDocument
 from .selectors import blocks_matching_selector, selector_refusal, selector_supported_keys
 
-NUMBERED_HEADING_PATTERN = (
-    r"^((?:chapter|ch|rozdział|rozdz|chapitre|chap|kapitel|kap|capítulo|cap|"
-    r"secção|seção|hoofdstuk|hst|fejezet|fej|kapitull|part|section|sectie|część|cz|"
-    r"partie|teil|abschnitt|parte|sección|rész|szakasz|pjesë|seksion|volume|vol|tom|t|"
-    r"band|bd|buch|libro|livro|boek|kötet|köt|könyv|vëllim|vël|libër|prologue|epilogue|"
-    r"prolog|epilog|épilogue|prólogo|epílogo|proloog|epiloog|prologus|epilogus|księga|"
-    r"księgi|wstęp|posłowie|livre|tome|préface|avant-propos|vorwort|nachwort|prefacio|"
-    r"introducción|prefácio|introdução|posfácio|deel|inleiding|nawoord|bevezetés|"
-    r"előszó|utószó|parathënie|pasthënie)\s+)?"
-    r"([ivxlcdm]+|\d{1,3}|[\u4e00-\u4e5d\u5341\u767e\u5343]+)"
-    r"([\.:)\- ]|$)"
-)
-
-_MINOR_SECTION_HEADING_RE = re.compile(
-    r"^(?:section|sectie|abschnitt|secci[oó]n|se[cç][aã]o|secção|szakasz|seksion|"
-    r"sekcja)\s+"
-    r"(?:[ivxlcdm]+|\d{1,4})\b",
-    re.IGNORECASE,
-)
-_MAJOR_NUMBERED_HEADING_RE = re.compile(
-    r"^(?:chapter|ch|rozdzia[lł]|rozdz|chapitre|chap|kapitel|kap|cap[ií]tulo|cap|"
-    r"hoofdstuk|hst|fejezet|fej|kapitull|part|book|volume|vol|tom|band|buch|libro|"
-    r"livro|boek|kötet|könyv|vëllim|libër|księga|livre|tome|deel)\s+"
-    r"(?:[ivxlcdm]+|\d{1,4})\b",
-    re.IGNORECASE,
-)
 _UNNUMBERED_MAJOR_HEADING_RE = re.compile(
     r"^(?:acknowledg(?:e)?ments?|preface|foreword|introduction|prologue|epilogue|"
     r"act(?:\s+(?:[ivxlcdm]+|\d{1,4}|one|[1t]wo|three|four|five|six))?|"
@@ -645,7 +625,7 @@ class SourceCleaningTools:
                 (
                     self.document.source_type == "pdf_structured"
                     and explicit_heading
-                    and _MAJOR_NUMBERED_HEADING_RE.match(text)
+                    and is_explicit_chapter_heading_text(text)
                 )
                 or (self.document.source_type.startswith("epub") and explicit_heading)
                 or self.document.source_type == "pdf_text"
@@ -1363,20 +1343,11 @@ def _short_text(text: str, max_chars: int = 180) -> str:
 
 
 def _looks_like_numbered_heading(text: str) -> bool:
-    stripped = text.strip()
-    if re.match(NUMBERED_HEADING_PATTERN, stripped, flags=re.IGNORECASE):
-        return True
-    return bool(
-        re.match(
-            r"^(?:プロローグ|エピローグ|楔子|前言|序幕|尾声|尾聲|序|跋|序章|終章|まえがき|あとがき|后记|後記|引言|绪论|緒論)$",
-            stripped,
-            flags=re.IGNORECASE,
-        )
-    )
+    return is_numbered_heading(text)
 
 
 def _looks_like_minor_section_heading(text: str) -> bool:
-    return bool(_MINOR_SECTION_HEADING_RE.match(str(text or "").strip()))
+    return is_minor_section_heading(text)
 
 
 def _role_reasons(block: SourceBlock, role: str) -> set[str]:

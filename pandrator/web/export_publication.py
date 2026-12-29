@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .export_video_commands import check_video_cancelled
-from .models import Artifact, Job, utcnow
+from .models import Artifact, Job
 from .workflow_output_context import OutputWorkflowContext, publish_output
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def _require_video_claim(
         Job.status == "running",
         Job.lease_owner.is_not(None),
         Job.lease_generation == lease_generation,
-        Job.lease_expires_at > utcnow(),
+        Job.lease_expires_at.is_not(None),
     )) if job_id is not None and lease_generation is not None else None
     if current is None:
         raise InterruptedError("Video export was canceled or its worker lease is no longer current.")

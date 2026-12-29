@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +13,14 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from . import plan_blocks
+from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
+from .pronunciations import (
+    CONTEXT_KEY,
+    ReviewedPronunciationCache,
+    apply_reviewed_pronunciations,
+    pronunciation_backend,
+)
+from .settings_policy import adapt_runtime_settings
 
 _BATCH_SIZE = 500
 # How far back one inheritance pass looks along the plan's own parent chain.
@@ -44,6 +52,88 @@ _REASON_CODES = frozenset(
         "source_take_ambiguous",
     }
 )
+
+
+def identity_pronunciation_cache(identity_context: Any, session_id: str) -> Any:
+    """One reviewed-entry cache for the whole inheritance pass of a snapshot."""
+    cache = getattr(identity_context, "pronunciation_cache", None)
+    if cache is None:
+        cache = ReviewedPronunciationCache(
+            identity_context.session, session_id=session_id
+        )
+        identity_context.pronunciation_cache = cache
+    return cache
+
+
+def take_speaks_block_text(
+    metadata: Mapping[str, Any],
+    target: m.GenerationSegment,
+    *,
+    snapshot: Mapping[str, Any],
+    cache: Any,
+) -> bool:
+    """Whether the take speaks what this block would speak now.
+
+    The words alone decide, so takes made before any pronunciation record
+    existed are judged the same way as new ones. The dictionary is read only
+    when a plain block needs today's reviewed pronunciations.
+    """
+    synthesized = metadata.get("synthesized_text")
+    if not isinstance(synthesized, str):
+        return False
+    if target.optimized_text:
+        expected = target.optimized_text
+    else:
+        text_settings = adapt_runtime_settings("text", dict(snapshot.get("text") or {}))
+        if text_settings.get("apply_reviewed_pronunciations", True) is not False:
+            settings = {
+                **dict(snapshot.get("audio") or {}),
+                **dict(snapshot.get("tts") or {}),
+            }
+            # A take a run gave another service or language says so itself.
+            chosen = metadata.get(CONTEXT_KEY)
+            chosen = chosen if isinstance(chosen, Mapping) else {}
+            backend = str(chosen.get("backend") or "") or pronunciation_backend(settings)
+            language = (
+                str(chosen.get("language") or "")
+                or str(target.language or "").strip()
+                or str(settings.get("language") or settings.get("target_language") or "en")
+            )
+            expected = apply_reviewed_pronunciations(
+                target.text,
+                cache.resolve(target.text, language=language, backend=backend),
+            )
+        else:
+            expected = target.text
+    return synthesized == expected
+
+
+def take_words_match(
+    metadata: Mapping[str, Any] | None, target: m.GenerationSegment
+) -> bool | None:
+    """Whether a take was made from the words this passage has now.
+
+    ``None`` where an old recording kept no record of its words. The pronunciations
+    play no part: a name corrected afterwards is offered on its own
+    (``pronunciation_marks``) and does not make a recording speak other words.
+
+    A take also stands for the text it was made from where its spoken form was
+    worked out by the program (dictionary or model). One that speaks words a
+    person wrote does not: they are gone once that spoken form is.
+    ``generation_summary`` asks the same question in SQL.
+    """
+
+    metadata = metadata or {}
+    if not isinstance(metadata.get("synthesized_text"), str):
+        return None
+    words = target.optimized_text or target.text
+    if words == metadata["synthesized_text"]:
+        return True
+    # A spoken form written by hand is recorded with neither of these.
+    derived = isinstance(metadata.get(PRONUNCIATION_MARK_KEY), list) or bool(
+        metadata.get("llm_model")
+    )
+    return derived and words == metadata.get("source_text")
 
 
 def _chunks(values: list[str]) -> Iterable[list[str]]:
@@ -429,8 +519,8 @@ def _source_take(
     """The take of ``source`` that ``target`` can have, or the reason it cannot.
 
     However the two blocks were paired, the audio is judged the same way: one
-    completed take whose file is there, made from the words both blocks speak,
-    with the identity the target would be rendered with now.
+    completed take whose file is there, made from the words this block would
+    speak now, with the identity the target would be rendered with now.
     """
     from .generation_audio_identity import take_reuse_reason
 
@@ -453,11 +543,14 @@ def _source_take(
     ):
         return None, "audio_unavailable"
     metadata = artifact.metadata_json or {}
-    synthesized_text = metadata.get("synthesized_text") if isinstance(metadata, dict) else None
-    if (
-        not isinstance(synthesized_text, str)
-        or synthesized_text != (source.optimized_text or source.text)
-        or synthesized_text != (target.optimized_text or target.text)
+    if not isinstance(metadata, dict):
+        metadata = {}
+    snapshot = identity_context.snapshot if hasattr(identity_context, "snapshot") else {}
+    if not take_speaks_block_text(
+        metadata,
+        target,
+        snapshot=snapshot,
+        cache=identity_pronunciation_cache(identity_context, plan.session_id),
     ):
         return None, "synthesized_text_changed"
     try:

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from json import JSONDecodeError
 from typing import Any, NamedTuple, NoReturn, TypeGuard
 
@@ -28,7 +28,6 @@ from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import Workspace
 from ..credential_identity import credential_namespace
 from ..job_execution import current_job_lease
-from ..model_base import utcnow
 from ..models import (
     GenerationPlan,
     GenerationPlanRevision,
@@ -207,17 +206,12 @@ def _recorded_actor(session: Session, job_id: str) -> UserActor | HostActor | No
 
 
 def _active_legacy_lease(header: _JobHeader, owner_id: str, generation: int) -> None:
-    expires = header.lease_expires_at
-    if type(expires) is not datetime:
-        _deny()
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=UTC)
     if (
         header.status != "running"
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation
-        or expires <= utcnow()
+        or type(header.lease_expires_at) is not datetime
     ):
         _deny()
 
@@ -456,7 +450,18 @@ def _check_payload(session: Session, payload: Mapping[str, Any], header: _JobHea
         if type(stored) is not dict or not _json_value(stored) or not _json_value(supplied):
             _deny()
         if header.kind == "generation.run":
-            if not _same_json(supplied, stored):
+            # A deferred release can hand a resume baton to an already-running
+            # sibling by adding this server-owned marker to its stored payload.
+            # The job's captured request never contained it, so it is not part
+            # of the proof that the request was not changed.
+            def request_keys(value: Mapping[str, Any]) -> dict[str, Any]:
+                return {
+                    key: item
+                    for key, item in value.items()
+                    if key != "auto_resume_source_generation_run_id"
+                }
+
+            if not _same_json(request_keys(supplied), request_keys(stored)):
                 _deny()
         elif header.kind == "generation.repair-existing":
             # The repair job has authority only for its own freshly staged
@@ -529,6 +534,31 @@ def _check_payload(session: Session, payload: Mapping[str, Any], header: _JobHea
                 or type(payload.get("segment_ids")) is not list
                 or not payload["segment_ids"]
                 or not all(_identifier(value) for value in payload["segment_ids"])
+            ):
+                _deny()
+        elif header.kind == "workflow.continue":
+            # A missing-only continuation renders the ids computed when its
+            # run was created, recorded on the run's frozen snapshot.
+            run = session.scalar(
+                select(GenerationRun).where(
+                    GenerationRun.id == payload.get("generation_run_id"),
+                    GenerationRun.session_id == header.session_id,
+                    GenerationRun.job_id == header.id,
+                )
+            )
+            snapshot = (
+                run.settings_snapshot_json
+                if run is not None and isinstance(run.settings_snapshot_json, dict)
+                else {}
+            )
+            expected_ids = list(snapshot.get("generation_request_segment_ids") or [])
+            if (
+                type(stored.get("session_id")) is not str
+                or stored["session_id"] != header.session_id
+                or not payload.keys() <= _BRIDGE_KEYS
+                or payload.get("operation") != "generate"
+                or type(payload.get("operation")) is not str
+                or payload.get("segment_ids", []) != expected_ids
             ):
                 _deny()
         elif (

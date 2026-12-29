@@ -232,7 +232,7 @@ test('scroll reaches the last row with correct boundary neighbors', async ({
   await expect(trigger).toBeVisible();
   await trigger.click();
   await expect(
-    boundary.getByRole('button', { name: /Join blocks 599–600/ })
+    boundary.getByRole('button', { name: /Join passages 599–600/ })
   ).toBeVisible();
   expect(await segmentRows(page).count()).toBeLessThanOrEqual(60);
 

@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.22.1",
+            "default": "0.22.2",
             "title": "Application Version",
             "type": "string"
           },
@@ -4258,6 +4258,39 @@
       },
       "GenerationActivitySummary": {
         "properties": {
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Message"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "failed_ordinals": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Failed Ordinals",
+            "type": "array"
+          },
+          "failed_segment_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Segment Ids",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -4273,6 +4306,27 @@
             ],
             "default": null,
             "title": "Job Id"
+          },
+          "kept_previous_count": {
+            "default": 0,
+            "title": "Kept Previous Count",
+            "type": "integer"
+          },
+          "kept_previous_ordinals": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Kept Previous Ordinals",
+            "type": "array"
+          },
+          "kept_previous_segment_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Kept Previous Segment Ids",
+            "type": "array"
           },
           "progress": {
             "title": "Progress",
@@ -5356,6 +5410,11 @@
               }
             ]
           },
+          "changed_after_recording": {
+            "default": 0,
+            "title": "Changed After Recording",
+            "type": "integer"
+          },
           "included_total": {
             "description": "Nonexcluded blocks in the active plan.",
             "title": "Included Total",
@@ -5850,6 +5909,65 @@
           "updated_at"
         ],
         "title": "KnowledgeUpdateResponse",
+        "type": "object"
+      },
+      "LeftOutPutBackRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Entry Ids",
+            "type": "array"
+          },
+          "expected_clean_text_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Clean Text Artifact Id"
+          },
+          "expected_content_hash": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Content Hash"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "take_back": {
+            "default": false,
+            "title": "Take Back",
+            "type": "boolean"
+          }
+        },
+        "title": "LeftOutPutBackRequest",
         "type": "object"
       },
       "LinkSubmissionDetailResponse": {
@@ -34910,6 +35028,152 @@
             "nativeOAuth": [
               "app.read",
               "app.write",
+              "app.run"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out": {
+      "get": {
+        "operationId": "listLeftOutPassages",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reason",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifactId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded workflow result"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out/restore": {
+      "post": {
+        "operationId": "putBackLeftOutPassages",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifactId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeftOutPutBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded workflow result"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
               "app.run"
             ]
           }

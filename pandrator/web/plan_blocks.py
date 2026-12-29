@@ -49,6 +49,12 @@ from .models import (
     generation_revision_blocks_table,
 )
 
+# Node kinds that carry a chapter or heading boundary and must stay separate
+# from surrounding prose in every topology edit.
+HEADING_NODE_KINDS = frozenset({"chapter_marker", "heading"})
+HEADING_MERGE_REASON = "A heading stays a passage of its own, so it cannot be merged."
+HEADING_RESEGMENT_REASON = "Resegment prose within a chapter; keep headings separate."
+
 
 def content_hash_of_row(row: Mapping[str, Any]) -> dict[str, str]:
     """The content hash of a plain row, as the column value to insert.

@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 
 from . import plan_blocks
 from .frozen_scope import frozen_block_scope, settings_beyond_scope
@@ -21,6 +21,7 @@ REASON_KEYS = (
     "settings_changed",
     "voice_changed",
     "performance_changed",
+    "pronunciation_changed",
     "identity_unknown",
     "requested",
 )
@@ -29,6 +30,7 @@ _REUSE_TO_REASON = {
     "generation_settings_changed": "settings_changed",
     "voice_reference_changed": "voice_changed",
     "performance_changed": "performance_changed",
+    "pronunciation_changed": "pronunciation_changed",
     "audio_identity_unknown": "identity_unknown",
 }
 
@@ -239,6 +241,176 @@ def _resolve_takes(
     return latest_by_id, candidate_by_id, recorded_by_id
 
 
+# Why a recording no longer fits the settings a run would use now. A recording
+# whose settings are unknown, or whose pronunciations alone changed, is not one.
+_OTHER_SETTINGS = frozenset(
+    {"generation_settings_changed", "voice_reference_changed", "performance_changed"}
+)
+
+
+def recorded_with_other_settings(
+    session: Any,
+    preserve_take_ids: dict[str, str],
+    identities: dict[str, dict[str, Any]],
+    stopped_run_id: str = "",
+) -> set[str]:
+    """The kept passages a continuation has to record again.
+
+    A passage the stopped run was asked to record and has not, and whose take
+    is older than that run, is still to be recorded: the take is what the run
+    was to replace. It stays only if it fits ``identities``, what the
+    continuation expects.
+
+    Of the others, those are recorded again whose recording fitted the run that
+    stopped and does not fit ``identities``. A recording that did not fit the
+    stopped run was made so on purpose, with another voice or model or
+    taken from another run, and stays. Where the stopped run says nothing about
+    a passage, or there is no run to complete, a recording stays only if it was
+    made as an alternate.
+    """
+
+    from .generation_audio_identity import stored_take_reuse_reason
+    from .models import Artifact, AudioTake
+
+    stopped = _expected_by_stopped_run(session, stopped_run_id)
+    pending, asked_at = _still_to_record(
+        session, stopped_run_id, set(preserve_take_ids)
+    )
+    segment_by_take = {take_id: block for block, take_id in preserve_take_ids.items()}
+    take_ids = list(segment_by_take)
+    changed: set[str] = set()
+    unjudged: dict[str, str] = {}
+    for offset in range(0, len(take_ids), 500):
+        for take_id, task_run_id, made_at, state, metadata in session.execute(
+            select(
+                AudioTake.id,
+                AudioTake.generation_run_id,
+                AudioTake.created_at,
+                Artifact.state,
+                Artifact.metadata_json,
+            )
+            .join(Artifact, Artifact.id == AudioTake.artifact_id)
+            .where(AudioTake.id.in_(take_ids[offset : offset + 500]))
+        ):
+            block_id = segment_by_take[take_id]
+
+            def reason(expected, take_state=state, take_metadata=metadata):
+                return stored_take_reuse_reason(
+                    "completed", "completed", take_state, take_metadata, expected
+                )
+
+            expected = identities.get(block_id)
+            if expected is None:
+                continue
+            if block_id in pending and made_at < asked_at:
+                # A take whose settings are unknown cannot be said to fit.
+                if not expected.get("performance_error") and reason(expected) != "reusable":
+                    changed.add(block_id)
+                continue
+            if reason(expected) not in _OTHER_SETTINGS:
+                continue
+            before = [run[block_id] for run in stopped if block_id in run]
+            if not before:
+                changed.add(block_id)
+                unjudged[block_id] = str(
+                    (metadata or {}).get("generation_task_run_id") or task_run_id or ""
+                )
+            elif any(reason(item) == "reusable" for item in before):
+                changed.add(block_id)
+    alternates = _alternate_runs(session, set(unjudged.values()))
+    return changed - {block for block, run in unjudged.items() if run in alternates}
+
+
+def _still_to_record(session: Any, run_id: str, kept: set[str]) -> tuple[set[str], Any]:
+    """Which of the ``kept`` passages the run was asked for and has not recorded.
+
+    The second value is when the run was created, which is when it was asked.
+    A continuation writes its takes as the run it completes, so ``run_id``, the
+    run first asked, has the takes of the whole chain.
+    """
+
+    from .models import AudioTake, GenerationRun
+
+    if not run_id:
+        return set(), None
+    snapshot = GenerationRun.settings_snapshot_json
+    row = session.execute(
+        select(
+            GenerationRun.created_at,
+            snapshot["generation_request_segment_ids"],
+            snapshot["generation_selection_scope"].as_string(),
+            snapshot["missing_only"].as_boolean(),
+        ).where(GenerationRun.id == run_id)
+    ).one_or_none()
+    if row is None:
+        return set(), None
+    created_at, requested, scope, missing_only = row
+    if requested:
+        asked = kept & set(requested)
+    elif scope == "plan" and not missing_only:
+        asked = set(kept)
+    else:
+        return set(), created_at
+    recorded = set(
+        session.scalars(
+            select(AudioTake.generation_segment_id).where(
+                AudioTake.generation_run_id == run_id,
+                AudioTake.artifact_id.is_not(None),
+            )
+        )
+    )
+    return asked - recorded, created_at
+
+
+def _expected_by_stopped_run(session: Any, run_id: str) -> list[dict[str, Any]]:
+    """What the stopped run, and each continuation of it, expected by passage."""
+
+    from .models import GenerationRun
+
+    if not run_id:
+        return []
+    snapshot = GenerationRun.settings_snapshot_json
+    return [
+        identities
+        for identities in session.scalars(
+            select(snapshot["generation_audio_identities"]).where(
+                or_(
+                    GenerationRun.id == run_id,
+                    and_(
+                        GenerationRun.output_generation_run_id == run_id,
+                        snapshot["generation_selection_scope"].as_string()
+                        == "completion",
+                    ),
+                )
+            )
+        )
+        if isinstance(identities, dict)
+    ]
+
+
+def _alternate_runs(session: Any, run_ids: set[str]) -> set[str]:
+    """The runs that were asked for other settings than the voiceover's own."""
+
+    from .models import GenerationRun
+
+    ids = sorted(run_ids - {""})
+    found: set[str] = set()
+    for offset in range(0, len(ids), 500):
+        found.update(
+            session.scalars(
+                select(GenerationRun.id).where(
+                    GenerationRun.id.in_(ids[offset : offset + 500]),
+                    func.json_type(
+                        GenerationRun.settings_snapshot_json,
+                        "$.selected_segment_override",
+                    )
+                    == "object",
+                )
+            )
+        )
+    return found
+
+
 def compute_selection(
     session: Any,
     bound_revision_id: str | None,
@@ -275,8 +447,10 @@ def compute_selection(
             take_reuse_reason,
         )
         from .models import Artifact, AudioTake
+        from .pronunciation_marks import PronunciationMarks
 
         context = AudioIdentityContext(session, resolved_snapshot)
+        pronunciations = PronunciationMarks(session, bound_revision_id, resolved_snapshot)
         # The settings may be a run's, and a run speaks for the blocks it
         # froze. A block it did not freeze is judged under the same settings
         # with the cast and the speaker plan as they are now, by a context of
@@ -337,7 +511,7 @@ def compute_selection(
                 else None
             )
             reuse_by_id[segment_id] = take_reuse_reason(
-                segment, orm_take, orm_artifact, expected
+                segment, orm_take, orm_artifact, expected, pronunciations
             )
             actual_fp_by_id[segment_id] = stored_identity_fingerprint(
                 orm_artifact.metadata_json if orm_artifact is not None else None

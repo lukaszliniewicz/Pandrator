@@ -436,6 +436,19 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         artifact, path = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
         return artifact.metadata_json["takes"], len(AudioSegment.from_file(path))
 
+    def test_the_file_is_named_as_the_project_was_when_it_was_queued(self):
+        self._plan_with_takes()
+        queued = self.generation.create_assembly(
+            self.record.id, run_override={"output": {"format": "wav"}}
+        )
+        with self.database.session() as session:
+            session.get(SessionRecord, self.record.id).name = "Renamed"
+        with mock.patch("pandrator.logic.audio_processor._save_metadata_and_cover") as save:
+            WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+                {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event(),
+            )
+        self.assertEqual("Assembly", save.call_args.args[2]["title"])
+
     def test_assembly_applies_chapter_pauses_at_a_marker_and_keeps_other_pauses(self):
         self._plan_with_takes(
             segments=[
@@ -758,7 +771,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         key = "trailing_breath_removal_enabled"
         run_id, snapshot, _, assembly_id = self._legacy_completed_run_assembly()
         self.assertIs(snapshot["audio"].pop(key), False)
-        legacy_hash = output_assembly_settings_hash(snapshot)
+        legacy_hash = output_assembly_settings_hash(snapshot, session_name=self.record.name)
         with self.database.session() as session:
             for enabled in (True, False):
                 snapshot["audio"][key] = enabled
@@ -1454,9 +1467,15 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 )
 
         queued = self.generation.create_assembly(self.record.id)
-        result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
-            {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
-        )
+        with mock.patch(
+            "pandrator.web.audio_assembly.check_wav_output_limit"
+        ) as wav_limit:
+            result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+                {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
+            )
+        # The WAV limit is judged by the output's own length, not by the room
+        # reserved on the disk, which adds the takes to the timeline.
+        self.assertEqual(2500, wav_limit.call_args_list[0].args[1])
 
         # Both short takes can now slow down. Their transformed sample counts
         # need not land on whole milliseconds; allow rounding across two clips.

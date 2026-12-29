@@ -20,17 +20,26 @@ from .media_input_policy import (
 )
 
 
+def _in_eight_bits(img: Image.Image) -> Image.Image:
+    """A 16-bit picture with its greys scaled; any other comes back as it is.
+
+    Pillow cuts 16-bit greys off at 255 instead of scaling them.
+    """
+    if not img.mode.startswith('I'):
+        return img
+    transparent = img.info.get('transparency')
+    exact = img.convert('I')
+    scaled = exact.point(lambda grey: grey / 256).convert('L')
+    if isinstance(transparent, int):
+        visible = [0 if grey == transparent else 255 for grey in range(65536)]
+        scaled.putalpha(exact.point(visible, 'L'))
+    return scaled
+
+
 def _optimize_image(image_path: str, target_format: str = 'JPEG', max_size: tuple = (500, 500)) -> bytes:
     """Optimizes an image for embedding."""
     with Image.open(image_path) as img:
-        if img.mode.startswith('I'):
-            # Pillow cuts 16-bit greys off at 255 instead of scaling them.
-            transparent = img.info.get('transparency')
-            exact = img.convert('I')
-            img = exact.point(lambda grey: grey / 256).convert('L')
-            if isinstance(transparent, int):
-                visible = [0 if grey == transparent else 255 for grey in range(65536)]
-                img.putalpha(exact.point(visible, 'L'))
+        img = _in_eight_bits(img)
         if img.mode != 'RGB':
             if img.mode in {'RGBA', 'LA'} or (img.mode == 'P' and 'transparency' in img.info):
                 rgba = img.convert('RGBA')
@@ -88,19 +97,22 @@ def _save_metadata_and_cover(output_path: str, output_format: str, metadata: dic
                 with Image.open(io.BytesIO(cover_data)) as image:
                     decoded_format = image.format
                     image.load()
-                    if decoded_format == "JPEG":
+                    if decoded_format == "JPEG" and image.mode in {"RGB", "L"}:
                         fmt = MP4Cover.FORMAT_JPEG
-                    elif decoded_format == "PNG":
-                        fmt = MP4Cover.FORMAT_PNG
-                    elif decoded_format == "WEBP":
-                        png_buffer = io.BytesIO()
-                        image.convert("RGBA").save(png_buffer, format="PNG")
-                        cover_data = png_buffer.getvalue()
+                    elif decoded_format == "PNG" and image.mode in {"RGB", "RGBA", "L"}:
                         fmt = MP4Cover.FORMAT_PNG
                     else:
-                        raise ValueError(
-                            f"Unsupported M4B cover image format: {decoded_format}"
+                        # Palette, CMYK, WebP and GIF covers are converted the
+                        # same way as uploaded covers, to a playable PNG.
+                        picture = _in_eight_bits(image)
+                        has_alpha = picture.mode in {"RGBA", "LA", "PA"} or (
+                            picture is image and "transparency" in image.info
                         )
+                        converted = picture.convert("RGBA" if has_alpha else "RGB")
+                        png_buffer = io.BytesIO()
+                        converted.save(png_buffer, format="PNG")
+                        cover_data = png_buffer.getvalue()
+                        fmt = MP4Cover.FORMAT_PNG
                 audio["covr"] = [MP4Cover(cover_data, imageformat=fmt)]
             audio.save()
 

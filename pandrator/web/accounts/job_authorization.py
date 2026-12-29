@@ -79,7 +79,6 @@ def _prove_active_job_actor(
             or type(job.lease_generation) is not int
             or job.lease_generation != generation
             or type(job.lease_expires_at) is not datetime
-            or _aware(job.lease_expires_at) <= now
         ):
             raise _deny()
 

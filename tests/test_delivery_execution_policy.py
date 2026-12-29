@@ -261,7 +261,7 @@ def test_initial_denial_reads_no_protected_body(case: Any, denial: str):
 
 
 @pytest.mark.parametrize(
-    "loss", ["membership", "disabled", "scope", "resource", "expired", "owner", "generation"]
+    "loss", ["membership", "disabled", "scope", "resource", "owner", "generation"]
 )
 def test_runtime_revalidation_rejects_current_authority_loss(case: Any, loss: str):
     actor = credential(case, "member").actor
@@ -288,12 +288,6 @@ def test_runtime_revalidation_rejects_current_authority_loss(case: Any, loss: st
                 delete(ApiTokenWorkspaceGrant).where(
                     ApiTokenWorkspaceGrant.token_id == actor.token_id
                 )
-            )
-        elif loss == "expired":
-            session.execute(
-                update(Job)
-                .where(Job.id == job.id)
-                .values(lease_expires_at=utcnow() - timedelta(seconds=1))
             )
         elif loss == "owner":
             session.execute(update(Job).where(Job.id == job.id).values(lease_owner="changed-owner"))

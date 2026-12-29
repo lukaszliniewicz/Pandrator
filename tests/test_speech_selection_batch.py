@@ -169,6 +169,21 @@ def test_optimized_speech_preserves_display_and_timing(case):
         assert unit["timing"] == {"start_ms": 1200, "end_ms": 3400}
 
 
+def test_plain_speech_xml_without_sound_tags_is_accepted_by_batch(case):
+    change = _change(case, 0)
+    with case["services"]["database"].session() as session:
+        row = plan_blocks.block_by_id(session, change["segment_id"])
+        text = row.optimized_text or row.text
+    change.update(
+        end=len(text),
+        speech_xml=f'<segment id="{change["segment_id"]}"><narrator>{text}</narrator></segment>',
+    )
+    single = _post(case, "selection-preview", change)
+    assert single.status_code == 200, single.get_json()
+    batch = _post(case, "selection-batch-preview", {"changes": [change]})
+    assert batch.status_code == 200, batch.get_json()
+
+
 def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypatch):
     import uuid
 

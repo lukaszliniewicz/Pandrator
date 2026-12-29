@@ -42,9 +42,11 @@ On Windows, compare the release value with:
 Get-FileHash .\PandratorManager-*-windows-x86_64.exe -Algorithm SHA256
 ```
 
-The Windows executable is not Authenticode-signed, so Windows may show
-**Unknown publisher** or a SmartScreen warning. A matching release checksum
-verifies the file you downloaded; it does not suppress that warning.
+The Windows executable is not Authenticode-signed yet. When you open it, Windows
+can show **Windows protected your PC** with only **Don't run** in sight: choose
+**More info**, then **Run anyway**. The browser can also ask first whether to
+**Keep** the file. Compare the checksum above before you do, and only use a file
+from the official release page.
 
 ## Choose the installation location
 

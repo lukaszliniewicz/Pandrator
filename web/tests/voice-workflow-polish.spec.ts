@@ -285,16 +285,69 @@ test('canceling voice design keeps the brief and completed candidates', async ({
   );
 });
 
+test('the list opens on voices that exist', async ({ page }) => {
+  let mine = 0;
+  await page.route('**/api/v1/voice-catalog?*', async (route) => {
+    const kind = new URL(route.request().url()).searchParams.get('kind');
+    const response = await route.fetch();
+    const answer = await response.json();
+    if (kind === 'managed' && !mine)
+      return route.fulfill({
+        response,
+        json: { ...answer, items: [], total: 0, next_cursor: null }
+      });
+    if (kind === 'managed')
+      return route.fulfill({
+        response,
+        json: {
+          ...answer,
+          items: [catalogVoice('mine', 'Scrooge')],
+          total: 1,
+          next_cursor: null
+        }
+      });
+    return route.fulfill({ response, json: answer });
+  });
+  await login(page);
+  const own = page.getByRole('button', { name: 'My voices', exact: true });
+  const service = page.getByRole('button', {
+    name: 'Voices of the services',
+    exact: true
+  });
+  await expect(service).toHaveAttribute('aria-pressed', 'true');
+  await own.click();
+  await expect(
+    page.getByRole('heading', { name: 'You have no voices of your own yet' })
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Show voices of the services' })
+    .click();
+  await expect(service).toHaveAttribute('aria-pressed', 'true');
+
+  mine = 1;
+  await page.reload();
+  await expect(own).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page.getByRole('button', { name: 'Scrooge', exact: true })
+  ).toBeVisible();
+});
+
 test('source scope, filters and model variants remain explicit', async ({
   page
 }) => {
-  await login(page);
+  const headers = await login(page);
+  const seeded = await page.request.post('/api/v1/voices', {
+    headers,
+    data: { name: `Scrooge ${crypto.randomUUID()}`, language: 'en' }
+  });
+  expect(seeded.ok()).toBeTruthy();
+  await page.reload();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    page.getByRole('button', { name: 'Saved voices', exact: true })
+    page.getByRole('button', { name: 'My voices', exact: true })
   ).toHaveAttribute('aria-pressed', 'true');
   await page
-    .getByRole('button', { name: 'Provider catalog', exact: true })
+    .getByRole('button', { name: 'Voices of the services', exact: true })
     .click();
   await expect(
     page.getByRole('button', { name: 'Filters (1)', exact: true })
@@ -331,7 +384,7 @@ test('source scope, filters and model variants remain explicit', async ({
     .getByRole('button', { name: 'Close filters', exact: true })
     .click();
   await expect(
-    page.getByRole('button', { name: 'Saved voices', exact: true })
+    page.getByRole('button', { name: 'My voices', exact: true })
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Search voices', { exact: true })).toHaveValue(
     ''

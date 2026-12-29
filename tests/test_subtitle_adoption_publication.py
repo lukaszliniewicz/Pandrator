@@ -414,14 +414,15 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
         self.assertIn(b"Hello, world.", self.destination.read_bytes())
         self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
 
-    def test_cp1250_subtitle_source_gets_a_clear_utf8_message(self):
+    def test_a_caption_file_in_an_older_windows_encoding_is_read(self):
         polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
         self.source.write_bytes(polish)
-        with self.assertRaisesRegex(ValueError, "legacy-source.srt.*UTF-8"):
-            self.adopt()
+        adopted = self.adopt()
+        _artifact, path = self.services["artifacts"].resolve(adopted["artifact_id"])
+        self.assertIn("Dzień dobry.", path.read_text(encoding="utf-8"))
         self.assertEqual(self.source.read_bytes(), polish)
 
-    def test_cp1250_replacement_subtitle_gets_a_clear_utf8_message(self):
+    def test_a_replacement_in_an_older_windows_encoding_is_accepted(self):
         polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
         self.source.write_bytes(polish)
         artifact = self.services["artifacts"].register(self.source, kind="srt", role="upload")
@@ -437,6 +438,6 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
             asset_id = asset.id
         services = SimpleNamespace(paths=self.services["paths"])
         with self.database.session() as session:
-            with self.assertRaisesRegex(ValueError, "legacy-source.srt.*UTF-8"):
-                _validate_source(services, session, asset_id, "primary")
+            accepted = _validate_source(services, session, asset_id, "primary")
+            self.assertEqual(asset_id, accepted.id)
 

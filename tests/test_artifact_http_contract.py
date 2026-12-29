@@ -297,10 +297,10 @@ def test_an_audiobook_file_is_audio_without_the_type_tables_of_the_system() -> N
     program = (
         "import mimetypes; mimetypes.init([]); "
         "import pandrator.web.artifacts; "
-        "print([mimetypes.guess_type('book' + end)[0] for end in ('.m4b', '.m4a', '.opus', '.flac')])"
+        "print([mimetypes.guess_type('book' + end)[0] for end in ('.m4b', '.m4a', '.opus', '.flac', '.webp')])"
     )
     result = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, check=True)
-    assert result.stdout.strip() == "['audio/mp4', 'audio/mp4', 'audio/ogg', 'audio/flac']"
+    assert result.stdout.strip() == "['audio/mp4', 'audio/mp4', 'audio/ogg', 'audio/flac', 'image/webp']"
 
 
 def test_an_m4b_export_is_stored_listed_and_served_as_audio(

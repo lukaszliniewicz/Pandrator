@@ -1279,11 +1279,11 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
     selected = case["segment_ids"][2]
     with case["services"]["database"].session() as session:
         freeze_speech_snapshot(
-            session, case["revision_id"], live_snapshot(case), explicit=True,
+            session, case["revision_id"], live_snapshot(case), preserve_words=True,
             segment_ids=[selected],
         )
         freeze_speech_snapshot(
-            session, case["revision_id"], live_snapshot(case), explicit=True,
+            session, case["revision_id"], live_snapshot(case), preserve_words=True,
         )
     # The map covers every block of the book, so assembly gives a kept block
     # the pause the run's settings give it; only the run's own blocks may

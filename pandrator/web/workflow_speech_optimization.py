@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.speaker_labels import strip_matching_speaker_label
 
 from . import plan_blocks
 from .block_content import BLOCK_END_PLAN_KEYS
+from .job_lease_fence import require_job_lease
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -27,7 +29,9 @@ from .models import (
     GenerationRun,
     GenerationSegment,
     Segment,
+    generation_revision_blocks_table,
 )
+from .speech_plan_context import signatures_around_writes
 from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
 from .workflow_text_protocols import (
@@ -70,6 +74,61 @@ def _block_end_keys(plan: Any) -> dict[str, Any]:
         for key, value in (plan if isinstance(plan, dict) else {}).items()
         if key in BLOCK_END_PLAN_KEYS
     }
+
+
+@contextmanager
+def _own_wording(
+    session, block_ids: Collection[str], guarded: dict[str, bool]
+) -> Iterator[None]:
+    """Move the guard of runs along with the words this pass writes itself.
+
+    A run that names its plan revision stops when the revision changes. What the pass
+    writes is no such change, so each guard that matched before the write matches
+    after it, in the same transaction. One that had already stopped matching, because
+    somebody edited the plan, is left as it is.
+
+    ``guarded`` remembers for the pass which runs have a guard at all: the settings
+    of a run are large, and whether they name a plan does not change.
+    """
+
+    listing = generation_revision_blocks_table
+    guard = GenerationRun.settings_snapshot_json["speech_plan_signature"].as_string()
+    runs = session.execute(
+        select(GenerationRun.id, GenerationRun.plan_revision_id).where(
+            GenerationRun.plan_revision_id.in_(
+                select(listing.c.revision_id).where(listing.c.block_id.in_(block_ids))
+            ),
+            GenerationRun.status != "completed",
+        )
+    ).all()
+    unread = [run_id for run_id, _revision_id in runs if run_id not in guarded]
+    if unread:
+        for run_id, signature in session.execute(
+            select(GenerationRun.id, guard).where(GenerationRun.id.in_(unread))
+        ):
+            guarded[run_id] = signature is not None
+    held: dict[str, list[str]] = {}
+    for run_id, revision_id in runs:
+        if guarded[run_id]:
+            held.setdefault(revision_id, []).append(run_id)
+    with signatures_around_writes(session, held, block_ids) as signatures:
+        yield
+    for revision_id, (before, after) in signatures.items():
+        if after == before:
+            continue
+        # The one key is written in place; the snapshot is not loaded and stored.
+        session.execute(
+            update(GenerationRun)
+            .where(GenerationRun.id.in_(held[revision_id]), guard == before)
+            .values(
+                settings_snapshot_json=func.json_set(
+                    GenerationRun.settings_snapshot_json,
+                    "$.speech_plan_signature",
+                    after,
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
 
 
 def _spans_signature(spans: Any) -> list[tuple[str, int]]:
@@ -121,7 +180,7 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
 
     from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 
-    from .pronunciations import PronunciationLibrary, normalize_backend
+    from .pronunciations import PronunciationLibrary, ReviewedPronunciationCache, normalize_backend
     from .speech_structure_analysis import annotate_speech_units
     from .tts_optimization import (
         OptimizationUsage,
@@ -224,26 +283,27 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
         speech_plans = [{} for _ in source_texts]
         if operation is not None:
             operation.prepare_units(languages)
-        known_by_index = (
-            {
-                index: (
-                    pronunciation_library.resolve(
-                        text, session_id=session_id, language=languages[index], backend=backend,
-                    ) if operation is None else operation.reviewed(
+        known_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        if apply_reviewed:
+            if operation is None:
+                with context.database.session() as session:
+                    cache = ReviewedPronunciationCache(session, session_id=session_id)
+                    known_by_key = {
+                        (text, languages[index]): cache.resolve(
+                            text, language=languages[index], backend=backend
+                        )
+                        for index, text in enumerate(source_texts)
+                    }
+            else:
+                known_by_key = {
+                    (text, languages[index]): operation.reviewed(
                         pronunciation_library, text, languages[index], backend,
                     )
-                )
-                for index, text in enumerate(source_texts)
-            }
-            if apply_reviewed
-            else {}
-        )
+                    for index, text in enumerate(source_texts)
+                }
 
         def resolve_known(text: str, language: str) -> list[dict[str, Any]]:
-            for index, source_text in enumerate(source_texts):
-                if source_text == text and languages[index] == language:
-                    return deepcopy(known_by_index.get(index, []))
-            return []
+            return deepcopy(known_by_key.get((text, language), []))
 
         def keep_plans(items: list[tuple[int, str, dict[str, Any]]]) -> None:
             for index, _revised, plan in items:
@@ -787,8 +847,10 @@ def optimize_generation_texts(
     """Resolve reviewed or newly batched inline optimization for generation."""
     from .pronunciations import (
         PronunciationLibrary,
+        ReviewedPronunciationCache,
         apply_reviewed_pronunciations,
         normalize_backend,
+        pronunciation_backend,
     )
 
     # This pass writes run output to the blocks of the run it belongs to. Its
@@ -895,22 +957,7 @@ def optimize_generation_texts(
     )
     pronunciation_language_override = str(pronunciation_language or "").strip()
     pronunciation_voice_language_override = str(pronunciation_voice_language or "").strip()
-    pronunciation_service = str(
-        pronunciation_context.get("service")
-        or pronunciation_context.get("tts_service")
-        or pronunciation_context.get("backend")
-        or ""
-    ).strip()
-    pronunciation_endpoint = str(pronunciation_context.get("openai_audio_endpoint") or "").strip()
-    if pronunciation_endpoint and pronunciation_service.casefold().replace("-", "_") in {
-        "custom",
-        "openai_compatible",
-        "openai_compatible_service",
-    }:
-        pronunciation_backend_value = pronunciation_endpoint
-    else:
-        pronunciation_backend_value = pronunciation_service or pronunciation_endpoint or "*"
-    pronunciation_backend = normalize_backend(pronunciation_backend_value)
+    reviewed_backend = pronunciation_backend(pronunciation_context)
     if not bool(settings.get("llm_tts_optimization")):
         pronunciation_library = PronunciationLibrary(context.database)
         default_language = str(
@@ -922,6 +969,7 @@ def optimize_generation_texts(
         entries_by_position: dict[int, list[dict[str, Any]]] = {}
         if apply_reviewed:
             with context.database.session() as session:
+                cache = ReviewedPronunciationCache(session, session_id=session_id)
                 for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
                     segment = load_block(session, segment_id)
                     language = (
@@ -929,11 +977,10 @@ def optimize_generation_texts(
                         or str((segment.language if segment is not None else None) or "").strip()
                         or default_language
                     )
-                    entries_by_position[position] = pronunciation_library.resolve(
+                    entries_by_position[position] = cache.resolve(
                         text,
-                        session_id=session_id,
                         language=language,
-                        backend=pronunciation_backend,
+                        backend=reviewed_backend,
                     )
         output = list(texts)
         manual_override_positions: set[int] = set()
@@ -1008,7 +1055,8 @@ def optimize_generation_texts(
         resolved.get("service") or resolved.get("tts_service") or resolved.get("backend") or "*"
     )
     if pronunciation_settings is not None:
-        backend = pronunciation_backend
+        backend = reviewed_backend
+
     pronunciation_library = PronunciationLibrary(context.database)
     output = list(texts)
     pending_texts: list[str] = []
@@ -1016,7 +1064,10 @@ def optimize_generation_texts(
     pending_languages: list[str] = []
     pending_voice_languages: list[str] = []
     segment_state: dict[str, dict[str, Any]] = {}
+    known_by_position: dict[int, list[dict[str, Any]]] = {}
+    replanned_fallbacks = 0
     with context.database.session() as session:
+        cache = ReviewedPronunciationCache(session, session_id=session_id)
         for segment_id in segment_ids:
             segment = load_block(session, segment_id)
             if segment is not None:
@@ -1029,107 +1080,112 @@ def optimize_generation_texts(
                     "speech_plan": deepcopy(segment.speech_plan_json or {}),
                     "language": str(segment.language or default_language),
                 }
-
-    known_by_position: dict[int, list[dict[str, Any]]] = {}
-    replanned_fallbacks = 0
-    for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
-        state = segment_state.get(segment_id, {})
-        language = pronunciation_language_override or str(state.get("language") or default_language)
-        known = (
-            pronunciation_library.resolve(
-                text,
-                session_id=session_id,
-                language=language,
-                backend=backend,
-            )
-            if apply_reviewed
-            else []
-        )
-        known_by_position[position] = known
-        source_hash = context._optimization_text_hash(text)
-        plan_source_hash = context._optimization_text_hash(clean_text(text))
-        plan = dict(state.get("speech_plan") or {})
-        current_known_signature = _spans_signature(reviewed_spans(text, known))
-        planned_known_signature = _spans_signature(plan.get("known_pronunciations"))
-        persisted_language = str(plan.get("language") or "").strip()
-        persisted_voice_language = str(plan.get("voice_language") or "").strip()
-        plan_context_matches = True
-        if (
-            pronunciation_language_override
-            or pronunciation_voice_language_override
-            or persisted_language
-            or persisted_voice_language
-        ):
-            # An explicitly selected alternate language changes the speech
-            # planning contract. Legacy plans without these fields must
-            # not silently cross that boundary. When persisted fields are
-            # present, ordinary reuse also requires them to match.
-            plan_context_matches = bool(
-                persisted_language
-                and persisted_voice_language
-                and persisted_language.casefold() == language.casefold()
-                and persisted_voice_language.casefold() == voice_language.casefold()
-            )
-        compiled_with_pronunciations = False
-        reusable = bool(
-            state
-            and state.get("optimized_text")
-            and state.get("optimization_source_hash") == source_hash
-            and state.get("optimization_status") in {"optimized", "reviewed"}
-        )
-        if reusable and state.get("optimization_status") != "reviewed":
-            legacy_rewritten = bool(
-                legacy_rewrites
-                and not _plan_with_current_block_end(plan, {})
-                and state.get("optimization_model") == model_name
-            )
-            compiled_with_pronunciations = not legacy_rewritten
-            reusable = legacy_rewritten or bool(
-                plan
-                and plan.get("status") != "safe_fallback"
-                and plan.get("source_hash") == plan_source_hash
-                and plan.get("mode_requested") == speech_mode
-                and plan.get("model") == model_name
-                and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
-                and planned_known_signature == current_known_signature
-                and plan_context_matches
-            )
-        if reusable:
-            revised = str(state["optimized_text"])
-            if apply_reviewed and legacy_rewrites and not compiled_with_pronunciations:
-                revised = apply_reviewed_pronunciations(
-                    revised,
-                    known_by_position.get(position, []),
+        for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
+            state = segment_state.get(segment_id, {})
+            language = pronunciation_language_override or str(state.get("language") or default_language)
+            known = (
+                cache.resolve(
+                    text,
+                    language=language,
+                    backend=backend,
                 )
-            output[position] = revised
-            continue
-        if (
-            plan.get("status") == "safe_fallback"
-            and state.get("optimization_status") in {"optimized", "reviewed"}
-        ):
-            replanned_fallbacks += 1
-        pending_positions.append(position)
-        pending_texts.append(text)
-        pending_languages.append(language)
-        pending_voice_languages.append(voice_language)
+                if apply_reviewed
+                else []
+            )
+            known_by_position[position] = known
+            source_hash = context._optimization_text_hash(text)
+            plan_source_hash = context._optimization_text_hash(clean_text(text))
+            plan = dict(state.get("speech_plan") or {})
+            current_known_signature = _spans_signature(reviewed_spans(text, known))
+            planned_known_signature = _spans_signature(plan.get("known_pronunciations"))
+            persisted_language = str(plan.get("language") or "").strip()
+            persisted_voice_language = str(plan.get("voice_language") or "").strip()
+            plan_context_matches = True
+            if (
+                pronunciation_language_override
+                or pronunciation_voice_language_override
+                or persisted_language
+                or persisted_voice_language
+            ):
+                # An explicitly selected alternate language changes the speech
+                # planning contract. Legacy plans without these fields must
+                # not silently cross that boundary. When persisted fields are
+                # present, ordinary reuse also requires them to match.
+                plan_context_matches = bool(
+                    persisted_language
+                    and persisted_voice_language
+                    and persisted_language.casefold() == language.casefold()
+                    and persisted_voice_language.casefold() == voice_language.casefold()
+                )
+            compiled_with_pronunciations = False
+            reusable = bool(
+                state
+                and state.get("optimized_text")
+                and state.get("optimization_source_hash") == source_hash
+                and state.get("optimization_status") in {"optimized", "reviewed"}
+            )
+            if reusable and state.get("optimization_status") != "reviewed":
+                legacy_rewritten = bool(
+                    legacy_rewrites
+                    and not _plan_with_current_block_end(plan, {})
+                    and state.get("optimization_model") == model_name
+                )
+                compiled_with_pronunciations = not legacy_rewritten
+                reusable = legacy_rewritten or bool(
+                    plan
+                    and plan.get("status") != "safe_fallback"
+                    and plan.get("source_hash") == plan_source_hash
+                    and plan.get("mode_requested") == speech_mode
+                    and plan.get("model") == model_name
+                    and plan.get("prompt_revision") == SPEECH_PROMPT_REVISION
+                    and planned_known_signature == current_known_signature
+                    and plan_context_matches
+                )
+            if reusable:
+                revised = str(state["optimized_text"])
+                if apply_reviewed and legacy_rewrites and not compiled_with_pronunciations:
+                    revised = apply_reviewed_pronunciations(
+                        revised,
+                        known_by_position.get(position, []),
+                    )
+                output[position] = revised
+                continue
+            if (
+                plan.get("status") == "safe_fallback"
+                and state.get("optimization_status") in {"optimized", "reviewed"}
+            ):
+                replanned_fallbacks += 1
+            pending_positions.append(position)
+            pending_texts.append(text)
+            pending_languages.append(language)
+            pending_voice_languages.append(voice_language)
 
+    known_by_key = {
+        (pending_texts[local_index], pending_languages[local_index]): known_by_position[position]
+        for local_index, position in enumerate(pending_positions)
+    }
     if cancel_event.is_set():
         return output, model_name
 
+    guarded_runs: dict[str, bool] = {}
+
     # Read and written in one write transaction, so a pause set meanwhile is kept.
     with context.database.immediate_session() as session:
+        require_job_lease(session)
         # The wording this pass writes is run output, like a take: it belongs to
         # the block, and every revision that lists the block sees it. Edits by
         # people and tools go through block_successors.own_block instead.
-        for position in pending_positions:
-            segment_id = segment_ids[position]
-            segment = load_block(session, segment_id)
-            if segment is not None:
-                segment.optimization_status = "running"
-                segment.optimization_reviewed = False
-                segment.optimization_model = model_name
-                segment.speech_plan_json = _block_end_keys(segment.speech_plan_json)
-                segment.updated_at = context.utcnow()
+        blocks = [load_block(session, segment_ids[position]) for position in pending_positions]
+        with _own_wording(
+            session, [block.id for block in blocks if block is not None], guarded_runs
+        ):
+            for segment in blocks:
+                if segment is not None:
+                    segment.optimization_status = "running"
+                    segment.optimization_reviewed = False
+                    segment.optimization_model = model_name
+                    segment.speech_plan_json = _block_end_keys(segment.speech_plan_json)
+                    segment.updated_at = context.utcnow()
 
     if not pending_texts:
         return output, model_name
@@ -1144,10 +1200,7 @@ def optimize_generation_texts(
     ) -> list[dict[str, Any]]:
         # Structured optimization calls this from worker threads. Resolution
         # was performed before dispatch so workers never share ORM sessions.
-        for local_index, position in enumerate(pending_positions):
-            if pending_texts[local_index] == _text and pending_languages[local_index] == _language:
-                return deepcopy(known_by_position.get(position, []))
-        return []
+        return deepcopy(known_by_key.get((_text, _language), []))
 
     def persist_plan_batch(
         items: list[tuple[int, str, dict[str, Any]]],
@@ -1155,6 +1208,7 @@ def optimize_generation_texts(
         nonlocal planned_fallbacks
         if cancel_event.is_set():
             return
+        planned: list[tuple[int, str, dict[str, Any]]] = []
         for local_index, revised, plan in items:
             position = pending_positions[local_index]
             if plan.get("status") == "safe_fallback":
@@ -1172,19 +1226,31 @@ def optimize_generation_texts(
                     default_language=pending_languages[local_index],
                 )
             plan["proposals"] = proposals
-            with context.database.immediate_session() as session:
-                segment = load_block(session, segment_ids[position])
-                if segment is None:
-                    continue
-                segment.optimized_text = revised
-                segment.speech_plan_json = _plan_with_current_block_end(
-                    plan, segment.speech_plan_json
-                )
-                segment.optimization_status = "optimized"
-                segment.optimization_source_hash = context._optimization_text_hash(texts[position])
-                segment.optimization_reviewed = False
-                segment.optimization_model = model_name
-                segment.updated_at = context.utcnow()
+            planned.append((position, revised, plan))
+        # One write for the batch: a guard is moved once for all of it.
+        with context.database.immediate_session() as session:
+            require_job_lease(session)
+            blocks = [
+                (load_block(session, segment_ids[position]), position, revised, plan)
+                for position, revised, plan in planned
+            ]
+            with _own_wording(
+                session, [item[0].id for item in blocks if item[0] is not None], guarded_runs
+            ):
+                for segment, position, revised, plan in blocks:
+                    if segment is None:
+                        continue
+                    segment.optimized_text = revised
+                    segment.speech_plan_json = _plan_with_current_block_end(
+                        plan, segment.speech_plan_json
+                    )
+                    segment.optimization_status = "optimized"
+                    segment.optimization_source_hash = context._optimization_text_hash(
+                        texts[position]
+                    )
+                    segment.optimization_reviewed = False
+                    segment.optimization_model = model_name
+                    segment.updated_at = context.utcnow()
 
     recorded_unit_usage = False
     planned_fallbacks = 0
@@ -1208,21 +1274,25 @@ def optimize_generation_texts(
 
     def settle_unfinished() -> None:
         with context.database.immediate_session() as session:
-            for position in pending_positions:
-                segment = load_block(session, segment_ids[position])
-                if segment is None or segment.optimization_status != "running":
-                    continue
-                previous = segment_state[segment.id]
-                segment.speech_plan_json = _plan_with_current_block_end(
-                    deepcopy(previous["speech_plan"]), segment.speech_plan_json
-                )
-                if cancel_event.is_set():
-                    segment.optimization_status = previous["optimization_status"]
-                    segment.optimization_model = previous["optimization_model"]
-                    segment.optimization_reviewed = previous["optimization_reviewed"]
-                else:
-                    segment.optimization_status = "failed"
-                segment.updated_at = context.utcnow()
+            require_job_lease(session)
+            blocks = [load_block(session, segment_ids[position]) for position in pending_positions]
+            unfinished = [
+                block for block in blocks
+                if block is not None and block.optimization_status == "running"
+            ]
+            with _own_wording(session, [block.id for block in unfinished], guarded_runs):
+                for segment in unfinished:
+                    previous = segment_state[segment.id]
+                    segment.speech_plan_json = _plan_with_current_block_end(
+                        deepcopy(previous["speech_plan"]), segment.speech_plan_json
+                    )
+                    if cancel_event.is_set():
+                        segment.optimization_status = previous["optimization_status"]
+                        segment.optimization_model = previous["optimization_model"]
+                        segment.optimization_reviewed = previous["optimization_reviewed"]
+                    else:
+                        segment.optimization_status = "failed"
+                    segment.updated_at = context.utcnow()
 
     try:
         optimized, usage = optimize_texts(

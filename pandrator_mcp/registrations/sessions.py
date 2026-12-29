@@ -180,7 +180,7 @@ def register_session_setup_tools(
             Field(min_length=1, max_length=80),
         ] = None,
     ) -> dict[str, Any]:
-        """Create a new project to make an audiobook from a text file, dub a video into another language, or transcribe, translate and edit subtitles. A session holds the source, languages, workflow stages, voices and settings for one job; retries with the same key replay the first result."""
+        """Create a new project to make an audiobook from a text file, dub a video into another language, or transcribe, translate and edit subtitles. A session holds the source, languages, workflow stages, voices and settings for one job; retries with the same key replay the first result. For an audiobook, give the book's source language: 'auto' only detects CJK scripts from the text and leaves other languages on the default block lengths."""
 
         return _call_with_input_factory(
             create_session,

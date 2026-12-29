@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .left_out import LeftOut, words_left_out
+
 
 @dataclass
 class SourceBlock:
@@ -72,10 +74,14 @@ class SourceDocument:
     navigation_entries: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     attributes: dict[str, Any] = field(default_factory=dict)
+    # What was left out of the source before these blocks were made, each with
+    # the number of the block it stands before.
+    left_out: list[LeftOut] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["blocks"] = [block.to_dict() for block in self.blocks]
+        payload["left_out"] = [entry.to_dict() for entry in self.left_out]
         return payload
 
     @classmethod
@@ -99,6 +105,11 @@ class SourceDocument:
             ],
             warnings=list(payload.get("warnings") or []),
             attributes=dict(payload.get("attributes") or {}),
+            left_out=[
+                LeftOut.from_dict(entry)
+                for entry in payload.get("left_out") or []
+                if isinstance(entry, dict)
+            ],
         )
 
     def plain_lines(self) -> list[str]:
@@ -106,6 +117,10 @@ class SourceDocument:
 
     def plain_text(self) -> str:
         return "\n\n".join(self.plain_lines())
+
+    def source_word_count(self) -> int:
+        """The words of the source, with those left out before these blocks were made."""
+        return len(self.plain_text().split()) + words_left_out(self.left_out)
 
     def block_by_id(self, block_id: str) -> SourceBlock | None:
         normalized = str(block_id or "")
@@ -159,6 +174,7 @@ class CleaningResult:
     warnings: list[str]
     deleted_block_ids: list[str]
     report: dict[str, Any]
+    left_out: list[LeftOut] = field(default_factory=list)
 
 
 @dataclass

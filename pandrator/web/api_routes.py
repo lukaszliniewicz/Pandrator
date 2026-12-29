@@ -872,6 +872,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     from .source_passage_routes import register_source_passage_routes
 
     register_source_passage_routes(app, context)
+    from .source_left_out_routes import register_source_left_out_routes
+
+    register_source_left_out_routes(app, context)
     from .session_flow_routes import register_session_flow_routes
 
     register_session_flow_routes(app, context)

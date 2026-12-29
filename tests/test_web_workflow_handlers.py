@@ -427,7 +427,16 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             baseline = db.scalar(select(Artifact).where(Artifact.role == "extracted_text"))
             edges = set(db.execute(select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)).all())
-            self.assertEqual({(source.id, baseline.id), (source.id, clean.id), (baseline.id, clean.id)}, edges)
+            left_out = db.scalar(select(Artifact).where(Artifact.role == "left_out_list"))
+            self.assertEqual(
+                {
+                    (source.id, baseline.id),
+                    (source.id, clean.id),
+                    (baseline.id, clean.id),
+                    (clean.id, left_out.id),
+                },
+                edges,
+            )
         self.assertEqual(source_bytes, self.artifacts.resolve(baseline.id)[1].read_bytes())
 
     def test_prepare_text_uses_overridden_store_and_captured_progress_callback(self):
@@ -513,7 +522,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_prepared_narration_with_old_text_settings_stays_current(self):
         from pandrator.web.jobs import JobQueue
-        from pandrator.web.workflow_source import PREPARATION_SETTINGS_KEY
+        from pandrator.web.speech_plan_state import PREPARATION_SETTINGS_KEY
         from pandrator.web.workflows import WorkflowService
 
         source_path = self.session_dir / "legacy-text-settings.txt"
@@ -2269,13 +2278,15 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 self.assertEqual(plan.active_revision_id, revision.id)
                 frozen = run.settings_snapshot_json
                 self.assertEqual(revision.id, frozen["speech_plan_revision_id"])
-                self.assertEqual(bool(run_ids), bool(frozen.get("speech_plan_frozen")))
+                # Naming a revision guards against concurrent edits; it does not
+                # freeze an unedited, unreviewed plan. The second start names it.
+                self.assertNotIn("speech_plan_frozen", frozen)
+                self.assertEqual(
+                    plan_signature(db, revision.id) if run_ids else None,
+                    frozen.get("speech_plan_signature"),
+                )
                 self.assertEqual(len(run_ids) + 1, run.sequence_number)
                 revision_ids.append(revision.id)
-                if run_ids:
-                    self.assertEqual(plan_signature(db, revision.id), frozen["speech_plan_signature"])
-                else:
-                    self.assertNotIn("speech_plan_signature", frozen)
                 self.assertEqual(source.id, frozen["source_artifact_id"])
                 self.assertEqual("fr", frozen["tts"]["language"])
                 self.assertEqual(7, frozen["audio"]["fade_in_ms"])
@@ -4545,7 +4556,7 @@ A single reviewed cue.
         observed = {}
 
         def progress(_value, detail=None):
-            if detail == "Generated segment 1 of 1":
+            if detail == "Generated passage 1 of 1":
                 generation.cancel(run_id)
                 with self.database.session() as db:
                     observed["updated_at"] = db.get(GenerationRun, run_id).updated_at
@@ -4622,7 +4633,7 @@ A single reviewed cue.
         observed = {}
 
         def progress(_value, detail=None):
-            if detail == "Generated segment 1 of 1":
+            if detail == "Generated passage 1 of 1":
                 response = (
                     service.request_pause(run_id) if action == "pause" else service.cancel(run_id)
                 )
@@ -4845,7 +4856,7 @@ A single reviewed cue.
         observed = {}
 
         def progress(_value, detail=None):
-            if detail == "Generated segment 1 of 2":
+            if detail == "Generated passage 1 of 2":
                 with self.database.session() as db:
                     segment = plan_blocks.block_by_id(db, segment_ids[0])
                     take = db.scalar(select(AudioTake).where(
@@ -4926,9 +4937,9 @@ A single reviewed cue.
             )
 
         self.assertEqual("completed", result["status"])
-        self.assertEqual(0.0, next(value for value, detail in updates if detail == "Generating speech: 1 of 2"))
-        self.assertEqual(0.5, next(value for value, detail in updates if detail == "Generated segment 1 of 2"))
-        self.assertEqual(1.0, next(value for value, detail in updates if detail == "Generated segment 2 of 2"))
+        self.assertEqual(0.0, next(value for value, detail in updates if detail == "Generating speech: passage 1 of 2"))
+        self.assertEqual(0.5, next(value for value, detail in updates if detail == "Generated passage 1 of 2"))
+        self.assertEqual(1.0, next(value for value, detail in updates if detail == "Generated passage 2 of 2"))
 
     def test_generation_streams_negotiated_batches_and_commits_each_take_in_order(self):
         revision_id, segment_ids = self.handlers._store_generation_plan(

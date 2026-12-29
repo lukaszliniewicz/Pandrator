@@ -177,7 +177,14 @@ def test_waiting_for_jobs_requires_live_matching_claim_and_owner_lease():
             )
             session.expunge_all()
         queue = case.app.extensions["pandrator"]["jobs"]
-        assert waiting_for_jobs_in_test(queue, waiters) == {}
+        named = waiting_for_jobs_in_test(queue, waiters)
+        # A passed time ends nothing by itself: the owner may have been asleep, and it
+        # holds its claim until its job is given to another worker.
+        overdue = {
+            waiter_ids[states.index("expired_claim")]: blocker_ids["expired_claim"],
+            waiter_ids[states.index("expired_owner_lease")]: blocker_ids["expired_owner_lease"],
+        }
+        assert {waiter: blocker["id"] for waiter, blocker in named.items()} == overdue
     finally:
         case.tearDown()
 

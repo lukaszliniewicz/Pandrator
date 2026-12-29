@@ -10,7 +10,7 @@ from typing import Any
 
 from .models import SourceDocument
 
-PDF_INGESTION_VERSION = 13
+PDF_INGESTION_VERSION = 15
 
 
 @dataclass

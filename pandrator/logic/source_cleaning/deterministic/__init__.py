@@ -1,8 +1,18 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
+from dataclasses import replace
 
 from ..epub_narration import validate_narration_modes
+from ..left_out import (
+    LeftOut,
+    cleaned_paragraphs,
+    finalize_left_out,
+    leave_out,
+    slot_before,
+    word_tokens,
+)
 from ..prose import ends_sentence, is_protected_prose, legal_phrases, reads_as_prose
 from . import boilerplate, chapters, diagnostics, footnotes, illustrations, parser, toc
 from .diagnostics import EpubExtractionError as EpubExtractionError
@@ -10,16 +20,17 @@ from .diagnostics import EpubExtractionResult as EpubExtractionResult
 from .diagnostics import EpubSourceProbe as EpubSourceProbe
 from .note_targets import NoteDocumentIndex
 
+# In place of a file name, for the licence cut from the text of the whole book.
+GUTENBERG_START = "gutenberg-start"
+GUTENBERG_END = "gutenberg-end"
 
-def extract_clean_epub(
+
+def extract_clean_epub_with_left_out(
     epub_path: str, remove_footnotes: bool = False, filter_citations: bool = True, *,
     epub_table_mode: str = "headers", epub_image_mode: str = "descriptions",
-) -> str:
-    """
-    Extracts, filters, and formats text from an EPUB file.
-    Performs deterministic removal of TOCs, front/end boilerplate,
-    multilingual chapter heading markings, and inline footnote repositioning.
-    """
+) -> tuple[str, list[LeftOut]]:
+    """Extract clean text and every passage the rules left out of it."""
+    left_out: list[LeftOut] = []
     validate_narration_modes(epub_table_mode, epub_image_mode)
     structure = parser.unpack_epub_structure(
         epub_path, epub_table_mode=epub_table_mode, epub_image_mode=epub_image_mode,
@@ -48,6 +59,7 @@ def extract_clean_epub(
         if boilerplate.is_front_position(idx, total_spine_files)
     }
 
+    note_files: list[str] = []
     for idx, item in enumerate(spine):
         href = item["href"]
         if href not in parsed_docs:
@@ -56,22 +68,31 @@ def extract_clean_epub(
         doc = parsed_docs[href]
         size = doc["size"]
 
+        blocks = doc.get("blocks", [])
         if toc.is_toc_file(href, doc, spine):
+            _, entries = leave_out(blocks, range(len(blocks)), "table_of_contents", file=href)
+            left_out.extend(entries)
             continue
         if footnotes.is_footnote_file(href, size, parsed_doc=doc, spine_item=item):
+            note_files.append(href)
             continue
-        blocks = doc.get("blocks", [])
         if boilerplate.is_front_boilerplate(
             idx, total_spine_files, size, href, blocks=blocks, book_words=book_words,
         ):
+            _, entries = leave_out(blocks, range(len(blocks)), "publishing_details", file=href)
+            left_out.extend(entries)
             continue
         if boilerplate.is_end_boilerplate(idx, total_spine_files, href, blocks, book_words):
+            _, entries = leave_out(blocks, range(len(blocks)), "publishing_details", file=href)
+            left_out.extend(entries)
             continue
 
         content_docs.append(href)
 
     repositioned_block_ids = set()
     extracted_chapters = []
+    doc_lines_by_href: dict[str, list[str]] = {}
+    line_of_index_by_href: dict[str, dict[int, int]] = {}
 
     backlink_map = footnotes.build_backlink_map(
         parsed_docs,
@@ -85,6 +106,7 @@ def extract_clean_epub(
             detected_lang=detected_lang,
             doc_href=doc_href,
             in_front_matter=doc_href in front_hrefs,
+            left_out=left_out,
         )
         if not blocks:
             continue
@@ -109,11 +131,10 @@ def extract_clean_epub(
             },
         )
         if visual_indexes:
-            blocks = [
-                block
-                for idx, block in enumerate(blocks)
-                if idx not in visual_indexes
-            ]
+            blocks, visual_entries = leave_out(
+                blocks, visual_indexes, "illustration_text", file=doc_href
+            )
+            left_out.extend(visual_entries)
 
         ids_by_block_index = _ids_by_block_index(doc)
         chapter_titles = _direct_chapter_titles(
@@ -238,7 +259,11 @@ def extract_clean_epub(
 
             if title:
                 if title and _norm_title(title) != last_chapter_title_norm:
-                    if not title.startswith("[[Chapter]]"):
+                    if Counter(word_tokens(block.get("text", ""))) - Counter(word_tokens(title)):
+                        # A title from the contents over the first paragraph of a
+                        # chapter: the paragraph stays.
+                        formatted_blocks.append(_heading_block(doc_href, title))
+                    elif not title.startswith("[[Chapter]]"):
                         block_copy["text"] = f"[[Chapter]]{title}"
                     last_chapter_title_norm = _norm_title(title)
 
@@ -254,23 +279,102 @@ def extract_clean_epub(
             detected_lang=detected_lang,
             backlink_map=backlink_map,
             document_index=document_index,
+            left_out=left_out,
+            lines_by_href=line_of_index_by_href,
         )
+        doc_lines_by_href[doc_href] = doc_lines
 
         chapter_text = "\n\n".join(line for line in doc_lines if line.strip()).strip()
         if chapter_text:
             extracted_chapters.append(chapter_text)
 
+    # Notes that a marker led to are in the text or in the list by now.
+    for href in note_files:
+        blocks = parsed_docs[href].get("blocks", [])
+        unread = [
+            index
+            for index, block in enumerate(blocks)
+            if (href, block["block_index"]) not in repositioned_block_ids
+        ]
+        left_out.extend(leave_out(blocks, unread, "note", file=href)[1])
+
     full_text = "\n\n".join(extracted_chapters)
 
+    prefix_paragraphs = start_removed = 0
     start_match = boilerplate.PROJECT_GUTENBERG_START_RE.search(full_text)
     if start_match:
+        removed = full_text[:start_match.end()].strip()
+        if removed:
+            left_out.append(
+                LeftOut(removed, "publishing_details", "before Chapter 1", file=GUTENBERG_START)
+            )
+        all_paragraphs = len(cleaned_paragraphs(full_text))
+        prefix_paragraphs = len(cleaned_paragraphs(removed))
         full_text = full_text[start_match.end():].strip()
+        # The last of them stays if only its beginning was cut.
+        start_removed = all_paragraphs - len(cleaned_paragraphs(full_text))
 
     end_match = boilerplate.PROJECT_GUTENBERG_END_RE.search(full_text)
     if end_match:
+        removed = full_text[end_match.start():].strip()
+        if removed:
+            left_out.append(
+                LeftOut(removed, "publishing_details", "at the end", file=GUTENBERG_END)
+            )
         full_text = full_text[:end_match.start()].strip()
 
-    return full_text
+    # Exact paragraph numbers for every block of every spine document, in one
+    # pass from the end. No search by text is used anywhere.
+    kept_count = len(cleaned_paragraphs(full_text))
+    spine_hrefs = [item["href"] for item in spine]
+    ordered_keys: list[tuple[str, int]] = []
+    kept_paragraph: dict[tuple[str, int], int] = {}
+    start_key: tuple[str, int] = (GUTENBERG_START, 0)
+    paragraph_cursor = 0
+    for href in spine_hrefs:
+        doc = parsed_docs.get(href)
+        if not doc:
+            continue
+        doc_lines = doc_lines_by_href.get(href, [])
+        line_of_index = line_of_index_by_href.get(href, {})
+        lines_paragraph_counts = [len(cleaned_paragraphs(line)) for line in doc_lines]
+        running_counts: list[int] = []
+        total = 0
+        for count in lines_paragraph_counts:
+            running_counts.append(total)
+            total += count
+        for block in doc.get("blocks", []):
+            block_idx = int(block.get("block_index", -1))
+            key = (href, block_idx)
+            ordered_keys.append(key)
+            line_no = line_of_index.get(block_idx)
+            if line_no is None or line_no >= len(lines_paragraph_counts):
+                continue
+            if lines_paragraph_counts[line_no]:
+                paragraph = paragraph_cursor + running_counts[line_no]
+                if paragraph < prefix_paragraphs:
+                    start_key = key
+                if start_removed <= paragraph < start_removed + kept_count:
+                    kept_paragraph[key] = paragraph - start_removed
+        paragraph_cursor += sum(lines_paragraph_counts)
+    slots = slot_before(ordered_keys, kept_paragraph)
+    position = {key: number for number, key in enumerate(ordered_keys)}
+
+    def stands(entry: LeftOut) -> tuple[str, int]:
+        return start_key if entry.file == GUTENBERG_START else (entry.file, entry.block_index or 0)
+
+    # In the order of the book, whichever rule came first.
+    left_out.sort(key=lambda entry: position.get(stands(entry), len(ordered_keys)))
+    return full_text, finalize_left_out(
+        [
+            replace(
+                entry,
+                before_index=0 if entry.file == GUTENBERG_START else slots.get(stands(entry)),
+            )
+            for entry in left_out
+        ],
+        full_text,
+    )
 
 
 def extract_epub_with_diagnostics(
@@ -283,16 +387,15 @@ def extract_epub_with_diagnostics(
 ) -> EpubExtractionResult:
     """Extract EPUB text and classify unsupported or unexpectedly empty input.
 
-    ``extract_clean_epub`` remains the compatible string API. Product preparation
-    paths should use this result API so encryption, OCR-required publications,
-    parser gaps, and genuinely empty books do not become opaque ready baselines.
+    Encrypted books, scans without text, gaps of the parser and books that are
+    really empty are told apart here, so that none of them passes as cleaned.
     """
     validate_narration_modes(epub_table_mode, epub_image_mode)
     package_probe = diagnostics.inspect_epub_source(epub_path)
     if package_probe.encrypted_narrative_resources:
         return diagnostics.classify_epub_extraction("", package_probe)
 
-    text = extract_clean_epub(
+    text, left_out = extract_clean_epub_with_left_out(
         epub_path,
         remove_footnotes=remove_footnotes,
         filter_citations=filter_citations,
@@ -300,7 +403,8 @@ def extract_epub_with_diagnostics(
         epub_image_mode=epub_image_mode,
     )
     if text.strip():
-        return diagnostics.classify_epub_extraction(text, package_probe)
+        result = diagnostics.classify_epub_extraction(text, package_probe)
+        return replace(result, left_out=tuple(left_out))
 
     content_probe = diagnostics.inspect_epub_source(
         epub_path,
@@ -315,6 +419,7 @@ def _strip_block_boilerplate(
     detected_lang: str,
     doc_href: str,
     in_front_matter: bool = True,
+    left_out: list[LeftOut] | None = None,
 ) -> list[dict]:
     to_remove = set()
 
@@ -345,7 +450,8 @@ def _strip_block_boilerplate(
         if boilerplate.is_boilerplate_text(text):
             to_remove.add(idx)
 
-    to_remove.update(_inline_toc_indexes(blocks, detected_lang))
+    toc_indexes = _inline_toc_indexes(blocks, detected_lang)
+    to_remove.update(toc_indexes)
     if in_front_matter:
         to_remove.update(boilerplate.imprint_indexes(blocks))
         to_remove.update(
@@ -354,6 +460,14 @@ def _strip_block_boilerplate(
 
     if not to_remove:
         return blocks
+    if left_out is not None:
+        for reason, indexes in (
+            ("table_of_contents", sorted(toc_indexes)),
+            ("publishing_details", sorted(to_remove - toc_indexes)),
+        ):
+            if indexes:
+                _, entries = leave_out(blocks, indexes, reason, file=doc_href)
+                left_out.extend(entries)
     return [block for idx, block in enumerate(blocks) if idx not in to_remove]
 
 

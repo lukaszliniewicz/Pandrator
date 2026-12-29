@@ -236,10 +236,27 @@ def retry_delay_seconds(
     return max(retry_guidance, local_backoff)
 
 
-def wait_for_retry(delay: float, cancel_event: Any | None = None) -> bool:
-    """Wait for a retry; return False when cancellation interrupts the wait."""
+def wait_for_retry(
+    delay: float, cancel_event: Any | None = None, pause_event: Any | None = None
+) -> bool:
+    """Wait for a retry; return False when cancellation or pause interrupts it."""
     seconds = max(0.0, float(delay))
-    if cancel_event is not None and hasattr(cancel_event, "wait"):
-        return not bool(cancel_event.wait(seconds))
-    time.sleep(seconds)
-    return True
+    if pause_event is None:
+        if cancel_event is not None and hasattr(cancel_event, "wait"):
+            return not bool(cancel_event.wait(seconds))
+        time.sleep(seconds)
+        return True
+    deadline = time.monotonic() + seconds
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            return False
+        if pause_event.is_set():
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        target = cancel_event if cancel_event is not None else pause_event
+        if hasattr(target, "wait"):
+            target.wait(min(0.2, remaining))
+        else:
+            time.sleep(min(0.2, remaining))

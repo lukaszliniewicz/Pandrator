@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -31,6 +31,11 @@ def performance_runtime_settings(snapshot: dict[str, Any]) -> dict[str, Any]:
         )
     )
     return settings
+
+
+def performance_enabled(snapshot: Mapping[str, Any]) -> bool:
+    """Whether an adopted performance plan directs this speech, and so settles its words."""
+    return bool(performance_runtime_settings(dict(snapshot)).get("performance_enabled"))
 
 
 def frozen_semantic_contexts(snapshot: dict[str, Any]) -> dict[str, dict[str, str]]:

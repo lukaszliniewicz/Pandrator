@@ -64,7 +64,7 @@ def record(case, *, segment_ids=None):
     with services["database"].session() as session:
         project = session_project(session, case["session_id"])
         snapshot, _ = services["workspace_settings"].resolve_in_session(session, case["session_id"])
-        freeze_speech_snapshot(session, case["revision_id"], snapshot, explicit=True)
+        freeze_speech_snapshot(session, case["revision_id"], snapshot, preserve_words=True)
         snapshot["generation_audio_identities"] = plan_audio_identities(
             session, case["revision_id"], snapshot
         )
@@ -799,9 +799,9 @@ def test_default_freeze_validates_all_cast_while_empty_collection_keeps_metadata
     with services["database"].session() as session:
         snapshot, _ = services["workspace_settings"].resolve_in_session(session, case["session_id"])
         with pytest.raises(ValueError, match="assigned to xtts"):
-            freeze_speech_snapshot(session, case["revision_id"], deepcopy(snapshot), explicit=True)
+            freeze_speech_snapshot(session, case["revision_id"], deepcopy(snapshot), preserve_words=True)
         freeze_speech_snapshot(
-            session, case["revision_id"], snapshot, explicit=True, cast_segment_ids=[]
+            session, case["revision_id"], snapshot, preserve_words=True, cast_segment_ids=[]
         )
         assert set(snapshot["generation_control_snapshot"]["segments"]) == set(case["segment_ids"])
         assert snapshot["generation_control_snapshot"]["resolved_bindings"] == {}
@@ -1017,3 +1017,110 @@ def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_gener
         )
         assert repeated["generated"] == 0 and repeated["skipped"] == 1
         assert repeated["status"] == "completed" and len(calls) == call_count
+
+
+def test_a_merge_of_other_blocks_keeps_the_recorded_narrator_verified(recast_case):
+    from pandrator.web import generation_performance_snapshot as snapmod
+
+    case = recast_case
+    record(case)
+    ids = case["segment_ids"]
+    case["services"]["generation"].revise_topology(
+        case["session_id"],
+        case["revision_id"],
+        {"action": "merge", "left_segment_id": ids[1], "right_segment_id": ids[2]},
+    )
+    freezes = []
+    real_freeze = snapmod.freeze_generation_performance_snapshot
+
+    def spy_freeze(*args, **kwargs):
+        freezes.append(args[1] == case["revision_id"])
+        return real_freeze(*args, **kwargs)
+
+    with patch.object(snapmod, "freeze_generation_performance_snapshot", spy_freeze):
+        preview = prepare(case, selector_keys=["character:fred"], force=False)["preview"]
+    # Recorded blocks load from their run's revision, so no other revision is
+    # frozen afresh and the narrator stays verified.
+    assert freezes == []
+    narrator = next(row for row in preview["selectors"] if row["key"] == "narrator")
+    assert narrator["unverified_count"] == 0
+
+
+def test_a_recast_after_a_merge_starts_on_the_plan_in_use(recast_case):
+    from pandrator.web.generation_recast_workspace import start_recast_in_session
+
+    case = recast_case
+    record(case)
+    ids = case["segment_ids"]
+    merged = case["services"]["generation"].revise_topology(
+        case["session_id"],
+        case["revision_id"],
+        {"action": "merge", "left_segment_id": ids[1], "right_segment_id": ids[2]},
+    )
+    change(case)
+    prepared = prepare(case, selector_keys=["narrator"])
+    assert prepared["preview"]["speech_plan_revision_id"] == merged["plan_revision_id"]
+    with case["services"]["database"].immediate_session() as session:
+        start_recast_in_session(
+            case["services"]["generation"], session, case["session_id"],
+            prepared, prepared["preview"]["selection_hash"],
+        )
+
+
+def test_recordings_copied_with_a_project_stay_verified(recast_case):
+    from pandrator.web import generation_recast
+
+    case = recast_case
+    seed_two_managed_recordings(case)
+    with case["services"]["database"].session() as session:
+        snapshot = deepcopy(
+            session.scalar(select(m.GenerationRun)).settings_snapshot_json
+        )
+        # A copy of a project holds its recordings without the run that made them.
+        for take in session.scalars(select(m.AudioTake)):
+            take.generation_run_id = None
+            artifact = session.get(m.Artifact, take.artifact_id)
+            artifact.metadata_json = {
+                key: value
+                for key, value in artifact.metadata_json.items()
+                if key != "generation_task_run_id"
+            }
+            artifact.metadata_json = {
+                **artifact.metadata_json,
+                "copied_speech_provenance": {},
+            }
+
+    def copied(take, *_args):
+        entries = snapshot["generation_control_snapshot"]["segments"]
+        return snapshot, entries[take.generation_segment_id]
+
+    with patch.object(generation_recast, "copied_recording_entry", copied):
+        preview = prepare(case, selector_keys=["character:fred"])["preview"]
+    narrator = next(row for row in preview["selectors"] if row["key"] == "narrator")
+    assert narrator["unverified_count"] == 0
+
+
+def test_recast_coverage_and_status_report_a_block_without_audio(recast_case):
+    from pandrator.web.generation_operations import get_generation_run_coverage
+    from pandrator.web.generation_recast_workspace import start_recast_in_session
+
+    case = recast_case
+    record(case, segment_ids=case["segment_ids"][1:])
+    change(case)
+    prepared = prepare(case, selector_keys=["narrator"])
+    services = case["services"]
+    with services["database"].immediate_session() as session:
+        run = start_recast_in_session(
+            services["generation"], session, case["session_id"],
+            prepared, prepared["preview"]["selection_hash"],
+        )
+    coverage = get_generation_run_coverage(services["database"], run["id"])
+    assert coverage["missing_audio_count"] == 1
+    assert coverage["missing_segment_ordinals"] == [0]
+    with services["database"].session() as session:
+        stored = session.get(m.GenerationRun, run["id"])
+        stored.status = "completed"
+        session.get(m.Job, stored.job_id).status = "succeeded"
+    response = case["client"].get(f"/api/v1/generation-operations/{run['job_id']}")
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["coverage"]["missing_audio_count"] == 1

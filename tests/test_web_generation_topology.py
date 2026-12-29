@@ -495,6 +495,85 @@ class GenerationTopologyTests(unittest.TestCase):
             self.assertTrue(all(take.generation_segment_id not in result["affected_segment_ids"] for take in clones))
             self.assertEqual(542, len({take.parent_take_id for take in clones}))
 
+    def test_heading_merge_is_refused_in_both_orders_and_reported_in_passage_list(self):
+        from pandrator.web.plan_blocks import HEADING_MERGE_REASON
+
+        with self.database.immediate_session() as session:
+            first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
+            first.node_kind = "chapter_marker"
+        items = self._segments()["items"]
+        self.assertEqual(HEADING_MERGE_REASON, items[0]["merge_blocked_reason"])
+        self.assertIsNone(items[1]["merge_blocked_reason"])
+
+        heading_left = self._topology(
+            self.initial_revision_id,
+            {"action": "merge", "left_segment_id": self.initial_segment_ids[0],
+             "right_segment_id": self.initial_segment_ids[1]},
+            "heading-left-merge",
+        )
+        self.assertEqual(422, heading_left.status_code, heading_left.get_json())
+        self.assertIn(HEADING_MERGE_REASON, str(heading_left.get_json()))
+        self.assertIn("Heading at block 1.", str(heading_left.get_json()))
+
+        with self.database.immediate_session() as session:
+            first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
+            first.node_kind = "paragraph"
+            second = plan_blocks.block_by_id(session, self.initial_segment_ids[1])
+            second.node_kind = "heading"
+        items = self._segments()["items"]
+        self.assertIsNone(items[0]["merge_blocked_reason"])
+        self.assertEqual(HEADING_MERGE_REASON, items[1]["merge_blocked_reason"])
+
+        heading_right = self._topology(
+            self.initial_revision_id,
+            {"action": "merge", "left_segment_id": self.initial_segment_ids[0],
+             "right_segment_id": self.initial_segment_ids[1]},
+            "heading-right-merge",
+        )
+        self.assertEqual(422, heading_right.status_code, heading_right.get_json())
+        self.assertIn(HEADING_MERGE_REASON, str(heading_right.get_json()))
+        self.assertIn("Heading at block 2.", str(heading_right.get_json()))
+
+        batch = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-plan/topology/batch",
+            json={
+                "expected_revision_id": self.initial_revision_id,
+                "operations": [
+                    {"action": "merge", "left": {"segment_id": self.initial_segment_ids[0]},
+                     "right": {"segment_id": self.initial_segment_ids[1]}},
+                ],
+            },
+            headers={
+                **self.headers,
+                "If-Match": f'"{self.initial_revision_id}"',
+                "Idempotency-Key": "heading-batch-merge",
+            },
+        )
+        self.assertEqual(422, batch.status_code, batch.get_json())
+        self.assertIn(HEADING_MERGE_REASON, str(batch.get_json()))
+        self.assertIn("Heading at block 2.", str(batch.get_json()))
+
+    def test_splitting_a_heading_leaves_the_second_half_as_a_paragraph(self):
+        with self.database.immediate_session() as session:
+            first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
+            first.node_kind = "chapter_marker"
+        self._put_markup(
+            self.initial_segment_ids[0],
+            f'<segment id="{self.initial_segment_ids[0]}" boundary_after="chapter">A🙂 B</segment>',
+        )
+        response = self._topology(
+            self.initial_revision_id,
+            {"action": "split", "segment_id": self.initial_segment_ids[0],
+             "cursor": 2, "text_layer": "display"},
+            "heading-split",
+        )
+        self.assertEqual(201, response.status_code, response.get_json())
+        items = self._segments()["items"]
+        self.assertEqual(["chapter_marker", "paragraph", "paragraph"],
+                         [item["node_kind"] for item in items])
+        # The prose cut off the title does not end a chapter.
+        self.assertEqual("paragraph", self._parse_markup(items[1]).boundary_after)
+
     def tearDown(self):
         self.database.dispose()
         self.temporary.cleanup()

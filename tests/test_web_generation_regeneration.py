@@ -1044,6 +1044,8 @@ class GenerationRegenerationTests(unittest.TestCase):
                 lease_generation=1,
             )
         )
+        # The terminal transition leaves the baton; the worker's claim releases it.
+        queue.reconcile()
         expected = self._released_outcome(failed_root, failed_replacement)
         self.assertEqual("queued", expected["root_status"])
         self.assertEqual("resume", expected["parent_job_operation"])

@@ -892,3 +892,64 @@ def test_retry_delay_caps_provider_guidance_by_default():
     assert retry_utils.retry_delay_seconds(
         1, retry_after=10**6, maximum_delay=90.0, jitter_ratio=0.0
     ) == 300.0
+
+
+def test_a_pause_ends_the_wait_for_qwen_to_recover():
+    """The pause does not sit out the whole recovery window."""
+    pause = threading.Event()
+    queries: list[str] = []
+
+    def not_ready(base_url, _key=""):
+        queries.append(base_url)
+        return False
+
+    with (
+        patch.object(tts_handler, "_TTS_RETRY_GATE", TtsRetryGate()),
+        patch.object(
+            tts_handler,
+            "_request_kobold_qwen_audio",
+            return_value=audio_response(503),
+        ),
+        patch.object(tts_handler, "_kobold_qwen_is_ready", side_effect=not_ready),
+    ):
+        with pytest.raises(tts_handler.TtsRetryPaused):
+            tts_handler.text_to_audio(
+                "Pause while the service restarts",
+                {
+                    "service": "Qwen3 TTS",
+                    "model": "Voice Cloning",
+                    "voice": "narrator",
+                    "service_recovery_timeout_seconds": 3,
+                },
+                max_attempts=2,
+                pause_event=pause,
+                recovery_callback=lambda *_args: pause.set(),
+                kobold_qwen_base_url="https://qwen.invalid",
+            )
+
+    assert len(queries) == 1
+
+
+def test_a_pause_while_waiting_for_admission_is_not_a_provider_fault(caplog):
+    pause = threading.Event()
+    pause.set()
+    gate = TtsRetryGate(clock=lambda: 0.0, waiter=lambda _delay, _event=None: False)
+    settings = {"service": "Kokoro", "voice": "narrator"}
+    announced: list[tuple] = []
+    with (
+        patch.object(tts_handler, "_TTS_RETRY_GATE", gate),
+        patch.object(gate, "wait_for_admission", return_value=None),
+        patch.object(tts_handler, "_request_kokoro_audio") as request,
+    ):
+        with pytest.raises(tts_handler.TtsRetryPaused):
+            tts_handler.text_to_audio(
+                "Pause before the request",
+                settings,
+                max_attempts=3,
+                pause_event=pause,
+                retry_callback=lambda *args: announced.append(args),
+            )
+
+    request.assert_not_called()
+    assert announced == []
+    assert "attempt" not in caplog.text

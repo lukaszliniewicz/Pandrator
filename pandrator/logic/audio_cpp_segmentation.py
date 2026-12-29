@@ -21,6 +21,46 @@ NATIVE_SPLIT_NOTE = (
 )
 SINGLE_SEGMENT_SESSION_CHARACTERS = 65536
 
+# XTTS's own tokenizer warns of truncated audio above these per-language
+# character lengths (coqui-ai-TTS VoiceBpeTokenizer.char_limits).
+XTTS_CHARACTER_LIMITS: dict[str, int] = {
+    "en": 250,
+    "de": 253,
+    "fr": 273,
+    "es": 239,
+    "it": 213,
+    "pt": 203,
+    "pl": 224,
+    "zh": 82,
+    "ar": 166,
+    "cs": 186,
+    "ru": 182,
+    "nl": 251,
+    "tr": 226,
+    "ja": 71,
+    "hu": 224,
+    "ko": 95,
+    "hi": 150,
+}
+# Every other profile leaves a 10% reserve between its policy limit and its
+# target. These languages are the ones whose reserve-adjusted XTTS limit is
+# below the existing 200/230 budget; the other XTTS languages keep that budget.
+XTTS_RESERVE_RATIO = 0.9
+XTTS_LIMITED_LANGUAGES = frozenset({"ja", "zh", "ko", "ru", "ar", "hi"})
+
+
+def xtts_language_base(language: str) -> str:
+    base = str(language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    return {"zh-cn": "zh", "zh-tw": "zh", "yue": "zh"}.get(base, base)
+
+
+def xtts_reserved_limit(language: str) -> int | None:
+    """XTTS's own character limit for a language less the shared 10% reserve."""
+    base = xtts_language_base(language)
+    if base not in XTTS_LIMITED_LANGUAGES:
+        return None
+    return math.floor(XTTS_CHARACTER_LIMITS[base] * XTTS_RESERVE_RATIO)
+
 # These families' text_chunk_size defaults are Unicode character budgets.
 # Confucius uses text tokens in its default mode; Pocket uses a separate
 # tokenizer budget unless an explicit character-size override is supplied.
@@ -56,6 +96,12 @@ def native_character_chunk_default(family: str) -> int | None:
 def narration_character_policy(family: str, language: str = "en") -> tuple[int, str]:
     """Return the family policy; Qwen and VoxCPM2 use direct conservative targets."""
     family = _family(family)
+    if family == "xtts_v2":
+        # _provider_profile applies the reserve for the direct XTTS runtime;
+        # here the budget function applies it to this raw XTTS table limit.
+        base = xtts_language_base(language)
+        if base in XTTS_LIMITED_LANGUAGES:
+            return XTTS_CHARACTER_LIMITS[base], f"audio.cpp xtts_v2 XTTS {base} character limit"
     # Cantonese is written in Chinese characters: the same speech per character.
     cjk = language.lower().replace("_", "-").split("-", 1)[0] in {"zh", "yue", "ja", "ko"}
     explicit = {

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import regex
@@ -67,6 +69,35 @@ def plan_signature_parts(session, revision_id: str) -> tuple[str, dict[str, str]
         block_id: _block_signature(content_hash, removed, voice, voice_id, reference)
         for block_id, _ordinal, content_hash, removed, voice, voice_id, reference in rows
     }
+
+
+@contextmanager
+def signatures_around_writes(
+    session, revision_ids: Iterable[str], block_ids: Collection[str]
+) -> Iterator[dict[str, tuple[str, str]]]:
+    """Each revision's signature before and after writes to some of its blocks.
+
+    The whole revision is read once; afterwards only the written blocks are, so a
+    long plan is not read twice for a few passages. The dictionary is filled when
+    the block ends. The writes must change nothing but those blocks.
+    """
+
+    before = {
+        revision_id: _signature_inputs(session, revision_id) for revision_id in revision_ids
+    }
+    result: dict[str, tuple[str, str]] = {}
+    yield result
+    if not before:
+        return
+    session.flush()
+    for revision_id, rows in before.items():
+        written = {
+            row[0]: row for row in _signature_inputs(session, revision_id, list(block_ids))
+        }
+        result[revision_id] = (
+            _revision_signature(rows),
+            _revision_signature([written.get(row[0], row) for row in rows]),
+        )
 
 
 def block_hashes(session, revision_id: str, block_ids: Any) -> dict[str, str]:

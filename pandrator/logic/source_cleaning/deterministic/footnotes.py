@@ -6,6 +6,7 @@ import re
 from typing import TypedDict
 from urllib.parse import unquote
 
+from ..left_out import LeftOut
 from .note_content import get_footnote_text_multi_block as get_footnote_text_multi_block
 from .note_content import is_marker_only
 from .note_targets import NoteDocumentIndex
@@ -363,7 +364,8 @@ def clean_footnote_text(text: str, marker: str = "") -> str:
     unlabelled = strip_note_label(cleaned, marker)
     if unlabelled != cleaned:
         return unlabelled.strip()
-    cleaned = re.sub(r'^(?:\[(?:fn)?\d+\]|\d+[\.)]|[*†‡])\s*', '', cleaned)
+    # Four digits that are not the marker are a year: "1914. The war had begun."
+    cleaned = re.sub(r'^(?:\[(?:fn)?\d{1,3}\]|\d{1,3}[\.)]|[*†‡])\s*', '', cleaned)
     return cleaned.strip()
 
 def strip_note_label(note_text: str, marker: str) -> str:
@@ -876,6 +878,54 @@ def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) ->
     return strip_note_label(note_text, marker) == note_text
 
 
+def _word_tokens(text: str) -> list[str]:
+    """The words of a note, without its number; four digits are a year, not a number."""
+    return re.findall(r"[^\W\d_]+|\d{4,}", str(text or "").lower(), re.UNICODE)
+
+
+def _note_entries(
+    unlisted: list[dict],
+    headings: list[dict],
+    kept_text: str | None,
+    *,
+    note_file: str,
+    marker_file: str,
+    marker_block: int,
+) -> list[LeftOut]:
+    """What the list says of a note: all of it, or what a kept one has lost."""
+    if kept_text is None:
+        # As it stood in the book, with its number and its heading.
+        text = "".join(
+            f"{block['text']}\n\n" if block in headings else f"{block['text']} "
+            for block in unlisted
+            if block["text"].strip()
+        )
+        return [
+            LeftOut(text, "note", marker_file, file=marker_file, block_index=marker_block)
+        ] if text else []
+    entries = [
+        LeftOut(block["text"], "note", note_file, file=note_file, block_index=block["block_index"])
+        for block in headings
+        if block in unlisted
+    ]
+    # Its own number is a sign; "[a]" and "Back" are words.
+    lost = collections.Counter(
+        _word_tokens(" ".join(block["text"] for block in unlisted if block not in headings))
+    ) - collections.Counter(_word_tokens(kept_text))
+    if lost:
+        entries.append(
+            LeftOut(
+                " ".join(lost.elements()),
+                "note",
+                note_file,
+                file=note_file,
+                block_index=unlisted[0]["block_index"],
+                part=True,
+            )
+        )
+    return entries
+
+
 def _emptied_note_headings(doc_href: str, blocks: list[dict], consumed: set[tuple[str, int]]) -> set[int]:
     """Find "Notes" headings, with their subheadings, when every note has moved."""
     def level(block: dict) -> int:
@@ -915,6 +965,8 @@ def reposition_footnotes_in_document(
     detected_lang: str = "en",
     backlink_map: dict | None = None,
     document_index: NoteDocumentIndex | None = None,
+    left_out: list | None = None,
+    lines_by_href: dict[str, dict[int, int]] | None = None,
 ) -> list[str]:
     """
     Repositions footnotes in a document inline, immediately following their marker sentences.
@@ -925,8 +977,9 @@ def reposition_footnotes_in_document(
     index = document_index or NoteDocumentIndex(parsed_documents)
     cleaned_lines: list[str] = []
     line_of_block: dict[int, int] = {}
-    line_of_index: dict[int, int] = {}
-    
+    lines_by_href = lines_by_href if lines_by_href is not None else {}
+    line_of_index = lines_by_href.setdefault(doc_href, {})
+
     for position, block in enumerate(blocks):
         block_idx = block["block_index"]
         if (doc_href, block_idx) in repositioned_block_ids:
@@ -1031,23 +1084,48 @@ def reposition_footnotes_in_document(
                 continue
             marker = str(anchor.get("content") or "").strip()
             note_text = str(target_block["text"])
+            headings = []
             for note_block in note_blocks:
                 heading = str(note_block.get("text") or "").strip()
                 if str(note_block.get("tag") or "").lower() in HEADING_TAGS and (
                     _NOTES_GROUP_RE.fullmatch(heading)
-                ):
+                ) and note_text.startswith(heading):
                     note_text = note_text.removeprefix(heading).lstrip()
+                    headings.append(note_block)
             fn_text: str | None = clean_footnote_text(note_text, marker)
             if not fn_text:
                 continue
+            # A second marker may lead to the same note. A file read before this
+            # one has the note in the text.
+            unlisted = [
+                note_block
+                for c_idx, note_block in zip(consumed_idxs, note_blocks, strict=True)
+                if (target_doc_key_resolved, c_idx) not in repositioned_block_ids
+                and (
+                    target_doc_key_resolved == doc_href
+                    or c_idx not in lines_by_href.get(target_doc_key_resolved, {})
+                )
+            ]
             for c_idx in consumed_idxs:
                 repositioned_block_ids.add((target_doc_key_resolved, c_idx))
             for line in lines_read:
                 cleaned_lines[line] = ""
-            if remove_footnotes or (
+            removed = remove_footnotes or (
                 filter_citations
                 and classify_footnote_improved(fn_text, detected_lang)["class"] == "reference"
-            ):
+            )
+            if left_out is not None:
+                left_out.extend(
+                    _note_entries(
+                        unlisted,
+                        headings,
+                        None if removed else fn_text,
+                        note_file=target_doc_key_resolved,
+                        marker_file=doc_href,
+                        marker_block=block_idx,
+                    )
+                )
+            if removed:
                 # The note goes, and its marker with it.
                 fn_text = None
             resolved_footnotes.append((anchor, fn_text))
@@ -1078,6 +1156,23 @@ def reposition_footnotes_in_document(
                 unplaced.append((anchor_content if found >= 0 else "", found, fn_text))
 
         marked_text = plain_text
+        if left_out is not None and spans:
+            markers = " ".join(
+                marked_text[start:end]
+                for start, end in spans
+                if re.search(r"[^\W\d_]", marked_text[start:end])
+            )
+            if markers:
+                left_out.append(
+                    LeftOut(
+                        markers,
+                        "note",
+                        doc_href,
+                        file=doc_href,
+                        block_index=block_idx,
+                        part=True,
+                    )
+                )
         plain_text, marker_positions = _cut_markers(marked_text, spans)
         placed = [
             (marker_positions[span_index], fn_text)
@@ -1113,8 +1208,22 @@ def reposition_footnotes_in_document(
         cleaned_lines.append((rebuilt + rest).strip())
 
     for position in _emptied_note_headings(doc_href, blocks, repositioned_block_ids):
+        if (doc_href, blocks[position]["block_index"]) in repositioned_block_ids:
+            continue  # It went with its first note.
         if position in line_of_block:
             cleaned_lines[line_of_block[position]] = ""
+            if left_out is not None:
+                heading = str(blocks[position].get("text") or "").strip()
+                if heading:
+                    left_out.append(
+                        LeftOut(
+                            heading,
+                            "note",
+                            doc_href,
+                            file=doc_href,
+                            block_index=blocks[position]["block_index"],
+                        )
+                    )
     return cleaned_lines
 
 def _looks_like_dedicated_note_document(parsed_doc: dict | None) -> bool:

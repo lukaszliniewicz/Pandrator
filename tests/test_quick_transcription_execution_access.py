@@ -262,7 +262,6 @@ def test_explicit_revocation_stops_effect_and_latches_original(private, loss):
         "selector",
         "owner",
         "generation",
-        "expiry",
         "lost_actor",
         "lost_both",
         "host",
@@ -308,8 +307,6 @@ def test_wrong_private_owner_job_roots_selectors_or_context_never_read_settings(
                 row.lease_owner = "replacement"
             elif wrong == "generation":
                 row.lease_generation += 1
-            elif wrong == "expiry":
-                row.lease_expires_at = m.utcnow() - timedelta(seconds=1)
     with f.database.immediate_session() as unit:
         unit.execute(
             text("UPDATE quick_transcriptions SET settings_json = :bad"), {"bad": "{private-poison"}

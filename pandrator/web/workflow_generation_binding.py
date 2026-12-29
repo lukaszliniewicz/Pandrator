@@ -19,15 +19,13 @@ from .models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
-    GenerationSegment,
     OutcomePlan,
     Segment,
     SessionRecord,
-    SpeechPlanReview,
 )
 from .outcome_plans import resolve_workflow_inputs
-from .plan_revision_operations import written_by_an_edit
 from .settings_policy import RevisionConflict
+from .speech_plan_state import plan_has_edits, plan_is_reviewed
 from .subtitle_sources import labels_left_in_text
 from .workflow_inputs import workflow_transformations
 
@@ -429,17 +427,8 @@ def _subtitle_plan_state(
     reviewed = bool(
         active_revision
         and (
-            session.get(SpeechPlanReview, active_revision.id)
-            or written_by_an_edit(active_revision.operation_json)
-            or (active_revision.settings_json or {}).get("_prepared_for_review")
-            or session.scalar(
-                select(GenerationSegment.id)
-                .where(
-                    GenerationSegment.plan_revision_id == previous_revision_id,
-                    GenerationSegment.revision > 1,
-                )
-                .limit(1)
-            )
+            plan_is_reviewed(session, active_revision)
+            or plan_has_edits(session, active_revision)
         )
     )
     if active_revision is not None and (expected_revision_id or reviewed):

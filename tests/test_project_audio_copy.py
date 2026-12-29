@@ -927,3 +927,15 @@ def test_a_take_of_a_narrowed_run_copies_as_the_whole_run_does(
     cut, whole = entry(cut_result), entry(whole_result)
     assert cut == whole
     assert cut["data"] == original[0].data and cut["pins"]
+
+
+@pytest.mark.parametrize("mark", [[], [["Nguyen", "win"]]])
+def test_a_copy_keeps_which_pronunciations_were_spoken(mark):
+    metadata = {**signal_metadata(), "reviewed_pronunciations": mark}
+    assert copy_audio.audio_metadata(metadata, TEXT)["reviewed_pronunciations"] == mark
+
+
+@pytest.mark.parametrize("mark", [None, "Nguyen", [["Nguyen"]], [["Nguyen", 1]], {"Nguyen": "win"}])
+def test_a_damaged_mark_of_pronunciations_is_refused(mark):
+    with pytest.raises(ValueError):
+        copy_audio.audio_metadata({**signal_metadata(), "reviewed_pronunciations": mark}, TEXT)

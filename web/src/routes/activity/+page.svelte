@@ -3,6 +3,7 @@
   import { appState } from '$lib/app-state.svelte';
   import JobActivityList from '$lib/JobActivityList.svelte';
   import BackgroundWorkStatus from '$lib/BackgroundWorkStatus.svelte';
+  import WorkNoticesButton from '$lib/WorkNoticesButton.svelte';
   import { errorMessage } from '$lib/errors';
 
   let refreshing = $state(false);
@@ -40,6 +41,7 @@
     </p>{/if}
   <section class="surface mt-7 rounded-2xl p-5">
     <BackgroundWorkStatus jobs={appState.jobs} />
+    <div class="mt-3"><WorkNoticesButton settings /></div>
   </section>
   <div class="mt-7"><JobActivityList jobs={appState.jobs} /></div>
 </div>

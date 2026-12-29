@@ -299,7 +299,7 @@ def test_irodori_rf_default_is_40_and_unreviewed_variants_are_not_assigned_defau
         ("gradium_phonon", 200, 200),
         ("ming3_tts", 300, 50),
         ("ming3_audio", 100, 50),
-        ("xtts_v2", 256, 256),
+        ("xtts_v2", 256, 82),
     ],
 )
 def test_new_family_policies_and_whole_segment_native_chunking(family, latin, cjk):

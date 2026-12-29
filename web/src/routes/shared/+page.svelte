@@ -48,7 +48,6 @@
   });
 </script>
 
-<svelte:head><title>Shared with me · Pandrator</title></svelte:head>
 <div class="mx-auto max-w-5xl">
   <h1 class="text-3xl font-semibold tracking-tight">Shared with me</h1>
   <p class="muted mt-3 max-w-2xl text-sm">
