@@ -12,12 +12,13 @@ from sqlalchemy.orm import Session
 from ..models import ProjectFolder, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext
+from .not_found import NotFound
 from .workspace_policy import WorkspaceAction, require_workspace_access
 
 
-class FolderNotFound(KeyError):
+class FolderNotFound(NotFound):
     def __init__(self) -> None:
-        super().__init__("Folder or session not found.")
+        super().__init__("Folder or project not found.")
 
 
 @dataclass(frozen=True, slots=True)

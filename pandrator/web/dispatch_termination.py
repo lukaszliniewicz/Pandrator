@@ -121,7 +121,7 @@ def terminate_editing_dispatch_run_in_session(
         ):
             raise DispatchError(
                 "replacement_run_conflict",
-                "Replacement must be another usable run for the same session and kind.",
+                "Replacement must be another usable run of the same project and kind.",
                 409,
                 details={"replacement_run_id": replacement_run_id},
             )

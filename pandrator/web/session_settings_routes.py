@@ -50,7 +50,7 @@ def register_session_settings_routes(
                 idempotency_key=key,
             )
         except KeyError:
-            return error_response("not_found", "Session or voice not found.", 404)
+            return error_response("not_found", "Project or voice not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
@@ -73,7 +73,7 @@ def register_session_settings_routes(
         try:
             result = workspace_settings.get(session_id, section)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         response = public_response(redact_inline_secrets(result))
@@ -136,7 +136,7 @@ def register_session_settings_routes(
                         )
                         return error_response(
                             "not_found",
-                            "Session not found.",
+                            "Project not found.",
                             404,
                         )
                     current = db_session.get(
@@ -151,7 +151,7 @@ def register_session_settings_routes(
                         )
                         return error_response(
                             "revision_conflict",
-                            "Session settings changed in another client.",
+                            "The project settings changed in another client. Reload the page and try again.",
                             409,
                             {"current_revision": (current_revision)},
                         )
@@ -190,7 +190,7 @@ def register_session_settings_routes(
         try:
             result = workspace_settings.update(session_id, section, expected, payload.value)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -249,7 +249,7 @@ def register_session_settings_routes(
                         abandon_idempotency(db_session, reservation)
                         return error_response(
                             "not_found",
-                            "Session not found.",
+                            "Project not found.",
                             404,
                         )
                     current = db_session.get(
@@ -261,7 +261,7 @@ def register_session_settings_routes(
                         abandon_idempotency(db_session, reservation)
                         return error_response(
                             "revision_conflict",
-                            "Session settings changed in another client.",
+                            "The project settings changed in another client. Reload the page and try again.",
                             409,
                             {"current_revision": (current_revision)},
                         )
@@ -300,7 +300,7 @@ def register_session_settings_routes(
         try:
             result = workspace_settings.patch(session_id, section, expected, payload.value)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
@@ -323,7 +323,7 @@ def register_session_settings_routes(
                 session_id, sections=sections, run_override=overrides
             )
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         # Output assemblies hash only the assembly-material subset (audio plus

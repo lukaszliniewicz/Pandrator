@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Literal
 
 from ..accounts.execution_actor import UserActor
+from .not_found import NotFound
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,14 +56,14 @@ class AccessDenied(PermissionError):
         super().__init__("The requested action is not permitted.")
 
 
-class ProjectNotFound(KeyError):
+class ProjectNotFound(NotFound):
     """A project is absent or invisible to the current actor."""
 
     def __init__(self) -> None:
         super().__init__("Project not found.")
 
 
-class WorkspaceNotFound(KeyError):
+class WorkspaceNotFound(NotFound):
     """A workspace is absent or unavailable for the requested operation."""
 
     def __init__(self) -> None:
@@ -74,6 +75,7 @@ __all__ = [
     "AccessDenied",
     "ProjectAccess",
     "ProjectAction",
+    "NotFound",
     "ProjectNotFound",
     "ProjectRole",
     "WorkspaceNotFound",

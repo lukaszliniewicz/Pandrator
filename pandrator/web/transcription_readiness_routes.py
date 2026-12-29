@@ -321,7 +321,7 @@ def register_transcription_readiness_routes(
             )
             overrides = _validate_overrides(supplied, stored)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         except (ReadinessRequestError, ValueError) as error:
             return error_response("validation_error", str(error), 422)
 

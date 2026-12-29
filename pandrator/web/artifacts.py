@@ -482,14 +482,14 @@ class ArtifactService:
         record = session.get(SessionRecord, session_id)
         if record is None:
             raise ValueError(
-                "This output cannot be removed without its session record."
+                "This output cannot be removed without its project."
             )
         storage_root = (self.paths.sessions / record.storage_key).resolve()
         try:
             path.relative_to(storage_root)
         except ValueError:
             raise ValueError(
-                "This output can only be removed from its own session storage."
+                "This output can only be removed from its own project storage."
             ) from None
 
     @staticmethod
@@ -539,7 +539,7 @@ class ArtifactService:
         )
         if shared_selection is not None:
             raise ValueError(
-                "This output is selected in another session and cannot be removed."
+                "This output is selected in another project and cannot be removed."
             )
         shared_assembly_id = session.scalar(
             select(OutputAssembly.id)
@@ -552,7 +552,7 @@ class ArtifactService:
         )
         if shared_assembly_id is not None:
             raise ValueError(
-                "This output is still referenced by another session and cannot be removed."
+                "This output is still referenced by another project and cannot be removed."
             )
         shared_child_id = session.scalar(
             select(Artifact.id)
@@ -569,7 +569,7 @@ class ArtifactService:
         )
         if shared_child_id is not None:
             raise ValueError(
-                "This output is still referenced by another session and cannot be removed."
+                "This output is still referenced by another project and cannot be removed."
             )
         active_job_id = session.scalar(
             select(Job.id)
@@ -587,7 +587,7 @@ class ArtifactService:
         )
         if active_job_id is not None:
             raise ValueError(
-                "An assembly or export job is still running for this session; "
+                "An assembly or export job is still running for this project; "
                 "remove this output after it finishes."
             )
         live_assembly_id = session.scalar(

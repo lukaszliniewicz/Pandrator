@@ -167,7 +167,7 @@ def register_source_library_routes(
         try:
             items = source_library.list(session_id=session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         return jsonify({"items": items})
 
     @app.post("/api/v1/sessions/<session_id>/sources")
@@ -188,7 +188,7 @@ def register_source_library_routes(
             except ValueError:
                 return error_response(
                     "precondition_required",
-                    "If-Match must contain the current session revision.",
+                    "The project changed in another client. Reload the page and try again.",
                     428,
                 )
             try:
@@ -228,7 +228,7 @@ def register_source_library_routes(
                         )
                         return error_response(
                             "not_found",
-                            "Session not found.",
+                            "Project not found.",
                             404,
                         )
                     if session_record.revision != expected_session_revision:
@@ -238,7 +238,7 @@ def register_source_library_routes(
                         )
                         return error_response(
                             "revision_conflict",
-                            "The session changed before its source was attached.",
+                            "The project changed before its source was attached. Reload the page and try again.",
                             409,
                             {"current_revision": (session_record.revision)},
                         )
@@ -276,7 +276,7 @@ def register_source_library_routes(
                     g.audit_resource_kind = "session_source"
                     g.audit_resource_id = str(result["id"])
             except KeyError:
-                return error_response("not_found", "Session or source asset not found.", 404)
+                return error_response("not_found", "Project or source asset not found.", 404)
             except (
                 IdempotencyConflict,
                 IdempotencyInProgress,
@@ -298,7 +298,7 @@ def register_source_library_routes(
             expected = int(raw_etag) if raw_etag else None
         except ValueError:
             return error_response(
-                "precondition_required", "If-Match must contain the current session revision.", 428
+                "precondition_required", "The project changed in another client. Reload the page and try again.", 428
             )
         try:
             with database.immediate_session() as db_session:
@@ -317,7 +317,7 @@ def register_source_library_routes(
                     db_session=db_session,
                 )
         except KeyError:
-            return error_response("not_found", "Session or source asset not found.", 404)
+            return error_response("not_found", "Project or source asset not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except SubtitleValidationError as error:
@@ -353,7 +353,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
         except KeyError:
             return error_response(
                 "not_found",
-                "Attach this subtitle source as the session's primary source first.",
+                "Attach this subtitle source as the project's primary source first.",
                 404,
             )
         except ValueError as error:
@@ -378,7 +378,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
         try:
             source_library.detach(session_id, attachment_id, expected)
         except KeyError:
-            return error_response("not_found", "Session source attachment not found.", 404)
+            return error_response("not_found", "Project source attachment not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         return "", 204
@@ -389,7 +389,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
         try:
             result = list_session_documents(database, session_id)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         return jsonify(result)
 
 def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContext) -> None:
@@ -406,7 +406,7 @@ def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContex
                     with database.snapshot_session() as unit:
                         require_source_ingress_access(unit, session_id, kind)
                 except KeyError:
-                    return error_response("not_found", "Session not found.", 404)
+                    return error_response("not_found", "Project not found.", 404)
                 return view(session_id)
 
             return guarded
@@ -440,7 +440,7 @@ def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContex
                 )
                 result = _job_payload(job)
         except KeyError:
-            return error_response("not_found", "Session not found.", 404)
+            return error_response("not_found", "Project not found.", 404)
         return jsonify(result), 202
 
     @app.post("/api/v1/sessions/<session_id>/sources/reuse")

@@ -38,7 +38,7 @@ class VoiceCatalogQuery(BaseModel):
         if value is not None and (
             type(value) is not str or not value or value != value.strip()
         ):
-            raise ValueError("Choose a valid voice workspace or session scope.")
+            raise ValueError("Choose a valid voice workspace or project scope.")
         return value
 
     query: str = Field(default="", max_length=300)

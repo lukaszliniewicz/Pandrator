@@ -21,6 +21,7 @@ from .automation_enrollment import TTY_REDIRECT_URI, EnrollmentError
 from .domain_blueprints import DomainBlueprints
 from .models import utcnow
 from .projects.sharing_queries import ProjectSharingQueries
+from .request_errors import error_message
 from .route_context import RouteContext
 from .schemas import AutomationClientCreateRequest
 
@@ -473,7 +474,7 @@ def register_automation_routes(
         if principal is None or principal.kind != "owner_session":
             return error_response(
                 "scope_denied",
-                "Only the interactive owner session may change local MCP filesystem access.",
+                "Only the signed-in owner may change local MCP filesystem access.",
                 403,
             )
         try:
@@ -532,7 +533,7 @@ def register_automation_routes(
                     output_root=output_root,
                 )
             except (TypeError, ValueError) as error:
-                return error_response("validation_error", str(error), 422)
+                return error_response("validation_error", error_message(error), 422)
             g.audit_resource_kind = "mcp_local_paths"
             g.audit_resource_id = profile.name
         return jsonify(

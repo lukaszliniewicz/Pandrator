@@ -269,7 +269,7 @@ def test_project_only_token_and_unavailable_or_mixed_roots_are_opaque(
                 (response.get_json()["error"]["code"], response.get_json()["error"]["message"])
             )
     assert validation_errors == [
-        ("validation_error", "Choose a valid voice workspace or session scope.")
+        ("validation_error", "Choose a valid voice workspace or project scope.")
     ] * len(validation_errors)
 
 

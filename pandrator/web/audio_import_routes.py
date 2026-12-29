@@ -41,7 +41,7 @@ def register_audio_import_routes(app: DomainBlueprints, context: RouteContext) -
         if voice_reference:
             if "session_id" in request.args:
                 return guards.error_response(
-                    "validation_error", "Session scope is not available for voice references.", 422
+                    "validation_error", "Project scope is not available for voice references.", 422
                 )
             try:
                 requested_workspace = scope_identifier(request.args.get("workspace_id"))
@@ -50,7 +50,7 @@ def register_audio_import_routes(app: DomainBlueprints, context: RouteContext) -
         else:
             if "session_id" in request.args:
                 return guards.error_response(
-                    "validation_error", "Session scope is not available for sound imports.", 422
+                    "validation_error", "Project scope is not available for sound imports.", 422
                 )
             requested_workspace = request.args.get("workspace_id")
             if requested_workspace is not None and (

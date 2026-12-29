@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .auth import Principal
 from .http_idempotency import MutationIdempotency
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .request_errors import error_message, not_found_response
 from .route_context import RouteContext
 from .settings_policy import RevisionConflict
 
@@ -23,14 +24,14 @@ class SoundHttpMutations:
     def failure(self, error: Exception):
         guards = self.context.guards
         if isinstance(error, KeyError):
-            return guards.error_response(
-                "not_found", "The requested sound or project was not found.", 404
+            return not_found_response(
+                error, "The requested sound or project was not found.", guards.error_response
             )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
             return self.retry.failure(error)
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     def mutate(
         self,

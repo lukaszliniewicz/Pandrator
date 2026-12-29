@@ -15,6 +15,7 @@ from .http_session_access import require_session_action
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import GenerationRun
 from .project_settings_policy import public_project_settings
+from .request_errors import error_message, not_found_response
 from .settings_policy import RevisionConflict
 
 
@@ -27,12 +28,14 @@ def register_generation_recast_routes(app, context):
 
     def failure(error):
         if isinstance(error, KeyError):
-            return guards.error_response("not_found", "Project, plan or audio version not found.", 404)
+            return not_found_response(
+                error, "Project, plan or audio version not found.", guards.error_response
+            )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
             return guards.error_response(error.code, str(error), 409)
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     def prepare(session_id, body):
         from .generation_recast import prepare_recast

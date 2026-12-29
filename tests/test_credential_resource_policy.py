@@ -585,7 +585,7 @@ def test_default_token_and_reserved_manager_browsers_keep_their_personal_snapsho
             get_session_record(session, token.context, case.sessions["team-a-source"])
         with pytest.raises(SessionNotFound) as missing:
             get_session_record(session, token.context, "missing-session-id")
-        assert hidden.value.args == missing.value.args == ("Session not found.",)
+        assert hidden.value.args == missing.value.args == ("Project not found.",)
 
     with case.app.test_client() as client:
         listing = client.get("/api/v1/sessions", headers=token.headers)
@@ -602,7 +602,7 @@ def test_default_token_and_reserved_manager_browsers_keep_their_personal_snapsho
         assert _http_error(hidden) == _http_error(missing)
         assert _http_error(hidden) == (
             404,
-            {"code": "not_found", "message": "Session not found.", "details": None},
+            {"code": "not_found", "message": "Project not found.", "details": None},
         )
 
     with case.app.test_client() as client:
@@ -842,7 +842,7 @@ def test_empty_and_missing_grants_never_fall_back_to_personal_access(
         assert _http_error(empty_detail) == _http_error(missing_detail)
         assert _http_error(empty_detail) == (
             404,
-            {"code": "not_found", "message": "Session not found.", "details": None},
+            {"code": "not_found", "message": "Project not found.", "details": None},
         )
 
 
@@ -1212,7 +1212,7 @@ def test_saved_idempotent_patch_cannot_replay_after_token_team_grant_deletion(
         )
     assert _http_error(replay) == (
         404,
-        {"code": "not_found", "message": "Session not found.", "details": None},
+        {"code": "not_found", "message": "Project not found.", "details": None},
     )
     assert _receipt_snapshot(case, subject=credential.subject, key=key) == receipt_before
     assert _session_snapshot(case, session_id) == session_before
@@ -1346,7 +1346,7 @@ def test_writer_wait_rechecks_team_grant_before_idempotent_patch(
     assert response is not None
     assert _http_error(response) == (
         404,
-        {"code": "not_found", "message": "Session not found.", "details": None},
+        {"code": "not_found", "message": "Project not found.", "details": None},
     )
     assert _receipt_snapshot(case, subject=credential.subject, key=key) is None
     assert _session_snapshot(case, session_id) == session_before

@@ -283,10 +283,10 @@ def run_generation_admission(
 
     request_fields = payload.get("request")
     if not isinstance(request_fields, dict):
-        raise ValueError("Invalid generation admission request.")
+        raise ValueError("The generation request could not be prepared. Reload the page and try again.")
     request = GenerationStartRequest.model_validate(request_fields)
     if request.speech_plan_revision_id and request.speech_plan_revision_id != revision_id:
-        raise ValueError("Generation admission revision does not match its request.")
+        raise ValueError("The generation plan changed in another client. Reload the page and try again.")
     progress(0.05, "Preparing generation")
     generation = GenerationService(
         database, jobs, WorkspaceSettingsService(database), artifacts=artifacts

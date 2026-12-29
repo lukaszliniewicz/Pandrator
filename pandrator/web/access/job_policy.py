@@ -19,6 +19,7 @@ from ..accounts.models import User, Workspace, WorkspaceMembership
 from ..models import Job, QuickTranscription, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext, AccessDenied, ProjectAction
+from .not_found import NotFound
 from .private_transcription_policy import PrivateWorkAction, private_job_visibility_clause
 from .project_permissions import ACTION_SCOPES
 from .project_visibility import project_ids_for_user, workspace_authority
@@ -32,7 +33,7 @@ class JobAction(str, Enum):
     CANCEL = "cancel"
 
 
-class JobNotFound(KeyError):
+class JobNotFound(NotFound):
     def __init__(self) -> None:
         super().__init__("Job not found.")
 

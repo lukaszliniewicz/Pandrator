@@ -34,6 +34,7 @@ from .public_link_schemas import (
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .public_links.reviews import PublicTranslationReviewService
 from .public_links.service import PublicLinkService
+from .request_errors import validation_error_message
 from .route_context import RouteContext
 
 _UUID_ADAPTER = TypeAdapter(UuidString)
@@ -73,8 +74,10 @@ def register_public_link_routes(
                     error.code.replace("_", " "),
                     error.status_code,
                 )
-            except ValidationError:
-                return guards.error_response("validation_error", "Invalid request.", 422)
+            except ValidationError as error:
+                return guards.error_response(
+                    "validation_error", validation_error_message(error), 422
+                )
             except RequestEntityTooLarge:
                 return guards.error_response(
                     "request_too_large", "Request body exceeds the size limit.", 413

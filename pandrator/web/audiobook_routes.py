@@ -19,6 +19,7 @@ from .audiobook_setup import (
 )
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .installed_speech_model import SpeechVoiceNotChosen
+from .request_errors import error_message, not_found_response
 from .settings_policy import RevisionConflict
 from .speech_plan_preview import preview_speech_segment
 from .voice_setup import configure_voice_setup, get_voice_setup
@@ -64,7 +65,9 @@ def register_audiobook_routes(app, context) -> None:
 
     def failure(error):
         if isinstance(error, KeyError):
-            return guards.error_response("not_found", "Audiobook session not found.", 404)
+            return not_found_response(
+                error, "Audiobook project not found.", guards.error_response
+            )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
@@ -74,11 +77,13 @@ def register_audiobook_routes(app, context) -> None:
                 409,
                 {"retryable": error.retryable},
             )
-        return guards.error_response("validation_error", str(error), 422)
+        return guards.error_response("validation_error", error_message(error), 422)
 
     def voice_setup_failure(error):
         if isinstance(error, KeyError):
-            return guards.error_response("not_found", "Voice setup session not found.", 404)
+            return not_found_response(
+                error, "Voice setup project not found.", guards.error_response
+            )
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
