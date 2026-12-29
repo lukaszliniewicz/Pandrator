@@ -247,7 +247,7 @@ def _transcription_warnings(metadata: Any) -> list[str]:
     """The advisories a finished transcript should carry to its reader."""
 
     check = metadata.get("language_check") if isinstance(metadata, dict) else None
-    message = check.get("message") if isinstance(check, dict) and check.get("mixed") else None
+    message = check.get("message") if isinstance(check, dict) else None
     return [message] if isinstance(message, str) and message.strip() else []
 
 

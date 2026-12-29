@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +26,11 @@ import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..model_acquisition import require_model_acquisition
 from .languages import normalize_language_code
-from .stt_languages import PARAKEET_V3_LANGUAGE_CODES, validate_stt_language
+from .stt_languages import (
+    PARAKEET_V3_LANGUAGE_CODES,
+    alias_stt_language,
+    validate_stt_language,
+)
 from .text_units import infer_cjk_language, join_fragments
 
 
@@ -164,6 +169,15 @@ DEFAULT_CTC_ALIGNER_ARTIFACT = CrispASRArtifact(
 DEFAULT_LID_ARTIFACT = CrispASRArtifact(
     filename="ggml-tiny.bin",
     url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+)
+
+#: CrispASR's recommended mono diarization method and its 24 MB speaker
+#: embedder, fetched into CrispASR's cache folder on first use.
+DIARIZATION_METHOD = "foxnose"
+DIARIZATION_EMBEDDER = "auto"
+FOXNOSE_EMBEDDER_ARTIFACT = CrispASRArtifact(
+    filename="wespeaker-resnet34-lm.gguf",
+    url="",
 )
 
 #: VAD selections Pandrator recognises by name, and the keyword CrispASR's
@@ -469,21 +483,30 @@ def _model_download_url(model: CrispASRModel, filename: str) -> str:
     return f"https://huggingface.co/{model.repository}/resolve/main/{quote(filename)}"
 
 
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise ProcessCancelled("Transcription was canceled.")
+
+
 def _prefetch_windows_artifact(
     settings: dict[str, Any],
     artifact: CrispASRArtifact,
     *,
     opener: Callable[..., Any] = urlopen,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
 ) -> Path | None:
     """Reuse a cached artifact everywhere; download atomically on Windows only."""
     cached = _cached_artifact_path(settings, artifact)
     if cached is not None:
         return cached
 
+    _check_cancelled(cancel_event)
     if platform.system() != "Windows":
         return None
 
     require_model_acquisition()
+    _check_cancelled(cancel_event)
 
     configured_cache = _cache_dir(settings)
     cache_dir = Path(configured_cache) if configured_cache else Path.home() / ".cache" / "crispasr"
@@ -510,16 +533,22 @@ def _prefetch_windows_artifact(
             delete=False,
         ) as temporary:
             temporary_path = Path(temporary.name)
+            content_length = str(response.headers.get("Content-Length") or "").strip()
+            expected_size = int(content_length) if content_length.isdigit() else 0
             downloaded = 0
             while True:
+                _check_cancelled(cancel_event)
                 chunk = response.read(1024 * 1024)
                 if not chunk:
                     break
                 temporary.write(chunk)
                 downloaded += len(chunk)
-
-            content_length = str(response.headers.get("Content-Length") or "").strip()
-            expected_size = int(content_length) if content_length.isdigit() else 0
+                if progress_callback is not None:
+                    fraction = (
+                        min(1.0, downloaded / expected_size) if expected_size else 0.0
+                    )
+                    progress_callback(fraction, f"Downloading {artifact.filename}")
+            _check_cancelled(cancel_event)
             if downloaded <= 0 or (expected_size and downloaded != expected_size):
                 raise OSError(
                     f"Incomplete CrispASR model download for {artifact.filename}: "
@@ -531,6 +560,8 @@ def _prefetch_windows_artifact(
         os.replace(temporary_path, destination)
         temporary_path = None
         logger.info("Cached CrispASR model at %s", destination)
+        if progress_callback is not None:
+            progress_callback(1.0, None)
         return destination
     finally:
         if temporary_path is not None:
@@ -541,12 +572,16 @@ def _prefetch_windows_model(
     settings: dict[str, Any],
     *,
     opener: Callable[..., Any] = urlopen,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
 ) -> Path | None:
     """Cache the selected transcription model on Windows."""
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
     validate_stt_language(
         engine,
-        settings.get("stt_language") or settings.get("whisper_language"),
+        alias_stt_language(
+            settings.get("stt_language") or settings.get("whisper_language"), engine
+        ),
     )
     model = MODELS[engine]
     quantization = normalize_model_quantization(
@@ -560,6 +595,8 @@ def _prefetch_windows_model(
         settings,
         CrispASRArtifact(filename=filename, url=_model_download_url(model, filename)),
         opener=opener,
+        cancel_event=cancel_event,
+        progress_callback=progress_callback,
     )
 
 
@@ -580,7 +617,10 @@ def _prefetch_windows_vad_model(
     *,
     opener: Callable[..., Any] = urlopen,
     force: bool = False,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
 ) -> Path | None:
+    _check_cancelled(cancel_event)
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
     if not force and not _vad_enabled(settings, engine):
         return None
@@ -588,7 +628,10 @@ def _prefetch_windows_vad_model(
     configured = str(settings.get("crispasr_vad_model") or "silero").strip()
     artifact = VAD_ARTIFACTS.get(canonical_vad_model_selection(configured))
     if artifact is not None:
-        return _prefetch_windows_artifact(settings, artifact, opener=opener)
+        return _prefetch_windows_artifact(
+            settings, artifact, opener=opener,
+            cancel_event=cancel_event, progress_callback=progress_callback,
+        )
 
     candidate = Path(configured).expanduser()
     return candidate if candidate.is_file() else None
@@ -598,7 +641,10 @@ def _prefetch_windows_moss_aligner(
     settings: dict[str, Any],
     *,
     opener: Callable[..., Any] = urlopen,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
 ) -> Path | None:
+    _check_cancelled(cancel_event)
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
     if engine != STT_ENGINE_MOSS or not moss_ctc_alignment_enabled(settings) or ctc_language_problem(settings, model_key="moss_ctc_aligner_model"):
         return None
@@ -618,6 +664,8 @@ def _prefetch_windows_moss_aligner(
             settings,
             DEFAULT_CTC_ALIGNER_ARTIFACT,
             opener=opener,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
         )
 
     candidate = Path(configured).expanduser()
@@ -628,9 +676,12 @@ def _prefetch_windows_ctc_aligner(
     settings: dict[str, Any],
     *,
     opener: Callable[..., Any] = urlopen,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
 ) -> Path | None:
     """Resolve cached caption CTC, downloading it on Windows when absent."""
 
+    _check_cancelled(cancel_event)
     configured = str(_setting(settings, "caption_alignment_ctc_model", "auto")).strip() or "auto"
     if configured.lower() in {
         "auto",
@@ -644,6 +695,8 @@ def _prefetch_windows_ctc_aligner(
             settings,
             DEFAULT_CTC_ALIGNER_ARTIFACT,
             opener=opener,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
         )
     candidate = Path(configured).expanduser()
     return candidate if candidate.is_file() else None
@@ -709,18 +762,15 @@ def build_command(
     require_word_timestamps: bool = True,
 ) -> list[str]:
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
+    requested_language = alias_stt_language(
+        settings.get("stt_language") or settings.get("whisper_language"), engine
+    )
     if engine == STT_ENGINE_QWEN3:
-        language = validate_stt_language(
-            engine,
-            settings.get("stt_language") or settings.get("whisper_language")
-        )
+        language = validate_stt_language(engine, requested_language)
         if model_path is None:
             raise CrispASRError("Qwen3 requires a verified local GGUF model path.")
     else:
-        language = validate_stt_language(
-            engine,
-            settings.get("stt_language") or settings.get("whisper_language"),
-        )
+        language = validate_stt_language(engine, requested_language)
     model = MODELS[engine]
     quantization = normalize_model_quantization(
         settings.get("stt_model_quantization")
@@ -815,8 +865,11 @@ def build_command(
     if chunk_seconds > 0 and chunk_overlap >= 0:
         command.extend(("--chunk-overlap", f"{chunk_overlap:g}"))
     hotwords = str(settings.get("stt_hotwords") or "").strip()
-    if hotwords:
+    if hotwords and engine not in {STT_ENGINE_WHISPER, STT_ENGINE_MOSS}:
         command.extend(("--hotwords", hotwords))
+    hint_terms = ", ".join(
+        term.strip() for term in hotwords.replace("\n", ",").split(",") if term.strip()
+    )
     lid_backend = str(settings.get("stt_lid_backend") or "whisper").strip().lower()
     if lid_backend == "parakeet":
         # CrispASR 0.8.40 has no Parakeet LID backend; a stored legacy choice
@@ -836,13 +889,22 @@ def build_command(
         if decoder in {"ctc", "tdt", "maes"} and decoder != "tdt":
             command.extend(("--parakeet-decoder", decoder))
     if engine != STT_ENGINE_MOSS and bool(settings.get("diarization_enabled") or settings.get("diarize")):
-        command.append("--diarize")
+        command.extend(
+            (
+                "--diarize",
+                "--diarize-method",
+                DIARIZATION_METHOD,
+                "--diarize-embedder",
+                DIARIZATION_EMBEDDER,
+            )
+        )
 
     if engine == STT_ENGINE_WHISPER:
         command.extend(("-dtw", "large.v3"))
-        prompt = str(settings.get("whisper_prompt") or "").strip()
-        if prompt:
-            command.extend(("--prompt", prompt))
+        base_prompt = str(settings.get("whisper_prompt") or "").strip()
+        prompt_parts = [part for part in (base_prompt, hint_terms) if part]
+        if prompt_parts:
+            command.extend(("--prompt", "; ".join(prompt_parts)))
     elif engine == STT_ENGINE_QWEN3:
         command.extend(("--max-new-tokens", str(int(_setting(settings, "qwen_asr_max_tokens", 512)))))
         command.append("--strict-pipeline")
@@ -854,6 +916,82 @@ def build_command(
                 command.append("--auto-download")
             command.append("--require-word-timestamps")
     return command
+
+
+_FOXNOSE_LABEL_RE = re.compile(
+    r"^\(speaker\s+(?P<cluster>\d+|\?)\)\s*$", re.IGNORECASE
+)
+_FOXNOSE_TEXT_PREFIX_RE = re.compile(
+    r"^(?P<label>\(speaker\s+(?P<cluster>\d+|\?)\))[ \t]*", re.IGNORECASE
+)
+
+
+def normalize_foxnose_speakers(payload: dict[str, Any]) -> None:
+    """Renumber foxnose clusters by first appearance and drop unknown labels.
+
+    CrispASR numbers clusters from 0 in cluster order rather than in the order
+    people speak. ``(speaker ?)`` means no speaker was recognised. Both the
+    segment and word speaker fields, and inline ``(speaker N)`` text prefixes,
+    are normalised in place.
+    """
+
+    segments = payload.get("transcription")
+    if not isinstance(segments, list):
+        return
+    ordinals: dict[str, str] = {}
+
+    def start_ms(item: dict[str, Any]) -> int:
+        offsets = item.get("offsets")
+        if isinstance(offsets, dict):
+            try:
+                return int(offsets.get("from") or 0)
+            except (TypeError, ValueError):
+                return 0
+        return 0
+
+    def normalize(item: dict[str, Any], *, strip_text: bool) -> None:
+        label = str(item.get("speaker") or "").strip()
+        match = _FOXNOSE_LABEL_RE.fullmatch(label)
+        if strip_text:
+            prefix = _FOXNOSE_TEXT_PREFIX_RE.match(str(item.get("text") or ""))
+            if prefix is not None:
+                item["text"] = str(item["text"])[prefix.end() :].lstrip(" \t")
+                if match is None:
+                    match = prefix
+        if match is None:
+            return
+        cluster = match.group("cluster")
+        if cluster == "?":
+            item["speaker"] = ""
+        else:
+            if cluster not in ordinals:
+                ordinals[cluster] = f"(speaker {len(ordinals) + 1})"
+            item["speaker"] = ordinals[cluster]
+
+    for segment in sorted(
+        (item for item in segments if isinstance(item, dict)), key=start_ms
+    ):
+        normalize(segment, strip_text=True)
+        words = segment.get("words")
+        if not isinstance(words, list):
+            continue
+        for word in sorted(
+            (item for item in words if isinstance(item, dict)), key=start_ms
+        ):
+            normalize(word, strip_text=False)
+
+
+def normalize_foxnose_srt(content: str) -> str:
+    """Take foxnose's inline speaker tags out of subtitle text."""
+
+    lines = []
+    for line in content.splitlines(keepends=True):
+        stripped = line.lstrip(" \t")
+        match = _FOXNOSE_TEXT_PREFIX_RE.match(stripped)
+        if match is not None:
+            line = line[: len(line) - len(stripped)] + stripped[match.end() :]
+        lines.append(line)
+    return "".join(lines)
 
 
 def _validate_word_timestamps(
@@ -1431,13 +1569,17 @@ def transcribe(
     aligner_model_path: str | os.PathLike[str] | None = None,
     require_word_timestamps: bool = True,
     before_io: Callable[[], None] | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
 ) -> CrispASRTranscriptionResult:
     hook_options: _BeforeIoOptions = {"before_io": before_io} if before_io is not None else {}
+    _check_cancelled(cancel_event)
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
     if engine != STT_ENGINE_QWEN3:
         validate_stt_language(
             engine,
-            settings.get("stt_language") or settings.get("whisper_language"),
+            alias_stt_language(
+                settings.get("stt_language") or settings.get("whisper_language"), engine
+            ),
         )
     session_path = Path(session_dir)
     if before_io is not None:
@@ -1447,13 +1589,18 @@ def transcribe(
     prefetched_model: Path | None = None
     prefetched_vad_model: Path | None = None
     prefetched_aligner: Path | None = None
+    prefetch_options: dict[str, Any] = {}
+    if cancel_event is not None:
+        prefetch_options["cancel_event"] = cancel_event
+    if progress_callback is not None:
+        prefetch_options["progress_callback"] = progress_callback
     if before_io is not None:
         before_io()
     if model_path is not None:
         prefetched_model = Path(model_path)
     elif engine != STT_ENGINE_QWEN3:
         try:
-            prefetched_model = _prefetch_windows_model(settings)
+            prefetched_model = _prefetch_windows_model(settings, **prefetch_options)
         except (OSError, URLError, ValueError) as error:
             # Keep the native downloader as a fallback for proxies and managed
             # networks where Python and WinHTTP may have different access.
@@ -1461,14 +1608,14 @@ def transcribe(
     if before_io is not None:
         before_io()
     try:
-        prefetched_vad_model = _prefetch_windows_vad_model(settings)
+        prefetched_vad_model = _prefetch_windows_vad_model(settings, **prefetch_options)
     except (OSError, URLError, ValueError) as error:
         logger.warning("Could not prefetch the CrispASR VAD model: %s", error)
     if before_io is not None:
         before_io()
     if engine != STT_ENGINE_QWEN3:
         try:
-            prefetched_aligner = _prefetch_windows_moss_aligner(settings)
+            prefetched_aligner = _prefetch_windows_moss_aligner(settings, **prefetch_options)
         except (OSError, URLError, ValueError) as error:
             logger.warning("Could not prefetch the CrispASR CTC aligner: %s", error)
     if before_io is not None:
@@ -1516,6 +1663,28 @@ def transcribe(
         raise CrispASRError(
             "CrispASR did not produce both SRT and full JSON output. "
             + str(stderr or "").strip()
+        )
+    diarization = engine != STT_ENGINE_MOSS and bool(
+        settings.get("diarization_enabled") or settings.get("diarize")
+    )
+    if diarization:
+        if before_io is not None:
+            before_io()
+        payload = json.loads(json_generated.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            normalize_foxnose_speakers(payload)
+            header = payload.setdefault("crispasr", {})
+            if isinstance(header, dict):
+                header["diarization_method"] = DIARIZATION_METHOD
+            metadata = payload.setdefault("metadata", {})
+            if isinstance(metadata, dict):
+                metadata["diarization_method"] = DIARIZATION_METHOD
+            json_generated.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        srt_generated.write_text(
+            normalize_foxnose_srt(srt_generated.read_text(encoding="utf-8-sig")),
+            encoding="utf-8",
         )
     align_moss_words = engine == STT_ENGINE_MOSS and moss_ctc_alignment_enabled(settings)
     qwen_moss = False

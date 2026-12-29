@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
@@ -41,6 +42,13 @@ from .workflow_output_context import (
     output_io_options,
     output_lineage_metadata,
     publish_output,
+)
+
+logger = logging.getLogger(__name__)
+
+HDR_STANDARD_DEPTH_NOTE = (
+    "This video uses HDR colour. The copy is in standard colour depth; "
+    "tone mapping is not applied."
 )
 
 
@@ -136,6 +144,9 @@ def _prepare_video_audio(
     )
     from pandrator.web.capabilities import ffmpeg_video_encoder_ids
 
+    from .step_progress import StepProgress
+
+    step = StepProgress(progress, value=0.1)
     session_id = inputs.session_id
     settings = inputs.settings
     record = inputs.record
@@ -157,13 +168,13 @@ def _prepare_video_audio(
         )
 
         reference_info = probe_soundtrack_media(
-            media_path, **output_io_options(context)
+            media_path, progress=step, **output_io_options(context),
         )
         _speech_record, speech_probe_path = context._resolve_input(
             dubbing_audio.id
         )
         speech_info = probe_soundtrack_media(
-            speech_probe_path, **output_io_options(context)
+            speech_probe_path, progress=step, **output_io_options(context),
         )
         # Freeze math runs against the VIDEO stream duration (not the
         # container duration). resolve_video_tail_extension_ms is the
@@ -216,7 +227,7 @@ def _prepare_video_audio(
                 tail_video = (
                     scratch_dir / f".{record.storage_key}-tail-{new_id()}.mp4"
                 )
-                progress(
+                step(
                     0.38,
                     f"Extending the final video frame by {tail_extension_ms} ms "
                     "to cover the voiceover tail",
@@ -285,24 +296,27 @@ def _prepare_video_audio(
                 audio_filters=final_limiter_filter(),
             )
             audio_master = audio_path
-            progress(0.4, "Replacing source audio with generated speech")
+            step(0.4, "Replacing source audio with generated speech")
         else:
             master = ensure_soundtrack_master(
                 context, session_id=session_id, source=upload_media,
                 speech=dubbing_audio, audio_mode=audio_mode, settings=settings,
                 cancel_event=cancel_event,
                 tail_extension_ms=tail_extension_ms,
+                progress=lambda value, detail: step(
+                    0.4 + value * 0.1 if value is not None else None, detail
+                ),
             )
             master = render_output_sounds(
                 context, master, session_id=session_id, settings=settings,
                 timeline_artifact_id=dubbing_audio.id,
-                progress=lambda value, detail: progress(0.4 + value * 0.1, detail),
+                progress=lambda value, detail: step(0.4 + value * 0.1, detail),
                 cancel_event=cancel_event,
             )
             _master, master_path = context._resolve_input(master.id)
             audio_parent_ids.append(master.id)
             master_info = probe_soundtrack_media(
-                master_path, **output_io_options(context)
+                master_path, progress=step, **output_io_options(context)
             )
             command = build_replace_video_audio_command(
                 str(working_video), str(master_path), str(audio_video),
@@ -315,9 +329,9 @@ def _prepare_video_audio(
                 audio_filters=final_limiter_filter() if with_sounds else "",
             )
             audio_master = master_path
-            progress(0.4, "Using the selected soundtrack")
+            step(0.4, "Using the selected soundtrack")
         run_video_command(command, cancel_event, **output_io_options(context))
-        progress(0.58, "Media audio track ready")
+        step(0.58, "Media audio track ready")
         working_video = audio_video
         audio_parent_ids.append(dubbing_audio.id)
     else:
@@ -331,11 +345,14 @@ def _prepare_video_audio(
                 context, session_id=session_id, source=upload_media,
                 speech=None, audio_mode="source", settings=settings,
                 cancel_event=cancel_event,
+                progress=lambda value, detail: step(
+                    0.4 + value * 0.1 if value is not None else None, detail
+                ),
             )
             mixed = render_output_sounds(
                 context, master, session_id=session_id, settings=settings,
                 timeline_artifact_id=dubbing_audio.id if dubbing_audio else None,
-                progress=lambda value, detail: progress(0.4 + value * 0.1, detail),
+                progress=lambda value, detail: step(0.4 + value * 0.1, detail),
                 cancel_event=cancel_event,
             )
             _mixed, mixed_path = context._resolve_input(mixed.id)
@@ -412,7 +429,9 @@ def render_video_export(
     from pandrator.logic.dubbing.video_muxing import normalize_video_resolution
 
     from .soundtrack_export import probe_soundtrack_media
+    from .step_progress import StepProgress
 
+    step = StepProgress(progress, value=0.35)
     session_id = inputs.session_id
     settings = inputs.settings
     record = inputs.record
@@ -430,7 +449,7 @@ def render_video_export(
         )
 
     check_video_cancelled(cancel_event)
-    progress(0.35, "Preparing source media")
+    step(0.35, "Preparing source media")
     _media_record, media_path = context._resolve_input(upload_media.id)
     ffmpeg_executable = str(
         os.environ.get("PANDRATOR_FFMPEG_EXE")
@@ -462,7 +481,7 @@ def render_video_export(
         prepared = _prepare_video_audio(
             context, inputs, selection, media_path=media_path, scratch_dir=scratch_dir,
             ffmpeg_executable=ffmpeg_executable, video_encoder=video_encoder,
-            video_audio_bitrate=video_audio_bitrate, progress=progress,
+            video_audio_bitrate=video_audio_bitrate, progress=step,
             cancel_event=cancel_event,
         )
         working_video = prepared.path
@@ -533,6 +552,9 @@ def render_video_export(
             target_height = int(output_video_resolution.removesuffix("p"))
             storage_width = math.ceil(storage_width * target_height / storage_height / 2) * 2
             storage_height = target_height
+        hdr_standard_depth = bool(video_transcode and storage_info.get("hdr"))
+        if hdr_standard_depth:
+            logger.warning("%s", HDR_STANDARD_DEPTH_NOTE)
         video_estimate = estimated_video_bytes(
             working_video.stat().st_size,
             (float(storage_info.get("duration") or 0) * 1000) + tail_extension_ms,
@@ -620,7 +642,7 @@ def render_video_export(
                         },
                     )
                 )
-                progress(
+                step(
                     0.58 + 0.06 * (index / len(selected_subtitles)),
                     f"Prepared selectable subtitle track {index} of {len(selected_subtitles)}",
                 )
@@ -723,7 +745,7 @@ def render_video_export(
         }
         levels: dict[str, float] = {}
         if prepared.audio_master is not None:
-            progress(0.88, "Checking audio peaks")
+            step(0.88, "Checking audio peaks")
             levels = _finish_video_peak_levels(
                 context, render_destination, prepared.audio_master,
                 ffmpeg_executable=ffmpeg_executable, audio_bitrate=video_audio_bitrate,
@@ -732,12 +754,12 @@ def render_video_export(
             )
             check_video_cancelled(cancel_event)
         if tail_extension_ms > 0:
-            progress(
+            step(
                 0.9,
                 f"Rendered media output ready (last frame frozen +{tail_extension_ms} ms)",
             )
         else:
-            progress(0.9, "Rendered media output ready")
+            step(0.9, "Rendered media output ready")
         sidecar_ids = {
             selected.id: sidecar.id
             for selected, sidecar in zip(selected_subtitles, video_track_artifacts, strict=False)
@@ -808,6 +830,9 @@ def render_video_export(
                 "subtitle_mode": subtitle_mode,
                 "video_resolution": output_video_resolution,
                 "video_transcoded": video_transcode,
+                "hdr_colour_note": (
+                    HDR_STANDARD_DEPTH_NOTE if hdr_standard_depth else None
+                ),
                 "video_encoder": video_encoder if video_transcode else None,
                 "tail_extension_ms": tail_extension_ms,
                 "tail_extension_method": tail_extension_method or "none",

@@ -372,6 +372,26 @@ class SoundtrackExportTests(unittest.TestCase):
         real_video = probe_soundtrack_media(self.original)
         self.assertTrue(real_video["has_video"])
         self.assertTrue(real_video["has_audio"])
+        self.assertFalse(real_video["hdr"])
+
+    def test_probe_marks_hdr_video_for_the_standard_colour_depth_notice(self):
+        from pandrator.web.export_video import HDR_STANDARD_DEPTH_NOTE
+
+        path = Path(self.temp.name) / "hdr.mkv"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=black:s=64x64:r=5:d=1",
+                "-color_primaries", "bt2020", "-color_trc", "smpte2084",
+                "-colorspace", "bt2020nc", "-pix_fmt", "yuv420p10le",
+                "-c:v", "libx265", "-preset", "ultrafast", str(path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        info = probe_soundtrack_media(path)
+        self.assertTrue(info["hdr"])
+        self.assertIn("standard colour depth", HDR_STANDARD_DEPTH_NOTE)
 
     def test_audio_only_settings_survive_saving_with_a_video_source(self):
         endpoint = f"/api/v1/sessions/{self.sid}/settings/output"

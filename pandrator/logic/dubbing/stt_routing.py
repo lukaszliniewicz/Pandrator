@@ -18,6 +18,7 @@ from .stt_languages import (
     PARAKEET_V3_LANGUAGE_CODES,
     QWEN3_ASR_LANGUAGE_CODES,
     WHISPER_LARGE_V3_LANGUAGE_CODES,
+    alias_stt_language,
     normalize_stt_language,
     validate_stt_language,
 )
@@ -106,7 +107,14 @@ def resolve_stt_route(
         from .qwen_asr import timed_supported_languages
 
         statuses = runtime_statuses or {}
-        if reason or language == "auto" or language not in {*WHISPER_LARGE_V3_LANGUAGE_CODES, *QWEN3_ASR_LANGUAGE_CODES}:
+        whisper_language = alias_stt_language(language, "whisper")
+        qwen_language = alias_stt_language(language, "qwen3")
+        known = {*WHISPER_LARGE_V3_LANGUAGE_CODES, *QWEN3_ASR_LANGUAGE_CODES}
+        if whisper_language != language:
+            known.add(whisper_language)
+        if qwen_language != language:
+            known.add(qwen_language)
+        if reason or language == "auto" or language not in known:
             reason = reason or ("source_language_unknown" if language != "auto" else "source_language_unresolved")
             language = "auto"
             if not _usable(statuses.get("whisper"), "whisper"):
@@ -115,8 +123,8 @@ def resolve_stt_route(
         else:
             candidates = [
                 ("parakeet", language in PARAKEET_V3_LANGUAGE_CODES),
-                ("qwen3", language in QWEN3_ASR_LANGUAGE_CODES and (not require_word_timestamps or language in timed_supported_languages())),
-                ("whisper", language in WHISPER_LARGE_V3_LANGUAGE_CODES),
+                ("qwen3", qwen_language in QWEN3_ASR_LANGUAGE_CODES and (not require_word_timestamps or qwen_language in timed_supported_languages())),
+                ("whisper", whisper_language in WHISPER_LARGE_V3_LANGUAGE_CODES),
             ]
             engine = next((key for key, supported in candidates if supported and _usable(statuses.get(key), key)), "")
             if not engine:
@@ -131,7 +139,7 @@ def resolve_stt_route(
             raise STTRoutingError(f"{reason}: qwen3 needs a validated source language; choose it explicitly or enable language detection.")
         # Parakeet's decoder takes no language input, so an unresolved
         # language is recorded, not refused.
-    validate_stt_language(engine, language)
+    validate_stt_language(engine, alias_stt_language(language, engine))
     if engine == "qwen3":
         from .qwen_asr import normalize_qwen_asr_model, timing_plan_for_language
 

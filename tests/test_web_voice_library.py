@@ -1488,7 +1488,8 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
                     "pandrator.web.capabilities.probe_crispasr_runtime",
                     return_value=runtime,
                 ):
-                    capabilities = client.get("/api/v1/capabilities").get_json()["stt"]
+                    payload = client.get("/api/v1/capabilities").get_json()
+                    capabilities = payload["stt"]
                 self.assertEqual(capabilities["default_engine"], "auto")
                 self.assertEqual(capabilities["installer_preferences"]["engine"], "moss")
                 self.assertEqual(capabilities["default_model_quantization"], "q8_0")
@@ -1496,6 +1497,28 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
                     capabilities["models"]["moss"]["diarization"], "native"
                 )
                 self.assertEqual(capabilities["models"]["moss"]["word_timing"], "ctc")
+                for engine in ("whisper", "parakeet", "qwen3"):
+                    self.assertEqual(
+                        capabilities["models"][engine]["diarization"],
+                        "optional-external",
+                    )
+                from pandrator.logic.source_media import (
+                    AUDIO_SOURCE_EXTENSIONS,
+                    VIDEO_SOURCE_EXTENSIONS,
+                )
+
+                self.assertEqual(
+                    set(payload["source_types"]["video"]),
+                    set(VIDEO_SOURCE_EXTENSIONS),
+                )
+                self.assertEqual(
+                    set(payload["source_types"]["audio"]),
+                    set(AUDIO_SOURCE_EXTENSIONS),
+                )
+                self.assertEqual(
+                    payload["stt_language_aliases"]["azure"],
+                    {"no": "nb", "tl": "fil"},
+                )
             finally:
                 database.dispose()
 

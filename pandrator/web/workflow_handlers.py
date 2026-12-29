@@ -2056,6 +2056,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             else requested_language
         )
         routing = dict(getattr(transcription_result, "routing", {}) or {})
+        raw_check = routing.get("language_check")
+        language_check = (
+            {key: raw_check.get(key) for key in ("used", "heard", "share", "message")}
+            if isinstance(raw_check, dict)
+            else None
+        )
         artifact = self.artifacts.register(
             output_path,
             kind="srt",
@@ -2144,6 +2150,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             "overlaps_unresolved": int(
                 getattr(transcription_result, "overlaps_unresolved", 0) or 0
             ),
+            "language_check": language_check,
         }
 
     def _begin_agentic_operation(

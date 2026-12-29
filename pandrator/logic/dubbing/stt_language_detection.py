@@ -380,11 +380,31 @@ def _language_label(code: str) -> str:
     return LANGUAGE_DISPLAY_NAMES.get(normalized, normalized.upper())
 
 
+#: Close enough for the detector to take one for the other, so that a warning
+#: about the wrong language would mislead.
+_CONFUSED_LANGUAGES = (
+    frozenset({"no", "nb", "nn", "da"}),
+    frozenset({"tl", "fil"}),
+    frozenset({"hr", "sr", "bs"}),
+    frozenset({"id", "ms"}),
+    frozenset({"cs", "sk"}),
+    frozenset({"gl", "pt"}),
+)
+
+
+def _recognised_as_one(first: str, second: str) -> bool:
+    pair = {first.split("-", 1)[0], second.split("-", 1)[0]}
+    return len(pair) == 1 or any(pair <= group for group in _CONFUSED_LANGUAGES)
+
+
 def summarize_language_check(
     results: Sequence[WindowLanguageDetection],
+    *,
+    used: str | None = None,
 ) -> dict[str, Any]:
     """Build the transcript ``language_check`` block from window results."""
 
+    from .stt_languages import normalize_stt_language
     from .stt_routing import LANGUAGE_DETECTION_CONFIDENCE_THRESHOLD
 
     windows = [
@@ -409,6 +429,12 @@ def summarize_language_check(
         first_seen.setdefault(item.language, index)
     ranked = sorted(counts, key=lambda code: (-counts[code], first_seen[code], code))
     mixed = len(ranked) >= 2 and counts[ranked[1]] >= 2
+    used_code = normalize_stt_language(used) if used else ""
+    if used_code in {"", "auto"}:
+        used_code = ""
+    heard = ranked[0] if ranked else ""
+    total = sum(counts.values())
+    share = round(counts[heard] / total, 4) if heard and total else 0.0
     message = None
     if mixed:
         first, second = ranked[0], ranked[1]
@@ -418,7 +444,22 @@ def summarize_language_check(
             f"one language, so the {_language_label(second)} parts may be wrong. "
             "MAI-Transcribe-2.5 detects the language of each segment."
         )
+    elif (
+        used_code
+        and heard
+        and not _recognised_as_one(heard, used_code)
+        and share > 0.5
+    ):
+        message = (
+            f"Most of this recording seems to be in {_language_label(heard)}, "
+            f"but it was transcribed as {_language_label(used_code)}. "
+            f"Choose {_language_label(heard)} as the source language and "
+            "transcribe again."
+        )
     return {
+        "used": used_code,
+        "heard": heard,
+        "share": share,
         "windows": windows,
         "languages": counts,
         "mixed": mixed,

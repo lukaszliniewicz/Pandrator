@@ -28,7 +28,7 @@ from .audio_assembly import (
     AudioAssemblyPart,
     assemble_audio_plan,
     build_audio_assembly_plan,
-    preferred_pcm_format,
+    highest_pcm_format,
 )
 from .comparison_exports import (
     COMPARISON_EXPORT_JOB_KIND,
@@ -398,8 +398,8 @@ def render_comparison_export(
         scratch_audio = scratch / f"comparison.{output_format}"
         scratch_manifest = scratch / "comparison.manifest.json"
         _cancel(cancel_event)
-        sample_rate_hz, channels = preferred_pcm_format(
-            source_paths[0], cancel_event=cancel_event,
+        sample_rate_hz, channels = highest_pcm_format(
+            source_paths, cancel_event=cancel_event,
             **before_io_options,
         )
         parts = [

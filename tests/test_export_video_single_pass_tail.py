@@ -129,7 +129,7 @@ class SinglePassTailExportTests(unittest.TestCase):
         self.fast_result: bool | BaseException = False
         self.fast_calls: list[dict] = []
 
-    def probe(self, path):
+    def probe(self, path, **_kwargs):
         is_video = Path(path).suffix == ".mp4"
         return {
             "duration": self.video_dur if is_video else self.speech_dur,

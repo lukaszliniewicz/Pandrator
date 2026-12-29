@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -67,10 +68,14 @@ def _executable(name: str) -> str:
 
 
 def probe_soundtrack_media(
-    path: Path, *, before_io: Callable[[], None] | None = None
+    path: Path, *, before_io: Callable[[], None] | None = None,
+    progress: Callable[[float | None, str | None], None] | None = None,
+    detail: str = "Measuring the loudness",
 ) -> dict[str, Any]:
     if before_io is not None:
         before_io()
+    if progress is not None:
+        progress(None, detail)
     result = subprocess.run(
         [
             _executable("ffprobe"),
@@ -148,6 +153,8 @@ def probe_soundtrack_media(
         container_duration = 0
     if not math.isfinite(container_duration) or container_duration <= 0:
         container_duration = None
+    from .video_tail_fast import _has_hdr_signals
+
     width = video.get("width") if video else None
     height = video.get("height") if video else None
     if video is not None and round(abs(rotation_degrees(video))) % 180 == 90:
@@ -158,6 +165,7 @@ def probe_soundtrack_media(
         "duration": duration,
         "has_audio": audio is not None,
         "has_video": video is not None,
+        "hdr": bool(video is not None and _has_hdr_signals(video)),
         "fps": fps,
         "width": width,
         "height": height,
@@ -326,6 +334,7 @@ def ensure_soundtrack_master(
     settings: dict[str, Any],
     cancel_event: threading.Event,
     tail_extension_ms: int = 0,
+    progress: Callable[[float, str | None], None] | None = None,
 ) -> Artifact:
     """Use the same canonical WAV master for a soundtrack file or a video mux.
 
@@ -341,6 +350,9 @@ def ensure_soundtrack_master(
         raise ValueError("Choose mixed, original or voiceover-only audio.")
     if audio_mode == "source":
         speech = None
+    from .step_progress import StepProgress, heartbeat_progress
+
+    step = StepProgress(progress) if progress is not None else None
     source_path = handler._resolve_input(source.id)[1] if source is not None else None
     speech_path = handler._resolve_input(speech.id)[1] if speech is not None else None
     if audio_mode in {"mixed", "source"} and source_path is None:
@@ -350,10 +362,10 @@ def ensure_soundtrack_master(
             "Assemble the selected generated speech before exporting its soundtrack."
         )
     reference = probe_soundtrack_media(
-        source_path, **output_io_options(handler)
+        source_path, progress=step, **output_io_options(handler)
     ) if source_path is not None else None
     generated = probe_soundtrack_media(
-        speech_path, **output_io_options(handler)
+        speech_path, progress=step, **output_io_options(handler)
     ) if speech_path is not None else None
     generated_duration = generated["duration"] if generated is not None else 0
     if audio_mode in {"mixed", "source"}:
@@ -518,7 +530,12 @@ def ensure_soundtrack_master(
           if source_path is not None and audio_mode != "dubbed" else []),
     ]
     try:
-        run_audio_command(command, cancel_event, **output_io_options(handler))
+        if step is not None:
+            step(0.2, "Mixing the soundtrack")
+            with heartbeat_progress(step, "Mixing the soundtrack", ceiling=0.98):
+                run_audio_command(command, cancel_event, **output_io_options(handler))
+        else:
+            run_audio_command(command, cancel_event, **output_io_options(handler))
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)
@@ -561,7 +578,11 @@ def export_soundtrack_file(
     destination: Path,
     settings: dict[str, Any],
     cancel_event: threading.Event,
+    progress: Callable[[float, str | None], None] | None = None,
 ) -> Artifact:
+    from .step_progress import StepProgress, heartbeat_progress
+
+    step = StepProgress(progress, value=0.9) if progress is not None else None
     source_path = handler._resolve_input(master.id)[1]
     format_name = str(settings.get("format") or "wav").lower()
     codecs = {name: list(AUDIO_CODECS[name]) for name in ("wav", "flac", "mp3", "opus")}
@@ -624,7 +645,11 @@ def export_soundtrack_file(
         if language:
             command += ["-metadata:s:a:0", f"language={language}"]
         command += [str(target)]
-        run_audio_command(command, cancel_event, **output_io_options(handler))
+        if step is not None:
+            with heartbeat_progress(step, "Encoding the audio", ceiling=0.96):
+                run_audio_command(command, cancel_event, **output_io_options(handler))
+        else:
+            run_audio_command(command, cancel_event, **output_io_options(handler))
 
     check_output_io(handler)
     # Encoded audio may be slightly larger than PCM for very short inputs;
@@ -639,14 +664,15 @@ def export_soundtrack_file(
             shutil.copyfile(source_path, temporary)
         else:
             encode(temporary, limit=needs_limit)
-        levels = finish_peak_levels(
-            temporary, cancel_event,
-            encode_again=(
-                (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
-                if format_name in {"mp3", "opus"} else None
-            ),
-            **output_io_options(handler),
-        ) if finished else {}
+        with heartbeat_progress(step, "Measuring the loudness", ceiling=0.98) if step is not None else nullcontext():
+            levels = finish_peak_levels(
+                temporary, cancel_event,
+                encode_again=(
+                    (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
+                    if format_name in {"mp3", "opus"} else None
+                ),
+                **output_io_options(handler),
+            ) if finished else {}
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)

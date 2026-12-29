@@ -8,9 +8,12 @@ import os
 import re
 import shutil
 import tempfile
+import unicodedata
 
 import requests
 from pydub import AudioSegment
+
+from .file_names import safe_file_stem
 
 RVC_API_URL = os.environ.get("PANDRATOR_RVC_API_URL", "http://127.0.0.1:8050").rstrip("/")
 RVC_HEALTH_TIMEOUT_SECONDS = 1.0
@@ -89,25 +92,16 @@ def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegmen
         return audio_segment
 
 
-_MODEL_RESERVED_NAMES = frozenset({
-    "CON", "PRN", "AUX", "NUL",
-    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
-})
-
-
 def _clean_model_name(value: str) -> str:
-    cleaned = re.sub(r"\s+", "_", str(value or "").strip())
-    cleaned = "".join(
-        character if character.isalnum() or character in "_-." else "_"
-        for character in cleaned
-    ).strip("._-")
-    cleaned = cleaned.encode("utf-8")[:100].decode("utf-8", "ignore").rstrip("._-")
-    if not cleaned:
-        return "model"
-    # Windows keeps "CON.v1" for the device as well.
-    if cleaned.split(".", 1)[0].upper() in _MODEL_RESERVED_NAMES:
-        return f"_{cleaned}"
-    return cleaned
+    # The name stands in addresses of the RVC service, so only letters, digits
+    # and three signs are kept.
+    plain = "".join(
+        character
+        if character.isalnum() or character in "_-. " or unicodedata.category(character)[0] == "M"
+        else "_"
+        for character in str(value or "")
+    )
+    return safe_file_stem(plain, max_bytes=100, empty="model")
 
 
 def rvc_model_name(original_filename: str) -> str:

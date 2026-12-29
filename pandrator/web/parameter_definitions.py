@@ -172,7 +172,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "stt_threads": "Sets the local CrispASR and Qwen3 ASR worker-thread count; zero leaves thread selection to the runtime, and cloud STT does not use it.",
         "stt_chunk_seconds": "Sets the local CrispASR audio window length before transcription; a non-positive value lets MOSS use its bounded 120-second context fallback, while Azure cloud chunking uses provider-specific settings.",
         "stt_chunk_overlap_seconds": "Sets overlap between non-MOSS local CrispASR chunks so neighboring windows can be stitched; MOSS uses its separate overlap control and Azure cloud STT ignores this local setting.",
-        "stt_hotwords": "Provides comma- or line-separated terms for local CrispASR hotword biasing and Azure's phrase list; Qwen3 ASR does not consume hotwords. Empty input sends no vocabulary hints.",
+        "stt_hotwords": "Provides comma- or line-separated terms. Whisper appends them to its prompt; Parakeet and Qwen3 ASR receive them as hotwords, and Azure uses them as a phrase list. MOSS ignores them. Empty input sends no vocabulary hints.",
         "stt_transcribe_style": "Chooses a readable or verbatim transcript from Azure Speech MAI-Transcribe. Local engines ignore this setting.",
         "stt_lid_backend": "Selects the local CrispASR language-identification backend; the default Whisper path is omitted from the command, and non-default backend names are passed through to CrispASR.",
         "stt_beam_size": "Sets the local CrispASR beam-search width for non-MOSS engines; values above one are passed as a beam-search option, while MOSS and Azure cloud STT do not use it.",
@@ -196,7 +196,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "caption_alignment_batch_seconds": "Sets the maximum local-context window for each independently evaluated caption cue; the runtime clamps it to 5 through 60 seconds and also enforces the reference-token budget.",
         "caption_alignment_min_confidence": "Sets the minimum timing-quality score required for a CTC cue, with a safety floor of 0.5; this is a temporal/VAD quality measure, not a model probability.",
         "caption_alignment_fallback_coverage": "Triggers the optional ASR fallback when eligible CTC token coverage is below this fraction; the runtime clamps it to 0 through 1.",
-        "diarization_enabled": "Requests speaker diarization from local non-MOSS CrispASR engines. MOSS already supplies native speaker turns; the Azure Speech MAI-Transcribe adapter does not support diarization.",
+        "diarization_enabled": "Requests speaker diarization with the foxnose method from local Whisper, Parakeet and Qwen3 ASR. Its 24 MB speaker embedder is downloaded on first use, speakers are numbered in the order they first speak, and lines without a clear speaker have no label. MOSS already supplies native speaker turns; the Azure Speech MAI-Transcribe adapter does not support diarization.",
     },
     "subtitles": {
         "language_defaults": "Uses the actual subtitle track language: Japanese 16 full-width units/line and 7/second, Chinese 16 and 9, Korean 16 and 12, other languages 60 and 20. Disable for custom line/reading limits. CJK half-width graphemes count as 0.5; speech engine caps are independent.",

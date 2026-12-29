@@ -24,7 +24,7 @@ from ..audio_cpp_assets import resolve_executable as resolve_audio_cpp_executabl
 from ..audio_cpp_execution import native_audio_cpp_guard
 from ..audio_cpp_processing import native_error_tail
 from ..cancellable_process import ProcessCancelled, run_cancellable
-from .stt_languages import PARAKEET_V3_LANGUAGE_CODES, normalize_stt_language
+from .stt_languages import PARAKEET_V3_LANGUAGE_CODES, alias_stt_language
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +197,7 @@ def normalize_qwen_asr_language(language: str | None) -> str:
     # would fold related tags, so guard it first.
     if raw.strip().lower().replace("_", "-") in {"fil", "filipino"}:
         return "fil"
-    normalized = normalize_stt_language(raw)
+    normalized = alias_stt_language(raw, STT_ENGINE_QWEN3)
     base = normalized.split("-", 1)[0]
     # The shared normalizer maps Chinese display names to ``zh-cn``; Qwen
     # coverage is expressed as bare ``zh``.

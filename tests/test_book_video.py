@@ -1,5 +1,6 @@
 """Measured fitting, safe ASS data and owned, cancellable video command contracts."""
 
+import json
 import re
 import subprocess
 import threading
@@ -103,6 +104,49 @@ def test_render_uses_audio_range_synthetic_background_and_same_ass(tmp_path, lay
     assert command[command.index("-pix_fmt") + 1] == "yuv420p"
     assert "libx264" in command and "aac" in command
     assert not list(tmp_path.glob(".book-video-*"))
+
+
+def test_render_in_a_folder_with_an_apostrophe_uses_real_ffmpeg(tmp_path, layout):
+    import shutil
+    import subprocess
+    import wave
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and FFprobe are required")
+    root = tmp_path / "Mary O'Brien's books"
+    root.mkdir()
+    audio, destination = root / "audio.wav", root / "book.mp4"
+    with wave.open(str(audio), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(22050)
+        output.writeframes(b"\x00\x00" * 22050)
+    book_video.render_book_video(
+        audio,
+        [BookCue(0, 1000, "Text", ("Text",))],
+        destination,
+        {},
+        layout=layout,
+        title="Mary's book",
+        start_ms=0,
+        duration_ms=1000,
+        progress=lambda *_: None,
+        cancel_event=threading.Event(),
+    )
+    assert destination.is_file() and destination.stat().st_size > 0
+    probe = subprocess.run(
+        [
+            shutil.which("ffprobe"), "-v", "error", "-show_streams",
+            "-of", "json", str(destination),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    streams = json.loads(probe.stdout)["streams"]
+    assert any(stream.get("codec_type") == "video" for stream in streams)
 
 
 def test_render_cancellation_reaps_only_owned_process(tmp_path, layout):

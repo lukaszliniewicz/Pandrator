@@ -877,3 +877,34 @@ def test_route_withholds_the_download_from_a_token_without_admin_scope(
     assert _asset(response.get_json(), "vad", "silero")["download"] == (
         "administrator_required"
     )
+
+
+@pytest.mark.parametrize("engine", ["whisper", "parakeet", "qwen3"])
+def test_diarization_announces_the_foxnose_embedder_download(
+    tmp_path, monkeypatch, engine
+):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    settings = _settings(stt_engine=engine, diarization_enabled=True)
+    if engine != "qwen3":
+        _write(tmp_path / crispasr.MODELS[engine].filenames["f16"])
+    else:
+        import pandrator.logic.dubbing.crispasr_qwen_assets as crispasr_qwen_assets
+        import pandrator.logic.dubbing.qwen_asr as qwen_asr
+
+        asset = crispasr_qwen_assets.ASSETS[qwen_asr.DEFAULT_QWEN3_ASR_MODEL]
+        _write(crispasr_qwen_assets.cache_path(asset, settings))
+        _write(tmp_path / crispasr.DEFAULT_CTC_ALIGNER_ARTIFACT.filename)
+
+    result = diagnose_transcription_readiness(settings)
+
+    embedder = _asset(result, "diarization", "foxnose_embedder")
+    assert embedder["status"] == "will_download"
+    assert transcription_readiness_warnings(result) == [
+        "The speaker recognition model is not cached; it will be downloaded "
+        "when transcription starts."
+    ]
+
+    _write(tmp_path / crispasr.FOXNOSE_EMBEDDER_ARTIFACT.filename)
+    cached = diagnose_transcription_readiness(settings)
+    assert _asset(cached, "diarization", "foxnose_embedder")["status"] == "cached"
+    assert transcription_readiness_warnings(cached) == []
