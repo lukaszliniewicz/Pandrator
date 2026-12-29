@@ -288,6 +288,7 @@ def _place_takes_in_speech_frames(
             if position:
                 cursor += gap_frames
             end = block_end if position == len(indices) - 1 else cursor + share
+            manifest[index]["sample_rate_hz"] = sample_rate_hz
             manifest[index]["start_frame"] = cursor
             manifest[index]["end_frame"] = max(cursor, end)
             cursor = max(cursor, end)

@@ -71,6 +71,7 @@ import type {
   TtsCompactCatalogue,
   XttsModelCatalogue,
   XttsModelDeletion,
+  StageSelectionReceipt,
   XttsModelUpload,
   VoiceRecord,
   WaveformData,
@@ -78,8 +79,8 @@ import type {
 } from './api-models';
 
 export const mediaEditApi = {
-  state: (sessionId: string) =>
-    apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit`),
+  state: (sessionId: string, signal?: AbortSignal) =>
+    apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit`, { signal }),
   prepare: (sessionId: string, force = false, keepCuts = true) =>
     apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit/prepare`, {
       method: 'POST',
@@ -656,7 +657,7 @@ export const sessionApi = {
     typedApiJson<
       '/api/v1/sessions/{sessionId}/stages/{stageKey}/selection',
       'put',
-      WorkflowSnapshot
+      StageSelectionReceipt
     >('/api/v1/sessions/{sessionId}/stages/{stageKey}/selection', 'put', {
       path: { sessionId, stageKey },
       headers: { 'If-Match': `"${revision}"` },

@@ -54,7 +54,7 @@
         <p class="muted mt-1 text-sm">
           {sessionId
             ? 'For this project'
-            : 'For new projects in this workspace'}
+            : 'For all projects of this workspace that have no choice of their own'}
         </p>
         {#if description}<p class="muted mt-2 max-w-3xl text-sm">
             {description}

@@ -605,8 +605,17 @@ def export_soundtrack_file(
     metadata = dict(master.metadata_json or {})
     from .output_storage import reserve_output_space
 
-    audio_language = str(metadata.get("language") or "")
-    audio_language_origin = "soundtrack_master" if audio_language else "none"
+    # The speech says itself what it is spoken in. A master made by an older version
+    # took it from the settings, and is still used when nothing else has changed.
+    made_of = metadata.get("soundtrack") or {}
+    speech_id = made_of.get("speech_id") if made_of.get("audio_mode") != "source" else None
+    with handler.database.session() as session:
+        speech = session.get(Artifact, speech_id) if speech_id else None
+        spoken = (speech.metadata_json or {}).get("speech_language") if speech else None
+    audio_language = str(spoken or metadata.get("language") or "")
+    audio_language_origin = (
+        "generated_text" if spoken else "soundtrack_master" if audio_language else "none"
+    )
     if not audio_language and (metadata.get("soundtrack") or {}).get("audio_mode") in {"dubbed", "mixed"}:
         # A translation branch keeps the speech language on the session record,
         # so the master's settings-derived tag is often empty there.
@@ -622,7 +631,7 @@ def export_soundtrack_file(
     # without sounds is the original recording, which stays as it is.
     needs_limit = with_sounds or soundtrack_mode == "dubbed"
     finished = with_sounds or soundtrack_mode != "source"
-    language = metadata.get("language") or audio_language
+    language = audio_language or metadata.get("language")
 
     def encode(target: Path, *, limit: bool, gain_db: float = 0.0) -> None:
         command = [

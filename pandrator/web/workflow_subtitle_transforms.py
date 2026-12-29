@@ -361,6 +361,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     glossary_enabled = False
     glossary_languages: dict[str, str] = {}
     manual_glossary: dict[str, str] = {}
+    learned_glossary: list[dict[str, str]] = []
     glossary_store = None
     base_instructions = str(payload.get("instructions") or settings.get("instructions") or "")
     translation_backend = str(
@@ -465,9 +466,18 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             }
             glossary_enabled = bool(settings.get("glossary_enabled", False))
             manual_glossary = normalize_glossary(settings.get("glossary"))
+            # What earlier runs learned, then the person's own list as it is now: a term
+            # taken off that list must not come back from the store.
+            if glossary_enabled:
+                learned_glossary = glossary_store.learned_glossary(
+                    session_id, **glossary_languages
+                )
             glossary_seed = [
-                {"source": source, "target": target}
-                for source, target in manual_glossary.items()
+                *learned_glossary,
+                *(
+                    {"source": source, "target": target}
+                    for source, target in manual_glossary.items()
+                ),
             ] if glossary_enabled else []
             if research_result is not None:
                 glossary_seed.extend(research_result.glossary)
@@ -509,17 +519,6 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
                 raise
             if cancel_event.is_set():
                 raise InterruptedError("Subtitle translation was canceled.")
-            if result.glossary:
-                glossary_store.merge_glossary(
-                    session_id,
-                    source_language=glossary_languages["source_language"],
-                    target_language=glossary_languages["target_language"],
-                    entries=[
-                        {"source": source, "target": target}
-                        for source, target in result.glossary.items()
-                    ],
-                    origin="translation",
-                )
         except Exception as error:
             run_store.fail(agent_run.id, error, interrupted=cancel_event.is_set())
             raise
@@ -601,23 +600,38 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             remember_completed_translation_for_generation(session, session_id)
             if cancel_event.is_set():
                 raise InterruptedError("Subtitle translation was canceled.")
-        if translation_backend != "deepl" and glossary_enabled:
-            # The manual list of a published translation is authoritative on
-            # every run; removed terms must not survive in the ledger.
+        if translation_backend != "deepl":
             from .knowledge import KnowledgeLedgerStore
 
-            KnowledgeLedgerStore(context.database).merge_glossary(
-                session_id,
-                source_language=glossary_languages["source_language"],
-                target_language=glossary_languages["target_language"],
-                entries=[
-                    {"source": source, "target": target}
-                    for source, target in manual_glossary.items()
-                ],
-                origin="manual",
-                locked=True,
-                replace_origin="manual",
-            )
+            glossary_store = KnowledgeLedgerStore(context.database)
+            if glossary_enabled:
+                # The manual list of a published translation is authoritative on
+                # every run; removed terms must not survive in the ledger.
+                glossary_store.merge_glossary(
+                    session_id,
+                    source_language=glossary_languages["source_language"],
+                    target_language=glossary_languages["target_language"],
+                    entries=[
+                        {"source": source, "target": target}
+                        for source, target in manual_glossary.items()
+                    ],
+                    origin="manual",
+                    locked=True,
+                    replace_origin="manual",
+                )
+            if result.glossary:
+                # After it, or a term just taken off the list would refuse its successor.
+                glossary_store.merge_glossary(
+                    session_id,
+                    source_language=glossary_languages["source_language"],
+                    target_language=glossary_languages["target_language"],
+                    entries=[
+                        {"source": source, "target": target}
+                        for source, target in result.glossary.items()
+                    ],
+                    origin="translation",
+                    given=learned_glossary,
+                )
         if run_store is not None and agent_run is not None:
             run_store.finish(agent_run.id, artifact_id=artifact.id)
         else:

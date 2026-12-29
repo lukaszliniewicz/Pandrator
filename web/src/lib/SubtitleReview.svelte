@@ -43,7 +43,8 @@
   import {
     carryActiveRevisionIds,
     editableSubtitleColumn,
-    subtitleWorkflowStageKey
+    subtitleWorkflowStageKey,
+    withSelection
   } from './subtitle-review-selection';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
@@ -63,10 +64,12 @@
     editedRecords,
     isPutBack,
     matchingRecord,
+    mergeChanges,
     putBack,
     recordKey,
     recordProblem,
     reviewChanges,
+    savedRecords,
     untouched,
     type ReviewChange
   } from './subtitle-review-changes';
@@ -187,7 +190,8 @@
 
   async function saveAndLeave() {
     const action = pendingLeave;
-    if (await save()) {
+    // "Keep editing" can be pressed while the last part of the saving goes on.
+    if ((await save()) && pendingLeave === action) {
       pendingLeave = null;
       action?.();
     }
@@ -740,14 +744,19 @@
         aside = remembered.aside ?? [];
       } else {
         if (remembered)
-          aside = [
-            ...(remembered.aside ?? []),
-            ...reviewChanges(
+          aside = mergeChanges(
+            remembered.aside ?? [],
+            reviewChanges(
+              remembered.payload,
+              remembered.baseline,
+              remembered.editableArtifactId
+            ),
+            savedRecords(
               remembered.payload,
               remembered.baseline,
               remembered.editableArtifactId
             )
-          ];
+          );
         edits.payload = cloneReview(nextPayload);
       }
       edits.forgetUndo();
@@ -780,10 +789,13 @@
   async function loadLatest() {
     const column = editColumn;
     if (!payload || !column || !edits.baseline || loading) return;
-    const own = [
-      ...aside,
-      ...reviewChanges(payload, edits.baseline, editArtifactId)
-    ];
+    // Nothing can be typed from here on, or it would be lost.
+    loading = true;
+    const own = mergeChanges(
+      aside,
+      reviewChanges(payload, edits.baseline, editArtifactId),
+      savedRecords(payload, edits.baseline, editArtifactId)
+    );
     const key = draftKey;
     const mode = editMode;
     let items: CatalogItem[];
@@ -791,6 +803,7 @@
       items = (await sessionApi.subtitleCatalog(sessionId)).items;
     } catch (caught) {
       error = errorMessage(caught);
+      loading = false;
       return;
     }
     const latest = items
@@ -822,7 +835,7 @@
 
   function mayPutBack(change: ReviewChange) {
     const target = asideTarget(change);
-    if (!target || isPutBack(change, target)) return false;
+    if (!change.after || !target || isPutBack(change, target)) return false;
     if (change.unit === 'passage') return true;
     const cue = target as Segment;
     return (
@@ -837,7 +850,10 @@
 
   const openAside = $derived(
     aside.filter((change) => {
+      if (change.document && change.document !== editColumn?.document_id)
+        return false;
       const target = asideTarget(change);
+      if (change.kind === 'deleted') return Boolean(target);
       return !target || !isPutBack(change, target);
     })
   );
@@ -846,6 +862,14 @@
       (change) => mayPutBack(change) && untouched(change, asideTarget(change)!)
     )
   );
+
+  /** Only those of the text on the screen: the other one's are not shown here. */
+  function dropAside() {
+    const document = editColumn?.document_id;
+    aside = aside.filter(
+      (change) => change.document && change.document !== document
+    );
+  }
 
   function putChangesBack(changes: readonly ReviewChange[]) {
     checkpoint();
@@ -993,13 +1017,13 @@
         return;
       }
       if (!stage) return;
-      const snapshot = await sessionApi.selectStageArtifact(
+      const receipt = await sessionApi.selectStageArtifact(
         sessionId,
         stage.key,
         stage.selection_revision ?? 0,
         column.artifact_id
       );
-      if (snapshot?.stages) workflowStages = snapshot.stages;
+      workflowStages = withSelection(workflowStages, receipt);
       if (await load(selectedArtifactIds, true)) onsaved();
       else selectionReloadPending = true;
     } catch (caught) {
@@ -2051,7 +2075,7 @@
           const target = asideTarget(change);
           if (target) void goToRecord(target);
         }}
-        ondiscard={() => (aside = [])}
+        ondiscard={dropAside}
       />{/if}
     {#if error || refused.length}<div
         role="alert"

@@ -26,6 +26,8 @@ test('characters are counted as the export counts them', () => {
   assert.equal(characterCount('船が出た'), 4);
   assert.equal(characterCount('船 ok'), 2.5);
   assert.equal(characterCount('ﾌﾈ船'), 2);
+  assert.equal(characterCount('🇵🇱', true), 0.5);
+  assert.equal(characterCount('ㄅ', true), 1);
 });
 
 test('fast, long and short captions are named; a limit that is just met is not', () => {
@@ -52,4 +54,83 @@ test('the words name the limit', () => {
     captionProblemText({ speed: 46.9, tooLong: true }, limits),
     'Too fast to read: 47 characters a second, at most 20. Too long for 2 lines of 60 characters.'
   );
+});
+
+test('lines of Japanese are joined without a space, as the export joins them', () => {
+  const limits = {
+    max_chars_per_second: 4,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: true
+  };
+  const ten = '船'.repeat(10);
+  const captions = [{ start_ms: 0, end_ms: 5000, text: `${ten}\n${ten}` }];
+  assert.equal(findCaptionProblems(captions, limits).size, 0);
+});
+
+test('lines are joined at the same places as in the export', () => {
+  const limits = {
+    max_chars_per_second: 0.1,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: true
+  };
+  // The numbers are those of text_units.join_wrapped_lines and its count.
+  for (const [text, characters] of [
+    ['Ａ\nＢ', 2.5],
+    ['ﾡ\nﾢ', 1.5],
+    ['한국\n사람', 4.5],
+    ['船\nabc', 2.5],
+    ['ab \n cd', 2.5],
+    ['𠮷\n𠮷', 2],
+    ["船。\n's avonds", 7],
+    ['ㄅ\n˪', 2]
+  ]) {
+    const captions = [{ start_ms: 0, end_ms: 1000, text }];
+    assert.equal(
+      findCaptionProblems(captions, limits).get(0)?.speed,
+      characters,
+      text
+    );
+  }
+});
+
+test('an ideographic space at a line break counts, as in the export', () => {
+  const limits = {
+    max_chars_per_second: 2.5,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: true
+  };
+  const text = '船\u3000\n船';
+  const problem = findCaptionProblems(
+    [{ start_ms: 0, end_ms: 1000, text }],
+    limits
+  ).get(0);
+  assert.equal(problem?.speed, 3);
+});
+
+test('a long run of spaces or of lines does not hold up typing', () => {
+  const limits = {
+    max_chars_per_second: 1,
+    max_chars_per_line: 20,
+    max_lines: 2,
+    min_duration_ms: 500,
+    wide_characters: false
+  };
+  const started = performance.now();
+  for (const [text, characters] of [
+    [`a${' '.repeat(200_000)}b`, 3],
+    ['a\n'.repeat(200_000), 399_999]
+  ]) {
+    const captions = [{ start_ms: 0, end_ms: 1000, text }];
+    assert.equal(
+      findCaptionProblems(captions, limits).get(0)?.speed,
+      characters
+    );
+  }
+  assert.ok(performance.now() - started < 4000);
 });

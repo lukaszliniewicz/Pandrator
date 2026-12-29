@@ -91,7 +91,9 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
         ]
         self.assertEqual(1, len(faults))
         self.assertEqual(logging.ERROR, faults[0].levelno)
-        self.assertIsNotNone(faults[0].exc_info)
+        # The way there, without a second copy of the error that nobody has redacted.
+        self.assertIn("in broken", faults[0].getMessage())
+        self.assertIsNone(faults[0].exc_info)
 
     def test_typed_not_found_is_not_logged_as_a_fault(self):
         def missing(*args, **kwargs):
@@ -107,8 +109,41 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
         self.assertEqual("not_found", response.get_json()["error"]["code"])
         self.assertFalse([
             record for record in self.collector.records
-            if record.levelno == logging.ERROR and record.exc_info
+            if record.levelno == logging.ERROR
         ])
+
+    def test_a_refusal_on_purpose_is_no_fault_and_hides_none(self):
+        def missing(*args, **kwargs):
+            raise KeyError("run-of-the-request")
+
+        def broken(*args, **kwargs):
+            return {}["a_key_only_this_test_forgets"]
+
+        for prepare in (missing, broken):
+            with patch.object(generation_recast, "prepare_recast", prepare):
+                response = self.client.post(
+                    f"/api/v1/sessions/{self.session_id}/generation-recast/preview",
+                    json={},
+                    headers=self.headers,
+                )
+            self.assertEqual(404, response.status_code)
+        (fault,) = [record for record in self.collector.records if record.levelno == logging.ERROR]
+        self.assertIn("a_key_only_this_test_forgets", fault.getMessage())
+        self.assertNotIn("run-of-the-request", fault.getMessage())
+
+    def test_access_to_an_item_keeps_the_place_of_a_fault(self):
+        from pandrator.web.access import route_resources
+
+        def broken(*args, **kwargs):
+            return {}["a_key_of_the_access_rules"]
+
+        address = "/api/v1/projects/unknown/links"
+        self.assertEqual(404, self.client.get(address, headers=self.headers).status_code)
+        self.assertFalse([r for r in self.collector.records if r.levelno == logging.ERROR])
+        with patch.object(route_resources, "_require_item_access", broken):
+            self.assertEqual(404, self.client.get(address, headers=self.headers).status_code)
+        (fault,) = [r for r in self.collector.records if r.levelno == logging.ERROR]
+        self.assertIn("a_key_of_the_access_rules", fault.getMessage())
 
 
 if __name__ == "__main__":

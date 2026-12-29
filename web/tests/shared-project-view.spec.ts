@@ -97,7 +97,14 @@ test('the shared view keeps an open file and its list while it looks for news', 
   await expect(open).toBeVisible();
 
   answer = 'broken';
+  const lost = page.waitForEvent('requestfailed', (request) =>
+    request.url().includes('/api/v1/artifacts?')
+  );
   await comeBack();
+  await lost;
+  await expect(
+    page.getByRole('button', { name: 'Refresh', includeHidden: true })
+  ).toBeEnabled();
   await expect(open).toBeVisible();
   await expect(rows).toHaveCount(61);
 

@@ -931,3 +931,28 @@ def test_guessing_password_links_is_slowed_down_at_the_check_as_well(
         )
     ]
     assert answers == [400, 400, 429, 429]
+
+
+def test_looking_at_a_link_that_works_does_not_clear_the_guesses(
+    account_application: tuple[Flask, ApplicationServices],
+) -> None:
+    flask_app, services = account_application
+    services.login_throttle = LoginThrottle(max_attempts=2, initial_block_seconds=30)
+    client = flask_app.test_client()
+    token = _api_token(services)
+    created = client.post(
+        "/api/v1/admin/users",
+        headers=_headers(token, "guesser-user"),
+        json={"login_name": "guesser", "display_name": "Guesser"},
+    ).get_json()
+    issued = client.post(
+        f"/api/v1/admin/users/{created['user_id']}/password-reset",
+        headers=_headers(token),
+        json={"expected_auth_revision": 1},
+    ).get_json()
+    own = unquote(issued["reset_path"].split("#token=", 1)[1])
+    answers = [
+        client.post("/api/v1/auth/password-reset/check", json={"token": value}).status_code
+        for value in ("guess-one", own, "guess-two", own)
+    ]
+    assert answers == [400, 200, 400, 429]

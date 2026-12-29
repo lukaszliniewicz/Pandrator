@@ -35,7 +35,9 @@ def output_storage_database(tmp_path):
 def test_audiobook_video_export_passes_mix_to_book_caption_and_codec_stage(
     tmp_path, monkeypatch
 ):
-    dry_audio = SimpleNamespace(id="dry-audio", role="assembled_audio")
+    dry_audio = SimpleNamespace(
+        id="dry-audio", role="assembled_audio", relative_path="sessions/one/book.wav"
+    )
     mixed_audio = SimpleNamespace(id="mixed-audio", role="sound_mix.audio")
     record = SimpleNamespace(
         workflow_kind="audiobook", name="Test book", storage_key="test-book"

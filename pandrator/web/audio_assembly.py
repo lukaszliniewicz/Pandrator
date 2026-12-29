@@ -225,6 +225,8 @@ def highest_pcm_format(
     rate = 0
     channels = 0
     for path in paths:
+        if cancel_event is not None and cancel_event.is_set():
+            raise AudioAssemblyCancelled("Audio assembly was canceled.")
         part_rate, part_channels = preferred_pcm_format(
             path,
             ffprobe_executable=ffprobe_executable,

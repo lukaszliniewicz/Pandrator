@@ -50,6 +50,7 @@
   let {
     initialService = '',
     initialModel = '',
+    currentModel = '',
     initialVoice = '',
     initialView,
     embedded = false,
@@ -60,6 +61,8 @@
   }: {
     initialService?: string;
     initialModel?: string;
+    /** The model in use where the voice is chosen, not a filter. */
+    currentModel?: string;
     initialVoice?: string;
     initialView?: 'references' | 'prebuilt';
     embedded?: boolean;
@@ -569,12 +572,15 @@
       onselect(voice);
       return;
     }
-    const registration = voice.compatibility.find(
+    const prepared = voice.compatibility.filter(
       (c) =>
         (!service || c.service_id === (selectedService?.id ?? service)) &&
         (!model || c.model === model) &&
         (c.prepared ?? c.ready)
     );
+    // Choosing a voice changes the model only where the chosen one lacks the voice.
+    const registration =
+      prepared.find((c) => c.model === currentModel) ?? prepared[0];
     if (registration?.voice)
       onvoicepublished?.(registration.voice, registration);
     else

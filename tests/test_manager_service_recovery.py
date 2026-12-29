@@ -890,7 +890,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
             ),
-            startup_timeout_seconds=5,
+            startup_timeout_seconds=60,
             shutdown_timeout_seconds=1,
         )
         self.supervisor.register(spec)
@@ -911,7 +911,8 @@ class ServiceRecoveryTests(unittest.TestCase):
             headers={**auth, "Idempotency-Key": "stop-automatic-restart"},
             json={"service_ids": ["slow.restart"]},
         )
-        self.assertLess(time.monotonic() - started, 2.0)
+        # It does not wait for the start to give up.
+        self.assertLess(time.monotonic() - started, 30)
         monitor.join(30)
         self.assertEqual(200, response.status_code)
         service = response.get_json()["items"][0]

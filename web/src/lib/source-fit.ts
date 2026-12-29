@@ -14,11 +14,22 @@ export function libraryFilename(
   source: Pick<SourceAsset, 'display_name' | 'kind'>
 ) {
   const name = source.display_name ?? '';
-  return isVideoName(name) ||
-    isAudioName(name) ||
-    [CAPTIONS, OTHER_CAPTIONS, DOCUMENT].some((type) => type.test(name))
+  const kind = String(source.kind ?? '').replace(/^\./, '');
+  // The server goes by the type it stored, whatever the entry was renamed to.
+  const text = `.${kind}`;
+  if (
+    [CAPTIONS, OTHER_CAPTIONS, DOCUMENT].some((type) => type.test(text)) &&
+    !name.toLowerCase().endsWith(text.toLowerCase())
+  )
+    return `${name}${text}`;
+  // A book called "Opus" has no type in its name.
+  const typed = name.includes('.');
+  return typed &&
+    (isVideoName(name) ||
+      isAudioName(name) ||
+      [CAPTIONS, OTHER_CAPTIONS, DOCUMENT].some((type) => type.test(name)))
     ? name
-    : `${name}.${String(source.kind ?? '').replace(/^\./, '')}`;
+    : `${name}.${kind}`;
 }
 
 /** Subtitles that a project can use without a transcription. */

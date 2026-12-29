@@ -262,6 +262,8 @@ export type ProjectOperation = {
       mode?: 'missing' | 'all';
       blocks_total?: number;
       blocks_to_generate?: number;
+      external_services?: { provider?: string; base_url?: string | null }[];
+      warnings?: unknown[];
     };
   }[];
 };
@@ -1035,6 +1037,18 @@ export type WorkflowStage = {
     selection_stage?: string | null;
     selected_artifact_id?: string | null;
   } | null;
+};
+
+/**
+ * The answer to choosing a version of a stage. Earlier stages follow to the version
+ * it was made from, and later ones that were made from another one are cleared.
+ */
+export type StageSelectionReceipt = {
+  stage_key: string;
+  artifact_id: string | null;
+  revision: number;
+  restored?: Record<string, string>;
+  cleared: string[] | boolean;
 };
 
 export type WorkflowSnapshot = {

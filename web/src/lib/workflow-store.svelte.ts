@@ -3,6 +3,7 @@ import { sessionApi } from './domain-api';
 import type {
   GenerationActivitySummary,
   LoadState,
+  StageSelectionReceipt,
   WorkflowSnapshot,
   WorkflowStage
 } from './api-models';
@@ -12,6 +13,7 @@ import {
   type InvalidationBatch
 } from './invalidation';
 import { ResourceState } from './resource-state.svelte';
+import { withSelection } from './subtitle-review-selection';
 
 function presentSnapshot(snapshot: WorkflowSnapshot) {
   return {
@@ -118,6 +120,19 @@ export class WorkflowStore {
 
   replace(snapshot: WorkflowSnapshot) {
     this.resource.replace(retainHistory(this.snapshot, snapshot));
+  }
+
+  /**
+   * The server has saved this version as the chosen one. It is shown at once, and
+   * stays if reading the project again fails.
+   */
+  chosen(receipt: StageSelectionReceipt) {
+    const snapshot = this.snapshot;
+    if (snapshot)
+      this.replace({
+        ...snapshot,
+        stages: withSelection(snapshot.stages, receipt)
+      });
   }
 
   /** Apply lightweight live totals only to the exact generation job on screen. */

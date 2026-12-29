@@ -810,12 +810,13 @@
     opacity: 0.35;
     text-decoration: line-through;
   }
+  /* The page of a PDF stays white in the dark theme too, so these colours do not follow it. */
   .selection-box {
-    border: 2px solid var(--accent);
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border: 2px solid #7858a6;
+    background: rgb(120 88 166 / 0.12);
   }
   .selection-box.mask {
-    border-color: var(--danger);
+    border-color: #b3261e;
     background: rgb(255 255 255 / 0.82);
   }
 </style>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { after, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const bundle = await build({
@@ -123,12 +124,15 @@ test('leaving a link removes its tab selector without altering normal request cr
 test('media and downloads that the browser fetches itself name the link', async () => {
   // A plain element or link sends no header, so its address must say it.
   const { globSync, readFileSync } = await import('node:fs');
-  const root = new URL('../src/', import.meta.url).pathname;
+  // Not the address's path: a space in it is written %20, and nothing is found.
+  const root = fileURLToPath(new URL('../src/', import.meta.url));
   const native =
     /<(?:a|audio|video|img|iframe|source|track|embed)\b(?:[^>]|=>)*?\s(?:src|href)=\{([^}]*(?:\$\{[^}]*\}[^}]*)*)\}/g;
   const own = /\/api\/v1\/|\b(?:download|content|preview)_url\b/;
   const bare = [];
-  for (const file of globSync('**/*.{svelte,ts}', { cwd: root })) {
+  const sources = globSync('**/*.{svelte,ts}', { cwd: root });
+  assert.ok(sources.length > 50);
+  for (const file of sources) {
     const text = readFileSync(root + file, 'utf8');
     const found = [
       ...text.matchAll(native),

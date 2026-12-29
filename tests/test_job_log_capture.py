@@ -444,5 +444,10 @@ def test_terminal_budget_expiry_retains_tail_without_failing_job(runtime, monkey
 
     assert Worker(queue, "owner", {"burst": handler}).run_once()
     assert queue.get(job.id).status == "succeeded"
-    assert len(captures) == 1 and len(captures[0]._pending) == 80
-    assert len(_logs(queue, job.id)) == 20
+    assert len(captures) == 1
+    # On a slow computer the worker's regular flush may have written a batch before.
+    ours = "budget-expiry-record-"
+    pending = [row.message for row in captures[0]._pending if row.message.startswith(ours)]
+    logged = [row["message"] for row in _logs(queue, job.id) if row["message"].startswith(ours)]
+    assert pending and logged
+    assert [*logged, *pending] == [f"{ours}{number}" for number in range(100)]

@@ -721,7 +721,7 @@
     font-weight: 700;
   }
   .primary-action {
-    background: var(--accent);
+    background: var(--action-bg);
     color: white;
   }
   .quiet-action {

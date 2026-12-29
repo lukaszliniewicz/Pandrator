@@ -14,6 +14,8 @@ from pandrator.logic.dubbing.video_muxing import build_removal_only_video_comman
 from pandrator.logic.media_edit import (
     KeepRange,
     MediaCue,
+    MediaWord,
+    parse_caption_text,
     retime_cues,
     snap_keep_ranges_to_frames,
 )
@@ -219,3 +221,46 @@ def test_unknown_frame_grid_keeps_millisecond_behaviour(
     assert "trim=start=0.000:end=5.000" in rendered
     assert "atrim=start=0.000:end=5.000" in rendered
     assert "fps=" not in rendered
+
+
+def test_captions_of_300_cuts_at_2997_end_with_the_picture() -> None:
+    frame_rate = 30000 / 1001
+    ranges = [KeepRange(f"k{i}", i * 1001, i * 1001 + 400, None) for i in range(300)]
+    cue = MediaCue("last", ranges[-1].start_ms, ranges[-1].end_ms, "The end")
+    (last,) = retime_cues([cue], ranges, frame_rate=frame_rate)
+    frames = 300 * 12
+    assert abs(last.end_ms - frames * 1000 / frame_rate) <= 1
+
+
+def test_a_caption_without_word_times_survives_the_move_to_whole_frames() -> None:
+    ranges = [KeepRange("a", 110, 990, None), KeepRange("b", 2_000, 3_000, None)]
+    cues = [
+        MediaCue("kept", 110, 990, "Kept"),
+        MediaCue("cut", 990, 2_000, "Cut out"),
+        MediaCue("next", 2_000, 3_000, "Next"),
+    ]
+    retimed = retime_cues(cues, ranges, frame_rate=25)
+    assert [(cue.text, cue.start_ms, cue.end_ms) for cue in retimed] == [
+        ("Kept", 0, 870),
+        ("Next", 880, 1_880),
+    ]
+
+
+def test_what_the_whole_frames_cut_off_stays_inside_its_part() -> None:
+    ranges = [KeepRange("a", 1_000, 2_010, None)]
+    words = (MediaWord("Good", 1_000, 1_900), MediaWord("night", 2_001, 2_010))
+    (cue,) = retime_cues(
+        [MediaCue("all", 1_000, 2_010, "Good night", words=words, timing_source="words")],
+        ranges, frame_rate=25,
+    )
+    assert (cue.start_ms, cue.end_ms, cue.text) == (0, 1_000, "Good night")
+    assert [(word.start_ms, word.end_ms) for word in cue.words] == [(0, 900), (999, 1_000)]
+    (tail,) = retime_cues([MediaCue("tail", 2_001, 2_010, "Tail")], ranges, frame_rate=25)
+    assert (tail.start_ms, tail.end_ms) == (999, 1_000)
+
+
+def test_style_marks_with_a_class_or_capitals_are_not_words() -> None:
+    (cue,) = parse_caption_text(
+        "WEBVTT\n\n00:00.000 --> 00:01.000\n<i.foreign>Hello</i> <B>you</B> &lt;b&gt;\n"
+    )
+    assert cue.text == "Hello you <b>"

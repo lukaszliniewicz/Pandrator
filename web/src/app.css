@@ -386,7 +386,7 @@ progress::-moz-progress-bar {
     font-size: 1rem;
     font-weight: 400;
   }
-  .input:hover:not(:disabled) {
+  .input:hover:not(:disabled, [aria-invalid='true']) {
     border-color: var(--accent);
   }
   .input:disabled {

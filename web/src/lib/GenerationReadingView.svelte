@@ -382,9 +382,8 @@
             class="reading-heading"
           >
             {#each block.items as item}
-              <span class="reading-segment">
+              <span class="reading-segment" data-segment-id={item.id}>
                 <button
-                  data-segment-id={item.id}
                   onclick={(event) => onactivate(event, item)}
                   class="reading-title"
                   class:removed={item.removed}>{item.text}</button

@@ -11,9 +11,7 @@ export function errorMessage(caught: unknown): string {
  */
 export function impossibleAnswer(detail: string): Error {
   console.error(`Pandrator: ${detail}`);
-  return new Error(
-    'Something went wrong. Reload the page; details are in Activity & logs.'
-  );
+  return new Error('Something went wrong. Reload the page and try again.');
 }
 
 /** What fetch says in Chromium, Firefox and Safari when nothing answers. */
@@ -34,6 +32,11 @@ export function isNoAnswer(caught: unknown): boolean {
     NO_ANSWER.test(caught.message) &&
     !isMissingPart(caught)
   );
+}
+
+/** Somebody else changed it in the meantime, so what is shown here is old. */
+export function isConflict(caught: unknown): boolean {
+  return caught instanceof Error && 'status' in caught && caught.status === 409;
 }
 
 /** The start was refused because nothing says which speech model to use. */

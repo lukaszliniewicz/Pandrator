@@ -449,6 +449,16 @@ def _unique_block(sequence, block) -> bool:
     )
 
 
+def _also_beside(opcodes, position, a, b) -> bool:
+    _tag, i, j, _k, _end = opcodes[position]
+    beside = {
+        token
+        for _tag, left, right, k, end in (opcodes[position - 1], opcodes[position + 1])
+        for token in (*a[left:right], *b[k:end])
+    }
+    return not beside.isdisjoint(a[i:j])
+
+
 def _same_from_the_end(opcodes, a, b) -> bool:
     """Whether matching from the end pairs the same words as from the start.
 
@@ -495,9 +505,12 @@ def map_original_text(aligned: AlignedBookText, display_text: str) -> AlignedBoo
         if tag == "equal"
         and not (_unique_block(a, a[i:j]) and _unique_block(b, b[k:target_end]))
     ]
-    # A repeated word says where it belongs only between two changed ones.
-    if any(position in {0, len(opcodes) - 1} for position in repeated) or (
-        repeated and not _same_from_the_end(opcodes, a, b)
+    # A repeated word says where it belongs only between two changed ones, and not when
+    # one of those holds it as well: it could then be the word that stayed.
+    if (
+        any(position in {0, len(opcodes) - 1} for position in repeated)
+        or any(_also_beside(opcodes, position, a, b) for position in repeated)
+        or (repeated and not _same_from_the_end(opcodes, a, b))
     ):
         return None
     words = []

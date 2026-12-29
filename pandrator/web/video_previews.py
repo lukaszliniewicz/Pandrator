@@ -42,7 +42,8 @@ from .media_process import (
 )
 from .models import Artifact, ArtifactEdge, Job, SessionRecord, new_id
 
-PREVIEW_VERSION = "v1"
+# v2: the sound keeps its place when the picture starts later.
+PREVIEW_VERSION = "v2"
 PREVIEW_ROLE = "source_video_preview"
 MAX_DURATION_SECONDS = 4 * 60 * 60
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024

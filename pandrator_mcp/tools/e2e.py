@@ -1389,22 +1389,31 @@ def plan_export_variant(
     return workflow_plan_outcome(plan, view=arguments.view)
 
 
+_WINDOWS_DEVICES = frozenset({
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
+})
+
+
+def _at_most(text: str, size: int) -> str:
+    return text.encode("utf-8")[:size].decode("utf-8", "ignore")
+
+
 def _safe_filename(value: str) -> str:
-    """Keep the letters of every script; the server has made the name safe already."""
-    path = PurePosixPath(str(value).replace("\\", "/"))
-    stem, suffix = (
-        "".join(
-            character
-            for character in unicodedata.normalize("NFC", part)
-            if character not in '<>:"|?*' and unicodedata.category(character)[0] != "C"
-        )
-        for part in (path.stem, path.suffix)
+    """Keep the letters of every script, and nothing a file system refuses."""
+    kept = "".join(
+        character
+        for character in str(value).replace("\\", "/")
+        if character not in '<>:"|?*' and unicodedata.category(character)[0] != "C"
     )
-    stem = stem.encode("utf-8")[: 240 - len(suffix.encode("utf-8"))].decode("utf-8", "ignore")
+    path = PurePosixPath(unicodedata.normalize("NFC", kept))
+    suffix = _at_most(path.suffix, 40)
+    stem = _at_most(path.stem, 239 - len(suffix.encode("utf-8")))
     name = f"{stem.rstrip()}{suffix}".strip(" .")
     if not name:
         raise PandratorMcpError("validation_error", "The local output filename is invalid.")
-    return name
+    # Windows keeps "CON.v1.wav" for the device as well.
+    return f"_{name}" if name.split(".", 1)[0].upper() in _WINDOWS_DEVICES else name
 
 
 def download_artifact(

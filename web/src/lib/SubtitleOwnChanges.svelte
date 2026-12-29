@@ -59,7 +59,7 @@
     >
   </div>
   <ul class="mt-2 max-h-56 space-y-2 overflow-auto">
-    {#each changes as change (`${change.unit}:${change.id}`)}
+    {#each changes as change (change)}
       {@const now = nowOf(change)}
       <li
         class="flex flex-wrap items-start gap-3 rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2.5"

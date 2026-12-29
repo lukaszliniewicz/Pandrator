@@ -213,7 +213,7 @@
   const characterNames = $derived(
     new Map(characters.map((item) => [item.id, item.display_name]))
   );
-  let navigation = $state<(() => void | Promise<void>) | null>(null),
+  let navigation = $state<(() => void | Promise<unknown>) | null>(null),
     acceptMissing = $state(false);
   let routeNavigation = $state(false);
   let allowRouteNavigation = false;
@@ -252,17 +252,20 @@
   async function goToBlock(number: number) {
     const ordinal = Math.max(0, Math.trunc(number) - 1);
     filter = 'all';
-    let place = Math.min(ordinal, Math.max(0, (selected?.total ?? 1) - 1));
-    for (let tries = 0; tries < 20; tries += 1) {
-      await load(selected?.id, Math.floor(place / 20) * 20, false);
+    let low = 0,
+      high = Math.min(ordinal, Math.max(0, (selected?.total ?? 1) - 1)),
+      place = high;
+    while (low <= high) {
+      // Without its page the search would ask for the same one for ever.
+      if (!(await load(selected?.id, Math.floor(place / 20) * 20, false)))
+        return;
       const first = selected?.items?.[0]?.ordinal;
       const last = selected?.items?.at(-1)?.ordinal;
-      if (error || first === undefined || last === undefined) return;
-      if (first > ordinal && offset > 0)
-        place = Math.max(0, offset - Math.max(1, first - ordinal));
-      else if (last < ordinal && offset + 20 < (selected?.total ?? 0))
-        place = offset + 20;
+      if (first === undefined || last === undefined) return;
+      if (first > ordinal) high = offset - 1;
+      else if (last < ordinal) low = offset + 20;
       else break;
+      place = Math.floor((low + high) / 2);
     }
     const unit =
       selected?.items?.find((item) => item.ordinal >= ordinal) ??
@@ -431,7 +434,7 @@
     phraseDirection = '';
     selectionHistory = [];
   }
-  async function navigate(next: () => void | Promise<void>) {
+  async function navigate(next: () => void | Promise<unknown>) {
     if (blocksOpen && window.matchMedia('(max-width: 900px)').matches) {
       blocksOpen = false;
       await tick();
@@ -481,7 +484,12 @@
       analysisPreferences
     });
   }
-  async function load(planId?: string, newOffset = offset, preserve = true) {
+  /** Whether what was read is on the page now: a newer request may have replaced it. */
+  async function load(
+    planId?: string,
+    newOffset = offset,
+    preserve = true
+  ): Promise<boolean> {
     const request = ++serial;
     pending = true;
     error = '';
@@ -503,7 +511,7 @@
           `/sessions/${encodeURIComponent(sessionId)}/generation-controls`
         )
       ]);
-      if (!alive || request !== serial) return;
+      if (!alive || request !== serial) return false;
       history = listing.items;
       ancestorPlan = listing.ancestor_adopted_plan ?? null;
       capability = listing.capabilities;
@@ -516,7 +524,7 @@
         const result = await apiJson<Plan>(
           `${base}/${encodeURIComponent(id)}?offset=${newOffset}&limit=20&filter=${filter}`
         );
-        if (!alive || request !== serial) return;
+        if (!alive || request !== serial) return false;
         const oldVersion = selected?.version;
         selected = result;
         offset = newOffset;
@@ -538,8 +546,10 @@
               : (result.items?.[0]?.id ?? '')
           );
       } else selected = null;
+      return true;
     } catch (caught) {
       if (alive && request === serial) error = errorMessage(caught);
+      return false;
     } finally {
       if (alive && request === serial) pending = false;
     }

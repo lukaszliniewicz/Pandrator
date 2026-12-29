@@ -26,7 +26,10 @@ from pandrator.logic.dubbing.crispasr import (
     validate_model_quantization,
 )
 from pandrator.logic.dubbing.stt_backends import normalize_stt_backend
-from pandrator.logic.dubbing.stt_languages import validate_stt_language
+from pandrator.logic.dubbing.stt_languages import (
+    alias_stt_language,
+    validate_stt_language,
+)
 from pandrator.logic.dubbing.stt_provider_profiles import CLOUD_STT_ENGINE_IDS, is_cloud_stt_engine
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.dubbing.transcription import transcribe_source_file_with_metadata
@@ -616,8 +619,11 @@ class QuickTranscriptionService:
                 try:
                     settings["stt_language"] = validate_stt_language(
                         canonical_engine,
-                        settings.get("stt_language")
-                        or settings.get("whisper_language"),
+                        alias_stt_language(
+                            settings.get("stt_language")
+                            or settings.get("whisper_language"),
+                            canonical_engine,
+                        ),
                     )
                 except ValueError as error:
                     raise TranscriptionError(
@@ -1126,7 +1132,7 @@ class QuickTranscriptionService:
                     "-c:a",
                     "pcm_s16le",
                     str(normalized),
-                    *timeline_video_null_output(source_path),
+                    *timeline_video_null_output(source_path, limit_seconds=7201),
                 ],
                 cancel_event=cancel_event,
                 check=True,

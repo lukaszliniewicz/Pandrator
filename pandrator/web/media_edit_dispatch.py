@@ -16,7 +16,7 @@ from pandrator.logic.dubbing.timing_diagnostics import diagnose_timed_cues
 
 from .database import Database
 from .dispatch import DispatchError
-from .dispatch_termination import require_active_editing_run
+from .dispatch_termination import require_active_editing_run, require_run_not_withdrawn
 from .media_edit import MediaEditRevisionConflict, MediaEditService
 from .media_edit_dispatch_contracts import normalize_media_edit_dispatch_result
 from .models import (
@@ -705,8 +705,7 @@ class MediaEditDispatchRunService:
                 "The dispatch batch already has a different accepted submission.",
                 409,
             )
-        if run.status == "cancelled":
-            require_active_editing_run(run, "media-edit")
+        require_run_not_withdrawn(run, "media-edit")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(

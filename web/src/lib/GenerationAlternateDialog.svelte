@@ -397,7 +397,7 @@
         <label class="text-sm font-semibold"
           >Speech service
           <select
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
             value={String(alternateTts.service ?? '')}
             onchange={(event) => {
               const service = event.currentTarget.value;
@@ -439,7 +439,7 @@
         <label class="text-sm font-semibold"
           >Model
           <select
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
             value={String(alternateTts.model ?? '')}
             disabled={!alternateService ||
               alternateService.online === false ||
@@ -476,7 +476,7 @@
         <label class="text-sm font-semibold"
           >Voice / managed reference
           <select
-            class="field mt-1 w-full"
+            class="input mt-1 w-full"
             value={String(alternateTts.voice ?? '')}
             disabled={!alternateService || alternateService.online === false}
             onchange={(event) => {
@@ -541,7 +541,7 @@
       <label class="mt-4 block text-sm font-semibold"
         >Generation prompt / instructions
         <textarea
-          class="field mt-1 min-h-20 w-full"
+          class="input mt-1 min-h-20 w-full"
           value={String(alternateTts.generation_prompt ?? '')}
           oninput={(event) => {
             alternateTts = {

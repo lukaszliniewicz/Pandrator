@@ -1,5 +1,6 @@
 import type {
   DocumentRecord,
+  StageSelectionReceipt,
   SubtitleReviewCatalogItem,
   SubtitleReviewColumn,
   WorkflowSnapshot,
@@ -55,6 +56,38 @@ export function editableSubtitleColumn(
   return Boolean(
     selectedArtifactId && selectedArtifactId === column.artifact_id
   );
+}
+
+/** The stages with a choice that the server has saved, until they are read again. */
+export function withSelection(
+  stages: readonly WorkflowStage[],
+  receipt: StageSelectionReceipt
+): WorkflowStage[] {
+  const cleared = Array.isArray(receipt.cleared) ? receipt.cleared : [];
+  // What is not in the list that was read cannot be shown until it is read again.
+  const choose = (
+    stage: WorkflowStage,
+    id: string | null,
+    revision: number
+  ) => ({
+    ...stage,
+    artifact:
+      [stage.artifact, ...(stage.artifacts ?? [])].find(
+        (item) => item && item.id === id
+      ) ?? null,
+    selected_artifact_id: id,
+    selection_revision: revision
+  });
+  return stages.map((stage) => {
+    if (stage.key === receipt.stage_key)
+      return choose(stage, receipt.artifact_id, receipt.revision);
+    const restored = receipt.restored?.[stage.key];
+    const next = restored ?? (cleared.includes(stage.key) ? null : undefined);
+    if (next === undefined || next === (stage.selected_artifact_id ?? null))
+      return stage;
+    // The server counts a choice that changed along with this one, too.
+    return choose(stage, next, (stage.selection_revision ?? 0) + 1);
+  });
 }
 
 /**

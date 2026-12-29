@@ -479,6 +479,10 @@ def test_repeated_short_anchor_between_two_replacements_keeps_original_spelling(
         ("one the two the three", "1 the 3"),
         ("one the the two", "1 the 2"),
         ("five to six to seven", "5 to 7"),
+        (
+            "3 one two 1 one one three and to 1 one 2 and",
+            "3 one 2 1 1 one 3 and to 1 1 2 and",
+        ),
     ],
 )
 def test_a_repeated_word_that_could_be_either_is_refused(spoken, display):

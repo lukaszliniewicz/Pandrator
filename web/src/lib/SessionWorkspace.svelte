@@ -23,7 +23,7 @@
   import { useSessionContext } from './session-context';
   import SpeechPlanSettings from './SpeechPlanSettings.svelte';
   import StageSettingsDialog from './StageSettingsDialog.svelte';
-  import { errorMessage, needsVoiceChoice } from './errors';
+  import { errorMessage, isConflict, needsVoiceChoice } from './errors';
   import { useProjectInterface } from './project-interface.svelte';
   import { jobApi, sessionApi } from './domain-api';
   import type {
@@ -162,11 +162,13 @@
     }
   }
 
+  let planActions = 0;
   async function planAction(
     action: 'prepare' | 'select' | 'review',
     revisionId = ''
   ) {
     if (!speechPlan || planBusy) return;
+    const turn = ++planActions;
     planBusy = true;
     error = '';
     try {
@@ -198,9 +200,12 @@
         typeof result.job_id === 'string' ? result.job_id : '';
       await loadSpeechPlan();
     } catch (caught) {
+      const reason = errorMessage(caught);
+      error = reason;
       // A refusal often means that the plan shown here is out of date.
-      await loadSpeechPlan();
-      error = errorMessage(caught);
+      void loadSpeechPlan().then(() => {
+        if (active && turn === planActions) error = reason;
+      });
     } finally {
       planBusy = false;
     }
@@ -209,11 +214,14 @@
   async function generateSelectedPlan(staleOnly = false) {
     if (planBusy) return;
     const chosen = speechPlan?.selected_revision_id;
+    planActions += 1;
     planBusy = true;
     error = '';
     try {
+      // A refresh that began earlier must not put its older plan back.
+      const request = ++planRequest;
       const current = await speechPlanState(session.id, { summary: true });
-      speechPlan = current;
+      if (request === planRequest) speechPlan = current;
       if (!chosen || current.selected_revision_id !== chosen)
         throw new Error(
           'The selected speech plan changed. Review its selection before generating.'
@@ -580,16 +588,25 @@
   async function chooseStageArtifact(stage: Stage, artifactId: string) {
     if (!artifactId || artifactId === stage.selected_artifact_id) return;
     error = '';
+    const turn = ++planActions;
     try {
-      await sessionApi.selectStageArtifact(
-        session.id,
-        stage.key,
-        stage.selection_revision ?? 0,
-        artifactId
+      workflowStore.chosen(
+        await sessionApi.selectStageArtifact(
+          session.id,
+          stage.key,
+          stage.selection_revision ?? 0,
+          artifactId
+        )
       );
       await load({ initial: false });
     } catch (caught) {
-      error = errorMessage(caught);
+      const reason = errorMessage(caught);
+      error = reason;
+      if (!isConflict(caught)) return;
+      // Somebody else chose meanwhile: the next try starts from what is there now.
+      await load({ initial: false });
+      if (turn === planActions)
+        error = [reason, workflowStore.error].filter(Boolean).join(' ');
     }
   }
 

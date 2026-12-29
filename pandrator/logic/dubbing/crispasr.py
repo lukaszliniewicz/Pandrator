@@ -282,7 +282,11 @@ def _has_option(command: list[str], *options: str) -> bool:
 
 def _native_diarization_may_acquire(command: list[str]) -> bool:
     method = str(_last_option_value(command, "--diarize-method") or "").strip().lower()
-    if method in {"pyannote", "foxnose", "sherpa", "ecapa"}:
+    if method in {"pyannote", "sherpa", "ecapa"}:
+        return True
+    if method == "foxnose" and not _local_model_file(
+        _last_option_value(command, "--diarize-embedder")
+    ):
         return True
     if _has_option(command, "--diarize-speakers"):
         return True
@@ -889,13 +893,16 @@ def build_command(
         if decoder in {"ctc", "tdt", "maes"} and decoder != "tdt":
             command.extend(("--parakeet-decoder", decoder))
     if engine != STT_ENGINE_MOSS and bool(settings.get("diarization_enabled") or settings.get("diarize")):
+        # Named by its file once it is there: nothing is fetched then, so somebody who
+        # may not download models can still have the voices told apart.
+        cached_embedder = _cached_artifact_path(settings, FOXNOSE_EMBEDDER_ARTIFACT)
         command.extend(
             (
                 "--diarize",
                 "--diarize-method",
                 DIARIZATION_METHOD,
                 "--diarize-embedder",
-                DIARIZATION_EMBEDDER,
+                str(cached_embedder or DIARIZATION_EMBEDDER),
             )
         )
 
@@ -1592,15 +1599,27 @@ def transcribe(
     prefetch_options: dict[str, Any] = {}
     if cancel_event is not None:
         prefetch_options["cancel_event"] = cancel_event
-    if progress_callback is not None:
-        prefetch_options["progress_callback"] = progress_callback
+
+    def downloading(start: float, end: float) -> dict[str, Any]:
+        # Each download has a part of its own: the bar never goes back, and the name
+        # of a file reported below it would not be shown.
+        report = progress_callback
+        if report is None:
+            return prefetch_options
+        return {
+            **prefetch_options,
+            "progress_callback": lambda value, detail=None: report(
+                start + (end - start) * value, detail
+            ),
+        }
+
     if before_io is not None:
         before_io()
     if model_path is not None:
         prefetched_model = Path(model_path)
     elif engine != STT_ENGINE_QWEN3:
         try:
-            prefetched_model = _prefetch_windows_model(settings, **prefetch_options)
+            prefetched_model = _prefetch_windows_model(settings, **downloading(0.0, 0.8))
         except (OSError, URLError, ValueError) as error:
             # Keep the native downloader as a fallback for proxies and managed
             # networks where Python and WinHTTP may have different access.
@@ -1608,14 +1627,14 @@ def transcribe(
     if before_io is not None:
         before_io()
     try:
-        prefetched_vad_model = _prefetch_windows_vad_model(settings, **prefetch_options)
+        prefetched_vad_model = _prefetch_windows_vad_model(settings, **downloading(0.8, 0.85))
     except (OSError, URLError, ValueError) as error:
         logger.warning("Could not prefetch the CrispASR VAD model: %s", error)
     if before_io is not None:
         before_io()
     if engine != STT_ENGINE_QWEN3:
         try:
-            prefetched_aligner = _prefetch_windows_moss_aligner(settings, **prefetch_options)
+            prefetched_aligner = _prefetch_windows_moss_aligner(settings, **downloading(0.85, 1.0))
         except (OSError, URLError, ValueError) as error:
             logger.warning("Could not prefetch the CrispASR CTC aligner: %s", error)
     if before_io is not None:

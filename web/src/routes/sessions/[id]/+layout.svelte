@@ -668,7 +668,7 @@
           ><span
             class="rounded-full bg-[var(--accent-soft)] px-2 py-1 font-semibold text-[var(--accent)]"
             >{sourceLanguage === 'auto'
-              ? 'Source language detected'
+              ? 'Detects the source language'
               : `${languageLabel(sourceLanguage)} source`}</span
           >
         </div>

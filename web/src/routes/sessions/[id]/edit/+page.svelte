@@ -108,6 +108,7 @@
   let proposalModelsLoading = $state(false);
   let proposalModelsError = $state('');
   let passiveRun = $state<MediaEditDispatchRun | null>(null);
+  let passiveFollower: AbortController | undefined;
   let followedRunId = '';
   let renderOpen = $state(false);
   let renderSettings = $state<SettingsPayload | null>(null);
@@ -156,9 +157,16 @@
   );
   const SEARCH_STEP = 200;
   let searchLimit = $state(SEARCH_STEP);
+  // A caption file may hold them in any order.
+  const cuesInTime = $derived(
+    (plan?.cues ?? []).toSorted((a, b) => a.start_ms - b.start_ms)
+  );
   const shownCues = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase();
-    const cues = timingOnly ? timingCues : (plan?.cues ?? []);
+    const flagged = new Set(timingCues);
+    const cues = timingOnly
+      ? cuesInTime.filter((cue) => flagged.has(cue))
+      : cuesInTime;
     return query
       ? cues.filter((cue) =>
           `${cue.speaker ?? ''} ${cue.text}`.toLocaleLowerCase().includes(query)
@@ -247,7 +255,12 @@
         : {};
     const method = String(evidence.alignment_method ?? '');
     // An imported caption file was never aligned.
-    if (!method && !evidenceNumber(evidence, 'word_count')) return null;
+    if (
+      !method &&
+      evidence.timing_available !== true &&
+      !evidenceNumber(evidence, 'word_count')
+    )
+      return null;
     const coverage = Math.max(
       0,
       Math.min(1, evidenceNumber(evidence, 'alignment_coverage', 'coverage'))
@@ -548,23 +561,32 @@
     action?.();
   }
 
-  async function load() {
+  async function load(signal?: AbortSignal) {
     error = '';
     try {
-      receive(await mediaEditApi.state(sessionId));
-      if (workspaceState?.readiness.source_media_artifact && !peaks.length)
-        void loadWaveform();
+      const state = await mediaEditApi.state(sessionId, signal);
+      if (signal?.aborted) return false;
+      receive(state);
+      if (recordingId() && peaksOf !== recordingId()) void loadWaveform();
       void loadLatestPassiveRun();
+      return true;
     } catch (caught) {
-      error = errorMessage(caught);
+      if (!signal?.aborted) error = errorMessage(caught);
+      return false;
     }
   }
 
+  const recordingId = () =>
+    plan?.source_media_artifact.id ??
+    workspaceState?.readiness.source_media_artifact?.id;
+  // The recording that the waveform belongs to: another person can change it.
+  let peaksOf = '';
+
   async function loadWaveform() {
-    const artifactId =
-      plan?.source_media_artifact.id ??
-      workspaceState?.readiness.source_media_artifact?.id;
+    const artifactId = recordingId();
     if (!artifactId) return;
+    if (peaksOf !== artifactId) peaks = [];
+    peaksOf = artifactId;
     scheduleDetailWaveform();
     peaksError = '';
     try {
@@ -573,10 +595,12 @@
         (value) => Array.isArray(value.points),
         { signal: leaving.signal }
       );
+      if (peaksOf !== artifactId) return;
       peaks = waveform.points ?? [];
       scheduleDetailWaveform();
     } catch (caught) {
-      if (!leaving.signal.aborted) peaksError = errorMessage(caught);
+      if (!leaving.signal.aborted && peaksOf === artifactId)
+        peaksError = errorMessage(caught);
     }
   }
 
@@ -762,7 +786,11 @@
         onupdate: (current) => (activeJob = current)
       });
       if (ended.status === 'succeeded') {
-        await load();
+        // The finished files appear with it, so a short interruption is waited out.
+        const loaded = await follow(load, (done) => !done, {
+          signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(60_000)])
+        }).catch(() => false);
+        if (!loaded) return;
         message = JOB_ENDS[ended.kind] ?? '';
       } else if (ended.status === 'canceled') message = 'Stopped.';
       else error = ended.error_message || 'This did not work. Try again.';
@@ -776,12 +804,21 @@
   /** What was started here before, and goes on or has failed since. */
   async function resumeJob() {
     try {
-      const pages = await Promise.all(
-        Object.keys(JOB_ENDS).map((kind) => appApi.jobs(1, { sessionId, kind }))
+      const pages = await follow(
+        () =>
+          Promise.all(
+            Object.keys(JOB_ENDS).map((kind) =>
+              appApi.jobs(1, { sessionId, kind })
+            )
+          ),
+        () => false,
+        { signal: leaving.signal }
       );
-      const newest = pages
+      const jobs = pages
         .flatMap((item) => item.items)
-        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      // One that goes on comes first: a proposal stopped later must not hide it.
+      const newest = jobs.find(jobIsActive) ?? jobs[0];
       if (!newest || busy || leaving.signal.aborted) return;
       if (jobIsActive(newest)) await watchJob(newest);
       else if (
@@ -824,13 +861,16 @@
     const id = passiveRun?.id;
     if (!id || !passiveActive || followedRunId === id) return;
     followedRunId = id;
+    const following = new AbortController();
+    passiveFollower = following;
+    const signal = AbortSignal.any([leaving.signal, following.signal]);
     try {
       const ended = await follow(
         (signal) => mediaEditApi.dispatchRun(id, signal),
         (run) => ['ready', 'running', 'finalizing'].includes(run.status),
         // It waits for an assistant, which may take hours.
         {
-          signal: leaving.signal,
+          signal,
           onupdate: (run) => (passiveRun = run),
           every: 3_000
         }
@@ -839,7 +879,7 @@
         await load();
       }
     } catch (caught) {
-      if (!leaving.signal.aborted) error = errorMessage(caught);
+      if (!signal.aborted) error = errorMessage(caught);
     } finally {
       if (followedRunId === id) followedRunId = '';
     }
@@ -890,7 +930,10 @@
     error = '';
     busy = 'cancel-task';
     try {
-      passiveRun = await mediaEditApi.cancelDispatch(passiveRun.id);
+      const cancelled = await mediaEditApi.cancelDispatch(passiveRun.id);
+      // An answer that was already on its way would show the task as running again.
+      passiveFollower?.abort();
+      passiveRun = cancelled;
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -1040,6 +1083,8 @@
         (value) => value.status === 'ready' && Boolean(value.content_url),
         { signal: leaving.signal }
       );
+      // Another recording may have taken its place in the meantime.
+      if (plan?.source_media_artifact.id !== of) return;
       unplayable = '';
       playable = { of, url: ready.content_url ?? '' };
     } catch (caught) {
@@ -1537,9 +1582,14 @@
                     >Preparing a copy your browser can play. Your cuts apply to
                     the original.</span
                   >{:else}<span class="mr-auto">{unplayable}</span>
-                  {#if !playable}<button
-                      class="secondary"
-                      onclick={preparePlayable}
+                  {#if playable}<button
+                      type="button"
+                      class="btn btn-sm btn-secondary"
+                      onclick={() => {
+                        unplayable = '';
+                        video?.load();
+                      }}>Try again</button
+                    >{:else}<button class="secondary" onclick={preparePlayable}
                       >Prepare a playable preview</button
                     >{/if}{/if}
               </div>{/if}

@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 
+/** What the server answers when a version is chosen; it is not the workflow. */
+const receipt = (stageKey: string, artifactId: string, revision: number) => ({
+  stage_key: stageKey,
+  artifact_id: artifactId,
+  revision,
+  restored: { [stageKey]: artifactId },
+  cleared: []
+});
+
 async function signIn(page: Page) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
@@ -316,7 +325,9 @@ test('earlier subtitle columns are read-only until used as the output, and stale
       });
       selected = String(body.artifact_id);
       selectionRevision += 1;
-      await route.fulfill({ json: workflowPayload() });
+      await route.fulfill({
+        json: receipt('translate', selected, selectionRevision)
+      });
     }
   );
   await page.route(`**${endpoint}/subtitles/catalog`, (route) =>
@@ -544,7 +555,9 @@ test('using an earlier version blocks switching while pending and a failed refre
       selected = String(body.artifact_id);
       selectionRevision += 1;
       failNextReview = true;
-      await route.fulfill({ json: workflowPayload() });
+      await route.fulfill({
+        json: receipt('translate', selected, selectionRevision)
+      });
     }
   );
   await page.route(`**${endpoint}/subtitles/catalog`, (route) =>
@@ -780,7 +793,9 @@ test('a failed workflow refresh after selecting a version keeps the selection', 
       selected = String(body.artifact_id);
       selectionRevision += 1;
       failWorkflow = true;
-      await route.fulfill({ json: workflowPayload() });
+      await route.fulfill({
+        json: receipt('translate', selected, selectionRevision)
+      });
     }
   );
   await page.route(`**${endpoint}/subtitles/catalog`, (route) =>

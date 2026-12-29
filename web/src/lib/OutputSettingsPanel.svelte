@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { changedSettings } from './settings-changes';
+  import { withEdits } from './settings-changes';
   import { projectLinkUrl } from './project-link-context';
   import { errorMessage } from './errors';
   import {
@@ -312,18 +312,17 @@
     nextAudioDraft: Record<string, unknown>,
     caught: unknown
   ) {
-    const mine = changedSettings(nextDraft, settings?.override ?? {});
-    const mineAudio = changedSettings(
-      nextAudioDraft,
-      audioSettings?.override ?? {}
-    );
+    const [before, beforeAudio] = JSON.parse(opened) as [
+      Record<string, unknown>,
+      Record<string, unknown>
+    ];
     try {
       await load();
     } catch {
       return caught;
     }
-    draft = { ...draft, ...mine };
-    audioDraft = { ...audioDraft, ...mineAudio };
+    draft = withEdits(draft, before, nextDraft);
+    audioDraft = withEdits(audioDraft, beforeAudio, nextAudioDraft);
     return new Error(
       'These settings were changed elsewhere in the meantime. The new values are shown with your changes. Look at them and try again.'
     );
@@ -609,6 +608,7 @@
       }
       draft = sanitizeOutput({ ...settings.override });
       audioDraft = sanitizeAudio({ ...audioSettings!.override });
+      opened = contents();
       message = audiobookWorkspace
         ? 'Saved as workspace defaults. The title, album and cover stay with this book.'
         : 'Saved as workspace defaults for compatible outputs.';

@@ -1158,7 +1158,7 @@ def test_missing_overwrite_revision_returns_fixed_428_before_resource_lookup(
     assert _error_signature(response) == (
         428,
         "precondition_required",
-        "Reload the page and try replacing the project again.",
+        "The current overwrite_revision is required to replace a project.",
     )
 
 

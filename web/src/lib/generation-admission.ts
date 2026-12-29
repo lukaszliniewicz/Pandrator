@@ -38,10 +38,14 @@ function saveAttempt(storageKey: string, value: SavedAttempt) {
     /* In-memory retry remains. */
   }
 }
-function clearAttempt(storageKey: string) {
-  attempts.delete(storageKey);
+/** Forget one attempt; another tab may have started its own since. */
+function clearAttempt(storageKey: string, key: string) {
+  // Both places are looked at on their own: the other tab's attempt stands in
+  // the storage while this tab still remembers the finished one.
+  if (attempts.get(storageKey)?.key === key) attempts.delete(storageKey);
   try {
-    localStorage.removeItem(storageKey);
+    const stored = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    if (stored?.key === key) localStorage.removeItem(storageKey);
   } catch {
     /* Storage is optional. */
   }
@@ -87,18 +91,19 @@ export async function admitGeneration(
     saved = { signature, key: headers['Idempotency-Key'] };
     saveAttempt(storageKey, saved);
   }
+  const { key } = saved;
   if (!saved.jobId) {
     const receipt = await apiJson<{ job_id: string }>(target, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Idempotency-Key': saved.key
+        'Idempotency-Key': key
       },
       body: JSON.stringify(body),
       signal: options.signal
     }).catch((caught) => {
       // A refusal ends this attempt; pressing the button again asks anew.
-      if (wasAnswered(caught)) clearAttempt(storageKey);
+      if (wasAnswered(caught)) clearAttempt(storageKey, key);
       throw caught;
     });
     if (!receipt.job_id)
@@ -128,11 +133,11 @@ export async function admitGeneration(
         '/api/v1/generation-runs/' + encodeURIComponent(runId),
         { signal: options.signal }
       );
-      clearAttempt(storageKey);
+      clearAttempt(storageKey, key);
       return run;
     }
     if (['failed', 'canceled', 'cancelled', 'succeeded'].includes(job.status)) {
-      clearAttempt(storageKey);
+      clearAttempt(storageKey, key);
       const error = (result?.error ?? result) as
         { code?: string; message?: string; details?: unknown } | undefined;
       throw new ApiError(

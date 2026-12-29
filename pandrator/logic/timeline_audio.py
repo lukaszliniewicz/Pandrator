@@ -38,14 +38,19 @@ def timeline_audio_filter(existing: str | None = None) -> str:
     return f"{TIMELINE_AUDIO_FILTER},{existing}" if existing else TIMELINE_AUDIO_FILTER
 
 
-def timeline_video_null_output(source: str | os.PathLike[str]) -> list[str]:
+def timeline_video_null_output(
+    source: str | os.PathLike[str], *, limit_seconds: float | None = None
+) -> list[str]:
     """Additional output that keeps the picture in use for discontinuous formats.
 
     Append these arguments after the destination of the command's main output,
     so they only affect the null output. ``0:v:0?`` is optional so an audio-only
     file in one of these containers has no picture to map and still succeeds.
+    ``limit_seconds`` ends it with the main output, whose own limit does not
+    hold for it: a short excerpt would read the rest of the recording.
     """
 
     if not needs_picture_in_use(source):
         return []
-    return ["-map", "0:v:0?", "-c", "copy", "-f", "null", "-"]
+    limit = [] if limit_seconds is None else ["-t", f"{limit_seconds:.3f}"]
+    return [*limit, "-map", "0:v:0?", "-c", "copy", "-f", "null", "-"]

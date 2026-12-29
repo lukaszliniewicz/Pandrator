@@ -1069,6 +1069,8 @@ class SourceCleaningDispatchRunService:
                     raise DispatchError(
                         "not_found", "Source-cleaning dispatch run not found.", 404
                     )
+                # It may have been ended while the text was read.
+                require_active_editing_run(run, "source-cleaning")
                 source, _source_path = self._verify_pinned_source(session, run)
                 existing_count = int(
                     session.scalar(

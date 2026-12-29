@@ -103,7 +103,12 @@
             <a
               class="font-semibold underline"
               href={`/sessions/${encodeURIComponent(sessionId)}/generation`}
-              >Check the spoken wording and delivery</a
+              onclick={(event) => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                // The page would open with the audio version looked at last.
+                event.preventDefault();
+                openSpeechPlanEditor(sessionId);
+              }}>Check the spoken wording and delivery</a
             >, then choose Mark reviewed.
           {/if}
         </p>

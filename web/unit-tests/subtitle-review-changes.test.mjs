@@ -131,3 +131,105 @@ test('a translation opens beside its source, and then as it was left', () => {
   assert.deepEqual(open('de-1'), ['de-1']);
   delete globalThis.localStorage;
 });
+
+const change = (start_ms, before, after, more = {}) => {
+  const values = (fields) => ({
+    text: 'Text',
+    speaker: '',
+    start_ms,
+    end_ms: start_ms + 1000,
+    starts_new_turn: false,
+    review_state: 'clear',
+    review_note: '',
+    ...fields
+  });
+  return {
+    id: 'p000002',
+    unit: 'passage',
+    kind: 'changed',
+    number: 2,
+    before: before && values(before),
+    after: after && values(after),
+    ...more
+  };
+};
+
+test('a passage number that names another passage now is not taken for the same', () => {
+  const note = change(1000, {}, { review_note: 'Check Second' });
+  assert.equal(
+    review.matchingRecord(note, [cue('p000002', 3000, 'Third')]),
+    undefined
+  );
+  assert.equal(
+    review.matchingRecord(note, [
+      cue('p000001', 1000, 'Second'),
+      cue('p000002', 3000, 'Third')
+    ])?.text,
+    'Second'
+  );
+});
+
+test('a passage that was deleted and is still there is not done', () => {
+  const removed = change(1000, {}, undefined, { kind: 'deleted' });
+  assert.equal(review.isPutBack(removed, cue('p000002', 1000, 'Text')), false);
+});
+
+test('changes made in turn become one, field by field', () => {
+  const first = change(1000, { text: 'A' }, { text: 'B', speaker: 'Ann' });
+  const second = change(1000, { text: 'B' }, { text: 'C' });
+  const elsewhere = change(9000, {}, { text: 'Z' });
+  const records = [
+    { ...cue(second.id, 1000, 'B'), end_ms: second.before.end_ms },
+    cue('far', 9000, 'Y')
+  ];
+  const merged = review.mergeChanges([first, elsewhere], [second], records);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0], elsewhere);
+  assert.deepEqual(
+    [merged[1].before.text, merged[1].after.text, merged[1].after.speaker],
+    ['B', 'C', 'Ann']
+  );
+  // The same number in another document is something else.
+  assert.equal(
+    review.mergeChanges(
+      [{ ...first, document: 'source' }],
+      [{ ...second, document: 'translation' }],
+      records
+    ).length,
+    2
+  );
+});
+
+test('changes of two captions that overlap both stay', () => {
+  const span = (id, start_ms, text) => ({
+    ...cue(id, start_ms, text),
+    end_ms: start_ms + 2000
+  });
+  const version = (one, two, id) =>
+    payload([span(`${id}-a`, 1000, one), span(`${id}-b`, 2000, two)]);
+  const draftOf = (saved, draft) => [
+    review.reviewChanges(draft, review.reviewContent(saved), 'v1'),
+    review.savedRecords(draft, review.reviewContent(saved), 'v1')
+  ];
+  const [first] = draftOf(
+    version('A', 'B', 'old'),
+    version('A, mine', 'B', 'old')
+  );
+  const [second, records] = draftOf(
+    version('A', 'B', 'new'),
+    version('A', 'B, mine', 'new')
+  );
+  const both = review.mergeChanges(first, second, records);
+  assert.deepEqual(
+    both.map((change) => change.after.text),
+    ['A, mine', 'B, mine']
+  );
+  const [again] = draftOf(
+    version('A', 'B', 'new'),
+    version('A, better', 'B', 'new')
+  );
+  assert.deepEqual(
+    review.mergeChanges(first, again, records).map((item) => item.after.text),
+    ['A, better']
+  );
+});

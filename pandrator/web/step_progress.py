@@ -19,7 +19,9 @@ class StepProgress:
         self._value = max(0.0, min(1.0, float(value)))
         self._step = step
         self._detail: str | None = None
-        self._lock = threading.Lock()
+        # Held while a report is handed on, too: a heartbeat and the step after it
+        # arrive in the order in which they happened.
+        self._lock = threading.RLock()
 
     def __call__(self, value: float | None = None, detail: str | None = None) -> None:
         with self._lock:
@@ -29,8 +31,7 @@ class StepProgress:
                 self._value = min(1.0, self._value + self._step)
             if detail is not None:
                 self._detail = detail
-            report = (self._value, self._detail)
-        self._progress(*report)
+            self._progress(self._value, self._detail)
 
     def beat(self, detail: str | None = None, *, ceiling: float = 1.0) -> None:
         """Show that the current step still runs, without passing its ceiling."""
@@ -39,8 +40,7 @@ class StepProgress:
             self._value = max(self._value, min(ceiling, self._value + self._step))
             if detail is not None:
                 self._detail = detail
-            report = (self._value, self._detail)
-        self._progress(*report)
+            self._progress(self._value, self._detail)
 
 
 @contextmanager

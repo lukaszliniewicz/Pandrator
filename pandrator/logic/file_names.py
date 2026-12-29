@@ -21,12 +21,14 @@ def safe_file_stem(
     Windows keeps for a device gets an underscore, and the caps never cut a
     character in two.
     """
-    text = unicodedata.normalize("NFC", str(value or "").strip())
     kept = "".join(
         character
-        for character in re.sub(r"\s+", "_", text)
+        for character in re.sub(r"\s+", "_", str(value or "").strip())
         if character not in _FORBIDDEN and unicodedata.category(character)[0] not in "CZ"
-    ).strip("._-")
+    )
+    # After the filter: letters that stood apart may form one now, and the name of a
+    # name has to be that name.
+    kept = unicodedata.normalize("NFC", kept).strip("._-")
     kept = kept[:max_chars].encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
     kept = kept.rstrip("._-")
     if not kept:

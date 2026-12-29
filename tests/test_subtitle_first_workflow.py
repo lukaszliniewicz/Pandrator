@@ -437,6 +437,36 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         cues = parse_subtitle_source("WEBVTT\n\ncue-one\n00:01.000 --> 00:03.000 align:start\nHello, world!\n", "vtt")
         self.assertEqual([(cue.start_ms, cue.end_ms, cue.text) for cue in cues], [(1000, 3000, "Hello, world!")])
 
+    def test_a_vtt_caption_keeps_an_arrow_and_the_words_before_a_colon(self):
+        cues = parse_subtitle_source(
+            "WEBVTT\n\n00:01.000 --> 00:02.000\n<v Ann>Warning: home --&gt; away\n\n"
+            "00:03.000 --> 00:04.000\n<v Ann>Warning: second\n",
+            "vtt",
+        )
+        self.assertEqual(
+            [("Ann", "Warning: home --> away"), ("Ann", "Warning: second")],
+            [(cue.speaker, cue.text) for cue in cues],
+        )
+
+    def test_a_drive_without_hard_links_keeps_a_file_written_in_between(self):
+        from pandrator.web.subtitle_sources import _publish_subtitle_derivative
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "imported.srt"
+
+            def refuse(*_args):
+                destination.write_text("somebody else", encoding="utf-8")
+                raise PermissionError("no hard links")
+
+            with (
+                patch("pandrator.web.subtitle_sources.os.link", side_effect=refuse),
+                patch("pandrator.web.subtitle_sources.os.rename", side_effect=refuse),
+                self.assertRaises(ValueError),
+            ):
+                _publish_subtitle_derivative(destination, "mine")
+            self.assertEqual("somebody else", destination.read_text(encoding="utf-8"))
+            self.assertEqual([destination], list(Path(directory).iterdir()))
+
     def test_two_cue_vtt_upload_is_idempotent_and_flows_through_correction_and_translation(self):
         session_id = self.create_session("subtitles")
         uploaded = self.upload(session_id, VTT, "source.vtt")

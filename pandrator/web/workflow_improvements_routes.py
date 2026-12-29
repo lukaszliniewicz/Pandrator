@@ -127,7 +127,7 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
             return error_response("validation_error", "Language must be at most 40 characters.", 422)
         session_id = request.args.get("session_id")
         if session_id is not None and not 1 <= len(session_id) <= 80:
-            return error_response("validation_error", "Project ID must be between 1 and 80 characters.", 422)
+            return error_response("validation_error", "session_id must be between 1 and 80 characters.", 422)
         try:
             return jsonify(evidence_choices(
                 services.database, services.paths, context.guards.access_context(),

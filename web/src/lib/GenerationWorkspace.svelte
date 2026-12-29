@@ -140,7 +140,24 @@
   const simpleMode = $derived(projectInterface?.mode === 'simple');
   const isVoiceover = $derived(workflowKind === 'voiceover');
   const workspaceState = useGenerationWorkspace(untrack(() => sessionId));
-  const preferences = workspaceState.preferences;
+  /** A segment named in the address, counted from 0. */
+  const addressOrdinal = untrack(() => {
+    const number = Number(page.url.searchParams.get('segment'));
+    return Number.isInteger(number) && number > 0 ? number - 1 : null;
+  });
+  // The address comes before the place, the filter and the search of the last visit.
+  const preferences: typeof workspaceState.preferences =
+    workspaceState.preferences && addressOrdinal !== null
+      ? {
+          ...workspaceState.preferences,
+          filter: 'all',
+          searchQuery: '',
+          selectedRow: '',
+          selectedRows: [],
+          anchorId: '',
+          startOrdinal: Math.max(0, addressOrdinal - 10)
+        }
+      : workspaceState.preferences;
   const editingEntry = untrack(
     () =>
       page.url.searchParams.get('mode') === 'editing' ||
@@ -277,6 +294,7 @@
     ordinal: (preferences?.startOrdinal ?? 0) + 10
   };
   let segmentTable = $state<{
+    stopReveal: () => void;
     restoreSegment: (id: string) => void;
     editSegmentText: (
       id: string,
@@ -1431,14 +1449,8 @@
     }
   }
 
-  /** A segment named in the address, counted from 0. */
-  const addressOrdinal = untrack(() => {
-    const number = Number(page.url.searchParams.get('segment'));
-    return Number.isInteger(number) && number > 1 ? number - 1 : 0;
-  });
-  const firstOrdinal = preferences
-    ? preferences.startOrdinal
-    : Math.max(0, addressOrdinal - 10);
+  const firstOrdinal =
+    preferences?.startOrdinal ?? Math.max(0, (addressOrdinal ?? 0) - 10);
 
   async function applyLoadResult(result: GenerationLoadResult) {
     if (result.discarded) return;
@@ -2164,6 +2176,7 @@
       // A press counts on the scroll bar itself only.
       if (event.type === 'pointerdown' && event.target !== root) return;
       followPlayback = false;
+      segmentTable?.stopReveal();
     };
     const signs = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
     for (const sign of signs)
@@ -2235,7 +2248,10 @@
     }
     // Starting the playlist takes over audibility: drop any mounted row
     // preview so the previous take stops with its unmounted element.
-    if (!playback.active) previewSegmentId = '';
+    if (!playback.active) {
+      previewSegmentId = '';
+      workspaceState.playFromList();
+    }
     playback.toggle(selectedRow);
   }
 
@@ -2243,6 +2259,7 @@
     // Controller playback (keyboard shortcut, reading view, popovers) also
     // takes over: unmount the row preview so it stops.
     previewSegmentId = '';
+    workspaceState.playFromList();
     const queued = workspaceState.items.find(
       (candidate) => candidate.id === item.id
     );

@@ -138,6 +138,9 @@ def _select_narrow_assemblies(query: Select[Any], session: Session) -> list[Outp
 
 #: Regroup statuses that inspected no group at all. Each carries an explicit
 #: reason in the receipt; the fallback keeps older receipts readable.
+# What a run is while somebody waits for it.
+_WORKING = frozenset({"queued", "running", "pausing", "pause_requested", "cancel_requested"})
+
 _REGROUP_SKIP_REASONS = {
     "skipped_no_source_run": "no_source_run",
     "skipped_active_plan_changed": "active_plan_changed",
@@ -744,8 +747,7 @@ class GenerationHistoryReader:
                     candidate
                     for candidate in index_runs
                     if candidate.output_generation_run_id
-                    and candidate.status
-                    in {"queued", "running", "pausing", "cancel_requested"}
+                    and candidate.status in _WORKING
                 ),
                 None,
             )
@@ -782,14 +784,24 @@ class GenerationHistoryReader:
                         return history.root.id
                     return None
 
-                roots = [run for run in selected if parent_of(run) is None]
-                chosen = {run.id for run in roots[:limit]}
-                # Children follow their root even when it was not among the
-                # limited roots; a child whose root is gone stands on its own.
-                for run in index_runs:
-                    if parent_of(run) in chosen:
-                        chosen.add(run.id)
-                selected = [run for run in index_runs if run.id in chosen]
+                def root_of(run: _RunHistoryIndex) -> str:
+                    seen = {run.id}
+                    while (parent := parent_of(by_id[run.id])) and parent not in seen:
+                        seen.add(parent)
+                        run = by_id[parent]
+                    return run.id
+
+                # A child, also a child's child, is listed with its root. A child whose
+                # root is gone stands on its own.
+                root_ids = {run.id: root_of(run) for run in index_runs}
+                roots = [run.id for run in selected if root_ids[run.id] == run.id]
+                chosen = set(roots[:limit])
+                # Work on an old recording is shown while it goes on.
+                chosen.update(
+                    root_ids[run.id] for run in index_runs
+                    if run.status in _WORKING
+                )
+                selected = [run for run in index_runs if root_ids[run.id] in chosen]
                 if not include_repairs:
                     selected = [
                         run for run in selected

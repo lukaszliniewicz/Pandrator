@@ -10,6 +10,7 @@
     initialView = 'references',
     initialService = '',
     initialModel = '',
+    currentModel = '',
     initialVoice = '',
     workspaceId,
     sessionId,
@@ -21,6 +22,7 @@
     initialView?: 'references' | 'prebuilt';
     initialService?: string;
     initialModel?: string;
+    currentModel?: string;
     initialVoice?: string;
     workspaceId?: string;
     sessionId?: string;
@@ -78,6 +80,7 @@
           {initialView}
           {initialService}
           {initialModel}
+          {currentModel}
           {initialVoice}
           workspaceId={selectedWorkspaceId}
           {sessionId}

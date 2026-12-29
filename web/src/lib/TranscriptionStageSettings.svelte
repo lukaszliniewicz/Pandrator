@@ -8,6 +8,8 @@
   import VadModelSelect from './VadModelSelect.svelte';
   import { type StageSettingsDraft } from './stage-settings-draft.svelte';
   import {
+    hasConnection,
+    isCloudEngine,
     sttLanguageProblem,
     sttLanguageOptions
   } from './stt-language-policy';
@@ -45,13 +47,9 @@
     (capabilities?.stt?.compute_backends ?? []).includes(name);
 
   const hasSttConnection = (engine: string) =>
-    sttCatalogue.services.some(
-      (service) =>
-        service.id.replaceAll('-', '_') === engine.replaceAll('-', '_')
-    );
+    hasConnection(engine, sttCatalogue);
 
-  const isCloudStt = (engine: string) =>
-    engine.startsWith('azure_mai_transcribe_') || hasSttConnection(engine);
+  const isCloudStt = (engine: string) => isCloudEngine(engine, sttCatalogue);
 
   const sttOptionLabel = (engineId: string, label: string, timing: string) => {
     const info = capabilities?.stt?.models?.[engineId] ?? {};

@@ -417,18 +417,21 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         cls.ffprobe = shutil.which("ffprobe")
         if not cls.ffmpeg or not cls.ffprobe:
             raise unittest.SkipTest("FFmpeg and FFprobe are required")
-        cls.features = {
+        # conda-forge's FFmpeg for Windows burns no subtitles, so the program looks for
+        # one that does.
+        cls.burning_ffmpeg = ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles()
+        cls.encoders = {
             line.split()[1]
-            for option in ("-encoders", "-filters")
             for line in subprocess.run(
-                [cls.ffmpeg, "-hide_banner", option], capture_output=True, text=True, timeout=30
+                [cls.ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=30
             ).stdout.splitlines()
             if len(line.split()) > 1
         }
 
-    def need(self, *features):
-        """The FFmpeg that conda-forge builds for Windows burns no subtitles."""
-        if missing := sorted(set(features) - self.features):
+    def need_to_burn(self, *encoders):
+        if not self.burning_ffmpeg:
+            self.skipTest("No FFmpeg here burns subtitles")
+        if missing := sorted(set(encoders) - self.encoders):
             self.skipTest(f"This FFmpeg has no {', '.join(missing)}")
 
     def run_ffmpeg(self, command):
@@ -462,7 +465,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         )
 
     def test_odd_size_vp9_burned_transcoded_and_edited_with_real_ffmpeg(self):
-        self.need("subtitles", "libvpx-vp9")
+        self.need_to_burn("libvpx-vp9")
         import tempfile
 
         with tempfile.TemporaryDirectory() as directory:
@@ -474,7 +477,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             for name, command in (
                 ("burned", video_muxing.build_add_subtitles_command(
                     str(source), str(srt), str(root / "burned.mp4"),
-                    ffmpeg_executable=self.ffmpeg, video_resolution="source",
+                    ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
                 )),
                 ("transcoded", video_muxing.build_video_transcode_command(
                     str(source), str(root / "transcoded.mp4"),
@@ -494,7 +497,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
                     self.assertEqual("yuv420p", stream["pix_fmt"])
 
     def test_ten_bit_source_uses_h264_nvenc_and_amf_pixel_format(self):
-        self.need("subtitles", "libx265")
+        self.need_to_burn("libx265")
         import tempfile
 
         for encoder in ("h264_nvenc", "h264_amf", "hevc_nvenc", "hevc_amf", "h264_qsv", "hevc_qsv"):
@@ -516,7 +519,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.make_video(source, size="160x120", pix_fmt="yuv420p10le", codec="libx265")
             command = video_muxing.build_add_subtitles_command(
                 str(source), str(root / "captions.srt"), str(output),
-                ffmpeg_executable=self.ffmpeg, video_resolution="source",
+                ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
             )
             self.write_srt(root / "captions.srt")
             self.run_ffmpeg(command)
@@ -524,7 +527,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.assertEqual("yuv420p", stream["pix_fmt"])
 
     def test_burned_subtitles_in_an_apostrophe_folder_with_real_ffmpeg(self):
-        self.need("subtitles")
+        self.need_to_burn()
         import tempfile
 
         with tempfile.TemporaryDirectory() as directory:
@@ -537,7 +540,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.write_srt(srt)
             command = video_muxing.build_add_subtitles_command(
                 str(source), str(srt), str(output),
-                ffmpeg_executable=self.ffmpeg, video_resolution="source",
+                ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
             )
             self.run_ffmpeg(command)
             self.assertTrue(output.is_file() and output.stat().st_size > 0)

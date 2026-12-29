@@ -729,7 +729,7 @@
             }
           }}
           placeholder="Voice ID"
-          class="field mt-0 min-w-0 flex-1"
+          class="input mt-0 min-w-0 flex-1"
         /><button onclick={addCatalogueVoice} class="btn btn-secondary"
           ><Plus size={14} /> Add</button
         >

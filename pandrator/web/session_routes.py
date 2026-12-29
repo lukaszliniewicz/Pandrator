@@ -142,7 +142,7 @@ def register_session_lifecycle_routes(
         if payload.overwrite_session_id is not None and payload.overwrite_revision is None:
             return error_response(
                 "precondition_required",
-                "Reload the page and try replacing the project again.",
+                "The current overwrite_revision is required to replace a project.",
                 428,
             )
         idempotency_key, idempotency_error = mutation_idempotency_key()
@@ -650,7 +650,7 @@ def register_session_lifecycle_routes(
         except ValueError:
             return error_response(
                 "precondition_required",
-                "The project changed in another client. Reload the page and try again.",
+                "If-Match must contain the current project revision.",
                 428,
             )
         try:
@@ -695,7 +695,7 @@ def register_session_lifecycle_routes(
         except ValueError:
             return error_response(
                 "precondition_required",
-                "The project changed in another client. Reload the page and try again.",
+                "If-Match must contain the current project revision.",
                 428,
             )
         try:

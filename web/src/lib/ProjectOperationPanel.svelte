@@ -271,6 +271,11 @@
     }
   }
   type Child = ProjectOperation['children'][number];
+  const LOOK_BUTTONS: Record<string, string> = {
+    translate: 'Translate selected',
+    generate: 'Generate selected',
+    export: 'Export selected'
+  };
   /** What a preview would do, or how far the work is, in words. */
   function childState(child: Child) {
     if (operation?.status === 'preview' && child.eligible) return 'Ready';
@@ -301,6 +306,20 @@
       ? `${all} speech ${total === 1 ? 'block is' : 'blocks are'} spoken.`
       : `${due.toLocaleString()} of ${all} speech blocks ${due === 1 ? 'is' : 'are'} spoken; the others have a recording.`;
   }
+  /** Who gets the text of this language, by name and address. */
+  function sentTo(child: Child) {
+    if (!child.eligible) return '';
+    const services = (child.preview?.external_services ?? []).map((service) =>
+      [service.provider, service.base_url && `(${service.base_url})`]
+        .filter(Boolean)
+        .join(' ')
+    );
+    return [...new Set(services)].filter(Boolean).join(', ');
+  }
+  const warningsOf = (child: Child) =>
+    (child.eligible ? (child.preview?.warnings ?? []) : []).filter(
+      (warning) => typeof warning === 'string'
+    );
   const languageCount = (count: number) =>
     count === 1 ? 'one language' : `${count} languages`;
   const heading = $derived(
@@ -343,7 +362,7 @@
       (
         {
           external_provider:
-            'Allow the listed external providers to receive these inputs',
+            'Allow the services named above to receive the text',
           estimated_cost_unknown:
             'Accept that the provider cost estimate is unavailable',
           destructive_rerun: 'Accept the listed replacement of current results'
@@ -389,13 +408,13 @@
       type="button"
       class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
       disabled={busy || !selected.length}
-      onclick={() => preview('translate')}>Translate selected</button
+      onclick={() => preview('translate')}>{LOOK_BUTTONS.translate}</button
     >
     <button
       type="button"
       class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
       disabled={busy || !selected.length}
-      onclick={() => preview('generate')}>Generate selected</button
+      onclick={() => preview('generate')}>{LOOK_BUTTONS.generate}</button
     >
     <label class="text-sm"
       >Speech <select class="input" bind:value={speechMode} disabled={busy}
@@ -415,7 +434,7 @@
       type="button"
       class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
       disabled={busy || !selected.length}
-      onclick={() => preview('export')}>Export selected</button
+      onclick={() => preview('export')}>{LOOK_BUTTONS.export}</button
     >
   </div>
   {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
@@ -433,8 +452,12 @@
         >
       </div>
       {#if operation.status === 'preview'}<p class="muted mt-2 text-sm">
-          {#if operation.expired}This look is too old to start from. Press the
-            button above once more.{:else}You can start it from here until
+          {#if operation.expired}This look is too old to start from. {LOOK_BUTTONS[
+              operation.action
+            ]
+              ? `Press “${LOOK_BUTTONS[operation.action]}” once more.`
+              : 'Look at the outputs once more.'}{:else}You can start it from
+            here until
             {new Date(operation.expires_at).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit'
@@ -455,6 +478,14 @@
             {#if blockCount(child)}<p class="muted mt-1">
                 {blockCount(child)}
               </p>{/if}
+            {#if operation.status === 'preview'}
+              {#if sentTo(child)}<p class="muted mt-1 break-words">
+                  Sent to {sentTo(child)}.
+                </p>{/if}
+              {#each warningsOf(child) as warning (warning)}<p class="mt-1">
+                  {warning}
+                </p>{/each}
+            {/if}
             {#if child.reason || child.error?.message}<p
                 class={child.state === 'existing'
                   ? 'muted mt-1'

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
+  import { withEditsInside } from './settings-changes';
   import { ArrowRight, X } from '@lucide/svelte';
   import { sessionApi } from './domain-api';
   import type { OutcomePlan, SessionRecord } from './api-models';
@@ -56,24 +58,35 @@
     const current = payload;
     if (!current) return;
     transformations[key] = enabled;
-    if (key === 'translate') {
-      if (enabled && transformations.generate_audio)
-        current.value.inputs.generation = 'translation';
-      if (!enabled && current.value.inputs.generation === 'translation')
-        current.value.inputs.generation = transformations.correct
-          ? 'correction'
-          : 'source';
-    }
+    if (key === 'translate' && enabled && transformations.generate_audio)
+      current.value.inputs.generation = 'translation';
     if (key === 'generate_audio' && enabled && transformations.translate)
       current.value.inputs.generation = 'translation';
-    if (key === 'correct' && !enabled) {
-      if (current.value.inputs.translation === 'correction')
-        current.value.inputs.translation = 'source';
-      if (current.value.inputs.generation === 'correction')
-        current.value.inputs.generation = transformations.translate
-          ? 'translation'
-          : 'source';
-    }
+    if ((key === 'translate' || key === 'correct') && !enabled)
+      takeInputsThatExist();
+  }
+
+  /** A step that is off gives nothing the next ones could work from. */
+  function takeInputsThatExist() {
+    const inputs = payload?.value.inputs;
+    if (!inputs) return;
+    const { correct, translate } = transformations;
+    if (inputs.translation === 'correction' && !correct)
+      inputs.translation = 'source';
+    if (inputs.generation === 'correction' && !correct)
+      inputs.generation = translate ? 'translation' : 'source';
+    if (inputs.generation === 'translation' && !translate)
+      inputs.generation = correct ? 'correction' : 'source';
+  }
+
+  /** Subtitles have no switches for speech, so none may stay on unseen. */
+  function withoutSpeech() {
+    deliverables.voiceover = false;
+    transformations.generate_audio = false;
+    transformations.rvc = false;
+    transformations.deterministic_normalization = false;
+    transformations.llm_tts_document_optimization = false;
+    transformations.llm_tts_optimization = false;
   }
 
   function setWorkflowKind(kind: 'subtitles' | 'voiceover') {
@@ -82,12 +95,7 @@
     deliverables.audiobook = false;
     if (kind === 'subtitles') {
       deliverables.subtitles = true;
-      deliverables.voiceover = false;
-      transformations.generate_audio = false;
-      transformations.rvc = false;
-      transformations.deterministic_normalization = false;
-      transformations.llm_tts_document_optimization = false;
-      transformations.llm_tts_optimization = false;
+      withoutSpeech();
       payload.value.export = {
         ...(payload.value.export ?? {}),
         mode: 'subtitles',
@@ -126,10 +134,11 @@
     const current = payload;
     if (!current) return;
     saving = true;
+    let stored = false;
     try {
       narrationSettings?.validate();
       if (session)
-        await sessionApi.update(sessionId, session.revision, {
+        session = await sessionApi.update(sessionId, session.revision, {
           source_language: sourceLanguage,
           target_language: transformations.translate ? targetLanguage : null
         });
@@ -166,39 +175,71 @@
           nextOutput
         );
       }
-      await sessionApi.updateOutcome(sessionId, current.revision, {
-        ...current.value,
-        export: {
-          ...(current.value.export ?? {}),
-          target_language: targetLanguage
+      const saved = await sessionApi.updateOutcome(
+        sessionId,
+        current.revision,
+        {
+          ...current.value,
+          export: {
+            ...(current.value.export ?? {}),
+            target_language: targetLanguage
+          }
         }
-      });
+      );
+      current.revision = saved.revision;
+      stored = true;
       await narrationSettings?.persist();
       onsaved();
       onclose();
     } catch (caught) {
       error = errorMessage(caught);
-      await refreshRevisions();
+      if (caught instanceof ApiError && caught.status === 409)
+        await putOnNewValues();
+      // The project moved on with what was stored; the next press starts from there.
+      else if (stored)
+        session = await sessionApi.get(sessionId).catch(() => session);
     } finally {
       saving = false;
     }
   }
 
   /**
-   * Saving is up to four writes. After a failure the first ones have raised
-   * their revision, so the next press needs the new ones; the choices stay.
+   * Somebody else saved the workflow in the meantime. What was changed here is
+   * put on top of the new values, so that the next press saves both.
    */
-  async function refreshRevisions() {
+  async function putOnNewValues() {
+    const [before, beforeSource, beforeTarget] = JSON.parse(openedWith);
+    const mine = $state.snapshot(payload?.value ?? {});
+    const mySource = sourceLanguage;
+    const myTarget = targetLanguage;
     try {
-      const [outcome, project] = await Promise.all([
-        sessionApi.outcome(sessionId),
-        sessionApi.get(sessionId)
-      ]);
-      if (payload) payload.revision = outcome.revision;
-      session = project;
+      await load();
     } catch {
       /* The reason above is the one to show. */
+      return;
     }
+    if (!payload) return;
+    payload.value = withEditsInside(
+      $state.snapshot(payload.value),
+      before,
+      mine
+    ) as typeof payload.value;
+    // One choice in two switches: two people can have turned on one each.
+    const merged = payload.value.transformations;
+    if (merged?.llm_tts_document_optimization && merged.llm_tts_optimization) {
+      const document = Boolean(
+        (mine as typeof payload.value).transformations
+          ?.llm_tts_document_optimization
+      );
+      merged.llm_tts_document_optimization = document;
+      merged.llm_tts_optimization = !document;
+    }
+    if (payload.value.workflow_kind === 'subtitles') withoutSpeech();
+    takeInputsThatExist();
+    if (mySource !== beforeSource) sourceLanguage = mySource;
+    if (myTarget !== beforeTarget) targetLanguage = myTarget;
+    error =
+      'This workflow was changed elsewhere in the meantime. The new values are shown with your changes. Look at them and save again.';
   }
 
   const choices = () =>
@@ -226,7 +267,7 @@
     aria-modal="true"
     aria-labelledby="workflow-customizer-title"
   >
-    <div class="min-h-0 flex-1 overflow-y-auto p-7">
+    <div class="min-h-0 flex-1 overflow-y-auto p-7" inert={saving}>
       <header class="flex justify-between">
         <div>
           <h2

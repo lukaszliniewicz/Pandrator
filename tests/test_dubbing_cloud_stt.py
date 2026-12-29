@@ -237,6 +237,28 @@ class CloudSTTTests(unittest.TestCase):
                 }
             )
 
+    def test_phrases_without_a_language_count_for_the_one_of_the_recording(self):
+        def phrase(start_ms, end_ms, locale):
+            word = cloud_stt.TimedWord("word", start_ms, end_ms)
+            return cloud_stt.TimedSegment(
+                "word", start_ms, end_ms, words=(word,),
+                metadata={"locale": locale} if locale else {},
+            )
+
+        transcript = cloud_stt.NormalizedTranscript(
+            segments=(
+                phrase(0, 4000, "en-US"), phrase(4000, 8000, None), phrase(8000, 14000, "fr-FR"),
+            ),
+            source_format="azure",
+            language="en-US",
+        )
+        merged = cloud_stt._merge_chunk_transcripts(
+            [transcript],
+            (cloud_stt.CloudSTTChunk(0, 0, 14000, 0, 14000),),
+            cloud_stt._WavInfo(1, 2, 1000, 14000, "NONE", "not compressed"),
+        )
+        self.assertEqual(merged.language, "en")
+
     def test_azure_request_and_response_conversion_write_canonical_files(self):
         payload = {
             "phrases": [

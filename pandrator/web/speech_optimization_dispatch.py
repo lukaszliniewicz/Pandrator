@@ -38,7 +38,7 @@ from .dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
-from .dispatch_termination import require_active_editing_run
+from .dispatch_termination import require_active_editing_run, require_run_not_withdrawn
 from .generation_cast_runtime import remap_markup
 from .generation_controls import (
     RevisionConflict,
@@ -1539,7 +1539,7 @@ class SpeechOptimizationDispatchRunService:
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
-        require_active_editing_run(run, "speech-optimisation")
+        require_run_not_withdrawn(run, "speech-optimisation")
         try:
             normalized_delta = normalize_context_delta(context_delta)
         except (TypeError, ValueError) as error:
@@ -1567,6 +1567,7 @@ class SpeechOptimizationDispatchRunService:
                 "The dispatch batch already has a different accepted submission.",
                 409,
             )
+        require_active_editing_run(run, "speech-optimisation")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(
