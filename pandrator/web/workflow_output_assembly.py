@@ -498,7 +498,7 @@ def assemble_generation_output(
         AudioAssemblyPart,
         assemble_audio_plan,
         build_audio_assembly_plan,
-        preferred_pcm_format,
+        highest_pcm_format,
     )
     from .media_process import MediaProcessCancelled, probe_audio_stream
 
@@ -743,8 +743,8 @@ def assemble_generation_output(
         staging = tempfile.TemporaryDirectory(prefix=f".assembly-{assembly_id}-", dir=assemblies_dir)
         destination = Path(staging.name) / requested_destination.name
         fade_in_ms, fade_out_ms = _assembly_fades(audio_settings)
-        sample_rate_hz, channels = preferred_pcm_format(
-            loaded[0][3],
+        sample_rate_hz, channels = highest_pcm_format(
+            [item[3] for item in loaded],
             cancel_event=cancel_event,
             before_io=_prove_once,
         )

@@ -11,7 +11,10 @@ from typing import Protocol, cast
 
 from ..media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from ..timeline_audio import timeline_audio_filter, timeline_video_null_output
-from .languages import ffmpeg_subtitle_language_code, subtitle_language_title
+from .languages import (
+    ffmpeg_subtitle_language_code,
+    subtitle_language_title,
+)
 
 
 class _KeepRangeBounds(Protocol):
@@ -120,6 +123,10 @@ def _video_transcode_arguments(
     target_height = VIDEO_RESOLUTION_HEIGHTS[normalized_resolution]
     if target_height is not None:
         filters.append(f"scale=-2:{target_height}:flags=lanczos")
+    else:
+        # libx264/libx265 in yuv420p (and hardware encoders that expect 4:2:0)
+        # refuse odd frame sizes, which browser recordings and phone video have.
+        filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
     filters.extend(extra_filters)
     if normalized_encoder.endswith("_vaapi"):
         resolved_device = str(
@@ -164,6 +171,8 @@ def _video_transcode_arguments(
                 "0",
             ]
         )
+        if normalized_encoder == "h264_nvenc":
+            arguments.extend(["-pix_fmt", "yuv420p"])
     elif normalized_encoder.endswith("_amf"):
         arguments.extend(
             [
@@ -181,6 +190,8 @@ def _video_transcode_arguments(
                 str(normalized_quality),
             ]
         )
+        if normalized_encoder == "h264_amf":
+            arguments.extend(["-pix_fmt", "yuv420p"])
     elif normalized_encoder.endswith("_qsv"):
         arguments.extend(
             [
@@ -725,17 +736,26 @@ def build_multi_soft_subtitle_command(
             command.extend(["-b:a", str(audio_bitrate or "192k")])
     command.extend(["-c:s", "mov_text"])
     for index, track in enumerate(subtitle_tracks):
-        language = ffmpeg_subtitle_language_code(str(track.get("language") or "und"))
-        title = str(track.get("title") or language)
+        track_language = str(track.get("language") or "und")
+        language = ffmpeg_subtitle_language_code(track_language)
+        title = str(
+            track.get("title") or subtitle_language_title(track_language)
+        )
         disposition = "default" if bool(track.get("default")) else "0"
         command.extend(
             [
                 f"-metadata:s:s:{index}",
                 f"language={language}",
-                f"-metadata:s:s:{index}",
-                f"title={title}",
-                f"-metadata:s:s:{index}",
-                f"handler_name={title}",
+                *(
+                    [
+                        f"-metadata:s:s:{index}",
+                        f"title={title}",
+                        f"-metadata:s:s:{index}",
+                        f"handler_name={title}",
+                    ]
+                    if title
+                    else []
+                ),
                 f"-disposition:s:{index}",
                 disposition,
             ]

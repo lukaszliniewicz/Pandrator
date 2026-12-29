@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing import crispasr
 from pandrator.logic.model_acquisition import (
     ModelAcquisitionDenied,
@@ -96,6 +98,30 @@ def test_implicit_vad_denies_when_chunk_choice_and_vad_model_are_absent(
     del command[command.index("--chunk-seconds") : command.index("--chunk-seconds") + 2]
     del command[command.index("--vad-model") : command.index("--vad-model") + 2]
     command.remove("--vad")
+
+    with pytest.raises(ModelAcquisitionDenied):
+        _run(command, _fail_if_run)
+
+
+def test_foxnose_diarization_command_denies_without_acquisition_authority(
+    tmp_path: Path,
+) -> None:
+    command = crispasr.build_command(
+        tmp_path / "audio.wav",
+        tmp_path / "out",
+        {
+            "stt_engine": "whisper",
+            "stt_language": "en",
+            "diarization_enabled": True,
+            "crispasr_vad_enabled": False,
+            "stt_chunk_seconds": 30,
+        },
+        executable="crispasr-test",
+    )
+    model = _model_file(tmp_path / "ggml-large-v3.bin")
+    command[command.index("-m") + 1] = str(model)
+    hf_index = command.index("--hf-repo")
+    del command[hf_index : hf_index + 2]
 
     with pytest.raises(ModelAcquisitionDenied):
         _run(command, _fail_if_run)
@@ -370,3 +396,54 @@ def test_transcribe_explicit_model_path_skips_python_model_prefetch(
         run_func=runner,
     )
     assert Path(result.srt_path).is_file()
+
+
+@pytest.mark.usefixtures("host_model_acquisition")
+@pytest.mark.parametrize("cancel_during_download", [True, False])
+def test_windows_download_checks_cancel_and_reports_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel_during_download: bool
+) -> None:
+    monkeypatch.setattr(crispasr.platform, "system", lambda: "Windows")
+    cache_dir = tmp_path / "cache"
+    cancel_event = threading.Event()
+    progress: list[tuple[float, str | None]] = []
+
+    class FakeResponse:
+        headers = {"Content-Length": "8"}
+        done = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _size):
+            if self.done:
+                return b""
+            self.done = True
+            if cancel_during_download:
+                cancel_event.set()
+            return b"12345678"
+
+    if cancel_during_download:
+        with pytest.raises(ProcessCancelled):
+            crispasr._prefetch_windows_artifact(
+                {"crispasr_cache_dir": str(cache_dir)},
+                crispasr.CrispASRArtifact("model.gguf", "https://example.invalid/model.gguf"),
+                opener=lambda *_args, **_kwargs: FakeResponse(),
+                cancel_event=cancel_event,
+                progress_callback=lambda value, detail=None: progress.append((value, detail)),
+            )
+        assert not (cache_dir / "model.gguf").exists()
+    else:
+        cached = crispasr._prefetch_windows_artifact(
+            {"crispasr_cache_dir": str(cache_dir)},
+            crispasr.CrispASRArtifact("model.gguf", "https://example.invalid/model.gguf"),
+            opener=lambda *_args, **_kwargs: FakeResponse(),
+            cancel_event=cancel_event,
+            progress_callback=lambda value, detail=None: progress.append((value, detail)),
+        )
+        assert cached == cache_dir / "model.gguf"
+        assert [value for value, _detail in progress] == [1.0, 1.0]
+        assert progress[0][1] == "Downloading model.gguf"

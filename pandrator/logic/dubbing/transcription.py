@@ -501,6 +501,7 @@ def _language_check_metadata(
     cancel_event: threading.Event | None,
     detector: Any,
     detector_unavailable: str | None,
+    used: str | None = None,
 ) -> dict[str, Any]:
     """Detect the language across a finished transcript; never fails the run."""
 
@@ -517,7 +518,7 @@ def _language_check_metadata(
         )
         windows = select_language_check_windows(spans, duration_ms)
         if not windows:
-            return summarize_language_check([])
+            return summarize_language_check([], used=used)
         if detector is None:
             return {
                 "status": "unavailable",
@@ -557,7 +558,7 @@ def _language_check_metadata(
         logger.info("Language check unavailable: every window failed")
         block = {"status": "unavailable", "reason": "language_detection_failed"}
     else:
-        block = summarize_language_check(results)
+        block = summarize_language_check(results, used=used)
     if skipped:
         block["skipped_windows"] = skipped
     if block.get("message"):
@@ -732,6 +733,12 @@ def transcribe_source_file_with_metadata(
             settings=resolved_settings,
             request_func=cloud_request_func,
             session=cloud_session,
+            cancel_event=cancel_event,
+            progress_callback=(
+                (lambda v, d=None: progress_callback(0.22 + 0.60 * v, d))
+                if progress_callback is not None
+                else None
+            ),
             **hook_options,
         )
     elif configured_engine == "qwen3":
@@ -768,6 +775,11 @@ def transcribe_source_file_with_metadata(
             run_func=run_func,
             cancel_event=cancel_event,
             require_word_timestamps=require_word_timestamps,
+            progress_callback=(
+                (lambda v, d=None: progress_callback(0.22 + 0.60 * v, d))
+                if progress_callback is not None
+                else None
+            ),
             **hook_options,
         )
     # Freeze the route before language-aware subtitle composition. Native
@@ -801,6 +813,7 @@ def transcribe_source_file_with_metadata(
             cancel_event=cancel_event,
             detector=detector,
             detector_unavailable=detector_unavailable,
+            used=effective_language,
         )
     if not isinstance(payload.get("metadata"), dict):
         payload["metadata"] = {}

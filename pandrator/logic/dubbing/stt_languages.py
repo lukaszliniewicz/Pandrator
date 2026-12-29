@@ -193,6 +193,14 @@ _LANGUAGE_ALIASES = {"nb": "no", "iw": "he", "jv": "jw"}
 _COMPACT_REGION_ALIASES = {"ptbr": "pt", "zhcn": "zh"}
 _KNOWN_LANGUAGE_CODES = frozenset((*WHISPER_LARGE_V3_LANGUAGE_CODES, *QWEN3_ASR_LANGUAGE_CODES))
 
+#: One alias table per engine family. Pandrator stores canonical codes, so the
+#: family-specific spelling is applied just before an engine call or check.
+STT_ENGINE_LANGUAGE_ALIASES: dict[str, dict[str, str]] = {
+    "azure": {"no": "nb", "tl": "fil"},
+    "whisper": {"fil": "tl", "nb": "no"},
+    "qwen3": {"tl": "fil"},
+}
+
 
 def supported_stt_languages(canonical_engine: str) -> tuple[str, ...] | None:
     """Return authoritative language coverage for a canonical local engine."""
@@ -223,6 +231,19 @@ def normalize_stt_language(language: str | None) -> str:
     return normalized
 
 
+def alias_stt_language(language: str | None, engine_family: str) -> str:
+    """Rewrite a stored source language to the code one engine family expects."""
+
+    normalized = normalize_stt_language(language)
+    if normalized == "auto":
+        return normalized
+    base = normalized.split("-", 1)[0]
+    aliases = STT_ENGINE_LANGUAGE_ALIASES.get(
+        str(engine_family or "").strip().lower(), {}
+    )
+    return aliases[base] if base in aliases else normalized
+
+
 def validate_stt_language(canonical_engine: str, language: str | None) -> str:
     """Normalize and validate one language against authoritative coverage.
 
@@ -245,7 +266,9 @@ def validate_stt_language(canonical_engine: str, language: str | None) -> str:
 __all__ = [
     "PARAKEET_V3_LANGUAGE_CODES",
     "QWEN3_ASR_LANGUAGE_CODES",
+    "STT_ENGINE_LANGUAGE_ALIASES",
     "WHISPER_LARGE_V3_LANGUAGE_CODES",
+    "alias_stt_language",
     "normalize_stt_language",
     "supported_stt_languages",
     "validate_stt_language",

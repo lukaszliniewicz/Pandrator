@@ -322,7 +322,7 @@ def native_media(tmp_path_factory):
         ]
     )
 
-    def probe(path):
+    def probe(path, **_kwargs):
         return json.loads(
             run(
                 [

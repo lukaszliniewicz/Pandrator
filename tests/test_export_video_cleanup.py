@@ -86,7 +86,7 @@ class VideoExportCleanupTests(unittest.TestCase):
             "pandrator.web.export_video._attempt_fast_video_tail", return_value=False
         ))
 
-    def probe(self, path):
+    def probe(self, path, **_kwargs):
         is_video = Path(path).suffix == ".mp4"
         return {
             "duration": 1.0 if is_video else 2.0,

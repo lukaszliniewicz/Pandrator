@@ -16,7 +16,11 @@ from pandrator.logic.dubbing.stt_backends import (
     STT_ENGINE_AUTO,
     normalize_stt_backend,
 )
-from pandrator.logic.dubbing.stt_languages import normalize_stt_language, validate_stt_language
+from pandrator.logic.dubbing.stt_languages import (
+    alias_stt_language,
+    normalize_stt_language,
+    validate_stt_language,
+)
 from pandrator.logic.dubbing.stt_provider_profiles import CLOUD_STT_ENGINE_IDS
 from pandrator.logic.dubbing.stt_routing import STTRoutingError, resolve_stt_route
 
@@ -132,7 +136,7 @@ def _handles(engine: str, language: str, *, word_times: bool) -> bool:
     if engine == "qwen3" and word_times:
         from pandrator.logic.dubbing.qwen_asr import timed_supported_languages
 
-        return language in timed_supported_languages()
+        return alias_stt_language(language, "qwen3") in timed_supported_languages()
     return True
 
 
@@ -217,7 +221,7 @@ def assess_transcription(
     engine = chosen
     if named:
         try:
-            validate_stt_language(chosen, language)
+            validate_stt_language(chosen, alias_stt_language(language, chosen))
             route = resolve_stt_route(
                 settings,
                 require_word_timestamps=word_times,

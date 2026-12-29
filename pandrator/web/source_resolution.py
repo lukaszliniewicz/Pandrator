@@ -11,10 +11,11 @@ from sqlalchemy.orm import Session, load_only, with_expression
 from sqlalchemy.orm.interfaces import LoaderOption
 from sqlalchemy.sql.elements import ColumnElement
 
+from pandrator.logic.source_media import AUDIO_SOURCE_EXTENSIONS as AUDIO_EXTENSIONS
+from pandrator.logic.source_media import VIDEO_SOURCE_EXTENSIONS as VIDEO_EXTENSIONS
+
 from .models import Artifact, SessionSource, SourceAsset
 
-VIDEO_EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".mpeg", ".mpg"})
-AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma"})
 SUBTITLE_EXTENSIONS = frozenset({".srt", ".vtt", ".ass", ".ssa"})
 
 

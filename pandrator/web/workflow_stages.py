@@ -22,7 +22,11 @@ from .models import (
 )
 from .resource_keys import tts_resource_keys
 from .settings_policy import adapt_runtime_settings
-from .source_resolution import PrimarySourceResolution, resolve_primary_source
+from .source_resolution import (
+    PrimarySourceResolution,
+    classify_source,
+    resolve_primary_source,
+)
 from .workflow_stage_types import StageDefinition
 
 WORKFLOW_HISTORY_PREVIEW_LIMIT = 10
@@ -534,21 +538,12 @@ def usable_input(
     ).lower()
     extension = "." + filename.rsplit(".", 1)[-1] if "." in filename else ""
     if definition.key == "transcribe":
-        return extension in {
-            ".mp3",
-            ".wav",
-            ".flac",
-            ".m4a",
-            ".aac",
-            ".ogg",
-            ".opus",
-            ".mp4",
-            ".mkv",
-            ".mov",
-            ".avi",
-            ".webm",
-            ".m4v",
-        }
+        metadata = artifact.metadata_json or {}
+        return classify_source(
+            name=str(metadata.get("original_filename") or artifact.relative_path),
+            kind=str(getattr(artifact, "kind", "") or ""),
+            mime_type=str(getattr(artifact, "mime_type", "") or ""),
+        ) in {"video", "audio"}
     if definition.key in {
         "correct",
         "translate",

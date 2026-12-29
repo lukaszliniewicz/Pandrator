@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .source_resolution import PrimarySourceResolution
@@ -123,6 +124,38 @@ def build_export_contract(
         "source_profile": source.profile,
         "source_resolution": source.resolution,
     }
+
+
+def export_target_audio_format(
+    *, workflow_kind: str, settings: dict[str, Any]
+) -> str | None:
+    """Return the chosen audio format for an export of assembled narration."""
+
+    try:
+        export_mode = normalize_export_mode(
+            settings.get("export_mode"), workflow_kind=workflow_kind
+        )
+    except ValueError:
+        return None
+    if workflow_kind != "audiobook" or export_mode not in {"media", "audio"}:
+        return None
+    return str(settings.get("format") or "wav").strip().lower() or "wav"
+
+
+def assembled_format_refusal(
+    assembled_artifact: Any, requested_format: str | None
+) -> str | None:
+    """Refuse a no-run export whose current assembly has another format."""
+
+    if requested_format is None or assembled_artifact is None:
+        return None
+    suffix = Path(str(assembled_artifact.relative_path or "")).suffix.lower().lstrip(".")
+    if not suffix or suffix == requested_format:
+        return None
+    return (
+        f"This narration was assembled as {suffix.upper()}. "
+        f"Assemble it again to export it as {requested_format.upper()}."
+    )
 
 
 @dataclass(frozen=True, slots=True)

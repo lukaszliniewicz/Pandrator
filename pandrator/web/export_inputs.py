@@ -16,6 +16,8 @@ from .export_audio_version import (
 )
 from .export_contract import (
     ExportContract,
+    assembled_format_refusal,
+    export_target_audio_format,
     export_uses_generated_audio,
     resolve_export_audio_mode,
 )
@@ -367,6 +369,17 @@ def resolve_export_inputs(
         and uses_generated_audio
     ):
         raise ValueError(ambiguous_versions_message(assembled_audio_details))
+    if not selected_run_id and uses_generated_audio:
+        refusal = assembled_format_refusal(
+            selected_audio or (
+                assembled_audio_candidates[0] if len(assembled_audio_candidates) == 1 else None
+            ),
+            export_target_audio_format(
+                workflow_kind=record.workflow_kind, settings=settings
+            ),
+        )
+        if refusal:
+            raise ValueError(refusal)
     # Every workflow, including audiobook, must honor queued export intent.
     # Legacy direct calls without a contract retain their existing behavior.
     contract = (

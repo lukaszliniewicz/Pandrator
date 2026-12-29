@@ -15,19 +15,24 @@ import os
 import re
 import struct
 import tempfile
+import threading
+import time
 import wave
 from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
+from ..cancellable_process import ProcessCancelled
 from .crispasr import CrispASRTranscriptionResult, _BeforeIoOptions
 from .languages import normalize_language_code
-from .stt_languages import normalize_stt_language
+from .stt_languages import alias_stt_language, normalize_stt_language
 from .stt_provider_profiles import (
     AZURE_MAI_TRANSCRIBE_1_5_LOCALES,
     AZURE_MAI_TRANSCRIBE_V2_ENGINES,
@@ -35,11 +40,14 @@ from .stt_provider_profiles import (
     get_stt_provider_profile,
     is_cloud_stt_engine,
 )
+from .text_units import join_fragments
 from .transcript_normalization import NormalizedTranscript, TimedSegment, TimedWord
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 600.0
+MAX_CLOUD_STT_ATTEMPTS = 3
+MAX_RETRY_AFTER_SECONDS = 120.0
 DEFAULT_AZURE_STYLE = "readability"
 DEFAULT_MAX_CHUNK_SECONDS = 90.0 * 60.0
 DEFAULT_MIN_CHUNK_SECONDS = 5.0 * 60.0
@@ -67,6 +75,9 @@ class CloudSTTConfigurationError(CloudSTTError):
 
 class CloudSTTRequestError(CloudSTTError):
     """Raised when the remote service rejects or cannot receive a request."""
+
+    status_code: int | None = None
+    retry_after: float | None = None
 
 
 class CloudSTTResponseError(CloudSTTError):
@@ -601,6 +612,7 @@ def _language_locale(
     raw = str(language or "").strip()
     if raw.casefold() in _AUTO_LANGUAGE_VALUES:
         return None
+    raw = alias_stt_language(raw, "azure")
     lowered = raw.replace("_", "-").casefold()
     raw_locales = (profile or {}).get("supported_locales")
     if not isinstance(raw_locales, (list, tuple)):
@@ -768,11 +780,7 @@ def _azure_span(item: Mapping[str, Any], *, context: str) -> tuple[int, int] | N
             )
         start = round(_number(offset, field=f"{context} offsetMilliseconds"))
         end = start + round(_number(duration, field=f"{context} durationMilliseconds"))
-        if end <= start:
-            raise CloudSTTResponseError(
-                f"Azure response {context} has a non-positive duration."
-            )
-        return start, end
+        return (start, end) if end > start else None
     start_value = item.get("startMilliseconds", item.get("start_ms"))
     end_value = item.get("endMilliseconds", item.get("end_ms"))
     if start_value is None and end_value is None:
@@ -783,16 +791,13 @@ def _azure_span(item: Mapping[str, Any], *, context: str) -> tuple[int, int] | N
         )
     start = round(_number(start_value, field=f"{context} startMilliseconds"))
     end = round(_number(end_value, field=f"{context} endMilliseconds"))
-    if end <= start:
-        raise CloudSTTResponseError(
-            f"Azure response {context} has a non-positive duration."
-        )
-    return start, end
+    return (start, end) if end > start else None
 
 
 def _azure_word(
     item: Mapping[str, Any], *, segment_index: int, word_index: int
-) -> TimedWord:
+) -> TimedWord | str:
+    """The word, or only its text where the service gave it no length."""
     text = str(item.get("word") or item.get("text") or "").strip()
     if not text:
         raise CloudSTTResponseError(
@@ -802,9 +807,7 @@ def _azure_word(
         item, context=f"phrase {segment_index + 1} word {word_index + 1}"
     )
     if span is None:
-        raise CloudSTTResponseError(
-            f"Azure response phrase {segment_index + 1} word {word_index + 1} has no timing."
-        )
+        return text
     excluded = {
         "word",
         "text",
@@ -828,6 +831,38 @@ def _azure_word(
         confidence=normalized_confidence,
         metadata=metadata,
     )
+
+
+def _azure_words(
+    raw_words: list[Mapping[str, Any]],
+    *,
+    segment_index: int,
+    phrase_span: tuple[int, int] | None,
+) -> tuple[TimedWord, ...]:
+    """A word without a length goes with its neighbour, so that no text is lost."""
+    words: list[TimedWord] = []
+    waiting = ""
+    for word_index, item in enumerate(raw_words):
+        word = _azure_word(item, segment_index=segment_index, word_index=word_index)
+        if isinstance(word, TimedWord):
+            if waiting:
+                word = replace(word, text=join_fragments((waiting, word.text)))
+                waiting = ""
+            words.append(word)
+        elif words:
+            words[-1] = replace(
+                words[-1], text=join_fragments((words[-1].text, word))
+            )
+        else:
+            waiting = join_fragments((waiting, word))
+    if waiting and phrase_span is not None:
+        words.append(TimedWord(waiting, *phrase_span))
+    elif waiting:
+        logger.warning(
+            "Azure Speech gave no time for phrase %d, so it is left out.",
+            segment_index + 1,
+        )
+    return tuple(words)
 
 
 def _transcript_profile(
@@ -878,6 +913,7 @@ def parse_azure_response(
         )
 
     segments: list[TimedSegment] = []
+    locale_speaking_ms: dict[str, int] = {}
     for segment_index, phrase in enumerate(phrases):
         if not isinstance(phrase, Mapping):
             raise CloudSTTResponseError(
@@ -885,7 +921,7 @@ def parse_azure_response(
             )
         phrase_text = str(phrase.get("text") or phrase.get("phrase") or "").strip()
         raw_words = phrase.get("words")
-        if raw_words is None:
+        if not raw_words:
             if phrase_text:
                 raise CloudSTTResponseError(
                     f"Azure response phrase {segment_index + 1} contained text but no timed words."
@@ -895,23 +931,26 @@ def parse_azure_response(
             raise CloudSTTResponseError(
                 f"Azure response phrase {segment_index + 1} has malformed words."
             )
-        words = tuple(
-            _azure_word(word, segment_index=segment_index, word_index=word_index)
-            for word_index, word in enumerate(raw_words)
-            if isinstance(word, Mapping)
-        )
-        if len(words) != len(raw_words):
+        if any(not isinstance(word, Mapping) for word in raw_words):
             raise CloudSTTResponseError(
                 f"Azure response phrase {segment_index + 1} has malformed words."
             )
-        if not words:
-            if phrase_text:
-                raise CloudSTTResponseError(
-                    f"Azure response phrase {segment_index + 1} contained text but no timed words."
-                )
-            continue
         phrase_span = _azure_span(phrase, context=f"phrase {segment_index + 1}")
+        words = _azure_words(
+            raw_words, segment_index=segment_index, phrase_span=phrase_span
+        )
+        if not words:
+            continue
         span = phrase_span or (words[0].start_ms, max(word.end_ms for word in words))
+        phrase_locale = str(phrase.get("locale") or "").strip()
+        if phrase_locale:
+            base_locale = normalize_language_code(
+                phrase_locale, default=""
+            ).split("-", 1)[0] or phrase_locale
+            speaking_ms = sum(max(0, word.end_ms - word.start_ms) for word in words)
+            locale_speaking_ms[base_locale] = (
+                locale_speaking_ms.get(base_locale, 0) + speaking_ms
+            )
         metadata = {
             key: deepcopy(value)
             for key, value in phrase.items()
@@ -940,8 +979,6 @@ def parse_azure_response(
                 metadata=metadata,
             )
         )
-    if not segments or not any(segment.words for segment in segments):
-        raise CloudSTTResponseError("Azure Speech returned no real timed words.")
     selected_profile = _transcript_profile(profile, engine=engine)
     selected_engine = str(
         selected_profile.get("id") or STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5
@@ -955,6 +992,10 @@ def parse_azure_response(
         if key not in {"phrases", "text", "displayText"}
     }
     language = str(payload.get("locale") or payload.get("language") or "").strip()
+    if not language and locale_speaking_ms:
+        language = max(
+            locale_speaking_ms, key=lambda code: (locale_speaking_ms[code], code)
+        )
     return NormalizedTranscript(
         segments=tuple(sorted(segments, key=lambda item: (item.start_ms, item.end_ms))),
         source_format="azure-speech-fast-transcription",
@@ -980,10 +1021,13 @@ def _response_json(response: Any) -> Mapping[str, Any]:
         status = 200
     if status >= 400:
         detail = str(getattr(response, "text", "") or "").strip()
-        raise CloudSTTRequestError(
+        error = CloudSTTRequestError(
             f"Azure Speech request failed with HTTP {status}."
             + (f" {detail[:500]}" if detail else "")
         )
+        error.status_code = status
+        error.retry_after = _retry_after_seconds(getattr(response, "headers", None))
+        raise error
     try:
         parser = response.json
         payload = parser() if callable(parser) else parser
@@ -1040,6 +1084,54 @@ def _write_wav_chunk(
         raise CloudSTTConfigurationError(
             f"Source WAV ended while writing chunk {chunk.index}."
         )
+
+
+def _retry_after_seconds(headers: Any) -> float | None:
+    raw = ""
+    if isinstance(headers, Mapping):
+        for key, value in headers.items():
+            if str(key).strip().lower() == "retry-after":
+                raw = str(value or "").strip()
+                break
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(raw)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)
+            seconds = (when - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER_SECONDS)
+
+
+def _retryable_request_error(error: Exception) -> bool:
+    status = getattr(error, "status_code", None)
+    if status is None:
+        return True
+    return status == 429 or 500 <= status < 600
+
+
+def _wait_for_retry(
+    attempt: int,
+    error: Exception,
+    cancel_event: threading.Event | None,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    delay = getattr(error, "retry_after", None)
+    if delay is None:
+        delay = min(2.0 * attempt, MAX_RETRY_AFTER_SECONDS)
+    if cancel_event is not None:
+        if cancel_event.wait(delay):
+            raise ProcessCancelled("Cloud transcription was canceled.")
+    elif delay > 0:
+        sleep(delay)
 
 
 def _submit_azure(
@@ -1172,15 +1264,29 @@ def _merge_chunk_transcripts(
         metadata["chunk_responses"] = [
             deepcopy(transcript.metadata) for transcript in transcripts
         ]
+    language_durations: dict[str, int] = {}
+    for transcript in transcripts:
+        if not transcript.language:
+            continue
+        speaking_ms = sum(
+            max(0, word.end_ms - word.start_ms)
+            for segment in transcript.segments
+            for word in segment.words
+        )
+        language_durations[transcript.language] = (
+            language_durations.get(transcript.language, 0) + speaking_ms
+        )
+    language = (
+        max(language_durations, key=lambda code: (language_durations[code], code))
+        if language_durations
+        else ""
+    )
     return NormalizedTranscript(
         segments=merged_segments,
         source_format=transcripts[0].source_format
         if transcripts
         else "azure-speech-fast-transcription",
-        language=next(
-            (transcript.language for transcript in transcripts if transcript.language),
-            "",
-        ),
+        language=language,
         metadata=metadata,
     )
 
@@ -1201,6 +1307,15 @@ def _estimated_usage(
         amount = None
     if amount is not None and (not math.isfinite(amount) or amount < 0):
         amount = None
+    effective_until = str(pricing.get("price_effective_until") or "").strip()
+    expired = False
+    if effective_until:
+        try:
+            expired = date.fromisoformat(effective_until) < datetime.now(UTC).date()
+        except ValueError:
+            expired = False
+    if expired:
+        amount = None
     estimated_cost = amount * billable_seconds / 3600 if amount is not None else None
     usage: dict[str, Any] = {
         "submitted_audio_seconds": submitted_seconds,
@@ -1208,13 +1323,17 @@ def _estimated_usage(
         "billable_audio_seconds": billable_seconds,
         "estimated_cost_usd": estimated_cost,
         "currency": "USD",
-        "cost_source": "published_list_price_estimate",
+        "cost_source": None if expired else "published_list_price_estimate",
         "usage_reported_by_provider": False,
     }
-    effective_until = str(pricing.get("price_effective_until") or "").strip()
     if effective_until:
         usage["price_effective_until"] = effective_until
     return usage
+
+
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise ProcessCancelled("Cloud transcription was canceled.")
 
 
 def transcribe(
@@ -1225,11 +1344,16 @@ def transcribe(
     settings: Mapping[str, Any],
     request_func: RequestFunc | None = None,
     session: Any | None = None,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str | None], None] | None = None,
     before_io: Callable[[], None] | None = None,
 ) -> CrispASRTranscriptionResult:
     """Transcribe one normalized WAV file through Azure Speech."""
 
     hook_options: _BeforeIoOptions = {"before_io": before_io} if before_io is not None else {}
+    _check_cancelled(cancel_event)
+    if progress_callback is not None:
+        progress_callback(0.0, "Transcribing with Azure Speech")
     if before_io is not None:
         before_io()
     profile = _profile_for(settings)
@@ -1286,7 +1410,8 @@ def transcribe(
         prefix="cloud-stt-", dir=str(session_path)
     ) as temp_dir:
         temporary_root = Path(temp_dir)
-        for chunk in chunks:
+        for chunk_index, chunk in enumerate(chunks):
+            _check_cancelled(cancel_event)
             if before_io is not None:
                 before_io()
             chunk_path = audio
@@ -1295,22 +1420,49 @@ def transcribe(
                 if before_io is not None:
                     before_io()
                 _write_wav_chunk(audio, chunk_path, info, chunk)
-            if before_io is not None:
-                before_io()
-            parsed = _submit_azure(
-                chunk_path,
-                url=url,
-                headers=headers,
-                definition=definition,
-                timeout=timeout,
-                profile=profile,
-                request_func=request_func,
-                session=session,
-                **hook_options,
-            )
+            for attempt in range(1, MAX_CLOUD_STT_ATTEMPTS + 1):
+                _check_cancelled(cancel_event)
+                if before_io is not None:
+                    before_io()
+                try:
+                    parsed = _submit_azure(
+                        chunk_path,
+                        url=url,
+                        headers=headers,
+                        definition=definition,
+                        timeout=timeout,
+                        profile=profile,
+                        request_func=request_func,
+                        session=session,
+                        **hook_options,
+                    )
+                    break
+                except CloudSTTRequestError as error:
+                    _check_cancelled(cancel_event)
+                    if attempt >= MAX_CLOUD_STT_ATTEMPTS or not _retryable_request_error(error):
+                        raise
+                    logger.warning(
+                        "Azure Speech part %d attempt %d failed: %s",
+                        chunk.index + 1,
+                        attempt,
+                        error,
+                    )
+                    _wait_for_retry(attempt, error, cancel_event)
+            else:
+                raise CloudSTTRequestError(
+                    "Azure Speech request failed after the retry limit."
+                )
+            _check_cancelled(cancel_event)
             parsed_chunks.append(_rebase_transcript(parsed, chunk))
+            if progress_callback is not None:
+                progress_callback(
+                    (chunk_index + 1) / len(chunks),
+                    f"Cloud part {chunk.index + 1} of {len(chunks)} transcribed",
+                )
+    _check_cancelled(cancel_event)
     transcript = _merge_chunk_transcripts(parsed_chunks, chunks, info)
     transcript.metadata["usage"] = _estimated_usage(info, profile)
+    _check_cancelled(cancel_event)
 
     words_path = session_path / f"{output_name}_words.json"
     srt_path = session_path / f"{output_name}.srt"

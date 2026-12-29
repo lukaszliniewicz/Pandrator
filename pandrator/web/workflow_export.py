@@ -35,6 +35,7 @@ from .models import Artifact, new_id
 from .output_storage import reserve_output_space
 from .sound_workflow_outputs import render_output_sounds
 from .soundtrack_export import finish_peak_levels
+from .step_progress import StepProgress
 from .workflow_output_context import (
     OutputWorkflowContext,
     check_output_io,
@@ -449,16 +450,20 @@ def export(
                 export_soundtrack_file,
             )
 
-            progress(0.35, "Preparing the selected soundtrack without rendering video")
+            step = StepProgress(progress, value=0.35)
+            step(0.35, "Preparing the selected soundtrack without rendering video")
             master = ensure_soundtrack_master(
                 context, session_id=session_id, source=upload_media or upload_audio,
                 speech=dubbing_audio, audio_mode=audio_mode, settings=settings,
                 cancel_event=cancel_event,
+                progress=lambda value, detail: step(
+                    0.35 + value * 0.25 if value is not None else None, detail
+                ),
             )
             master = render_output_sounds(
                 context, master, session_id=session_id, settings=settings,
                 timeline_artifact_id=dubbing_audio.id if dubbing_audio else None,
-                progress=lambda fraction, detail: progress(0.35 + 0.25 * fraction, detail),
+                progress=lambda fraction, detail: step(0.35 + 0.25 * fraction, detail),
                 cancel_event=cancel_event,
             )
             format_name = str(settings.get("format") or "wav").lower()
@@ -466,9 +471,9 @@ def export(
             destination = context.artifacts.next_available_path(audio_dir / f"{export_name}_{audio_mode}.{format_name}")
             produced.append(export_soundtrack_file(
                 context, session_id=session_id, master=master, destination=destination,
-                settings=settings, cancel_event=cancel_event,
+                settings=settings, cancel_event=cancel_event, progress=step,
             ))
-            progress(0.92, "Audio-only soundtrack ready")
+            step(0.98, "Audio-only soundtrack ready")
         elif upload_media:
             produced.append(render_video_export(
                 context, inputs, media_selection, output_dir=output_dir,
@@ -542,25 +547,29 @@ def export(
                     destination = context.artifacts.next_available_path(
                         audio_dir / f"{export_name}_mixed.{output_format}"
                     )
-                    progress(0.7, "Mixing standalone audio")
+                    step = StepProgress(progress, value=0.7)
+                    step(0.7, "Mixing standalone audio")
                     check_output_io(context)
                     master = ensure_soundtrack_master(
                         context, session_id=session_id, source=upload_audio,
                         speech=dubbing_audio, audio_mode="mixed",
                         settings={**settings, "audio_match_source_duration": False},
                         cancel_event=cancel_event,
+                        progress=lambda value, detail: step(
+                            0.7 + value * 0.1 if value is not None else None, detail
+                        ),
                     )
                     master = render_output_sounds(
                         context, master, session_id=session_id, settings=settings,
                         timeline_artifact_id=dubbing_audio.id,
-                        progress=lambda value, detail: progress(0.7 + 0.1 * value, detail),
+                        progress=lambda value, detail: step(0.7 + 0.1 * value, detail),
                         cancel_event=cancel_event,
                     )
                     produced.append(export_soundtrack_file(
                         context, session_id=session_id, master=master,
                         destination=destination,
                         settings={**settings, "format": output_format},
-                        cancel_event=cancel_event,
+                        cancel_event=cancel_event, progress=step,
                     ))
                     # A translation refresh checks the export's own lineage, so
                     # keep the speech's translation on it, not only the master's.
@@ -573,6 +582,14 @@ def export(
                                     **dict(managed.metadata_json or {}), **lineage,
                                 }
                 else:
+                    from .export_contract import assembled_format_refusal
+
+                    refusal = assembled_format_refusal(
+                        dubbing_audio,
+                        str(settings.get("format") or "wav").strip().lower() or "wav",
+                    )
+                    if refusal:
+                        raise ValueError(refusal)
                     progress(0.7, "Writing generated speech audio")
                     audio_dir.mkdir(parents=True, exist_ok=True)
                     destination = context.artifacts.next_available_path(
@@ -599,6 +616,14 @@ def export(
                 raise ValueError(
                     "No subtitle or audio artifact is available to export."
                 )
+    warnings: list[str] = []
+    if (
+        str(settings.get("generation_run_id") or "").strip()
+        and str(settings.get("subtitle_text_source") or "current") != "generation_run"
+    ):
+        warnings.append(
+            "This export uses the current subtitles, not those recorded with the selected generation run."
+        )
     with context.database.session() as session:
         require_output_access(context, session)
         for produced_artifact in produced:
@@ -609,6 +634,9 @@ def export(
                 **dict(managed.metadata_json or {}),
                 "output_settings": output_settings_snapshot,
             }
+            note = (managed.metadata_json or {}).get("hdr_colour_note")
+            if note and note not in warnings:
+                warnings.append(str(note))
     progress(
         0.98,
         f"Registered {len(produced)} export artifact{'s' if len(produced) != 1 else ''}",
@@ -632,4 +660,6 @@ def export(
     subtitle_issues = subtitle_issue_summary(compact_results)
     if subtitle_issues is not None:
         result["subtitle_issues"] = subtitle_issues
+    if warnings:
+        result["warnings"] = warnings
     return result

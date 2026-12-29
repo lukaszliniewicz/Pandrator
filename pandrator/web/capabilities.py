@@ -24,9 +24,16 @@ from pandrator.logic.dubbing.crispasr import (
     normalize_model_quantization,
 )
 from pandrator.logic.dubbing.stt_backends import probe_crispasr_runtime, qwen_runtime_problem
-from pandrator.logic.dubbing.stt_languages import supported_stt_languages
+from pandrator.logic.dubbing.stt_languages import (
+    STT_ENGINE_LANGUAGE_ALIASES,
+    supported_stt_languages,
+)
 from pandrator.logic.graphics_card import probe_gpu
 from pandrator.logic.language_capabilities import support_record
+from pandrator.logic.source_media import (
+    AUDIO_SOURCE_EXTENSIONS,
+    VIDEO_SOURCE_EXTENSIONS,
+)
 from pandrator.runtime import DataPaths
 
 logger = logging.getLogger(__name__)
@@ -280,7 +287,7 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
         "models": list(qwen_recognizer.QWEN3_ASR_MODELS),
         "default_model": qwen_recognizer.DEFAULT_QWEN3_ASR_MODEL,
         "word_timing": qwen_caps.get("word_timing"),
-        "diarization": False,
+        "diarization": "optional-external",
         "supported_languages": list(qwen_recognizer.QWEN3_ASR_LANGUAGE_CODES),
         "recognizer_languages": list(qwen_recognizer.QWEN3_ASR_LANGUAGE_CODES),
         "alignment_languages": list(qwen_recognizer.alignment_languages()),
@@ -372,6 +379,11 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
         "memory_bytes": _memory_bytes(),
         "pycroppdf": {"available": _exists(paths, "PyCropPDF/run.py"), "local_only": True},
         "recording": {"browser_required": True, "normalization_available": bool(ffmpeg)},
+        "source_types": {
+            "video": sorted(VIDEO_SOURCE_EXTENSIONS),
+            "audio": sorted(AUDIO_SOURCE_EXTENSIONS),
+        },
+        "stt_language_aliases": STT_ENGINE_LANGUAGE_ALIASES,
         "stt": stt,
         "rvc": {"available": services["rvc"]},
         "services": services,

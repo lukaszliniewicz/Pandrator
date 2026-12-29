@@ -17,8 +17,10 @@ from pandrator.logic.tts_service_identity import normalize_service_id
 from .artifact_selection import selected_artifacts
 from .database import Database
 from .export_contract import (
+    assembled_format_refusal,
     build_export_contract,
     export_requires_generation_assembly,
+    export_target_audio_format,
     normalize_export_mode,
 )
 from .generation_subtitles import capture_display_subtitle_snapshot
@@ -628,11 +630,23 @@ def resolve_workflow_stage_in_session(
             # The worker resolves the current assembly for an export that names
             # no run; bind the one resolved here so a replaced assembly is
             # refused instead of rendered unreviewed.
+            audio_description = describe_export_audio(session, session_id)
             bind_expected_assembly(
                 payload,
                 flattened,
-                named_version_artifact_id(describe_export_audio(session, session_id)),
+                named_version_artifact_id(audio_description),
             )
+            if not str(flattened.get("generation_run_id") or "").strip():
+                version = audio_description.get("version")
+                artifact_id = version.get("artifact_id") if isinstance(version, dict) else None
+                refusal = assembled_format_refusal(
+                    session.get(Artifact, artifact_id) if artifact_id else None,
+                    export_target_audio_format(
+                        workflow_kind=record.workflow_kind, settings=flattened
+                    ),
+                )
+                if refusal:
+                    raise ValueError(refusal)
         export_source = resolve_media_source(session, session_id)
         # Converting an edited recording to voiceover retains its cut
         # timeline. Export must keep using the matching render.

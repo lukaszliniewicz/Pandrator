@@ -48,17 +48,21 @@ def stt_resource_keys(settings: dict[str, Any]) -> list[str]:
         or settings.get("device")
         or "auto"
     ).strip().lower()
-    if compute != "cpu":
-        keys.append("gpu:default")
+    from pandrator.logic.dubbing.cloud_stt import is_cloud_stt_engine
     from pandrator.logic.dubbing.qwen_alignment import uses_qwen
     from pandrator.logic.dubbing.stt_backends import normalize_stt_backend
 
+    engine = normalize_stt_backend(settings.get("stt_engine") or settings.get("stt_backend"))
+    cloud = is_cloud_stt_engine(engine)
+    if compute != "cpu" and not cloud:
+        keys.append("gpu:default")
+
     native_backends = []
-    if normalize_stt_backend(settings.get("stt_engine") or settings.get("stt_backend")) in {"auto", "qwen3"}:
+    if not cloud and engine in {"auto", "qwen3"}:
         native_backends.append(settings.get("qwen_asr_backend") or settings.get("stt_compute_backend") or "auto")
     if str(settings.get("transcription_vocal_isolation") or "off").lower() not in {"off", "none", "false", "disabled"}:
         native_backends.append(settings.get("audio_cpp_backend") or settings.get("stt_compute_backend") or "best")
-    if uses_qwen(settings):
+    if not cloud and uses_qwen(settings):
         native_backends.append(settings.get("qwen_aligner_backend") or settings.get("stt_compute_backend") or "auto")
     if native_backends:
         keys.extend(audio_cpp_resource_keys(*native_backends))

@@ -187,6 +187,24 @@ _VAD_MODEL_LABELS = {
 }
 
 
+def _diarization_asset(settings: dict[str, Any], engine: str) -> dict[str, str] | None:
+    """Report the foxnose speaker embedder that CrispASR fetches on first use."""
+
+    if engine == crispasr.STT_ENGINE_MOSS:
+        return None
+    if not bool(settings.get("diarization_enabled") or settings.get("diarize")):
+        return None
+    asset = _crisp_cached_asset(
+        settings,
+        "diarization",
+        "foxnose_embedder",
+        crispasr.FOXNOSE_EMBEDDER_ARTIFACT,
+    )
+    if asset["status"] == "missing":
+        return {**asset, "status": "will_download"}
+    return asset
+
+
 ADMINISTRATOR_DOWNLOAD = "administrator_required"
 
 
@@ -224,18 +242,25 @@ def transcription_readiness_warnings(payload: Mapping[str, Any]) -> list[str]:
     warnings: list[str] = []
     assets = payload.get("assets") if isinstance(payload, Mapping) else None
     for asset in assets or []:
-        if not isinstance(asset, Mapping) or str(asset.get("kind") or "") != "vad":
+        if not isinstance(asset, Mapping):
             continue
+        kind = str(asset.get("kind") or "")
         asset_id = str(asset.get("id") or "")
-        label = _VAD_MODEL_LABELS.get(asset_id, asset_id or "selected")
+        if kind == "vad":
+            label = _VAD_MODEL_LABELS.get(asset_id, asset_id or "selected")
+            subject = f"The {label} VAD model"
+        elif kind == "diarization":
+            subject = "The speaker recognition model"
+        else:
+            continue
         if asset.get("status") == "will_download":
             warnings.append(
-                f"The {label} VAD model is not cached; it will be downloaded when "
+                f"{subject} is not cached; it will be downloaded when "
                 "transcription starts."
             )
         elif asset.get("download") == ADMINISTRATOR_DOWNLOAD:
             warnings.append(
-                f"The {label} VAD model is not cached, and only an Administrator "
+                f"{subject} is not cached, and only an Administrator "
                 "can download it. Ask one to prepare it, or transcription will fail."
             )
     return warnings
@@ -462,6 +487,9 @@ def diagnose_transcription_readiness(
                         if word_times
                         else _not_required("aligner", "disabled", "no_word_times")
                     )
+                    diarization_asset = _diarization_asset(options, engine)
+                    if diarization_asset is not None:
+                        assets.append(diarization_asset)
                 except (TypeError, ValueError, qwen_asr.QwenASRError):
                     assets = [
                         {
@@ -507,6 +535,9 @@ def diagnose_transcription_readiness(
                     lid = _lid_asset(options)
                     if lid is not None:
                         assets.append(lid)
+                    diarization_asset = _diarization_asset(options, engine)
+                    if diarization_asset is not None:
+                        assets.append(diarization_asset)
                 except (KeyError, TypeError, ValueError):
                     assets = [
                         {

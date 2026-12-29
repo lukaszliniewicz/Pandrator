@@ -6,8 +6,8 @@ import errno
 import hashlib
 import mimetypes
 import os
-import re
 import stat
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -1390,11 +1390,21 @@ def plan_export_variant(
 
 
 def _safe_filename(value: str) -> str:
-    name = Path(value).name
-    name = re.sub(r"[^A-Za-z0-9._() -]+", "_", name).strip(" .")
-    if not name or name in {".", ".."}:
+    """Keep the letters of every script; the server has made the name safe already."""
+    path = PurePosixPath(str(value).replace("\\", "/"))
+    stem, suffix = (
+        "".join(
+            character
+            for character in unicodedata.normalize("NFC", part)
+            if character not in '<>:"|?*' and unicodedata.category(character)[0] != "C"
+        )
+        for part in (path.stem, path.suffix)
+    )
+    stem = stem.encode("utf-8")[: 240 - len(suffix.encode("utf-8"))].decode("utf-8", "ignore")
+    name = f"{stem.rstrip()}{suffix}".strip(" .")
+    if not name:
         raise PandratorMcpError("validation_error", "The local output filename is invalid.")
-    return name[:255]
+    return name
 
 
 def download_artifact(
