@@ -719,6 +719,7 @@ class ManagerUninstallTests(unittest.TestCase):
                 shutil.copyfile(path, left / path.name)
             database.rollback()
         source = left / library.name
+        source.chmod(0o600)
         before = source.read_bytes()
 
         destination = Path(self.temporary.name) / "copy" / library.name
@@ -731,6 +732,8 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(
             [path.name for path in destination.parent.iterdir()], [library.name]
         )
+        if os.name != "nt":
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
     @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
     def test_a_link_inside_the_workspace_is_followed(self):

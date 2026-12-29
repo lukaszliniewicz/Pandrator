@@ -113,10 +113,11 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
         client_only = _certificate_der("client root")
         entries = {
             "ROOT": [
-                (extra, "x509", [SERVER_AUTHENTICATION_OID]),
-                (expired, "x509", True),
+                (extra, "x509_asn", frozenset({SERVER_AUTHENTICATION_OID})),
+                (expired, "x509_asn", True),
+                (_certificate_der("signed message"), "pkcs_7_asn", True),
             ],
-            "CA": [(client_only, "x509", ["1.3.6.1.5.5.7.3.2"])],
+            "CA": [(client_only, "x509_asn", frozenset({"1.3.6.1.5.5.7.3.2"}))],
         }
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw).resolve() / "state"
@@ -170,6 +171,17 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
                     spec.environment["SSL_CERT_FILE"], str(selected.path)
                 )
 
+    @unittest.skipUnless(os.name == "nt", "reads the certificate store of Windows")
+    def test_the_store_of_this_computer_is_read(self):
+        with tempfile.TemporaryDirectory() as raw:
+            selected = refresh_ca_bundle(Path(raw), environment={}, force=True)
+            assert selected is not None
+            pem = selected.path.read_text(encoding="utf-8")
+        certifi_pem = Path(certifi.where()).read_text(encoding="utf-8")
+        self.assertGreater(
+            pem.count("BEGIN CERTIFICATE"), certifi_pem.count("BEGIN CERTIFICATE")
+        )
+
     def test_unreadable_windows_store_falls_back_to_certifi(self):
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw).resolve() / "state"
@@ -187,7 +199,7 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
     def test_refresh_never_raises_on_a_full_disk(self):
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw).resolve() / "state"
-            entries = {"ROOT": [(_certificate_der("company root"), "x509", True)]}
+            entries = {"ROOT": [(_certificate_der("company root"), "x509_asn", True)]}
             with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
                 "ssl.enum_certificates",
                 lambda store: entries.get(store, []),
@@ -206,7 +218,7 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
     def test_malformed_certificate_falls_back_to_certifi(self):
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw).resolve() / "state"
-            entries = {"ROOT": [(b"not a certificate", "x509", True)]}
+            entries = {"ROOT": [(b"not a certificate", "x509_asn", True)]}
             with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
                 "ssl.enum_certificates",
                 lambda store: entries.get(store, []),
@@ -219,7 +231,7 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw).resolve() / "state"
             state.mkdir()
-            entries = {"ROOT": [(_certificate_der("company root"), "x509", True)]}
+            entries = {"ROOT": [(_certificate_der("company root"), "x509_asn", True)]}
             bundle = state / "ca-bundle.pem"
             original_stat = Path.stat
 
@@ -244,7 +256,7 @@ class ManagerTLSConfigurationTests(unittest.TestCase):
     def test_failed_renewal_keeps_an_existing_valid_bundle_regardless_of_age(self):
         with tempfile.TemporaryDirectory() as raw:
             state = Path(raw).resolve() / "state"
-            entries = {"ROOT": [(_certificate_der("company root"), "x509", True)]}
+            entries = {"ROOT": [(_certificate_der("company root"), "x509_asn", True)]}
             with mock.patch("pandrator_manager.tls._WINDOWS", True), mock.patch(
                 "ssl.enum_certificates",
                 lambda store: entries.get(store, []),

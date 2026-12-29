@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from pandrator_manager.application import create_application
+from pandrator_manager.artifacts import download as download_module
 from pandrator_manager.artifacts.download import ArtifactDownloader, ArtifactSpec
 from pandrator_manager.components import kept_downloads
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES, resolve_assets
@@ -505,6 +506,50 @@ def test_two_downloads_of_one_file_at_once_do_not_share_a_part(https, tmp_path):
     assert destination.read_bytes() == server.payload
     assert len(server.requests) == 2
     assert not list(tmp_path.glob(".*.part"))
+
+
+def test_a_finished_file_waits_until_nobody_holds_its_name(https, tmp_path, monkeypatch):
+    server, environment = https
+    server.payload = b"held by a scanner" * 100
+    spec = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        size_bytes=len(server.payload),
+        filename="program",
+    )
+    move = os.replace
+    refusals = [PermissionError(13, "Access is denied")] * 2
+
+    def busy(source, destination):
+        if refusals:
+            raise refusals.pop()
+        move(source, destination)
+
+    monkeypatch.setattr(download_module.os, "replace", busy)
+    monkeypatch.setattr(download_module, "_BUSY_FILE_DELAYS", (0, 0))
+    downloader = ArtifactDownloader(environment=environment, retry_delays=())
+    destination = tmp_path / "program"
+    assert downloader.download(spec, destination).read_bytes() == server.payload
+    assert len(server.requests) == 1
+
+    # A second download that was first leaves nothing to do.
+    other = tmp_path / "other"
+
+    def taken(_source, target):
+        other.write_bytes(server.payload)
+        raise PermissionError(13, "Access is denied", str(target))
+
+    monkeypatch.setattr(download_module.os, "replace", taken)
+    assert downloader.download(spec, other).read_bytes() == server.payload
+
+    # Somebody who never lets go ends in an error, and the bytes are kept.
+    def held(_source, _target):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(download_module.os, "replace", held)
+    with pytest.raises(PermissionError):
+        downloader.download(spec, tmp_path / "third")
+    assert _part_for(tmp_path / "third", spec).read_bytes() == server.payload
 
 
 def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(

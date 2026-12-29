@@ -11,6 +11,7 @@ from numbers import Real
 from pathlib import Path
 from typing import Any
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
@@ -129,7 +130,7 @@ def probe_voice_reference_audio(
         timeout_seconds=MEDIA_PROBE_TIMEOUT_SECONDS,
     )
     try:
-        payload = json.loads(result.stdout)
+        payload = read_ffprobe_json(result.stdout)
         streams = payload.get("streams") if isinstance(payload, dict) else None
         stream = streams[0] if isinstance(streams, list) and streams else None
         format_info = payload.get("format") if isinstance(payload, dict) else None

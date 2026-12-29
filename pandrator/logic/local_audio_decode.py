@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import shutil
@@ -10,6 +9,8 @@ import subprocess
 import wave
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
+
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 
 from .cancellable_process import run_cancellable
 from .media_input_policy import (
@@ -136,7 +137,7 @@ def load_local_audio_segment(path: str | os.PathLike[str]) -> AudioSegment:
             stdin=subprocess.DEVNULL,
             timeout=MEDIA_PROBE_TIMEOUT_SECONDS,
         )
-        metadata = json.loads(probe.stdout)
+        metadata = read_ffprobe_json(probe.stdout)
         streams = metadata.get("streams") if isinstance(metadata, dict) else None
         if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
             raise ValueError(_DECODE_ERROR)

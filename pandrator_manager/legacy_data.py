@@ -441,6 +441,8 @@ def _copy_sqlite(source: Path, destination: Path) -> None:
                 shutil.copyfile(journal, Path(f"{copy}-journal"))
                 temporary.unlink(missing_ok=True)
                 _back_up_sqlite(copy.as_uri(), temporary)
+        # SQLite makes its copy readable for every account on the computer.
+        shutil.copymode(resolved, temporary)
         os.replace(temporary, destination)
     finally:
         try:

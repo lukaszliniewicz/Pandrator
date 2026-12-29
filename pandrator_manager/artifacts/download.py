@@ -29,6 +29,8 @@ from ..tls import select_ca_bundle
 READ_TIMEOUT_SECONDS = 30
 # A fault that adds less than this to the kept part still counts as an attempt.
 _PROGRESS_BYTES = 64 * 1024
+# How long a finished file waits for a virus scanner or a second download.
+_BUSY_FILE_DELAYS = (0.1, 0.3, 1, 2, 5)
 # Never wait longer than five minutes on a server that asks for a rate limit.
 MAXIMUM_RETRY_AFTER_SECONDS = 5 * 60
 RATE_LIMIT_RETRIES = 2
@@ -397,8 +399,7 @@ class ArtifactDownloader:
                     n == spec.size_bytes
                     and digest.hexdigest().lower() == spec.sha256.lower()
                 ):
-                    os.replace(part, destination)
-                    self._etag_path(part).unlink(missing_ok=True)
+                    self._put_in_place(part, destination, spec)
                     return
                 self._discard_part(part)
                 n = 0
@@ -636,9 +637,28 @@ class ArtifactDownloader:
                     digest = hashlib.sha256()
                     continue
                 raise ValueError("Artifact SHA-256 verification failed.")
-            os.replace(part, destination)
-            self._etag_path(part).unlink(missing_ok=True)
+            self._put_in_place(part, destination, spec)
             return
+
+    def _put_in_place(self, part: Path, destination: Path, spec: ArtifactSpec) -> None:
+        """Give a verified part its name.
+
+        On Windows a virus scanner or a second download of the same file can
+        hold either of the two for a moment, and the move is refused.
+        """
+        for delay in (*_BUSY_FILE_DELAYS, None):
+            try:
+                os.replace(part, destination)
+                break
+            except PermissionError:
+                if self.matches(destination, spec):
+                    # The other download was first.
+                    self._discard_part(part)
+                    return
+                if delay is None:
+                    raise
+                self._wait(delay)
+        self._etag_path(part).unlink(missing_ok=True)
 
     def _close_on_cancel(self, response) -> None:
         """End a silent read within a second of a cancellation request."""

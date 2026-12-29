@@ -7,6 +7,7 @@ import os
 import ssl
 import tempfile
 import time
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -105,16 +106,19 @@ def _windows_store_pem(
             )
             raise
         for der, certificate_type, trust in entries:
-            if certificate_type and str(certificate_type).lower() != "x509":
+            if certificate_type != "x509_asn":
                 continue
             trusted = trust is True or (
-                isinstance(trust, (list, tuple, set))
+                isinstance(trust, (list, tuple, set, frozenset))
                 and SERVER_AUTHENTICATION_OID in trust
             )
             if not trusted or der in seen:
                 continue
             try:
-                certificate = x509.load_der_x509_certificate(der)
+                with warnings.catch_warnings():
+                    # Old roots that Windows still trusts break a rule or two.
+                    warnings.simplefilter("ignore")
+                    certificate = x509.load_der_x509_certificate(der)
             except Exception:
                 continue
             if (
