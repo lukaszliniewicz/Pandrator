@@ -29,6 +29,7 @@
   import LanguagePicker from './LanguagePicker.svelte';
   import TranscriptionStart from './TranscriptionStart.svelte';
   import { languageLabel } from './language-registry';
+  import { ACCEPT_VIDEO, isVideoName } from './source-types';
   import {
     bringsCaptions,
     libraryFilename,
@@ -173,13 +174,7 @@
 
   function isReusableMedia(item: SourceAsset) {
     const mime = String(item.mime_type ?? '').toLowerCase();
-    const kindValue = String(item.kind ?? '')
-      .replace(/^\./, '')
-      .toLowerCase();
-    return (
-      mime.startsWith('video/') ||
-      /^(mp4|mkv|mov|avi|webm|m4v|mpeg|mpg)$/.test(kindValue)
-    );
+    return mime.startsWith('video/') || isVideoName(item.kind ?? '');
   }
   const reusableCandidates = $derived(
     kind === 'media_edit'
@@ -727,9 +722,7 @@
           <label class="text-sm font-semibold"
             >Source file<input
               type="file"
-              accept={kind === 'media_edit'
-                ? 'video/*,.mp4,.mkv,.mov,.avi,.webm,.m4v,.mpeg,.mpg'
-                : undefined}
+              accept={kind === 'media_edit' ? ACCEPT_VIDEO : undefined}
               bind:files={sourceFiles}
               class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3"
             /></label

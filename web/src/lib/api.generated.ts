@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Issue a one-use 30-minute password setup link. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption. */
+        /** @description Issue a one-use password setup link, valid for a day for a first password and for 30 minutes afterwards. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption. */
         post: operations["issueUserPasswordReset"];
         delete?: never;
         options?: never;
@@ -492,6 +492,23 @@ export interface paths {
         put?: never;
         /** @description Redeem the one-use bearer from a reset link and set a password. Revokes affected credentials and does not sign the recipient in. Requires no browser session or CSRF cookie. */
         post: operations["redeemPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Say whose link this is and until when it works. Uses nothing up. Requires no browser session or CSRF cookie. */
+        post: operations["checkPasswordReset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5739,6 +5756,25 @@ export interface components {
              */
             named_user_access?: boolean;
         };
+        /** AccountResetCheckRequest */
+        AccountResetCheckRequest: {
+            /** Token */
+            token: string;
+        };
+        /** AccountResetCheckResponse */
+        AccountResetCheckResponse: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** First Password */
+            first_password: boolean;
+            /** Login Name */
+            login_name: string;
+        };
         /** AccountResetIssueRequest */
         AccountResetIssueRequest: {
             /** Expected Auth Revision */
@@ -8598,6 +8634,12 @@ export interface components {
              * @enum {string}
              */
             export_kind?: "configured" | "subtitles";
+            /**
+             * Mode
+             * @default missing
+             * @enum {string}
+             */
+            mode?: "missing" | "all";
             /**
              * Outputs
              * @default null
@@ -14779,6 +14821,72 @@ export interface operations {
             };
             /** @description Too many invalid reset attempts */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountResetCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Completed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountResetCheckResponse"];
+                };
+            };
+            /** @description Invalid account or reset request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current Administrator authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Account revision or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata exceeds 16 KiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request fields */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

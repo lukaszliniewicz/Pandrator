@@ -8,6 +8,8 @@ export type AccountList = ApiSchema<'AccountListResponse'>;
 
 export type PasswordResetLink = ApiSchema<'AccountResetIssueResponse'>;
 
+export type PasswordLinkAccount = ApiSchema<'AccountResetCheckResponse'>;
+
 export const accountApi = {
   list: () =>
     typedApiJson<'/api/v1/admin/users', 'get', AccountList>(
@@ -46,6 +48,12 @@ export const accountApi = {
       path: { userId },
       body: { expected_auth_revision: expectedAuthRevision }
     }),
+  checkReset: (token: string) =>
+    typedApiJson<
+      '/api/v1/auth/password-reset/check',
+      'post',
+      PasswordLinkAccount
+    >('/api/v1/auth/password-reset/check', 'post', { body: { token } }),
   redeemReset: (token: string, newPassword: string) =>
     typedApiJson<'/api/v1/auth/password-reset', 'post', void>(
       '/api/v1/auth/password-reset',

@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
-import {
-  bringsCaptions,
-  libraryFilename,
-  pastedExtension,
-  sourceMisfit
-} from '../src/lib/source-fit.ts';
+import { build } from 'esbuild';
+
+const bundle = await build({
+  entryPoints: ['src/lib/source-fit.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'browser'
+});
+const { bringsCaptions, libraryFilename, pastedExtension, sourceMisfit } =
+  await import(
+    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+  );
 
 test('pasted text is saved as what it is', () => {
   const srt = '1\r\n00:00:01,000 --> 00:00:02,500\r\nGood morning.\r\n';
@@ -27,6 +35,8 @@ test('each kind of project says what it cannot use, and which kind can', () => {
   assert.equal(sourceMisfit('voiceover', 'Talk.docx')?.instead, 'audiobook');
   assert.equal(sourceMisfit('subtitles', 'notes.TXT')?.instead, 'audiobook');
   assert.equal(sourceMisfit('audiobook', 'talk.mp4')?.instead, 'voiceover');
+  assert.equal(sourceMisfit('audiobook', 'TALK.M2TS')?.instead, 'voiceover');
+  assert.equal(sourceMisfit('voiceover', 'memo.amr'), null);
   assert.equal(sourceMisfit('audiobook', 'talk.srt')?.instead, 'voiceover');
   assert.ok(sourceMisfit('media_edit', 'talk.vtt'));
   assert.ok(sourceMisfit('subtitles', 'talk.ass'));

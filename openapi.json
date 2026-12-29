@@ -58,6 +58,52 @@
         "title": "AccountListResponse",
         "type": "object"
       },
+      "AccountResetCheckRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "AccountResetCheckRequest",
+        "type": "object"
+      },
+      "AccountResetCheckResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "first_password": {
+            "title": "First Password",
+            "type": "boolean"
+          },
+          "login_name": {
+            "title": "Login Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login_name",
+          "display_name",
+          "first_password",
+          "expires_at"
+        ],
+        "title": "AccountResetCheckResponse",
+        "type": "object"
+      },
       "AccountResetIssueRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4083,6 +4129,58 @@
           "translations"
         ],
         "title": "DispatchTranslationResult",
+        "type": "object"
+      },
+      "EditingDispatchRunTerminationRequest": {
+        "additionalProperties": false,
+        "description": "Cancel or supersede one open editing dispatch run.\n\nEvery field has a default so a bare Cancel request works; a newer\nassistant sends optional fields only when their value differs from it.",
+        "properties": {
+          "action": {
+            "default": "cancelled",
+            "enum": [
+              "cancelled",
+              "superseded"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "expected_status": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Status"
+          },
+          "reason": {
+            "default": "Cancelled.",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "replacement_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Replacement Run Id"
+          }
+        },
+        "title": "EditingDispatchRunTerminationRequest",
         "type": "object"
       },
       "EnableCollaborationRequest": {
@@ -20000,7 +20098,7 @@
     },
     "/api/v1/admin/users/{userId}/password-reset": {
       "post": {
-        "description": "Issue a one-use 30-minute password setup link. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption.",
+        "description": "Issue a one-use password setup link, valid for a day for a first password and for 30 minutes afterwards. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption.",
         "operationId": "issueUserPasswordReset",
         "parameters": [
           {
@@ -21174,6 +21272,54 @@
           },
           "429": {
             "description": "Too many invalid reset attempts"
+          }
+        },
+        "security": [],
+        "x-one-use-grant": true
+      }
+    },
+    "/api/v1/auth/password-reset/check": {
+      "post": {
+        "description": "Say whose link this is and until when it works. Uses nothing up. Requires no browser session or CSRF cookie.",
+        "operationId": "checkPasswordReset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountResetCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResetCheckResponse"
+                }
+              }
+            },
+            "description": "Completed"
+          },
+          "400": {
+            "description": "Invalid account or reset request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current Administrator authority required"
+          },
+          "409": {
+            "description": "Account revision or idempotency conflict"
+          },
+          "413": {
+            "description": "Metadata exceeds 16 KiB"
+          },
+          "422": {
+            "description": "Invalid request fields"
           }
         },
         "security": [],

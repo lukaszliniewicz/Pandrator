@@ -586,7 +586,7 @@ def export(
 
                     refusal = assembled_format_refusal(
                         dubbing_audio,
-                        str(settings.get("format") or "wav").strip().lower() or "wav",
+                        str(settings.get("format") or "").strip().lower() or None,
                     )
                     if refusal:
                         raise ValueError(refusal)

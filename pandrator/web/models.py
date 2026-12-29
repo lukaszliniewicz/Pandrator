@@ -1789,6 +1789,14 @@ class AgentRun(Base):
     )
 
 
+# Final statuses shared by every passive dispatch run, including the editing
+# kinds. A run in one of these states no longer holds a lease or blocks source
+# changes and permanent deletion.
+FINAL_DISPATCH_RUN_STATUSES = frozenset(
+    {"completed", "failed", "cancelled", "superseded"}
+)
+
+
 class DispatchRun(Base):
     """A passive, externally processed subtitle correction/translation run."""
 

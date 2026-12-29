@@ -113,6 +113,13 @@
     }
     return 0;
   };
+  /** Said when the recording seems to be in another language. */
+  const languageDoubt = $derived.by(() => {
+    if (stage.key !== 'transcribe' || stage.status === 'running') return '';
+    const routing = stage.artifact?.metadata_json?.stt_routing as
+      { language_check?: { message?: string } | null } | undefined;
+    return routing?.language_check?.message ?? '';
+  });
   const captionAlignment = $derived.by(() => {
     const metadata = stage.artifact?.metadata_json;
     if (!metadata) return null;
@@ -285,6 +292,12 @@
   };
 </script>
 
+{#snippet doubt()}{#if languageDoubt}<p
+      class="mt-3 max-w-3xl rounded-xl border border-[var(--warning)] px-3.5 py-2.5 text-sm"
+    >
+      {languageDoubt}
+    </p>{/if}{/snippet}
+
 {#if simpleMode}
   <article
     class="surface rounded-2xl border border-[var(--line)] p-4"
@@ -355,6 +368,7 @@
     {:else if stage.status === 'unavailable'}<p class="muted mt-2 text-xs">
         {stage.explanation}
       </p>{/if}
+    {@render doubt()}
     {#if extra}{@render extra()}{/if}
   </article>
 {:else}
@@ -396,6 +410,7 @@
           <p class="muted mt-1.5 max-w-3xl text-sm leading-relaxed">
             {stage.explanation}
           </p>
+          {@render doubt()}
 
           {#if extra}{@render extra()}{/if}
 

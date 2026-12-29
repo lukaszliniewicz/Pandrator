@@ -1,13 +1,24 @@
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
+from pandrator.logic.dubbing.srt_utils import (
+    clean_caption_markup,
+    compose_vtt,
+    read_caption_text,
+)
 from pandrator.logic.dubbing.timing_diagnostics import diagnose_timed_cues
 from pandrator.logic.media_edit import (
+    DEFAULT_ALIGNMENT_PADDING_MS,
+    MAX_ALIGNMENT_WORD_SPAN_MS,
     KeepRange,
     MediaCue,
     MediaEditWordCoverageError,
     MediaWord,
+    _interpolate_words,
+    _normalise_token,
+    _text_tokens,
     align_cues_to_words,
     caption_to_srt,
     keep_ranges_from_cuts,
@@ -20,6 +31,7 @@ from pandrator.logic.media_edit import (
     retime_cues,
     validate_retime_word_coverage,
 )
+from pandrator.web.subtitle_sources import parse_subtitle_source
 
 
 def test_parse_vtt_sniffs_content_and_preserves_overlap_and_speakers():
@@ -622,3 +634,240 @@ def test_timing_diagnostics_clamps_detail_limit_and_counts_invalid_spans():
     assert invalid.summary["invalid_word_timings"] == 1
     assert invalid.summary["cue_overlap_events"] == 0
     assert invalid.summary["word_overlap_events"] == 0
+
+
+YOUTUBE_VTT = """WEBVTT
+
+00:00:00.000 --> 00:00:02.000 align:start position:0%
+<v Alice><c.colorE5E5E5>Fish &amp; chips</c><00:00:01.000><c> are</c></v> <v Bob><i>good</i></v>
+
+00:00:02.000 --> 00:00:04.000
+<b>Hot</b> <u>now</u> <ruby>漢<rt>kan</rt></ruby> <lang en>yes</lang> <Music>
+"""
+
+
+def test_youtube_vtt_markup_is_cleaned_consistently_by_both_parsers():
+    speaker, text = clean_caption_markup(
+        "<v Alice><c.colorE5E5E5>Fish &amp; chips</c><00:00:01.000><c> are</c></v>"
+        " <v Bob><i.loud>good</i></v>"
+    )
+
+    assert speaker == "Alice"
+    assert text == "Fish & chips are <i>good</i>"
+
+    imported = parse_subtitle_source(YOUTUBE_VTT, "vtt")
+    assert [(cue.speaker, cue.text) for cue in imported] == [
+        ("Alice", "Fish & chips are <i>good</i>"),
+        ("", "<b>Hot</b> <u>now</u> 漢 yes <Music>"),
+    ]
+    parsed = parse_caption_text(YOUTUBE_VTT)
+    assert [(cue.speaker, cue.text) for cue in parsed] == [
+        ("Alice", "Fish & chips are good"),
+        (None, "Hot now 漢 yes <Music>"),
+    ]
+
+
+def test_read_caption_text_accepts_utf8_bom_and_utf16_bom_and_names_other_encodings(tmp_path):
+    plain = "1\n00:00:00,000 --> 00:00:01,000\nDzień dobry\r\n"
+    path = tmp_path / "napisy.srt"
+    path.write_bytes(plain.encode("utf-8"))
+    assert read_caption_text(path) == plain
+    path.write_bytes(plain.encode("utf-8-sig"))
+    assert read_caption_text(path) == plain
+    path.write_bytes(plain.encode("utf-16"))
+    assert read_caption_text(path) == plain
+    path.write_bytes("Dzień dobry".encode("cp1250"))
+    with pytest.raises(ValueError, match="napisy.srt.*UTF-8"):
+        read_caption_text(path)
+
+
+def test_vtt_output_escapes_literal_angle_brackets_and_ampersands(tmp_path):
+    from pandrator.logic.dubbing.models import SubtitleSegment
+
+    vtt = compose_vtt([SubtitleSegment(1, 0, 2_000, "if a<b then A & B")])
+    assert "A &amp; B" in vtt
+    assert "if a&lt;b then" in vtt
+
+    path = tmp_path / "escaped.vtt"
+    path.write_text(vtt, encoding="utf-8")
+    imported = parse_subtitle_source(read_caption_text(path), "vtt")
+    assert [cue.text for cue in imported] == ["if a<b then A & B"]
+
+    italic = compose_vtt([SubtitleSegment(1, 0, 2_000, "<i>Hi</i> & bye")])
+    assert "<i>Hi</i> &amp; bye" in italic
+    arrow = compose_vtt([SubtitleSegment(1, 0, 2_000, "home --> away")])
+    assert arrow.count("-->") == 1
+
+
+def test_align_cjk_cues_by_character_and_by_group():
+    cue = MediaCue("c1", 0, 3_000, "今天天气很好")
+    per_character = tuple(
+        MediaWord(char, index * 400, index * 400 + 380)
+        for index, char in enumerate("今天天气很好")
+    )
+    aligned = align_cues_to_words((cue,), per_character)[0]
+    assert [word.text for word in aligned.words] == list("今天天气很好")
+    assert aligned.timing_source == "asr_alignment"
+    assert aligned.timing_confidence == 1.0
+    assert aligned.start_ms == 0 and aligned.end_ms == 2_380
+
+    grouped = (
+        MediaWord("今天", 0, 800),
+        MediaWord("天气", 800, 1_600),
+        MediaWord("很好", 1_600, 2_400),
+    )
+    aligned_grouped = align_cues_to_words((cue,), grouped)[0]
+    assert [word.text for word in aligned_grouped.words] == ["今天", "天气", "很好"]
+    assert aligned_grouped.start_ms == 0 and aligned_grouped.end_ms == 2_400
+
+    japanese = MediaCue("ja", 0, 2_000, "今日はいい天気")
+    ja_words = tuple(
+        MediaWord(char, index * 250, index * 250 + 230)
+        for index, char in enumerate("今日はいい天気")
+    )
+    aligned_ja = align_cues_to_words((japanese,), ja_words)[0]
+    assert [word.text for word in aligned_ja.words] == list("今日はいい天気")
+
+
+def test_retime_cjk_cut_keeps_words_together_without_spaces():
+    words = tuple(
+        MediaWord(char, index * 300, index * 300 + 280)
+        for index, char in enumerate("今天天气很好")
+    )
+    cue = MediaCue("c1", 0, 1_800, "今天天气很好", words=words, timing_confidence=0.9,
+                   timing_source="asr_alignment")
+    retimed = retime_cues((cue,), (KeepRange("k1", 600, 1_800),))
+    assert len(retimed) == 1
+    assert retimed[0].text == "天气很好"
+
+
+def test_literal_angle_brackets_in_srt_stay_in_caption_text():
+    cues = parse_caption_text("1\n00:00:00,000 --> 00:00:02,000\nif x < 5 and y > 3 we stop\n")
+    assert cues[0].text == "if x < 5 and y > 3 we stop"
+
+
+def _old_align_cues_to_words(cues, words, *, padding_ms=DEFAULT_ALIGNMENT_PADDING_MS):
+    """The 0.21.0 candidate selection and token matching, for equivalence proof."""
+    external_words = tuple(words)
+    aligned = []
+    for cue in cues:
+        pairs = _text_tokens(cue.text)
+        cue_tokens = [surface for surface, _ in pairs]
+        cue_match_tokens = [norm for _, norm in pairs]
+        window_start = max(0, cue.start_ms - padding_ms)
+        window_end = cue.end_ms + padding_ms
+        positions = [
+            index for index, word in enumerate(external_words)
+            if word.end_ms - word.start_ms <= MAX_ALIGNMENT_WORD_SPAN_MS
+            and word.start_ms >= window_start and word.end_ms <= window_end
+        ]
+        by_token = {}
+        for index in positions:
+            token = _normalise_token(external_words[index].text)
+            if token:
+                by_token.setdefault(token, []).append(index)
+        matches = {}
+        search = positions[0] if positions else 0
+        for token_index, _surface in enumerate(cue_tokens):
+            hit = next((p for p in by_token.get(cue_match_tokens[token_index], ()) if p >= search), None)
+            if hit is None:
+                continue
+            matches[token_index] = hit
+            search = hit + 1
+        confidence = len(matches) / max(1, len(cue_tokens))
+        if not matches or (len(cue_tokens) > 1 and confidence <= 0.5):
+            aligned.append(replace(cue, words=(), timing_confidence=0.0, timing_source="caption"))
+            continue
+        matched_words = _interpolate_words(cue_tokens, matches, external_words)
+        if not matched_words or any(
+            word.start_ms < window_start or word.end_ms > window_end
+            or word.end_ms - word.start_ms > MAX_ALIGNMENT_WORD_SPAN_MS
+            for word in matched_words
+        ):
+            aligned.append(replace(cue, words=(), timing_confidence=0.0, timing_source="caption"))
+            continue
+        first_word = external_words[min(matches.values())]
+        last_word = external_words[max(matches.values())]
+        chosen_start = (first_word.start_ms
+                        if 0 in matches and abs(first_word.start_ms - cue.start_ms) <= padding_ms
+                        else cue.start_ms)
+        chosen_end = (last_word.end_ms
+                      if (len(cue_tokens) - 1) in matches and abs(last_word.end_ms - cue.end_ms) <= padding_ms
+                      else cue.end_ms)
+        if chosen_end <= chosen_start or any(
+            word.start_ms < chosen_start or word.end_ms > chosen_end for word in matched_words
+        ):
+            aligned.append(replace(cue, words=(), timing_confidence=0.0, timing_source="caption"))
+            continue
+        aligned.append(replace(
+            cue, start_ms=chosen_start, end_ms=chosen_end, words=matched_words,
+            timing_confidence=max(0.0, min(1.0, confidence)), timing_source="asr_alignment",
+        ))
+    return tuple(aligned)
+
+
+def test_bisection_matches_the_old_function_key_by_key_on_200_random_transcripts():
+    import random
+
+    rng = random.Random(18)
+    vocabulary = [
+        "Hello", "hello,", "world!", "the", "cat", "sat", "on", "a", "mat.",
+        "Two", "words", "and", "more", "words", "again", "1984", "A&B", "<Music>",
+    ]
+    for trial in range(200):
+        cursor = rng.randint(0, 400)
+        cues = []
+        words = []
+        for cue_index in range(rng.randint(1, 6)):
+            start = cursor
+            span = rng.randint(900, 2_500)
+            cursor = start + span + rng.randint(0, 600)
+            tokens = rng.choices(vocabulary, k=rng.randint(1, 5))
+            cues.append(MediaCue(f"c-{cue_index}", start, cursor, " ".join(tokens)))
+            for token in tokens:
+                word_start = start + rng.randint(0, max(0, span - 200))
+                words.append(MediaWord(
+                    token.upper() if rng.random() < 0.4 else token,
+                    word_start, word_start + rng.randint(100, 400),
+                ))
+        if rng.random() < 0.3:
+            shuffled = list(words)
+            rng.shuffle(shuffled)
+            words = shuffled
+        expected = _old_align_cues_to_words(cues, words)
+        observed = align_cues_to_words(cues, words)
+        assert observed == expected, trial
+
+
+def test_alignment_of_2400_cues_finishes_under_a_second():
+    import time
+
+    cues = [
+        MediaCue(f"c-{index}", index * 1_000, index * 1_000 + 900, f"word{index} next")
+        for index in range(2_400)
+    ]
+    words = [
+        word
+        for index in range(2_400)
+        for word in (
+            MediaWord(f"word{index}", index * 1_000, index * 1_000 + 400),
+            MediaWord("next", index * 1_000 + 450, index * 1_000 + 850),
+        )
+    ]
+    before = time.monotonic()
+    aligned = align_cues_to_words(cues, words)
+    elapsed = time.monotonic() - before
+    assert elapsed < 1.0, elapsed
+    assert sum(bool(cue.words) for cue in aligned) == 2_400
+
+
+def test_a_character_that_stands_for_several_keeps_the_words_in_step():
+    # NFKC writes the first character as four, and each word has its own part.
+    cue = MediaCue("a", 0, 3_000, "㍿の、話")
+    words = [
+        MediaWord("株式会社", 0, 1_000),
+        MediaWord("の", 1_000, 2_000),
+        MediaWord("話", 2_000, 3_000),
+    ]
+    (aligned,) = align_cues_to_words([cue], words)
+    assert [word.text for word in aligned.words] == ["㍿", "の、", "話"]

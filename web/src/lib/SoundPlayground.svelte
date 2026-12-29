@@ -259,7 +259,7 @@
       const result = await soundCandidate(id, workspaceId);
       if (!alive || request !== requestGeneration) return null;
       if (candidate?.id !== result.id) {
-        name = result.provenance.display_name ?? '';
+        name = (result.provenance.display_name ?? '').replace(/\.\w{2,4}$/, '');
         tags = '';
       }
       candidate = result;

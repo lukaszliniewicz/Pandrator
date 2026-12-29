@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from .model_base import as_utc, utcnow
 from .models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     DispatchRun,
     Job,
     MediaEditDispatchRun,
@@ -243,11 +244,6 @@ def require_job_allowed_under_review_holds(
     raise ReviewHoldActive(holds)
 
 
-_TERMINAL_DISPATCH_STATUSES = frozenset(
-    {"completed", "failed", "canceled", "cancelled"}
-)
-
-
 def open_work_for_session(
     session: Session, session_id: str
 ) -> dict[str, list[dict[str, Any]]]:
@@ -259,7 +255,7 @@ def open_work_for_session(
             select(model)
             .where(
                 model.session_id == session_id,
-                model.status.not_in(_TERMINAL_DISPATCH_STATUSES),
+                model.status.not_in(FINAL_DISPATCH_RUN_STATUSES),
             )
             .order_by(model.created_at, model.id)
         ).all()

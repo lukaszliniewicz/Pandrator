@@ -730,6 +730,7 @@ class ApiGuards:
                     "auth_manager_bootstrap",
                     "auth_automation_authorize",
                     "auth_automation_token",
+                    "account_password_reset_check",
                     "account_password_reset_redeem",
                     "public_link_redeem",
                     "health",

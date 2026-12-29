@@ -1,11 +1,10 @@
 import type { SessionRecord, SourceAsset } from './api-models';
+import { isAudioName, isVideoName } from './source-types';
 
 export type ProjectKind = SessionRecord['workflow_kind'];
 
 const endsWith = (extensions: string) =>
   new RegExp(`\\.(?:${extensions})$`, 'i');
-const VIDEO = endsWith('mp4|mkv|mov|avi|webm|m4v|mpeg|mpg');
-const AUDIO = endsWith('wav|mp3|flac|m4a|aac|ogg|opus|wma');
 const CAPTIONS = endsWith('srt|vtt');
 const OTHER_CAPTIONS = endsWith('ass|ssa');
 const DOCUMENT = endsWith('txt|md|pdf|epub|docx|mobi');
@@ -15,9 +14,9 @@ export function libraryFilename(
   source: Pick<SourceAsset, 'display_name' | 'kind'>
 ) {
   const name = source.display_name ?? '';
-  return [VIDEO, AUDIO, CAPTIONS, OTHER_CAPTIONS, DOCUMENT].some((type) =>
-    type.test(name)
-  )
+  return isVideoName(name) ||
+    isAudioName(name) ||
+    [CAPTIONS, OTHER_CAPTIONS, DOCUMENT].some((type) => type.test(name))
     ? name
     : `${name}.${String(source.kind ?? '').replace(/^\./, '')}`;
 }
@@ -60,7 +59,7 @@ export function sourceMisfit(
         'Pandrator reads subtitles in the SRT and WebVTT formats. Save this file as one of them first.'
     };
   if (kind === 'media_edit')
-    return AUDIO.test(filename) ||
+    return isAudioName(filename) ||
       DOCUMENT.test(filename) ||
       CAPTIONS.test(filename)
       ? {
@@ -75,7 +74,7 @@ export function sourceMisfit(
           'An audiobook is made from text. Subtitles with their times are read aloud in a voiceover.',
         instead: 'voiceover'
       };
-    return AUDIO.test(filename) || VIDEO.test(filename)
+    return isAudioName(filename) || isVideoName(filename)
       ? {
           message:
             'An audiobook is made from text: a document, an e-book or pasted text. A recording can get a voiceover.',

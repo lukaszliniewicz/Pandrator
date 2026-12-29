@@ -26,6 +26,7 @@ _COMPACT_PROVENANCE = (
     "model_id",
     "operation",
     "kind",
+    "display_name",
     "prompt",
     "seed",
     "backend",

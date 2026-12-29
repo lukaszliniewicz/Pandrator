@@ -64,6 +64,7 @@ from .dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
+from .dispatch_errors import DispatchError
 from .export_subtitles import subtitle_export_diagnostics
 from .filler_check import filler_check
 from .logical_passages import (
@@ -75,6 +76,7 @@ from .logical_passages import (
     source_passages,
 )
 from .models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     Artifact,
     DispatchBatch,
     DispatchRun,
@@ -97,28 +99,7 @@ from .subtitle_evidence import evidence_route_catalog, evidence_stt_routes
 from .workflow_fingerprints import dispatch_settings_fingerprint
 from .workspace_settings import WorkspaceSettingsService
 
-TERMINAL_DISPATCH_RUN_STATUSES = frozenset(
-    {"completed", "failed", "cancelled", "superseded"}
-)
-
-
-class DispatchError(RuntimeError):
-    """A bounded, API-safe failure from the dispatch state machine."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        status: int = 409,
-        *,
-        retryable: bool = False,
-        details: Any = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.status = int(status)
-        self.retryable = bool(retryable)
-        self.details = details
+TERMINAL_DISPATCH_RUN_STATUSES = FINAL_DISPATCH_RUN_STATUSES
 
 
 def _aware(value: datetime | None) -> datetime | None:

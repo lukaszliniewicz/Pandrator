@@ -16,6 +16,7 @@ from pandrator.logic.dubbing.timing_diagnostics import diagnose_timed_cues
 
 from .database import Database
 from .dispatch import DispatchError
+from .dispatch_termination import require_active_editing_run
 from .media_edit import MediaEditRevisionConflict, MediaEditService
 from .media_edit_dispatch_contracts import normalize_media_edit_dispatch_result
 from .models import (
@@ -404,6 +405,12 @@ class MediaEditDispatchRunService:
             raise DispatchError(
                 "batch_not_ready", "The dispatch batch is missing.", 409
             )
+        if run.status == "superseded":
+            raise DispatchError(
+                "run_terminated",
+                run.error_message or "The media-edit dispatch run was superseded.",
+                409,
+            )
         now = utcnow()
         if batch.claim_key == claim_key and (
             batch.status == "completed"
@@ -425,6 +432,7 @@ class MediaEditDispatchRunService:
                 run.error_message or "The dispatch run failed.",
                 409,
             )
+        require_active_editing_run(run, "media-edit")
         if batch.status == "leased" and _expired_lease(batch.lease_expires_at, now):
             batch.status = "ready"
             batch.lease_token = None
@@ -470,6 +478,8 @@ class MediaEditDispatchRunService:
         batch = session.get(MediaEditDispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        run = session.get(MediaEditDispatchRun, batch.dispatch_run_id)
+        require_active_editing_run(run, "media-edit")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(
@@ -498,6 +508,8 @@ class MediaEditDispatchRunService:
         batch = session.get(MediaEditDispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        run = session.get(MediaEditDispatchRun, batch.dispatch_run_id)
+        require_active_editing_run(run, "media-edit")
         if batch.lease_token != lease_token:
             raise DispatchError(
                 "lease_conflict", "The lease token is not current.", 409
@@ -693,6 +705,8 @@ class MediaEditDispatchRunService:
                 "The dispatch batch already has a different accepted submission.",
                 409,
             )
+        if run.status == "cancelled":
+            require_active_editing_run(run, "media-edit")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError(

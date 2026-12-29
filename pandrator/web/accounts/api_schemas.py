@@ -50,9 +50,8 @@ class AccountResetIssueRequest(_StrictModel):
     expected_auth_revision: StrictInt = Field(ge=1)
 
 
-class AccountResetRedeemRequest(_StrictModel):
+class AccountResetCheckRequest(_StrictModel):
     token: StrictStr = Field(min_length=1, max_length=256)
-    new_password: StrictStr = Field(min_length=15, max_length=1024)
 
     @field_validator("token")
     @classmethod
@@ -60,6 +59,10 @@ class AccountResetRedeemRequest(_StrictModel):
         if not value.isascii():
             raise ValueError("The reset token must contain only ASCII characters.")
         return value
+
+
+class AccountResetRedeemRequest(AccountResetCheckRequest):
+    new_password: StrictStr = Field(min_length=15, max_length=1024)
 
 
 class AccountSummaryResponse(_StrictModel):
@@ -85,9 +88,18 @@ class AccountResetIssueResponse(_StrictModel):
     reset_path: StrictStr
 
 
+class AccountResetCheckResponse(_StrictModel):
+    login_name: StrictStr
+    display_name: StrictStr
+    first_password: bool
+    expires_at: datetime
+
+
 __all__ = [
     "AccountCreateRequest",
     "AccountListResponse",
+    "AccountResetCheckRequest",
+    "AccountResetCheckResponse",
     "AccountResetIssueRequest",
     "AccountResetIssueResponse",
     "AccountResetRedeemRequest",

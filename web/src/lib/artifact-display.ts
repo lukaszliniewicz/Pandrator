@@ -1,3 +1,4 @@
+import { isAudioName, isVideoName } from './source-types';
 export type PreviewableArtifact = {
   id: string;
   role?: string | null;
@@ -79,13 +80,8 @@ export function artifactMedia(
   );
   if (type) return type[1] as 'audio' | 'video';
   // Files made on a system that did not know their type have none stored.
-  const extension = filename.split('.').at(-1)?.toLowerCase() ?? '';
-  if (['mp4', 'mkv', 'webm', 'mov', 'avi'].includes(extension)) return 'video';
-  return ['wav', 'mp3', 'flac', 'm4a', 'm4b', 'ogg', 'opus', 'aac'].includes(
-    extension
-  )
-    ? 'audio'
-    : null;
+  if (isVideoName(filename)) return 'video';
+  return isAudioName(filename) || /\.m4b$/i.test(filename) ? 'audio' : null;
 }
 
 export function formatBytes(value?: number | null) {

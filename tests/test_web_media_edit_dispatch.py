@@ -557,6 +557,30 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
             )
         self.assertNotEqual(reclaimed["lease_token"], expired_reclaimed["lease_token"])
 
+    def test_new_plan_revision_supersedes_open_dispatch_runs_in_one_transaction(self):
+        media_edit, dispatch = self._prepared()
+        run, claim = self._create_and_claim(dispatch)
+        state = media_edit.update(
+            self.fixture.session_id,
+            1,
+            keep_ranges=[{"start_ms": 0, "end_ms": 2_000}],
+            instructions="new instructions",
+        )
+        self.assertEqual(2, state["plan"]["revision"])
+        with self.fixture.database.session() as session:
+            saved = session.get(MediaEditDispatchRun, run["id"])
+            assert saved is not None
+            self.assertEqual("superseded", saved.status)
+        with self.assertRaises(DispatchError) as refused:
+            with self.fixture.database.immediate_session() as session:
+                dispatch.claim_in_session(
+                    session,
+                    run_id=run["id"],
+                    claim_key="claim-0001",
+                    lease_seconds=30,
+                )
+        self.assertEqual("run_terminated", refused.exception.code)
+
 
 class MediaEditDispatchRouteTests(unittest.TestCase):
     def test_post_write_rejection_is_durable_and_mcp_preserves_acceptance_details(self):
@@ -738,3 +762,70 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_cancel_route_answers_state_and_unblocks_source_change_and_purge(self):
+        from pandrator.web.session_purge import SessionPurgeService
+        from pandrator.web.source_management import assert_session_idle
+
+        fixture = _media_edit_fixture.MediaEditServiceTests()
+        fixture.setUp()
+        bootstrap = BootstrapTokenStore()
+        app = create_app(
+            data_root=str(fixture.paths.root),
+            testing=True,
+            bootstrap_tokens=bootstrap,
+        )
+        try:
+            client = app.test_client()
+            csrf = client.post(
+                "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
+            ).get_json()["csrf_token"]
+            headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "cancel-run"}
+            services = app.extensions["pandrator"]
+            fixture.database = services["database"]
+            fixture.artifacts = services["artifacts"]
+            fixture.session_id = services["sessions"].create(
+                "Cancellable edit", workflow_kind="media_edit"
+            ).id
+            fixture._seed_external()
+            services["media_edit"].prepare(fixture.session_id)
+            created = client.post(
+                f"/api/v1/sessions/{fixture.session_id}/media-edit-dispatch-runs",
+                json={"revision": 1, "instructions": "remove silence"},
+                headers=headers,
+            )
+            self.assertEqual(201, created.status_code, created.get_json())
+            run_id = created.get_json()["id"]
+            claimed = client.post(
+                f"/api/v1/media-edit-dispatch-runs/{run_id}/claim",
+                json={"lease_seconds": 30},
+                headers={**headers, "Idempotency-Key": "claim-before-cancel"},
+            )
+            self.assertEqual(200, claimed.status_code, claimed.get_json())
+            terminated = client.post(
+                f"/api/v1/media-edit-dispatch-runs/{run_id}/terminate",
+                json={},
+                headers={**headers, "Idempotency-Key": "cancel-batch"},
+            )
+            self.assertEqual(200, terminated.status_code, terminated.get_json())
+            self.assertEqual("cancelled", terminated.get_json()["status"])
+            self.assertEqual("cancelled", terminated.get_json()["termination"]["action"])
+
+            late = client.post(
+                f"/api/v1/media-edit-dispatch-batches/{claimed.get_json()['batch_id']}/submit",
+                json={
+                    "lease_token": claimed.get_json()["lease_token"],
+                    "result": {"kind": "media_edit", "cuts": []},
+                },
+                headers={**headers, "Idempotency-Key": "late-submit"},
+            )
+            self.assertEqual(409, late.status_code, late.get_json())
+            self.assertEqual("run_terminated", late.get_json()["error"]["code"])
+
+            with fixture.database.session() as session:
+                assert_session_idle(session, fixture.session_id)
+                purge = SessionPurgeService(fixture.database, services["paths"])
+                self.assertEqual([], purge._busy(session, fixture.session_id))
+        finally:
+            app.extensions["pandrator"]["database"].dispose()
+            fixture.tearDown()

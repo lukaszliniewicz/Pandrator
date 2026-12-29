@@ -555,7 +555,7 @@ class AccountMcpRegistrationTests(unittest.IsolatedAsyncioTestCase):
                 "pandrator_list_users": "List accounts, Administrator/User roles and password setup status. Requires an Administrator application credential. Project access is separate.",
                 "pandrator_create_user": "Create an account with a private personal workspace. User is the default role; Administrator must be chosen explicitly. Issue a password setup link separately. Requires an Administrator credential.",
                 "pandrator_update_user": "Change an account display name, role or enabled state at its expected authentication revision. Role/state changes sign out affected credentials. Requires an Administrator credential; initial Administrator retirement remains protected.",
-                "pandrator_issue_user_password_reset": "Create a secret, one-use password setup link valid for 30 minutes. Reissuing replaces earlier links. Return it to the operator for private manual delivery; do not send it automatically. Requires an Administrator credential. The recipient chooses their password in the browser.",
+                "pandrator_issue_user_password_reset": "Create a secret, one-use password setup link. It works for a day for a first password and for 30 minutes afterwards. Reissuing replaces earlier links. Return it to the operator for private manual delivery; do not send it automatically. Requires an Administrator credential. The recipient chooses their password in the browser.",
             }
             async with Client(server, mode="auto", raise_exceptions=True) as client:
                 listed_tools = {tool.name: tool for tool in (await client.list_tools()).tools}

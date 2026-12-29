@@ -38,6 +38,7 @@
   import { guardEditorNavigation } from '$lib/editor-navigation';
 
   import { sessionApi } from '$lib/domain-api';
+  import { ACCEPT_RECORDINGS } from '$lib/source-types';
   import {
     qwenTimedLanguageProblem,
     sttLanguageProblem
@@ -481,7 +482,7 @@
         <input
           type="file"
           aria-label="Audio or video file"
-          accept="audio/*,video/*,.mkv,.opus"
+          accept={ACCEPT_RECORDINGS}
           disabled={busy}
           onchange={(event) => {
             const selected = event.currentTarget.files?.[0];

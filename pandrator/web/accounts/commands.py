@@ -22,6 +22,9 @@ from .passwords import hash_password, mirror_initial_owner_password
 _LOGIN_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 _ADMIN_SCOPE = "app.admin"
 _RESET_TOKEN_MAX_LENGTH = 256
+_RESET_TTL_SECONDS = 1800
+# A new person gets the first link by mail and may not read it at once.
+_FIRST_PASSWORD_TTL_SECONDS = 24 * 3600
 _INVALID_RESET_CODE = "invalid_reset"
 _INVALID_RESET_MESSAGE = "The password reset link is invalid or expired."
 
@@ -63,6 +66,14 @@ class IssuedResetGrant:
     user_id: str
     expires_at: datetime
     raw_token: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ResetGrantDescription:
+    login_name: str
+    display_name: str
+    first_password: bool
+    expires_at: datetime
 
 
 def _normalize_login_name(login_name: str) -> str:
@@ -421,10 +432,10 @@ class AccountCommands:
         target_user_id: str,
         *,
         expected_auth_revision: int,
-        ttl_seconds: int = 1800,
+        ttl_seconds: int | None = None,
     ) -> IssuedResetGrant:
         self._require_admin(session, actor)
-        if (
+        if ttl_seconds is not None and (
             isinstance(ttl_seconds, bool)
             or not isinstance(ttl_seconds, int)
             or not 60 <= ttl_seconds <= 3600
@@ -441,6 +452,10 @@ class AccountCommands:
                 "account_disabled",
                 "Re-enable the account before issuing a password reset.",
                 409,
+            )
+        if ttl_seconds is None:
+            ttl_seconds = (
+                _RESET_TTL_SECONDS if credential.password_hash else _FIRST_PASSWORD_TTL_SECONDS
             )
 
         now = self._now()
@@ -486,7 +501,10 @@ class AccountCommands:
             and grant.auth_revision == credential.auth_revision
         )
 
-    def redeem_password_reset(self, raw_token: str, new_password: str) -> None:
+    def _usable_reset(
+        self, session: Session, raw_token: str, now: datetime
+    ) -> tuple[PasswordResetGrant, User, UserCredential]:
+        """Find the grant of a link that still works, or refuse it."""
         if (
             not isinstance(raw_token, str)
             or not raw_token
@@ -494,17 +512,30 @@ class AccountCommands:
             or len(raw_token) > _RESET_TOKEN_MAX_LENGTH
         ):
             _raise_invalid_reset()
-        token_hash = _reset_digest(raw_token)
-        now = self._now()
+        row = session.execute(
+            select(PasswordResetGrant, User, UserCredential)
+            .join(User, User.id == PasswordResetGrant.user_id)
+            .join(UserCredential, UserCredential.user_id == User.id)
+            .where(PasswordResetGrant.token_hash == _reset_digest(raw_token))
+        ).one_or_none()
+        if row is None or not self._reset_proof_is_valid(row[0], row[1], row[2], now):
+            _raise_invalid_reset()
+        return row[0], row[1], row[2]
+
+    def describe_password_reset(self, raw_token: str) -> ResetGrantDescription:
+        """Say whose link this is, to somebody who holds one that still works."""
         with self.database.snapshot_session() as session:
-            row = session.execute(
-                select(PasswordResetGrant, User, UserCredential)
-                .join(User, User.id == PasswordResetGrant.user_id)
-                .join(UserCredential, UserCredential.user_id == User.id)
-                .where(PasswordResetGrant.token_hash == token_hash)
-            ).one_or_none()
-            if row is None or not self._reset_proof_is_valid(row[0], row[1], row[2], now):
-                _raise_invalid_reset()
+            grant, user, credential = self._usable_reset(session, raw_token, self._now())
+            return ResetGrantDescription(
+                login_name=credential.login_name,
+                display_name=user.display_name,
+                first_password=not credential.password_hash,
+                expires_at=_aware_utc(grant.expires_at),
+            )
+
+    def redeem_password_reset(self, raw_token: str, new_password: str) -> None:
+        with self.database.snapshot_session() as session:
+            self._usable_reset(session, raw_token, self._now())
 
         try:
             encoded = hash_password(new_password)
@@ -516,17 +547,8 @@ class AccountCommands:
             ) from None
 
         with self.database.immediate_session() as session:
-            row = session.execute(
-                select(PasswordResetGrant, User, UserCredential)
-                .join(User, User.id == PasswordResetGrant.user_id)
-                .join(UserCredential, UserCredential.user_id == User.id)
-                .where(PasswordResetGrant.token_hash == token_hash)
-            ).one_or_none()
             now = self._now()
-            if row is None or not self._reset_proof_is_valid(row[0], row[1], row[2], now):
-                _raise_invalid_reset()
-
-            grant, user, credential = row
+            grant, user, credential = self._usable_reset(session, raw_token, now)
             grant.consumed_at = now
             session.flush()
             credential.password_hash = encoded

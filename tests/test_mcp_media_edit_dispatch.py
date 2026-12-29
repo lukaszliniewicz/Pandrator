@@ -270,6 +270,50 @@ class MediaEditDispatchApplicationClientTests(unittest.TestCase):
         self.assertEqual("media:release:1", release["headers"]["Idempotency-Key"])
         self.assertEqual("media:submit:1", submit["headers"]["Idempotency-Key"])
 
+    def test_termination_sends_new_fields_only_when_non_default(self):
+        session = _client_tests.FakeSession(
+            [
+                _client_tests.FakeResponse(200, {"status": "cancelled"}),
+                _client_tests.FakeResponse(200, {"status": "superseded"}),
+                _client_tests.FakeResponse(200, {"status": "cancelled"}),
+                _client_tests.FakeResponse(200, {"status": "cancelled"}),
+                _client_tests.FakeResponse(200, {"status": "cancelled"}),
+            ]
+        )
+        client = ApplicationClient(
+            _client_tests.local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        client.terminate_media_edit_dispatch_run("run-1", idempotency_key="media:term:1")
+        client.terminate_media_edit_dispatch_run(
+            "run-2",
+            expected_status="ready",
+            action="superseded",
+            reason="New revision.",
+            replacement_run_id="run-3",
+            idempotency_key="media:term:2",
+        )
+        client.terminate_source_cleaning_dispatch_run("run-4", idempotency_key="source:term:1")
+        client.terminate_speech_optimization_dispatch_run("run-5", idempotency_key="speech:term:1")
+        default, superseded, source, speech = session.calls
+        self.assertEqual({}, json.loads(default["data"]))
+        self.assertEqual(
+            {
+                "expected_status": "ready",
+                "action": "superseded",
+                "reason": "New revision.",
+                "replacement_run_id": "run-3",
+            },
+            json.loads(superseded["data"]),
+        )
+        self.assertEqual({}, json.loads(source["data"]))
+        self.assertEqual({}, json.loads(speech["data"]))
+        self.assertTrue(default["url"].endswith("/api/v1/media-edit-dispatch-runs/run-1/terminate"))
+        self.assertTrue(source["url"].endswith("/api/v1/source-cleaning-dispatch-runs/run-4/terminate"))
+        self.assertTrue(speech["url"].endswith("/api/v1/speech-optimization-dispatch-runs/run-5/terminate"))
+
 
 if __name__ == "__main__":
     unittest.main()

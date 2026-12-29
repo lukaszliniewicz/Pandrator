@@ -17,6 +17,7 @@
   import { untrack } from 'svelte';
   import { appState } from './app-state.svelte';
   import { useSessionContext } from './session-context';
+  import { ACCEPT_VIDEO, isAudioName, isVideoName } from './source-types';
   import {
     libraryFilename,
     pastedExtension,
@@ -75,21 +76,18 @@
   let previousRole: typeof role = 'primary';
 
   function isRoleCompatible(source: SourceAsset) {
-    const name =
-      `${source.display_name ?? ''}.${source.kind ?? ''}`.toLowerCase();
+    const names = [source.display_name ?? '', source.kind ?? ''];
+    const name = names.join('.').toLowerCase();
     const mime = String(source.mime_type ?? '').toLowerCase();
     if (role === 'media')
       return (
         /^(audio|video)\//.test(mime) ||
-        /\.(mp4|mkv|mov|webm|avi|wav|mp3|flac|m4a|aac|ogg|opus)(?:\.|$)/.test(
-          name
-        )
+        names.some((part) => isVideoName(part) || isAudioName(part))
       );
     return role === 'transcript'
       ? /\.(srt|vtt|txt)(?:\.|$)/.test(name) ||
           ['text/plain', 'text/vtt', 'application/x-subrip'].includes(mime)
-      : mime.startsWith('video/') ||
-          /\.(mp4|mkv|mov|avi|webm|m4v|mpeg|mpg)(?:\.|$)/.test(name);
+      : mime.startsWith('video/') || names.some(isVideoName);
   }
 
   const compatibleSources = $derived(
@@ -380,7 +378,7 @@
             accept={allowTranscriptRole
               ? role === 'transcript'
                 ? '.srt,.vtt,.txt,text/plain,text/vtt,application/x-subrip'
-                : 'video/*,.mp4,.mkv,.mov,.avi,.webm,.m4v,.mpeg,.mpg'
+                : ACCEPT_VIDEO
               : undefined}
             bind:files
             class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal"

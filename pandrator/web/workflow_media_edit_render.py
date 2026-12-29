@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .media_edit_renders import settle_finished_render
 from .workflow_text_protocols import StoreSrtDocumentProtocol, StoreTimedWordsProtocol
 
 if TYPE_CHECKING:
@@ -317,6 +318,8 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
     }
 
     if payload.get("subtitles_only") is True:
+        with context.database.session() as session:
+            settle_finished_render(session, session_id, revision_id)
         progress(1.0, "Resegmented subtitles and timed words ready")
         return {**result, "subtitles_only": True}
 
@@ -447,5 +450,7 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
         settings=settings,
         metadata=metadata,
     )
+    with context.database.session() as session:
+        settle_finished_render(session, session_id, revision_id)
     progress(1.0, "Edited media ready")
     return {**result, "media_artifact_id": media_artifact.id}

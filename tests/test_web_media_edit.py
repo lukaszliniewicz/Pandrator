@@ -21,8 +21,10 @@ from pandrator.web.models import (
     SessionRecord,
     SessionSource,
     SourceAsset,
+    TranslationProject,
 )
 from pandrator.web.projects.identity import create_session_project
+from pandrator.web.workflow_stages import matches_active_media_edit_revision
 
 
 def _long_span_native_transcript():
@@ -1336,17 +1338,70 @@ class MediaEditServiceTests(unittest.TestCase):
             parent_ids=[subtitles.id],
         )
 
-        service.update(
+        with self.database.session() as session:
+            languages = TranslationProject(
+                project_root_id=session.get(SessionRecord, self.session_id).project_id,
+                source_session_id=self.session_id,
+                name="Languages",
+                source_language="en",
+                checkpoint_artifact_id=subtitles.id,
+                source_content_hash=subtitles.content_hash,
+                source_media_edit_revision_id=revision["revision_id"],
+                source_media_edit_content_hash=revision["content_hash"],
+            )
+            session.add(languages)
+            session.flush()
+            languages_id = languages.id
+
+        def assert_current(plan, *ids):
+            with self.database.session() as session:
+                active = session.get(MediaEditPlanRevision, plan["revision_id"])
+                for artifact_id in ids:
+                    artifact = session.get(Artifact, artifact_id)
+                    self.assertEqual("current", artifact.state)
+                    self.assertTrue(matches_active_media_edit_revision(artifact, active))
+
+        # New instructions alone write a revision, and the render belongs to it.
+        instructed = service.update(
             self.session_id,
             revision["revision"],
             keep_ranges=revision["keep_ranges"],
             instructions="A changed edit decision.",
-        )
+        )["plan"]
+        self.assertNotEqual(revision["revision_id"], instructed["revision_id"])
+        assert_current(instructed, media.id, subtitles.id, correction.id)
+        with self.database.session() as session:
+            languages = session.get(TranslationProject, languages_id)
+            self.assertEqual(
+                (instructed["revision_id"], instructed["content_hash"]),
+                (
+                    languages.source_media_edit_revision_id,
+                    languages.source_media_edit_content_hash,
+                ),
+            )
 
+        # One other cut invalidates the render and everything made from it.
+        changed = service.update(
+            self.session_id,
+            instructed["revision"],
+            keep_ranges=[
+                dict(item, start_ms=item["start_ms"] + 100) for item in revision["keep_ranges"]
+            ],
+            instructions="A changed edit decision.",
+        )["plan"]
         with self.database.session() as session:
             self.assertEqual("stale", session.get(Artifact, media.id).state)
             self.assertEqual("stale", session.get(Artifact, subtitles.id).state)
             self.assertEqual("stale", session.get(Artifact, correction.id).state)
+
+        # Going back to the first cuts takes the render up again.
+        back = service.update(
+            self.session_id,
+            changed["revision"],
+            keep_ranges=revision["keep_ranges"],
+            instructions="Back to the first cuts.",
+        )["plan"]
+        assert_current(back, media.id, subtitles.id)
 
     def test_successive_proposals_preserve_cuts_labels_reasons_and_history(self):
         media = self._register("media.mp4", "upload", b"media", "video")
@@ -1518,6 +1573,14 @@ class MediaEditServiceTests(unittest.TestCase):
         )
         with self.assertRaises(MediaEditInputsChanged):
             service.prepare(self.session_id)
+
+    def test_cp1250_editorial_caption_gets_a_clear_utf8_message(self):
+        artifact = self._register(
+            "polish.srt", "upload", "Dzień dobry.".encode("cp1250"), "srt"
+        )
+        path = self.artifacts.resolve(artifact.id)[1]
+        with self.assertRaisesRegex(ValueError, "polish.srt.*UTF-8"):
+            self._service()._parse_editorial(path, None, 5000, external=True)
 
 
 if __name__ == "__main__":
