@@ -7,7 +7,7 @@ import shutil
 import socket
 import threading
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -347,9 +347,7 @@ def test_transcription_processing_loss_cleans_only_owned_attempt_without_publica
                     session.get_one(m.WorkspaceMembership, (f.users.workspace_id, f.users.alice_id))
                 )
             elif loss == "lease":
-                session.get_one(m.Job, queued.id).lease_expires_at = m.utcnow() - timedelta(
-                    seconds=1
-                )
+                session.get_one(m.Job, queued.id).lease_generation += 1
             else:
                 session.add(
                     m.WorkspaceSetting(
@@ -364,14 +362,8 @@ def test_transcription_processing_loss_cleans_only_owned_attempt_without_publica
     run(f)
     lost = job(f, queued.id)
     if loss == "lease":
-        # Once the lease expires the fenced worker may not write a terminal
-        # state, so the claim remains recoverable rather than marked failed.
+        # Another worker has the job now, and the one that lost it says nothing about it.
         assert lost.status == "running"
-        expiry = lost.lease_expires_at
-        assert expiry is not None
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=UTC)
-        assert expiry <= datetime.now(UTC)
     else:
         assert lost.status == "failed"
     assert (

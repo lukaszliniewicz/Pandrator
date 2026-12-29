@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import tempfile
 import threading
-from datetime import UTC
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,7 +22,7 @@ from .access.sound_execution_policy import (
 from .accounts.execution_actor import current_execution_actor
 from .artifacts import sha256_file
 from .job_execution import current_job_lease
-from .models import Job, utcnow
+from .models import Job
 from .settings_policy import RevisionConflict
 from .sound_project_commands import latest_cues, write_version
 from .sound_project_queries import current_header
@@ -59,12 +58,6 @@ def _lease(session: Session, payload: dict[str, Any], cancel_event: threading.Ev
         or job.lease_generation != identity.get("lease_generation")
         or job.status != "running"
         or job.lease_expires_at is None
-        or (
-            job.lease_expires_at.replace(tzinfo=UTC)
-            if job.lease_expires_at.tzinfo is None
-            else job.lease_expires_at.astimezone(UTC)
-        )
-        <= utcnow()
         or cancel_event.is_set()
     ):
         raise SoundResolutionLeaseLost("Sound resolution lease or cancellation changed.")

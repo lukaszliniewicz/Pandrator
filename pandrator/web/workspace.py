@@ -41,7 +41,6 @@ from .installed_speech_model import ManagerInventory, keep_installed_model
 from .job_execution import current_job_lease
 from .job_lane_kinds import is_quick_selection
 from .jobs import JobQueue
-from .model_base import as_utc
 from .models import (
     Artifact,
     AudioTake,
@@ -208,15 +207,13 @@ def _require_live_inline_job_lease(
     ):
         raise RevisionConflict("The inline job lease is no longer current.")
     job = session.get(Job, job_id)
-    expires = job.lease_expires_at if job is not None else None
     if (
         job is None
         or job.session_id != session_id
         or job.status != "running"
         or job.lease_owner != lease["owner_id"]
         or job.lease_generation != lease["lease_generation"]
-        or expires is None
-        or as_utc(expires) <= utcnow()
+        or job.lease_expires_at is None
     ):
         raise RevisionConflict("The inline job lease is no longer current.")
 

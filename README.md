@@ -65,9 +65,10 @@ The database does not change if you come from 0.21 or 0.22. See the [0.22.1 rele
 
 Local models download separately on first setup; speed and memory requirements
 vary by engine and hardware. The Manager shows the available compute options.
-The Windows launcher is currently unsigned, so Windows may show an unknown
-publisher warning; the [installation guide](docs/getting-started/installation.md)
-explains this and the release checksums.
+The Windows launcher is not signed yet, so Windows may show **Windows protected
+your PC**: choose **More info**, then **Run anyway**. The
+[installation guide](docs/getting-started/installation.md) explains this and how
+to compare the checksum first.
 
 ### Choosing your first speech model
 

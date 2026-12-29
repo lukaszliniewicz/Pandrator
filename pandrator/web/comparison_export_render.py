@@ -7,7 +7,6 @@ import os
 import tempfile
 import threading
 from dataclasses import dataclass, replace
-from datetime import UTC
 from pathlib import Path
 from typing import Any, Callable, TypedDict
 
@@ -37,7 +36,7 @@ from .comparison_exports import (
 )
 from .job_execution import current_job_lease
 from .media_process import MediaProcessCancelled
-from .models import Artifact, Job, SessionRecord, utcnow
+from .models import Artifact, Job, SessionRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,10 +73,6 @@ def _require_worker_claim(session, payload: dict[str, Any], cancel_event: thread
         Job.lease_generation, Job.lease_expires_at,
     ).where(Job.id == job_id, Job.kind == COMPARISON_EXPORT_JOB_KIND,
             Job.session_id == payload.get("session_id"))).one_or_none() if job_id else None
-    expires_at = job.lease_expires_at if job is not None else None
-    # SQLite drops DateTime's timezone on read; stored lease times are UTC.
-    if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
     if (
         not job_id
         or generation is None
@@ -89,8 +84,7 @@ def _require_worker_claim(session, payload: dict[str, Any], cancel_event: thread
         or job.status != "running"
         or job.lease_owner != lease.get("owner_id")
         or job.lease_generation != generation
-        or expires_at is None
-        or expires_at <= utcnow()
+        or job.lease_expires_at is None
     ):
         raise InterruptedError("Comparison export was canceled or its worker lease is no longer current.")
     if session.scalar(select(Job.payload_json).where(Job.id == job_id)) != _durable_payload(payload):

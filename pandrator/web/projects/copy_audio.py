@@ -14,6 +14,7 @@ from .. import models as m
 from .. import plan_blocks
 from ..assembly_silences import render_part_silences
 from ..generation_audio_identity import IDENTITY_KEY
+from ..pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 from ..recorded_speech_contracts import (
     PROVENANCE_KEY,
     finite_json,
@@ -30,7 +31,8 @@ from .copy_speech import _artifact, _owned_artifact
 TAKE_FIELDS = frozenset({"id", "generation_segment_id", "generation_run_id", "artifact_id", "parent_take_id",
     "kind", "status", "settings_hash", "duration_ms", "is_active", "revision"})
 _METADATA_FIELDS = {IDENTITY_KEY, "kind", "speaker", "source_text", "synthesized_text", "render_parts",
-    "speech_timing", "llm_optimized", "llm_model", "audio_verification", PROVENANCE_KEY}
+    "speech_timing", "llm_optimized", "llm_model", "audio_verification", PROVENANCE_KEY,
+    PRONUNCIATION_MARK_KEY}
 _OPERATIONAL = {"generation_segment_id", "generation_task_run_id", "generation_run_id"}
 _PART_FIELDS = {"index", "range", "voice", "source", "fallback", "speaker_ids", "speaker_labels",
     "duration_ms", "silence_before_ms", "silence_policy", "start_frame", "end_frame", "sample_rate_hz", "speech_timing"}
@@ -135,6 +137,11 @@ def audio_metadata(value: Any, text: str) -> dict[str, Any]:
         if key in value and value[key] is not None and type(value[key]) is not str:
             raise _invalid()
     if "llm_optimized" in value and type(value["llm_optimized"]) is not bool:
+        raise _invalid()
+    if PRONUNCIATION_MARK_KEY in value and (
+        type(value[PRONUNCIATION_MARK_KEY]) is not list
+        or any(type(pair) is not list or len(pair) != 2 or any(type(item) is not str for item in pair)
+               for pair in value[PRONUNCIATION_MARK_KEY])):
         raise _invalid()
     if "render_parts" in value:
         if type(value["render_parts"]) is not list:

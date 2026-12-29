@@ -7,7 +7,6 @@ import struct
 import threading
 import wave
 from contextlib import contextmanager
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -437,7 +436,7 @@ def test_foreign_json_is_filtered_before_hydration_and_recast_job_is_scalar(comp
 
 
 @pytest.mark.parametrize(
-    "wrong", ["kind", "root", "private", "expired", "generation", "lost_actor", "payload"]
+    "wrong", ["kind", "root", "private", "generation", "lost_actor", "payload"]
 )
 def test_real_job_headers_private_selectors_and_context_precede_payload_reads(
     comparison, monkeypatch, wrong
@@ -454,9 +453,7 @@ def test_real_job_headers_private_selectors_and_context_precede_payload_reads(
         with f.database.immediate_session() as unit:
             managed = unit.get(m.Job, job.id)
             assert managed is not None
-            if wrong == "expired":
-                managed.lease_expires_at = m.utcnow() - timedelta(seconds=1)
-            elif wrong == "generation":
+            if wrong == "generation":
                 managed.lease_generation += 1
             elif wrong == "payload":
                 managed.payload_json = {**managed.payload_json, "gap_ms": 26}

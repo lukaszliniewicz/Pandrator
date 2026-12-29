@@ -39,7 +39,8 @@ def owns_job_lease(
     The expiry timestamp is not a fence: after the computer sleeps, the wall
     clock can pass it while the owner is still alive. Only the reaper judges
     time; a takeover, cancellation or completion changes the status, owner or
-    generation, and one of those fences every write.
+    generation, and one of those fences every write. The checks of a job's
+    authority (``access/*_execution_policy.py``) go by the same rule.
     """
 
     return bool(

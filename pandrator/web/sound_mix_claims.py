@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import stat
 import threading
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,7 +14,7 @@ from .artifacts import ArtifactService
 from .database import Database
 from .job_execution import current_job_lease
 from .media_process import MediaProcessCancelled
-from .models import Artifact, Job, utcnow
+from .models import Artifact, Job
 from .sound_mix_admission import assert_current_pins
 from .sound_mix_snapshot import PreparedSoundMix
 
@@ -28,10 +27,6 @@ _ALLOWED_LEASE_KINDS = frozenset(
         "outputs.refresh",
     }
 )
-
-
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _validate_claim(
@@ -73,7 +68,6 @@ def _validate_claim(
         or job.lease_owner != owner_id
         or job.lease_generation != generation
         or job.lease_expires_at is None
-        or _utc(job.lease_expires_at) <= utcnow()
     ):
         raise ValueError("The sound-mix job no longer owns a valid publication lease.")
     return job.id

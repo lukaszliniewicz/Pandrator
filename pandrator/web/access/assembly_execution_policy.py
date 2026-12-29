@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from json import JSONDecodeError
 from typing import Any, NamedTuple, NoReturn, TypeGuard
 
@@ -20,7 +20,6 @@ from ..accounts.execution_actor import (
 from ..accounts.models import Workspace
 from ..credential_identity import credential_namespace
 from ..job_execution import current_job_lease
-from ..model_base import utcnow
 from ..models import (
     GenerationPlan,
     GenerationPlanRevision,
@@ -140,11 +139,6 @@ def _leased_job(session: Session, root: _Root, lease: object) -> _JobHeader:
     if row is None:
         _deny()
     header = _JobHeader(*row)
-    expires = header.lease_expires_at
-    if type(expires) is not datetime:
-        _deny()
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=UTC)
     if (
         header.session_id != root.session_id
         or header.project_id != root.project_id
@@ -153,7 +147,7 @@ def _leased_job(session: Session, root: _Root, lease: object) -> _JobHeader:
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation
-        or expires <= utcnow()
+        or type(header.lease_expires_at) is not datetime
     ):
         _deny()
     return header

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -15,17 +15,13 @@ from ..accounts.execution_actor import HostActor, UserActor, current_execution_a
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import User, Workspace
 from ..job_execution import current_job_lease
-from ..models import Job, JobActorRecord, utcnow
+from ..models import Job, JobActorRecord
 from ..voice_execution_identity import voice_execution_workspace
 from .contracts import AccessDenied, ProjectAction
 from .project_visibility import workspace_authority
 
 _KINDS = frozenset({"voice.normalize_recording", "voice.transcribe", "voice.publish", "voice.unpublish", "voice.google_design", "tts.preview"})
 _INJECTED = frozenset({"_job_id", "_lease_generation"})
-
-
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _json_value(value: Any) -> bool:
@@ -114,7 +110,6 @@ def require_voice_sample_execution_workspace(
             or type(header.lease_generation) is not int
             or header.lease_generation != lease["lease_generation"]
             or not isinstance(header.lease_expires_at, datetime)
-            or _utc(header.lease_expires_at) <= _utc(utcnow())
         ):
             raise AccessDenied()
         clauses = [Workspace.id == header.workspace_id, Workspace.state == "active"]

@@ -31,9 +31,11 @@ Only reviewed entries in the applicable scope are active. Matching is bounded,
 case-insensitive, longest-first, and non-overlapping. The display text remains
 unchanged; the replacement occurs when Pandrator prepares a synthesis request.
 
-After changing an entry, regenerate affected audio. If you deliberately reuse
-an older saved speech plan, rebuild that plan too: Pandrator cannot infer and
-reverse respellings already stored in a historical speech revision.
+After you change an entry, the recordings that contain the word are marked
+**Pronunciation changed**. Generate with **Refresh changed audio** to record
+exactly those again. Recordings made before Pandrator 0.22.2 do not know which entries they
+were spoken with, so they are not marked; choose their passages by hand. A
+passage whose spoken form you wrote yourself keeps your words.
 
 ## Speech-text optimization
 

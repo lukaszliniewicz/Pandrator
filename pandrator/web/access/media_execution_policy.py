@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal, NamedTuple, NoReturn, TypeGuard
 
 from sqlalchemy import and_, select
@@ -20,7 +20,6 @@ from ..accounts.execution_actor import (
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..job_execution import current_job_lease
 from ..job_inputs import artifact_job_ownership
-from ..model_base import utcnow
 from ..models import Artifact, Job
 from .artifact_visibility import artifact_roots_clause, resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction
@@ -93,12 +92,6 @@ def _lease_values(lease: object) -> tuple[str, str, int]:
     return lease["job_id"], lease["owner_id"], lease["lease_generation"]
 
 
-def _aware(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 def _read_job_header(session: Session, job_id: str) -> _JobHeader | None:
     row = session.execute(
         select(
@@ -137,7 +130,6 @@ def _active_legacy_job(
         or type(header.lease_generation) is not int
         or header.lease_generation != generation
         or type(header.lease_expires_at) is not datetime
-        or _aware(header.lease_expires_at) <= _aware(utcnow())
     ):
         _deny()
     actor_record = session.scalar(

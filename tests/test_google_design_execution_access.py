@@ -8,7 +8,6 @@ import json
 import socket
 import threading
 from copy import deepcopy
-from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -257,9 +256,7 @@ def test_current_proof_loss_before_create_post_stops_dispatch(google_case, loss)
                     session.get_one(m.WorkspaceMembership, (f.users.workspace_id, f.users.alice_id))
                 )
             elif loss == "lease":
-                session.get_one(m.Job, queued.id).lease_expires_at = m.utcnow() - timedelta(
-                    seconds=1
-                )
+                session.get_one(m.Job, queued.id).lease_generation += 1
             else:
                 session.get_one(
                     m.WorkspaceSetting, (f.users.workspace_id, "services.tts")
