@@ -280,7 +280,7 @@
     primaryArtifactId={reviewArtifactId}
     {selectedArtifactId}
     onclose={() => (reviewArtifactId = '')}
-    onsaved={() => void load()}
+    onsaved={() => load()}
   />{/if}
 {#if preview}<ArtifactPreview
     artifact={preview}

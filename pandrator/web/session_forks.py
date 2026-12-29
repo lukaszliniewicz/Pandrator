@@ -272,33 +272,6 @@ class SessionForkService:
         )
 
     @staticmethod
-    def _remap_translation_source_setting(
-        setting: SessionSetting | None,
-        old_to_new_artifact_ids: dict[str, str],
-    ) -> None:
-        """Keep a copied translation source inside the forked checkpoint path.
-
-        ``translation.source_artifact_id`` is the only persisted settings field
-        that participates in subtitle checkpoint lineage. Other settings may
-        contain values that look like IDs but do not belong to the checkpoint
-        clone, so they must remain untouched. If the configured source was not
-        cloned, removing the override lets the fork select a local prerequisite
-        instead of retaining a foreign-session artifact ID.
-        """
-        if setting is None or not isinstance(setting.value_json, dict):
-            return
-        source_id = str(setting.value_json.get("source_artifact_id") or "")
-        if not source_id:
-            return
-        value = dict(setting.value_json)
-        remapped_source_id = old_to_new_artifact_ids.get(source_id)
-        if remapped_source_id:
-            value["source_artifact_id"] = remapped_source_id
-        else:
-            value.pop("source_artifact_id", None)
-        setting.value_json = value
-
-    @staticmethod
     def validate_media_checkpoint(
         session: Session,
         source: SessionRecord,
@@ -468,7 +441,6 @@ class SessionForkService:
                 workspace_id=source_ownership.workspace_id,
             )
 
-            copied_translation_setting: SessionSetting | None = None
             for setting in session.scalars(
                 select(SessionSetting).where(SessionSetting.session_id == source_session_id)
             ).all():
@@ -481,11 +453,12 @@ class SessionForkService:
                 )
                 session.add(copied_setting)
                 if copied_setting.section == "translation":
-                    copied_translation_setting = copied_setting
+                    value = dict(copied_setting.value_json)
+                    # Kept by older versions; it names a file of the other project.
+                    value.pop("source_artifact_id", None)
                     if target_language is not None:
-                        value = dict(copied_setting.value_json)
                         value["target_language"] = target_language
-                        copied_setting.value_json = value
+                    copied_setting.value_json = value
             outcome = session.get(OutcomePlan, source_session_id)
             if outcome is not None:
                 session.add(
@@ -1090,11 +1063,6 @@ class SessionForkService:
                                     ]
                     metadata["logical_passages"] = packet
                 cloned.metadata_json = metadata
-
-            self._remap_translation_source_setting(
-                copied_translation_setting,
-                old_to_new_artifact_ids,
-            )
 
             if old_to_new_segments:
                 # Asked for by parent alone: with both lists SQLite tried every pair,

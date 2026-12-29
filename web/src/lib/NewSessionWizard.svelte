@@ -29,6 +29,13 @@
   import LanguagePicker from './LanguagePicker.svelte';
   import TranscriptionStart from './TranscriptionStart.svelte';
   import { languageLabel } from './language-registry';
+  import {
+    bringsCaptions,
+    libraryFilename,
+    pastedExtension,
+    pastedFile,
+    sourceMisfit
+  } from './source-fit';
   let {
     initialKind = 'audiobook',
     startAtSource = false,
@@ -64,8 +71,10 @@
   let sourceMode = $state<'upload' | 'paste' | 'url' | 'reuse' | 'later'>(
     'upload'
   );
-  let sourceFile = $state<File | null>(null);
-  let captionFile = $state<File | null>(null);
+  // Lists, as the fields want them: a field that comes back shows its file.
+  let sourceFiles = $state<FileList | null>(null);
+  let captionFiles = $state<FileList | null>(null);
+  const sourceFile = $derived(sourceFiles?.[0] ?? null);
   let pastedText = $state('');
   let sourceUrl = $state('');
   let sourceAssetId = $state('');
@@ -136,6 +145,13 @@
     // Not known: the project keeps the format that is shown.
     .catch(() => {});
   let creating = $state(false);
+  let leaving = false;
+  let closeRefused = $state(false);
+  // Closing would not stop the upload, and the page would change later on.
+  function close() {
+    if (creating) closeRefused = true;
+    else onclose();
+  }
   let progress = $state(0);
   let progressDetail = $state('');
   let error = $state('');
@@ -155,15 +171,6 @@
         : null)
   );
 
-  const isSrt = $derived(
-    (
-      sourceFile?.name ??
-      reusableSources.find((item) => item.id === sourceAssetId)?.display_name ??
-      ''
-    )
-      .toLowerCase()
-      .endsWith('.srt')
-  );
   function isReusableMedia(item: SourceAsset) {
     const mime = String(item.mime_type ?? '').toLowerCase();
     const kindValue = String(item.kind ?? '')
@@ -179,10 +186,37 @@
       ? reusableSources.filter(isReusableMedia)
       : reusableSources
   );
+  const reusedSource = $derived(
+    reusableCandidates.find((item) => item.id === sourceAssetId)
+  );
+  // Of the way that is chosen now, whatever another one still holds.
+  const sourceFilename = $derived(
+    sourceMode === 'upload'
+      ? (sourceFile?.name ?? '')
+      : sourceMode === 'reuse'
+        ? reusedSource
+          ? libraryFilename(reusedSource)
+          : ''
+        : sourceMode === 'paste' && pastedText.trim()
+          ? `pasted${pastedExtension(pastedText)}`
+          : ''
+  );
+  const misfit = $derived(custom ? null : sourceMisfit(kind, sourceFilename));
+  const sourceReady = $derived(
+    sourceMode === 'later' ||
+      (sourceMode === 'url'
+        ? Boolean(sourceUrl.trim())
+        : Boolean(sourceFilename) && !misfit)
+  );
+  const captionFile = $derived(
+    kind === 'media_edit' && sourceMode !== 'later'
+      ? (captionFiles?.[0] ?? null)
+      : null
+  );
   const needsTranscription = $derived(
     kind !== 'audiobook' &&
       sourceMode !== 'later' &&
-      (kind === 'media_edit' ? !captionFile : !isSrt)
+      (kind === 'media_edit' ? !captionFile : !bringsCaptions(sourceFilename))
   );
   const pipeline = $derived([
     ...(kind === 'audiobook'
@@ -239,6 +273,12 @@
     if (sourceMode === 'reuse' && !sourcesRequested) void loadSources();
   });
 
+  const KIND_LABELS = {
+    audiobook: 'audiobook',
+    subtitles: 'subtitles',
+    voiceover: 'voiceover',
+    media_edit: 'recording edit'
+  };
   function chooseKind(value: typeof kind, full = false) {
     if (value === 'audiobook' && sourceLanguage === 'auto') {
       sourceLanguage = 'en';
@@ -250,7 +290,11 @@
     kind = value;
     if (value === 'audiobook' || full) translationMode = 'none';
     if (value === 'voiceover') multilingualVoiceover = true;
-    if (value === 'audiobook' && sourceMode === 'url') sourceMode = 'upload';
+    if (
+      (value === 'audiobook' && sourceMode === 'url') ||
+      (value === 'media_edit' && sourceMode === 'paste')
+    )
+      sourceMode = 'upload';
     if (
       value === 'media_edit' &&
       !reusableSources.some(
@@ -262,27 +306,25 @@
     if (full) interfaceMode = 'advanced';
     step = 2;
   }
+  let suggestedName = '';
   function inferName() {
-    if (name.trim()) return;
-    const raw =
-      sourceFile?.name ||
-      reusableSources.find((item) => item.id === sourceAssetId)?.display_name ||
-      (sourceMode === 'url'
-        ? sourceUrl.split('/').filter(Boolean).at(-1)
-        : '') ||
-      (kind === 'audiobook'
-        ? 'New audiobook'
-        : kind === 'voiceover'
-          ? 'New voiceover'
-          : kind === 'media_edit'
-            ? 'New recording edit'
-            : 'New subtitles');
-    name = String(raw)
-      .replace(/\.[^.]+$/, '')
-      .replace(/[_-]+/g, ' ')
-      .trim();
+    if (name.trim() && name !== suggestedName) return;
+    const chosen =
+      sourceMode === 'upload'
+        ? sourceFile?.name
+        : sourceMode === 'reuse'
+          ? reusedSource?.display_name
+          : '';
+    suggestedName = chosen
+      ? chosen
+          .replace(/\.[^.]+$/, '')
+          .replace(/[_-]+/g, ' ')
+          .trim()
+      : `New ${KIND_LABELS[kind]}`;
+    name = suggestedName;
   }
   function nextFromSource() {
+    if (!sourceReady) return;
     inferName();
     step = custom ? 4 : 3;
   }
@@ -295,6 +337,7 @@
       return;
     }
     creating = true;
+    closeRefused = false;
     error = '';
     progress = 0.05;
     progressDetail = 'Creating project';
@@ -422,11 +465,13 @@
         progress = 0.3 + 0.35 * (completedSettings / 4);
         progressDetail = `Saved project setting ${completedSettings} of 4`;
       };
+      // Not known yet: the transcription finds the language that is spoken.
       const speechLanguage = translate
         ? targetLanguage
         : sourceLanguage === 'auto'
-          ? 'en'
+          ? null
           : sourceLanguage;
+      const language = speechLanguage ? { language: speechLanguage } : {};
       const subtitleSelection = translate
         ? keepSourceSubtitles
           ? 'dual'
@@ -438,7 +483,7 @@
               ...(audiobookFormat === usualFormat
                 ? {}
                 : { format: audiobookFormat }),
-              language: speechLanguage
+              ...language
             }
           : kind === 'subtitles'
             ? {
@@ -448,7 +493,7 @@
                 subtitle_selection: subtitleSelection,
                 subtitle_mode: 'none',
                 audio_mode: 'preserve',
-                language: speechLanguage
+                ...language
               }
             : kind === 'media_edit'
               ? {
@@ -458,7 +503,7 @@
                   audio_mode: sourceGeneratesAudio ? 'mixed' : 'preserve',
                   subtitle_mode: subtitleMode,
                   subtitle_selection: subtitleSelection,
-                  language: speechLanguage
+                  ...language
                 }
               : {
                   export_mode: 'media',
@@ -467,7 +512,7 @@
                   ...(sourceGeneratesAudio ? {} : { audio_mode: 'preserve' }),
                   subtitle_mode: subtitleMode,
                   subtitle_selection: subtitleSelection,
-                  language: speechLanguage
+                  ...language
                 };
       await Promise.all([
         updateSettings('stt', {
@@ -479,20 +524,15 @@
           // Not chosen, not stored: Translate asks for it later.
           ...(translate ? { target_language: targetLanguage } : {})
         }),
-        updateSettings('tts', { language: speechLanguage }),
+        updateSettings('tts', language),
         updateSettings('output', outputSettings)
       ]);
-      if (
-        (sourceMode === 'reuse' && sourceAssetId) ||
-        (kind === 'media_edit' && captionFile)
-      ) {
+      if ((sourceMode === 'reuse' && sourceAssetId) || captionFile) {
         sessionRevision = (await sessionApi.get(session.id)).revision;
       }
       let file =
         sourceMode === 'paste' && pastedText.trim()
-          ? new File([pastedText.trim()], `${unique}.txt`, {
-              type: 'text/plain'
-            })
+          ? pastedFile(pastedText, unique)
           : sourceMode === 'upload'
             ? sourceFile
             : null;
@@ -517,7 +557,7 @@
         );
         sessionRevision = attachment.session_revision;
       }
-      if (kind === 'media_edit' && captionFile) {
+      if (captionFile) {
         progress = 0.955;
         progressDetail = 'Uploading captions';
         const uploaded = await uploadManagedFile(
@@ -542,6 +582,7 @@
       progress = 0.97;
       progressDetail = 'Opening project';
       progress = 1;
+      leaving = true;
       location.href = `/sessions/${session.id}`;
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'duplicate_session') {
@@ -568,13 +609,19 @@
   }
 </script>
 
+<svelte:window
+  onbeforeunload={(event) => {
+    if (creating && !leaving) event.preventDefault();
+  }}
+/>
+
 <div
   class="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4 backdrop-blur-sm"
   role="presentation"
 >
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
   <section
-    use:modalFocus={{ onclose }}
+    use:modalFocus={{ onclose: close }}
     class="surface max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-[2rem] p-6 sm:p-9"
     role="dialog"
     aria-modal="true"
@@ -582,7 +629,9 @@
   >
     <header class="flex items-start justify-between gap-4">
       <div>
-        <div class="section-label">New {kind} project · step {step} of 4</div>
+        <div class="section-label">
+          New project: {KIND_LABELS[kind]} · step {step} of 4
+        </div>
         <h1 id="wizard-title" class="mt-1 text-2xl font-semibold">
           {step === 1
             ? 'What would you like to make?'
@@ -599,7 +648,7 @@
           </p>{/if}
         {#if folder}<p class="muted mt-1 text-sm">Folder: {folder.name}</p>{/if}
       </div>
-      <button onclick={onclose} class="rounded-xl p-2" aria-label="Close"
+      <button onclick={close} class="rounded-xl p-2" aria-label="Close"
         ><X size={20} /></button
       >
     </header>
@@ -681,11 +730,7 @@
               accept={kind === 'media_edit'
                 ? 'video/*,.mp4,.mkv,.mov,.avi,.webm,.m4v,.mpeg,.mpg'
                 : undefined}
-              onchange={(event) => {
-                sourceFile =
-                  (event.currentTarget as HTMLInputElement).files?.[0] ?? null;
-                inferName();
-              }}
+              bind:files={sourceFiles}
               class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3"
             /></label
           >
@@ -755,6 +800,16 @@
             Sources tab later.
           </p>
         {/if}
+        {#if misfit}<div role="alert" class="mt-4 text-sm">
+            <p>{misfit.message}</p>
+            {#if misfit.instead}{@const instead = misfit.instead}<button
+                onclick={() => chooseKind(instead)}
+                class="mt-3 rounded-xl border border-[var(--line)] px-4 py-2.5 font-semibold"
+                >{instead === 'audiobook'
+                  ? 'Make an audiobook instead'
+                  : 'Make a voiceover instead'}</button
+              >{/if}
+          </div>{/if}
         {#if kind === 'media_edit' && sourceMode !== 'later'}<div
             class="mt-5 border-t border-[var(--line)] pt-5"
           >
@@ -764,10 +819,7 @@
               ><input
                 type="file"
                 accept=".srt,.vtt,.txt,text/plain,text/vtt,application/x-subrip"
-                onchange={(event) =>
-                  (captionFile =
-                    (event.currentTarget as HTMLInputElement).files?.[0] ??
-                    null)}
+                bind:files={captionFiles}
                 class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3"
               /></label
             >
@@ -777,7 +829,7 @@
               words and timing. With captions, ASR is used as timing evidence.
             </p>
           </div>{/if}
-        {#if needsTranscription && sourceMode !== 'paste'}
+        {#if needsTranscription && sourceMode !== 'paste' && !misfit}
           <TranscriptionStart
             settings={{
               stt_language: sourceLanguage,
@@ -785,7 +837,7 @@
             }}
             newTab
             note={kind !== 'media_edit' && !sourceFile
-              ? 'A subtitle file (SRT) needs none.'
+              ? 'A subtitle file (SRT or WebVTT) needs none.'
               : ''}
             onuse={(id, name) => {
               sttEngine = id;
@@ -1102,6 +1154,10 @@
               style={`width:${progress * 100}%`}
             ></div>
           </div>
+          {#if closeRefused}<p role="status" class="mt-3 text-sm">
+              Your project is still being made. This window closes by itself
+              when it is done.
+            </p>{/if}
         </div>{/if}
     {/if}
     {#if step > 1}<footer class="mt-8 flex items-center justify-between">
@@ -1111,7 +1167,10 @@
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
           ><ArrowLeft size={16} />
           {step === 2 && startAtSource ? 'Change task' : 'Back'}</button
-        >{#if step === 2}<button onclick={nextFromSource} class="primary"
+        >{#if step === 2}<button
+            onclick={nextFromSource}
+            disabled={!sourceReady}
+            class="primary disabled:opacity-40"
             >Continue <ArrowRight size={16} /></button
           >{:else if step === 3}<button
             onclick={() => {

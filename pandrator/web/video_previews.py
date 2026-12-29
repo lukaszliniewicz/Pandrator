@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.timeline_audio import timeline_audio_filter
 from pandrator.runtime import DataPaths
 
 from .access.artifact_policy import require_artifact_access, visible_artifact_clause
@@ -312,6 +313,7 @@ class VideoPreviewService:
         try:
             command = [resolve_ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-y",
                        *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path), "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
+                       "-af", timeline_audio_filter(),
                        "-map_metadata", "-1", "-map_chapters", "-1", "-vf",
                        "scale=w='max(2,trunc(iw*sar*min(1,720/ih)/2)*2)':"
                        "h='max(2,trunc(ih*min(1,720/ih)/2)*2)',setsar=1",

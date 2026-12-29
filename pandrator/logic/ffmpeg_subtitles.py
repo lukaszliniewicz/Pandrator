@@ -43,11 +43,14 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
                 "-h",
                 "filter=subtitles",
             ],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             universal_newlines=True,
             encoding="utf-8",
             errors="replace",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         probe_output = str(probe.stdout or "")
         lowered_output = probe_output.lower()
@@ -56,7 +59,7 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
             and "unknown filter 'subtitles'" not in lowered_output
             and "no such filter" not in lowered_output
         )
-    except (FileNotFoundError, OSError):
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
         supported = False
 
     _FFMPEG_SUBTITLES_SUPPORT_CACHE[cache_key] = supported

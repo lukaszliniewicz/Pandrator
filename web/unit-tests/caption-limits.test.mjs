@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  captionProblemText,
+  characterCount,
+  findCaptionProblems
+} from '../src/lib/caption-limits.ts';
+
+const limits = {
+  max_chars_per_second: 20,
+  max_chars_per_line: 60,
+  max_lines: 2,
+  min_duration_ms: 833,
+  wide_characters: false
+};
+const caption = (text, seconds) => ({
+  start_ms: 1000,
+  end_ms: 1000 + seconds * 1000,
+  text
+});
+
+test('characters are counted as the export counts them', () => {
+  assert.equal(characterCount('ferry'), 5);
+  assert.equal(characterCount('zażółć'), 6);
+  assert.equal(characterCount('e\u0301'), 1);
+  assert.equal(characterCount('船が出た'), 4);
+  assert.equal(characterCount('船 ok'), 2.5);
+  assert.equal(characterCount('ﾌﾈ船'), 2);
+});
+
+test('fast, long and short captions are named; a limit that is just met is not', () => {
+  const found = findCaptionProblems(
+    [
+      caption('x'.repeat(40), 2),
+      caption('x'.repeat(41), 2),
+      caption('word '.repeat(30), 10),
+      caption('Yes.', 0.5),
+      caption('', 1),
+      caption('No length', 0)
+    ],
+    limits
+  );
+  assert.deepEqual([...found.keys()], [1, 2, 3]);
+  assert.equal(found.get(1).speed, 20.5);
+  assert.deepEqual(found.get(2), { tooLong: true });
+  assert.deepEqual(found.get(3), { tooShort: true });
+  assert.equal(findCaptionProblems([caption('x', 0.1)], undefined).size, 0);
+});
+
+test('the words name the limit', () => {
+  assert.equal(
+    captionProblemText({ speed: 46.9, tooLong: true }, limits),
+    'Too fast to read: 47 characters a second, at most 20. Too long for 2 lines of 60 characters.'
+  );
+});

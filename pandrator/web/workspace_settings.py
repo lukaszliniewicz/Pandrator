@@ -359,6 +359,45 @@ def _setting_layer(value: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
+_VIDEO_FILE_OUTPUT_KEYS = frozenset({
+    "subtitle_mode",
+    "video_transcode",
+    "video_tail_extension_policy",
+    "burn_video_encoder",
+    "burn_video_resolution",
+    "burn_video_quality",
+    "burn_video_speed",
+    "burn_audio_codec",
+    "burn_audio_bitrate",
+})
+_SOURCE_AUDIO_OUTPUT_KEYS = frozenset({
+    "audio_mode",
+    "mix_source_gain_db",
+    "mix_voice_gain_db",
+    "mix_voice_lufs",
+    "mix_ducking",
+    "mix_attack_ms",
+    "mix_release_ms",
+})
+
+
+def _output_keys_without_use(
+    context: Mapping[str, Any], export_mode: object
+) -> frozenset[str]:
+    """The project's own output choices that its recording and target leave unused."""
+
+    renders_video = (
+        bool(context["has_source_video"])
+        and str(export_mode or "media").lower() == "media"
+    )
+    unused = (
+        frozenset({"format", "bitrate"}) if renders_video else _VIDEO_FILE_OUTPUT_KEYS
+    )
+    if not context["has_source_audio"]:
+        unused |= _SOURCE_AUDIO_OUTPUT_KEYS
+    return unused
+
+
 def _stt_provider_record(
     connection_value: Mapping[str, Any], engine: str
 ) -> dict[str, Any] | None:
@@ -1102,11 +1141,22 @@ class WorkspaceSettingsService:
             # neither persisted layer supplies one.
             if "subtitle_selection" in global_value or "subtitle_selection" in override_value:
                 session_context.pop("subtitle_selection", None)
+        applied_override = (
+            normalize_tts_voice_aliases(override_value) if section == "tts" else override_value
+        )
+        if section == "output" and session_record.workflow_kind not in {"audiobook", "subtitles"}:
+            unused = _output_keys_without_use(
+                output_context,
+                {**builtin, **global_value, **session_context, **override_value}.get("export_mode"),
+            )
+            applied_override = {
+                key: item for key, item in override_value.items() if key not in unused
+            }
         effective = _merge(
             builtin,
             normalize_tts_voice_aliases(global_value) if section == "tts" else global_value,
             session_context,
-            normalize_tts_voice_aliases(override_value) if section == "tts" else override_value,
+            applied_override,
         )
         if section == "subtitles":
             # Old saved custom limits are deliberate; default-valued legacy
@@ -1437,6 +1487,8 @@ class WorkspaceSettingsService:
         value = dict(value)
         if session_record.status == "purging":
             raise RevisionConflict("Session deletion has started; its settings can no longer change.")
+        if section == "translation":
+            value.pop("source_artifact_id", None)
         if section == "audio":
             value = without_chapter_pause_marker(value)
             validate_audio_pause_settings(value)
@@ -1514,10 +1566,6 @@ class WorkspaceSettingsService:
                 "cover_artifact_id",
             ):
                 value.pop(key, None)
-            output_context = self._output_context(
-                session,
-                session_record,
-            )
             if session_record.workflow_kind == "subtitles":
                 allowed = {
                     "export_mode",
@@ -1527,41 +1575,9 @@ class WorkspaceSettingsService:
                     "language",
                 }
                 value = {key: item for key, item in value.items() if key in allowed}
-            else:
-                mode = str(
-                    value.get("export_mode")
-                    or self._get_in_workspace(
-                        session, session_id, section, workspace_id
-                    )["effective"].get("export_mode")
-                    or "media"
-                ).lower()
-                if output_context["has_source_video"] and mode == "media":
-                    value.pop("format", None)
-                    value.pop("bitrate", None)
-                else:
-                    for key in (
-                        "subtitle_mode",
-                        "video_transcode",
-                        "video_tail_extension_policy",
-                        "burn_video_encoder",
-                        "burn_video_resolution",
-                        "burn_video_quality",
-                        "burn_video_speed",
-                        "burn_audio_codec",
-                        "burn_audio_bitrate",
-                    ):
-                        value.pop(key, None)
-                if not output_context["has_source_audio"]:
-                    value.pop("audio_mode", None)
-                    for key in (
-                        "mix_source_gain_db",
-                        "mix_voice_gain_db",
-                        "mix_voice_lufs",
-                        "mix_ducking",
-                        "mix_attack_ms",
-                        "mix_release_ms",
-                    ):
-                        value.pop(key, None)
+            # A choice for a video is kept while there is none: the new-project
+            # dialog saves before the recording arrives, and a person may look
+            # at another target. It is left out where the settings are read.
         record = session.get(
             SessionSetting,
             (session_id, section),
@@ -1717,6 +1733,9 @@ class WorkspaceSettingsService:
             )
             for section in requested
         }
+        if "source_artifact_id" not in override.get("translation", {}):
+            # Kept by older versions. The input chosen on the card decides.
+            resolved.get("translation", {}).pop("source_artifact_id", None)
         for section, values in resolved.items():
             if self._validate_section(section) == "audio":
                 validate_trailing_breath_setting(values)

@@ -124,8 +124,10 @@ export const mediaEditApi = {
     apiJson<ItemPage<MediaEditDispatchRun>>(
       `/sessions/${sessionId}/media-edit-dispatch-runs?limit=${limit}`
     ),
-  dispatchRun: (runId: string) =>
-    apiJson<MediaEditDispatchRun>(`/media-edit-dispatch-runs/${runId}`),
+  dispatchRun: (runId: string, signal?: AbortSignal) =>
+    apiJson<MediaEditDispatchRun>(`/media-edit-dispatch-runs/${runId}`, {
+      signal
+    }),
   createDispatch: (sessionId: string, revision: number, instructions: string) =>
     apiJson<MediaEditDispatchRun>(
       `/sessions/${sessionId}/media-edit-dispatch-runs`,
@@ -802,7 +804,7 @@ export const sessionApi = {
     >('/api/v1/sessions/{sessionId}/documents', 'get', {
       path: { sessionId }
     }),
-  agentRuns: (sessionId: string, kind?: string) => {
+  agentRuns: (sessionId: string, kind?: string, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (kind) query.set('kind', kind);
     return typedApiJson<
@@ -811,7 +813,8 @@ export const sessionApi = {
       ItemPage<AgentRun>
     >('/api/v1/sessions/{sessionId}/agent-runs', 'get', {
       path: { sessionId },
-      query
+      query,
+      signal
     });
   },
   createAgentRun: (
@@ -827,13 +830,14 @@ export const sessionApi = {
         body: { source_artifact_id: sourceArtifactId, settings }
       }
     ),
-  agentSteps: (runId: string) =>
+  agentSteps: (runId: string, signal?: AbortSignal) =>
     typedApiJson<
       '/api/v1/agent-runs/{runId}/steps',
       'get',
       ItemPage<AgentStep>
     >('/api/v1/agent-runs/{runId}/steps', 'get', {
-      path: { runId }
+      path: { runId },
+      signal
     }),
   resumeAgentRun: (runId: string) =>
     typedApiJson<
@@ -897,9 +901,10 @@ export const sessionApi = {
       items: result.items.map(flattenSubtitleEvidence)
     }));
   },
-  subtitleEvidenceRecord: (evidenceId: string) =>
+  subtitleEvidenceRecord: (evidenceId: string, signal?: AbortSignal) =>
     apiJson<SubtitleEvidenceProjection>(
-      `/api/v1/subtitle-evidence/${encodeURIComponent(evidenceId)}`
+      `/api/v1/subtitle-evidence/${encodeURIComponent(evidenceId)}`,
+      { signal }
     ).then(flattenSubtitleEvidence),
   requestSubtitleEvidence: (
     sessionId: string,

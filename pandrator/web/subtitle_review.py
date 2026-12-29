@@ -50,6 +50,7 @@ from .logical_passages import (
 )
 from .models import (
     Artifact,
+    ArtifactEdge,
     Document,
     DocumentRevision,
     Segment,
@@ -991,6 +992,70 @@ def _review_passage_rows(
     return output, canonical_rows
 
 
+def _translation_sources(session, artifacts: Sequence[Artifact]) -> dict[str, str]:
+    """The transcription or correction that each translation was made from.
+
+    A reviewed translation descends from the one before it, so the way up goes
+    through every version, a level at a time and with one query for each.
+    """
+
+    stages = {item.id: ARTIFACT_ROLE_TO_STAGE[item.role] for item in artifacts}
+    translations = [key for key, stage in stages.items() if stage == "translation"]
+    parents: dict[str, list[str]] = {}
+    frontier = set(translations)
+    while frontier:
+        parents.update({key: [] for key in frontier})
+        for key, metadata in session.execute(
+            select(Artifact.id, Artifact.metadata_json).where(Artifact.id.in_(frontier))
+        ):
+            source = (metadata or {}).get("source_artifact_id")
+            if isinstance(source, str) and source:
+                parents[key].append(source)
+        for child, parent in session.execute(
+            select(ArtifactEdge.child_artifact_id, ArtifactEdge.parent_artifact_id).where(
+                ArtifactEdge.child_artifact_id.in_(frontier)
+            )
+        ):
+            parents[child].append(parent)
+        frontier = {
+            parent
+            for key in frontier
+            for parent in parents[key]
+            if parent not in parents and stages.get(parent, "translation") == "translation"
+        }
+    sources: dict[str, str] = {}
+    for key in translations:
+        pending, seen = [key], {key}
+        while pending:
+            current = pending.pop(0)
+            if stages.get(current, "translation") != "translation":
+                sources[key] = current
+                break
+            following = [item for item in parents.get(current, []) if item not in seen]
+            seen.update(following)
+            pending.extend(following)
+    return sources
+
+
+def _caption_limits(
+    composition_settings: dict[str, Any], language: str | None, records: Sequence[Segment]
+) -> dict[str, Any]:
+    """The limits an export holds these captions to, for the marks in the review."""
+
+    config = SubtitleFinalizationConfig.from_settings(
+        adapt_runtime_settings("subtitles", composition_settings),
+        language=language or "",
+        text=" ".join(item.text or "" for item in records),
+    )
+    return {
+        "max_chars_per_second": config.max_chars_per_second,
+        "max_chars_per_line": config.max_chars_per_line,
+        "max_lines": config.max_lines,
+        "min_duration_ms": config.min_duration_ms,
+        "wide_characters": config.language.split("-")[0] in {"ja", "zh", "ko"},
+    }
+
+
 class SubtitleReviewService:
     def __init__(
         self, database: Database, artifacts: ArtifactService, session_dir_resolver
@@ -1368,6 +1433,7 @@ class SubtitleReviewService:
                 for revision, document, segment_count in rows
             }
 
+            sources = _translation_sources(session, artifacts)
             role_versions: dict[str, int] = {}
             items: list[dict[str, Any]] = []
             for artifact in artifacts:
@@ -1398,6 +1464,7 @@ class SubtitleReviewService:
                         "attribution": deepcopy(revision.attribution_json),
                         "language": document.language,
                         "segment_count": segment_count,
+                        "source_artifact_id": sources.get(artifact.id),
                         "state": artifact.state,
                         "created_at": artifact.created_at.isoformat(),
                     }
@@ -1532,6 +1599,9 @@ class SubtitleReviewService:
                         "language": document.language,
                         "composition_hash": composition_hash,
                         "composition_settings": deepcopy(composition_settings),
+                        "limits": _caption_limits(
+                            composition_settings, document.language, records
+                        ),
                         "source_media_artifact_id": source_media_artifact_id,
                         "source_media_mime_type": source_media_mime_type,
                         "source_media_kind": source_media_kind,

@@ -385,6 +385,7 @@ class AudioPreviewTests(unittest.TestCase):
             role="source_audio_preview",
             session_id=self.session.id,
             parent_ids=[source.id],
+            metadata={"timeline": 2},
         )
         ready = self.client.get(f"/api/v1/artifacts/{source.id}/audio-preview")
         self.assertEqual(200, ready.status_code, ready.get_json())
@@ -413,8 +414,8 @@ class AudioPreviewTests(unittest.TestCase):
                 role="waveform_peaks_window",
                 session_id=self.session.id,
                 parent_ids=[source.id],
-                settings={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
-                metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
+                settings={"max_points": 1600, "start_ms": 0, "end_ms": 1000, "timeline": 2},
+                metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000, "timeline": 2},
             )
             return {"artifact_id": artifact.id}
 
@@ -431,6 +432,68 @@ class AudioPreviewTests(unittest.TestCase):
         )
         with self.database.session() as session:
             self.assertEqual([], session.scalars(select(Job)).all())
+
+    def test_old_audio_preview_without_timeline_version_is_regenerated(self):
+        source = self._source("audio-preview-old.wav")
+        old_path = self.session_dir / "audio-preview-old.mp3"
+        old_path.write_bytes(b"old")
+        self.artifacts.register(
+            old_path,
+            kind="audio",
+            role="source_audio_preview",
+            session_id=self.session.id,
+            parent_ids=[source.id],
+            metadata={"preview_version": "v1"},
+        )
+        response = self._prepare(f"/api/v1/artifacts/{source.id}/audio-preview")
+        self.assertEqual(202, response.status_code, response.get_json())
+        self.assertEqual("queued", response.get_json()["status"])
+
+    def test_old_waveform_cache_without_timeline_version_is_regenerated(self):
+        source = self._source("waveform-old.wav")
+        old_path = self.session_dir / "waveform-old.json"
+        old_path.write_text(
+            '{"duration_ms":1000,"start_ms":0,"end_ms":1000,'
+            '"channels":1,"points":[0.1]}',
+            encoding="utf-8",
+        )
+        self.artifacts.register(
+            old_path,
+            kind="json",
+            role="waveform_peaks_window",
+            session_id=self.session.id,
+            parent_ids=[source.id],
+            settings={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
+            metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000},
+        )
+        calls = []
+
+        def generate(payload, _progress, _cancel_event):
+            calls.append(payload)
+            path = self.session_dir / "waveform-new.json"
+            path.write_text(
+                '{"duration_ms":1000,"start_ms":0,"end_ms":1000,'
+                '"channels":1,"points":[0.5]}',
+                encoding="utf-8",
+            )
+            artifact = self.artifacts.register(
+                path,
+                kind="json",
+                role="waveform_peaks_window",
+                session_id=self.session.id,
+                parent_ids=[source.id],
+                settings={"max_points": 1600, "start_ms": 0, "end_ms": 1000, "timeline": 2},
+                metadata={"max_points": 1600, "start_ms": 0, "end_ms": 1000, "timeline": 2},
+            )
+            return {"artifact_id": artifact.id}
+
+        with mock.patch.object(self.handlers, "generate_waveform", side_effect=generate):
+            response = self._prepare(
+                f"/api/v1/artifacts/{source.id}/waveform?start_ms=0&end_ms=1000"
+            )
+        self.assertEqual(200, response.status_code)
+        self.assertEqual([0.5], response.get_json()["points"])
+        self.assertEqual(1, len(calls))
 
     def test_unbounded_waveform_cache_miss_remains_queued(self):
         source = self._source("waveform-queued.wav")

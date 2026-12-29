@@ -111,9 +111,10 @@ test('an audiobook has a language from both entrances, a subtitle project none',
   await signIn(page);
   const dialog = page.getByRole('dialog');
   const language = dialog.getByLabel('Narration language');
-  const toPlan = async () => {
+  const captions = '1\n00:00:01,000 --> 00:00:03,000\nEs war einmal.\n';
+  const toPlan = async (text = 'Es war einmal.') => {
     await dialog.getByRole('button', { name: /^Paste/ }).click();
-    await dialog.getByPlaceholder('Paste text here…').fill('Es war einmal.');
+    await dialog.getByPlaceholder('Paste text here…').fill(text);
     await dialog.getByRole('button', { name: 'Continue' }).click();
   };
   await page
@@ -136,7 +137,7 @@ test('an audiobook has a language from both entrances, a subtitle project none',
     .getByRole('button', { name: /subtitles/i })
     .first()
     .click();
-  await toPlan();
+  await toPlan(captions);
   const source = dialog.getByRole('combobox', {
     name: 'Source language',
     exact: true
@@ -156,7 +157,7 @@ test('an audiobook has a language from both entrances, a subtitle project none',
   while (!(await kinds.isVisible()))
     await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await kinds.click();
-  await toPlan();
+  await toPlan(captions);
   await expect(source).toHaveValue('en');
 });
 
@@ -221,7 +222,7 @@ test('Translate asks for the language that nobody chose', async ({ page }) => {
   await go.click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => started.length).toBe(1);
-  expect(started[0]).toMatchObject({ target_language: 'de' });
+  // The run takes what is saved, and that is the language chosen here.
   const saved = await (
     await page.request.get(
       `/api/v1/sessions/${session.id}/settings/translation`

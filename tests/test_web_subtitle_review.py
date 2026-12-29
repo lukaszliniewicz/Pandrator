@@ -21,6 +21,7 @@ from pandrator.web.models import (
 from pandrator.web.schemas import SubtitleReviewRequest
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import SubtitleReviewService, prepare_web_test_data_root
 
 
@@ -322,6 +323,25 @@ class SubtitleReviewTests(unittest.TestCase):
 
         self.assertEqual(media.id, column["source_media_artifact_id"])
         self.assertIsNone(column["source_media_error"])
+
+    def test_a_review_names_the_limits_an_export_would_use(self):
+        source = self._artifact(
+            "limits.srt",
+            "transcription",
+            "1\n00:00:00,000 --> 00:00:02,000\nSource.\n",
+        )
+        WorkspaceSettingsService(self.database).update(
+            self.session.id,
+            "subtitles",
+            0,
+            {"language_defaults": False, "max_cps": 14, "max_lines": 1},
+        )
+
+        limits = self.service.review(self.session.id, [source.id])["columns"][0]["limits"]
+
+        self.assertEqual(14, limits["max_chars_per_second"])
+        self.assertEqual(1, limits["max_lines"])
+        self.assertFalse(limits["wide_characters"])
 
     def test_review_uses_the_exact_cut_media_for_a_descendant(self):
         cut = self._cut_subtitle(edit_revision="edit-1", content_hash="cut-hash")
@@ -926,6 +946,34 @@ class SubtitleReviewTests(unittest.TestCase):
             "First correction.", payload["columns"][0]["segments"][0]["text"]
         )
         self.assertNotIn("Second correction.", json.dumps(payload))
+
+    def test_a_translation_names_the_version_it_was_made_from(self):
+        srt = "1\n00:00:00,000 --> 00:00:02,000\n%s\n"
+        source = self._artifact("heard.srt", "transcription", srt % "Good morning.")
+        corrected = self._artifact(
+            "corrected.srt", "correction", srt % "Good morning!", parent=source
+        )
+        first = self._artifact(
+            "german.srt", "translation", srt % "Guten Morgen!", parent=corrected
+        )
+        imported = self._artifact("french.srt", "translation", srt % "Bonjour !")
+        saved = self.service.save_review(
+            self.session.id,
+            "translation",
+            1,
+            [{"start_ms": 0, "end_ms": 2000, "text": "Guten Morgen.", "speaker": None}],
+            source_artifact_id=first.id,
+        )
+
+        sources = {
+            item["artifact_id"]: item["source_artifact_id"]
+            for item in self.service.catalog(self.session.id)["items"]
+        }
+        self.assertEqual(sources[first.id], corrected.id)
+        # Its parent is the version before it; the source is further up.
+        self.assertEqual(sources[saved["artifact_id"]], corrected.id)
+        self.assertIsNone(sources[imported.id])
+        self.assertIsNone(sources[corrected.id])
 
     def test_exact_review_supports_same_stage_revisions_and_bounds_comparison(self):
         source = self._artifact(

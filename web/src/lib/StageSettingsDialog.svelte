@@ -38,7 +38,6 @@
     SessionRecord,
     SettingsPayload,
     SttCatalogue,
-    SubtitleReviewCatalogItem,
     VoiceRecord,
     XttsModel,
     WorkflowStage
@@ -59,7 +58,6 @@
     session,
     outcome,
     workflowStore,
-    stageSettings = $bindable({}),
     error = $bindable(''),
     onrefresh: load,
     onrun: run,
@@ -68,7 +66,6 @@
     session: SessionRecord;
     outcome: OutcomePlan;
     workflowStore: WorkflowStore;
-    stageSettings: Record<string, Record<string, unknown>>;
     error: string;
     onrefresh: (options?: { initial?: boolean }) => Promise<void>;
     onrun: (stage: Stage) => Promise<void>;
@@ -149,6 +146,7 @@
     appState.canManageWorkspace(session?.workspace_id)
   );
 
+  let savedVadModel = $state('silero');
   let settingsBases: Record<string, SettingsPayload> = {};
 
   let stageMessage = $state('');
@@ -207,8 +205,6 @@
 
   onDestroy(() => sourcePassages.close());
 
-  let subtitleCatalogItems = $state<SubtitleReviewCatalogItem[]>([]);
-
   let settingsOpening = 0;
 
   let ttsSelectionRequest = 0;
@@ -242,26 +238,6 @@
     }
   }
 
-  async function loadSubtitleCatalog() {
-    try {
-      const response = await sessionApi.subtitleCatalog(session.id);
-      subtitleCatalogItems = response.items.filter((item) =>
-        ['transcription', 'correction'].includes(item.stage)
-      );
-    } catch (caught) {
-      error = errorMessage(caught);
-      subtitleCatalogItems = [];
-    }
-  }
-
-  function subtitleSourceLabel(item: SubtitleReviewCatalogItem) {
-    const stage =
-      item.stage === 'correction' ? 'Corrected subtitles' : 'Transcription';
-    const language = item.language ? ` · ${item.language}` : '';
-    const state = item.state === 'current' ? '' : ' · earlier result';
-    return `${stage} v${item.version}${language}${state}`;
-  }
-
   const normalizeSttEngine = (value: unknown) => {
     const normalized = String(value ?? '').toLowerCase();
     if (['auto', 'automatic', 'parakeet_preferred'].includes(normalized))
@@ -292,20 +268,14 @@
   );
 
   export async function generationServiceProblem() {
-    let configuredServiceId = String(
-      stageSettings.generate_audio?.tts_service ??
-        stageSettings.generate_audio?.service ??
-        ''
-    ).trim();
-    if (!configuredServiceId) {
-      try {
-        const stored = await sessionApi.settings(session.id, 'tts');
-        configuredServiceId = String(
-          stored.effective?.tts_service ?? stored.effective?.service ?? ''
-        ).trim();
-      } catch {
-        /* the catalogue check below still catches a missing selection */
-      }
+    let configuredServiceId = '';
+    try {
+      const stored = await sessionApi.settings(session.id, 'tts');
+      configuredServiceId = String(
+        stored.effective?.tts_service ?? stored.effective?.service ?? ''
+      ).trim();
+    } catch {
+      /* the catalogue check below still catches a missing selection */
     }
     await loadSpeechCatalogues();
     configuredServiceId ||= draft.ttsService;
@@ -363,7 +333,6 @@
     ) {
       dependencies.push(loadLlmModels());
     }
-    if (stage.key === 'translate') dependencies.push(loadSubtitleCatalog());
     if (stage.key === 'generate_audio')
       dependencies.push(loadSpeechCatalogues());
     try {
@@ -375,7 +344,7 @@
       error = errorMessage(caught);
       return;
     }
-    let saved = stageSettings[stage.key] ?? {};
+    let saved: Record<string, unknown> = {};
     let storedSettings: SettingsPayload | null = null;
     try {
       const stored = await sessionApi.settings(
@@ -384,11 +353,12 @@
       );
       if (!isCurrent()) return;
       storedSettings = stored;
-      saved = { ...saved, ...stored.effective };
+      saved = { ...stored.effective };
       settingsBases[stageSection(stage.key)] = stored;
-      stageSettings[stage.key] = saved;
+      if (stage.key === 'transcribe')
+        savedVadModel = String(saved.crispasr_vad_model ?? 'silero');
     } catch {
-      /* use stage-local values */
+      /* Saving is refused until they could be loaded. */
     }
     if (!isCurrent()) return;
     draft.targetLanguage = String(
@@ -424,25 +394,10 @@
       saved.web_research_context_fraction ?? 0.8
     );
     draft.backend = String(saved.backend ?? saved.translation_backend ?? 'llm');
-    if (stage.key === 'translate') {
-      const selectedCorrection = snapshot?.stages.find(
-        (item) => item.key === 'correct'
-      )?.selected_artifact_id;
-      const selectedTranscription = snapshot?.stages.find(
-        (item) => item.key === 'transcribe'
-      )?.selected_artifact_id;
-      const requestedSource = String(saved.source_artifact_id ?? '');
-      draft.translationSourceArtifactId =
-        [requestedSource, selectedCorrection, selectedTranscription].find(
-          (artifactId) =>
-            artifactId &&
-            subtitleCatalogItems.some((item) => item.artifact_id === artifactId)
-        ) ?? '';
-    }
     const hasSavedSttModel = Boolean(
       storedSettings?.override?.stt_engine ||
       storedSettings?.global?.stt_engine ||
-      stageSettings[stage.key]?.stt_engine
+      saved.stt_engine
     );
     const preferredSttEngine = String(
       capabilities?.stt?.default_engine ?? 'auto'
@@ -1478,14 +1433,16 @@
   }
 
   function stageSectionUpdates(
-    key: string
+    stage: Stage
   ): { section: string; value: Record<string, unknown> }[] {
+    const key = stage.key;
+    const shown = shownValues(stage);
     if (key === 'transcribe') {
       const updates: { section: string; value: Record<string, unknown> }[] = [
         {
           section: 'stt',
           value: Object.fromEntries(
-            Object.entries(stageSettings[key]).filter(
+            Object.entries(shown).filter(
               ([field]) =>
                 field !== 'original_language' && !field.startsWith('subtitle_')
             )
@@ -1551,7 +1508,6 @@
             model_name: draft.model === 'default' ? '' : draft.model,
             reasoning_effort: draft.reasoningEffort,
             instructions: draft.instructions,
-            source_artifact_id: draft.translationSourceArtifactId,
             llm_concurrent_calls: draft.optimizationConcurrent,
             char_limit: draft.correctionBatchCharLimit,
             max_segments_per_batch: draft.correctionBatchSegmentLimit,
@@ -1585,7 +1541,7 @@
           }
         }
       ];
-    return [{ section: stageSection(key), value: stageSettings[key] }];
+    return [{ section: stageSection(key), value: shown }];
   }
 
   /**
@@ -1593,11 +1549,7 @@
    * who speaks, the speech blocks and the prompts of another stage must stay.
    */
   function shownSectionKeys(stage: Stage) {
-    // Only the names are needed here. What is typed in the window must not
-    // reach the next run when the revert fails.
-    const before = stageSettings[stage.key];
-    captureStageSettings(stage);
-    const shown = stageSectionUpdates(stage.key).map(({ section, value }) => ({
+    return stageSectionUpdates(stage).map(({ section, value }) => ({
       section,
       keys: [
         ...Object.keys(value),
@@ -1607,9 +1559,6 @@
           : [])
       ]
     }));
-    if (before) stageSettings[stage.key] = before;
-    else delete stageSettings[stage.key];
-    return shown;
   }
 
   /** The passages can be read a second time, long after the rest. */
@@ -1648,9 +1597,6 @@
         if (isCurrent()) settingsBases[update.section] = saved;
       }
       if (!isCurrent()) return;
-      const next = { ...stageSettings };
-      delete next[stage.key];
-      stageSettings = next;
       await openSettings(stage);
       if (
         !disposed &&
@@ -1666,14 +1612,15 @@
     }
   }
 
-  function captureStageSettings(stage: Stage) {
+  /** What this window shows now, under the names a stage has for it. */
+  function shownValues(stage: Stage): Record<string, unknown> {
     const key = stage.key;
     const common = {
       model_name: draft.model === 'default' ? '' : draft.model,
       [`${key}_model`]: draft.model
     };
     if (key === 'transcribe')
-      stageSettings[key] = {
+      return {
         stt_engine: draft.sttEngine,
         qwen_asr_model: draft.qwenAsrModel,
         qwen_asr_chunk_mode: draft.qwenChunkMode,
@@ -1723,8 +1670,8 @@
         subtitle_sentence_boundary_threshold:
           draft.subtitleSentenceBoundaryThreshold
       };
-    else if (key === 'correct')
-      stageSettings[key] = {
+    if (key === 'correct')
+      return {
         ...common,
         reasoning_effort: draft.reasoningEffort,
         correction_style: draft.correctionStyle,
@@ -1742,12 +1689,11 @@
         web_research_mode: draft.webResearchMode,
         web_research_context_fraction: draft.webResearchContextFraction
       };
-    else if (key === 'translate')
-      stageSettings[key] = {
+    if (key === 'translate')
+      return {
         ...common,
         translation_backend: draft.backend,
         target_language: draft.targetLanguage,
-        source_artifact_id: draft.translationSourceArtifactId,
         reasoning_effort: draft.reasoningEffort,
         instructions: draft.instructions,
         llm_concurrent_calls: draft.optimizationConcurrent,
@@ -1763,7 +1709,7 @@
         web_research_mode: draft.webResearchMode,
         web_research_context_fraction: draft.webResearchContextFraction
       };
-    else if (key === 'optimize_tts') {
+    if (key === 'optimize_tts') {
       const enabled = Boolean(stage.enabled);
       if (draft.speechAnnotationMode !== 'off')
         draft.optimizationTiming = 'document';
@@ -1771,7 +1717,7 @@
         enabled && draft.optimizationTiming === 'generation';
       draft.documentOptimizationEnabled =
         enabled && draft.optimizationTiming === 'document';
-      stageSettings[key] = {
+      return {
         ...common,
         llm_tts_optimization: draft.optimizationEnabled,
         llm_tts_document_optimization: draft.documentOptimizationEnabled,
@@ -1785,16 +1731,17 @@
         llm_tts_document_batch_size: draft.documentOptimizationBatchSize,
         llm_concurrent_calls: draft.optimizationConcurrent
       };
-    } else if (key === 'clean_source')
-      stageSettings[key] = {
+    }
+    if (key === 'clean_source')
+      return {
         ...common,
         agentic: draft.agentic,
         epub_table_mode: draft.epubTableMode,
         epub_image_mode: draft.epubImageMode,
         max_iterations: draft.maxIterations
       };
-    else if (key === 'prepare_text')
-      stageSettings[key] = {
+    if (key === 'prepare_text')
+      return {
         enable_sentence_appending: draft.appendSentences,
         audiobook_dialogue_flow: draft.audiobookDialogueFlow,
         max_sentence_length: draft.maxSentenceLength,
@@ -1807,8 +1754,8 @@
         remove_diacritics: draft.removeDiacritics,
         remove_quotation_marks: draft.removeQuotationMarks
       };
-    else if (key === 'generate_audio')
-      stageSettings[key] = {
+    if (key === 'generate_audio')
+      return {
         tts_service: draft.ttsService,
         service: draft.ttsService,
         model: draft.ttsModel,
@@ -1842,8 +1789,8 @@
         language: draft.targetLanguage,
         target_language: draft.targetLanguage
       };
-    else if (key === 'export')
-      stageSettings[key] = {
+    if (key === 'export')
+      return {
         export_mode: draft.exportMode,
         subtitle_format: draft.subtitleFormat,
         subtitle_mode: draft.subtitleMode,
@@ -1861,28 +1808,21 @@
         subtitle_sentence_boundary_threshold:
           draft.subtitleSentenceBoundaryThreshold
       };
-    else stageSettings[key] = common;
+    return common;
   }
 
   async function openFullSettingsFromStage() {
     if (!settingsStage) return;
     const stage = settingsStage;
-    captureStageSettings(stage);
     const section = stageSection(stage.key);
-    const draft = stageSectionUpdates(stage.key).find(
+    const draft = stageSectionUpdates(stage).find(
       (update) => update.section === section
     )?.value;
-    await openFullSettings(section, draft ?? stageSettings[stage.key]);
+    await openFullSettings(section, draft ?? shownValues(stage));
   }
 
-  async function syncStageAfterFullSettings(payload: SettingsPayload) {
-    if (!settingsStage) return;
-    const stage = settingsStage;
-    stageSettings[stage.key] = {
-      ...(stageSettings[stage.key] ?? {}),
-      ...(payload.effective ?? {})
-    };
-    await openSettings(stage);
+  async function syncStageAfterFullSettings() {
+    if (settingsStage) await openSettings(settingsStage);
   }
 
   function closeFullSettings() {
@@ -1983,14 +1923,6 @@
       return;
     }
     if (
-      mode === 'session' &&
-      key === 'translate' &&
-      !draft.translationSourceArtifactId
-    ) {
-      error = 'Choose the exact transcription or correction to translate.';
-      return;
-    }
-    if (
       (key === 'transcribe' || key === 'correct') &&
       sourcePassages.customized &&
       !sourcePassages.valid
@@ -1998,14 +1930,7 @@
       error = 'Correct the highlighted source-passage values before saving.';
       return;
     }
-    captureStageSettings(settingsStage);
-    const updates = stageSectionUpdates(key).map((update) => {
-      if (mode !== 'defaults' || key !== 'translate') return update;
-      const value = { ...update.value };
-      delete value.source_artifact_id;
-      return { ...update, value };
-    });
-    const submitted = updates.map((update) => ({
+    const submitted = stageSectionUpdates(stage).map((update) => ({
       ...update,
       value: structuredClone($state.snapshot(update.value))
     }));
@@ -2387,9 +2312,7 @@
               {sttLanguageIssue}
               {subtitleSettingsPayload}
               sessionId={session.id}
-              savedVadModel={String(
-                stageSettings.transcribe?.crispasr_vad_model ?? 'silero'
-              )}
+              {savedVadModel}
             />
           {/if}
           {#if settingsStage.key === 'transcribe' || settingsStage.key === 'correct'}
@@ -2424,23 +2347,6 @@
             >{/if}
           {#if settingsStage.key === 'translate'}<label
               class="text-sm font-semibold"
-              >Translate from<select
-                bind:value={draft.translationSourceArtifactId}
-                required
-                class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
-                >{#if !draft.translationSourceArtifactId}<option
-                    value=""
-                    disabled>Choose subtitle input</option
-                  >{/if}{#each subtitleCatalogItems as item (item.artifact_id)}<option
-                    value={item.artifact_id}>{subtitleSourceLabel(item)}</option
-                  >{/each}</select
-              ><span
-                class="muted mt-1 block text-xs font-normal leading-relaxed"
-                >Choose the exact transcription or corrected revision. A
-                correction no longer silently replaces your selected
-                transcription.</span
-              ></label
-            ><label class="text-sm font-semibold"
               >Translation backend<select
                 bind:value={draft.backend}
                 class="mt-2 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 font-normal"
@@ -3059,8 +2965,6 @@
                 settingsStage.key === 'correct') &&
                 sourcePassages.customized &&
                 !sourcePassages.valid) ||
-              (settingsStage.key === 'translate' &&
-                !draft.translationSourceArtifactId) ||
               (settingsStage.key === 'generate_audio' &&
                 (!ttsSelection.selectedTtsServiceUsable ||
                   ttsSelection.selectedVoiceLanguageMismatch ||

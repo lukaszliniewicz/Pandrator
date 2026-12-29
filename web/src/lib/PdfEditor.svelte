@@ -20,6 +20,7 @@
   import type { PDFDocumentProxy } from 'pdfjs-dist';
   import type { PageViewport } from 'pdfjs-dist/types/src/display/page_viewport';
   import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+  import pdfjsFiles from 'virtual:pdfjs-files';
   import GuidedTour from './GuidedTour.svelte';
   import PdfPageThumbnail from './PdfPageThumbnail.svelte';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
@@ -63,7 +64,7 @@
     source: { id: string; filename: string };
     onclose: () => void;
   } = $props();
-  let metadata = $state<Metadata | null>(null);
+  let inspected = $state.raw<Metadata | null>(null);
   let document = $state<PDFDocumentProxy | null>(null);
   let canvas = $state<HTMLCanvasElement>();
   let tourOpen = $state(false);
@@ -117,6 +118,20 @@
     whiteouts: [],
     deleted_pages: []
   });
+  // The side of a page follows from the plan, so Undo turns the sets back too.
+  const metadata = $derived.by<Metadata | null>(() => {
+    if (!inspected) return null;
+    const first = plan.first_page_side;
+    const second = first === 'right' ? 'left' : 'right';
+    return {
+      ...inspected,
+      first_page_side: first,
+      pages: inspected.pages.map((page) => ({
+        ...page,
+        side: page.original_page % 2 ? second : first
+      }))
+    };
+  });
   let undoStack = $state<Plan[]>([]);
   let redoStack = $state<Plan[]>([]);
   let resultMessage = $state('');
@@ -167,14 +182,17 @@
     try {
       loadingTask = pdfjs.getDocument({
         url: projectLinkUrl(`/api/v1/artifacts/${source.id}/content`),
-        withCredentials: true
+        withCredentials: true,
+        wasmUrl: `${pdfjsFiles}wasm/`,
+        cMapUrl: `${pdfjsFiles}cmaps/`,
+        cMapPacked: true
       });
       const [nextMetadata, nextDocument] = await Promise.all([
         pdfApi.inspect<Metadata>(source.id, plan.first_page_side),
         loadingTask.promise
       ]);
       if (!active) return;
-      metadata = nextMetadata;
+      inspected = nextMetadata;
       document = nextDocument;
     } catch (caught) {
       if (active) error = errorMessage(caught);
@@ -495,10 +513,10 @@
     render();
   }
 
-  async function changeSide() {
+  function changeSide() {
     pushUndo();
     plan.first_page_side = plan.first_page_side === 'right' ? 'left' : 'right';
-    metadata = await pdfApi.inspect<Metadata>(source.id, plan.first_page_side);
+    render();
   }
 
   async function applyEdits() {
@@ -659,6 +677,7 @@
                 }}
                 class:selected={selectedPage === page.original_page}
                 class:deleted={plan.deleted_pages.includes(page.original_page)}
+                data-page-side={page.side}
                 class="page-chip relative rounded-xl border border-[var(--line)] p-2 text-left"
                 >{#if document}<PdfPageThumbnail
                     {document}

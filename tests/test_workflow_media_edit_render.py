@@ -18,7 +18,11 @@ from pandrator.logic.dubbing.audio_sync import media_has_audio_stream
 from pandrator.web.artifact_selection import selected_artifacts
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
-from pandrator.web.media_process import MediaProcessTimeout, run_media_process
+from pandrator.web.media_process import (
+    MediaProcessResult,
+    MediaProcessTimeout,
+    run_media_process,
+)
 from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
@@ -267,11 +271,25 @@ def _run(
 
     case.encode = Mock(side_effect=encode or default_encode)
 
+    def default_probe(command, **kwargs):
+        del kwargs
+        assert "v:0" in command
+        return MediaProcessResult(
+            0,
+            json.dumps({
+                "streams": [{"duration": "5.0", "avg_frame_rate": "30/1", "disposition": {}}],
+                "format": {"duration": "5.0"},
+            }),
+        )
+
     def process(command, **kwargs):
         if command[0] == "fixture-ffmpeg":
             return case.encode(command, **kwargs)
-        assert probe_process is not None, "Unexpected process outside the fake encode"
-        return probe_process(command, **kwargs)
+        if probe_process is not None:
+            return probe_process(command, **kwargs)
+        if "v:0" in command:
+            return default_probe(command, **kwargs)
+        raise AssertionError("Unexpected process outside the fake encode")
 
     with ExitStack() as stack:
         stack.enter_context(
@@ -585,10 +603,11 @@ def test_audio_probe_adapter_uses_cancellation_capture_and_watchdog(case):
     with pytest.raises(ValueError, match="could not be inspected for audio") as caught:
         _run(case, event=event, predicate=predicate, probe_process=boundary)
     assert caught.value.__cause__ is failure
-    assert len(calls) == 1
-    assert calls[0][1]["capture_stdout"] is True
-    assert calls[0][1]["timeout_seconds"] == 30.0
-    assert calls[0][1]["cancel_event"] is event
+    audio_calls = [entry for entry in calls if "a:0" in entry[0]]
+    assert len(audio_calls) == 1
+    assert audio_calls[0][1]["capture_stdout"] is True
+    assert audio_calls[0][1]["timeout_seconds"] == 30.0
+    assert audio_calls[0][1]["cancel_event"] is event
     case.encode.assert_not_called()
     _assert_pair(case)
     with case.database.session() as session:

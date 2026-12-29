@@ -17,6 +17,12 @@
   import { untrack } from 'svelte';
   import { appState } from './app-state.svelte';
   import { useSessionContext } from './session-context';
+  import {
+    libraryFilename,
+    pastedExtension,
+    pastedFile,
+    sourceMisfit
+  } from './source-fit';
 
   const radioGroupId = $props.id();
   let {
@@ -50,7 +56,9 @@
   $effect(() => {
     if (sourceRole === 'media') role = 'media';
   });
-  let file = $state<File | null>(null);
+  // A list, as the field wants it: a field that comes back shows its file.
+  let files = $state<FileList | null>(null);
+  const file = $derived(files?.[0] ?? null);
   let pastedText = $state('');
   let pastedName = $state('Pasted text');
   let sourceUrl = $state('');
@@ -101,7 +109,7 @@
   $effect(() => {
     const nextRole = role;
     if (!allowTranscriptRole || nextRole === previousRole) return;
-    file = null;
+    files = new DataTransfer().files;
     if (
       (nextRole === 'primary' && mode === 'paste') ||
       (nextRole === 'transcript' && mode === 'url')
@@ -153,7 +161,37 @@
     }
   }
 
+  const kind = untrack(
+    () =>
+      (sessionContext?.session?.id === sessionId
+        ? sessionContext.session
+        : appState.sessions.find((item) => item.id === sessionId)
+      )?.workflow_kind
+  );
+  const chosenFilename = $derived.by(() => {
+    if (mode === 'upload') return file?.name ?? '';
+    if (mode === 'paste')
+      return pastedText.trim() ? `pasted${pastedExtension(pastedText)}` : '';
+    const source = compatibleSources.find((item) => item.id === sourceAssetId);
+    return mode === 'reuse' && source ? libraryFilename(source) : '';
+  });
+  // A project with a workflow of its own may have a step for any file.
+  const misfit = $derived(
+    kind &&
+      role === 'primary' &&
+      sessionContext?.outcome?.value?.focus !== 'custom'
+      ? sourceMisfit(kind, chosenFilename)
+      : null
+  );
+  let closeRefused = $state(false);
+  // Closing would not stop the upload, and the project would change later on.
+  function close() {
+    if (busy) closeRefused = true;
+    else onclose();
+  }
+
   function valid() {
+    if (misfit) return false;
     if (mode === 'upload') return Boolean(file);
     if (mode === 'paste')
       return Boolean(pastedText.trim() && pastedName.trim());
@@ -174,6 +212,7 @@
   async function add() {
     if (!valid()) return;
     busy = true;
+    closeRefused = false;
     progress = 0;
     progressDetail =
       mode === 'paste' ? 'Creating pasted source' : 'Uploading source';
@@ -207,12 +246,9 @@
           pastedName
             .trim()
             .replace(/[\\/:*?"<>|]+/g, '-')
-            .replace(/\.txt$/i, '') || 'Pasted text';
-        const textFile = new File([pastedText.trim()], `${safeName}.txt`, {
-          type: 'text/plain'
-        });
+            .replace(/\.(?:txt|srt|vtt)$/i, '') || 'Pasted text';
         const uploaded = await uploadManagedFile(
-          textFile,
+          pastedFile(pastedText, safeName),
           role === 'primary' && !onpick ? sessionId : undefined,
           (value) => (progress = value),
           workspaceId
@@ -248,14 +284,20 @@
   });
 </script>
 
+<svelte:window
+  onbeforeunload={(event) => {
+    if (busy) event.preventDefault();
+  }}
+/>
+
 <div
   class="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4 backdrop-blur-sm"
   role="presentation"
-  onclick={(event) => event.target === event.currentTarget && onclose()}
+  onclick={(event) => event.target === event.currentTarget && close()}
 >
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
   <section
-    use:modalFocus={{ onclose }}
+    use:modalFocus={{ onclose: close }}
     class="surface max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-[1.8rem] p-6 sm:p-8"
     role="dialog"
     aria-modal="true"
@@ -275,7 +317,7 @@
         </p>
       </div>
       <button
-        onclick={onclose}
+        onclick={close}
         aria-label="Close source picker"
         class="rounded-xl p-2"><X size={20} /></button
       >
@@ -340,9 +382,7 @@
                 ? '.srt,.vtt,.txt,text/plain,text/vtt,application/x-subrip'
                 : 'video/*,.mp4,.mkv,.mov,.avi,.webm,.m4v,.mpeg,.mpg'
               : undefined}
-            onchange={(event) =>
-              (file =
-                (event.currentTarget as HTMLInputElement).files?.[0] ?? null)}
+            bind:files
             class="mt-2 block w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3 font-normal"
           /></label
         >
@@ -411,6 +451,10 @@
             >
           </p>{/if}
       {/if}
+      {#if misfit}<p role="alert" class="mt-4 text-sm">
+          {misfit.message}
+          {#if misfit.instead}Create a new project for it.{/if}
+        </p>{/if}
       {#if busy && ['upload', 'paste'].includes(mode)}<div class="mt-5">
           <div class="mb-1.5 flex items-center justify-between gap-3 text-xs">
             <span class="muted">{progressDetail}</span><span
@@ -433,6 +477,10 @@
           </div>
         </div>{/if}
     </div>
+    {#if closeRefused && busy}<p role="status" class="mt-4 text-sm">
+        The source is still being added. This window closes by itself when it is
+        done.
+      </p>{/if}
     <footer class="mt-6 flex justify-end gap-2">
       <button
         onclick={onclose}

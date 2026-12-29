@@ -12,6 +12,7 @@
   import ParameterLabel from './ParameterLabel.svelte';
   import { artifactApi, jobApi, sessionApi } from './domain-api';
   import { errorMessage } from './errors';
+  import { followJob } from './job-following';
   import type { ArtifactRecord } from './api-models';
 
   let {
@@ -75,21 +76,6 @@
   let attempt = 0;
   let controller: AbortController | undefined;
 
-  function wait(signal: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
-      const abort = () => {
-        clearTimeout(timer);
-        reject(new DOMException('Aborted', 'AbortError'));
-      };
-      const timer = setTimeout(() => {
-        signal.removeEventListener('abort', abort);
-        resolve();
-      }, 1500);
-      signal.addEventListener('abort', abort, { once: true });
-      if (signal.aborted) abort();
-    });
-  }
-
   async function renderPreview() {
     if (!generationRunId || busy) return;
     const current = ++attempt;
@@ -102,7 +88,7 @@
     warning = '';
     detail = 'Preparing the selected audio version…';
     try {
-      let job = await sessionApi.runStage(sessionId, 'export', {
+      const queued = await sessionApi.runStage(sessionId, 'export', {
         generation_run_id: generationRunId,
         audio_version_side: audioVersionSide,
         output: { ...settings, export_mode: 'video_book' },
@@ -111,19 +97,20 @@
         book_preview_duration_seconds: 25
       });
       if (disposed || current !== attempt) {
-        await jobApi.cancel(job.id).catch(() => null);
+        await jobApi.cancel(queued.id).catch(() => null);
         return;
       }
-      jobId = job.id;
-      while (job.status !== 'succeeded') {
-        if (['failed', 'canceled', 'abandoned'].includes(job.status))
-          throw new Error(
-            job.error_message || 'The video preview could not be rendered.'
-          );
-        detail = job.progress_detail || 'Preparing the video preview…';
-        await wait(poll.signal);
-        job = await jobApi.get(job.id, poll.signal);
-      }
+      jobId = queued.id;
+      const job = await followJob(queued.id, {
+        signal: poll.signal,
+        every: 1_500,
+        onupdate: (state) =>
+          (detail = state.progress_detail || 'Preparing the video preview…')
+      });
+      if (job.status !== 'succeeded')
+        throw new Error(
+          job.error_message || 'The video preview could not be rendered.'
+        );
       const ids = Array.isArray(job.result_json?.artifact_ids)
         ? job.result_json.artifact_ids.map(String)
         : [];
@@ -156,12 +143,14 @@
             .join(' ');
       }
       detail = 'Preview ready. It uses these controls without saving them.';
-      jobId = '';
     } catch (caught) {
       if (current === attempt && !poll.signal.aborted)
         error = errorMessage(caught);
     } finally {
-      if (current === attempt) busy = false;
+      if (current === attempt) {
+        busy = false;
+        jobId = '';
+      }
       if (controller === poll) controller = undefined;
     }
   }

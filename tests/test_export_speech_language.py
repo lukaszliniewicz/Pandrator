@@ -44,6 +44,19 @@ class SpeechTrackLanguageTests(unittest.TestCase):
             speech_track_language(record, {"language": "pl"}),
         )
 
+    def test_the_language_that_was_spoken_wins(self):
+        record = SimpleNamespace(target_language=None, source_language="auto")
+        spoken = SimpleNamespace(metadata_json={"speech_language": "pl"})
+        older = SimpleNamespace(metadata_json={})
+        self.assertEqual(
+            ("pl", "generated_text"),
+            speech_track_language(record, {"language": "en"}, spoken),
+        )
+        self.assertEqual(
+            ("en", "output_language"),
+            speech_track_language(record, {"language": "en"}, older),
+        )
+
     def test_auto_output_language_does_not_mask_a_concrete_language(self):
         record = SimpleNamespace(target_language=None, source_language="en")
         self.assertEqual(

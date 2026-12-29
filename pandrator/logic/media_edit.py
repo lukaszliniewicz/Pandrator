@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import itertools
+import math
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -527,6 +528,39 @@ def normalize_keep_ranges(
         )
         for index, (start_ms, end_ms, labels) in enumerate(merged, start=1)
     )
+
+
+def snap_keep_ranges_to_frames(
+    ranges: Sequence[KeepRange], frame_rate: float
+) -> tuple[KeepRange, ...]:
+    """Snap range boundaries to the frame grid of ``frame_rate``.
+
+    Video ``trim`` selects whole frames while audio ``atrim`` cuts at exact
+    milliseconds. Leaving the boundaries unsnapped makes each concat part as
+    long as its longer stream, so the rendered picture grows against its
+    subtitles by up to a frame at every cut. Snapping both boundaries of every
+    range to the nearest frame keeps each part on the frame grid without gaps
+    or overlaps, and shifts a cut by at most one frame across its two ends.
+    """
+
+    if not math.isfinite(frame_rate) or frame_rate <= 0:
+        raise ValueError("frame_rate must be positive and finite")
+    frame_ms = 1000.0 / frame_rate
+    snapped: list[KeepRange] = []
+    cursor = 0.0
+    for item in ranges:
+        start = max(round(item.start_ms / frame_ms) * frame_ms, cursor)
+        end = max(round(item.end_ms / frame_ms) * frame_ms, start + frame_ms)
+        snapped.append(
+            KeepRange(
+                item.id,
+                int(round(start)),
+                int(round(end)),
+                item.label,
+            )
+        )
+        cursor = end
+    return tuple(snapped)
 
 
 def keep_ranges_from_cuts(

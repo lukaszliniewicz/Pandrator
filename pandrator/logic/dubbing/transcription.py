@@ -16,6 +16,7 @@ import pandrator.logic.dubbing.cloud_stt as cloud_stt
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..job_failures import without_ffmpeg_banner
 from ..media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from ..timeline_audio import timeline_audio_filter, timeline_video_null_output
 from .crispasr import CrispASRTranscriptionResult, _BeforeIoOptions, transcribe
 from .srt_utils import renumber_subtitles
 from .subtitle_finalization import compose_from_transcript_json
@@ -212,6 +213,8 @@ def extract_audio(
         *LOCAL_MEDIA_INPUT_OPTIONS,
         "-i",
         str(source_path),
+        "-map",
+        "0:a:0",
         "-vn",
         "-acodec",
         "pcm_s16le",
@@ -220,9 +223,10 @@ def extract_audio(
         "-ac",
         "1",
         "-af",
-        "aresample,loudnorm",
+        timeline_audio_filter("loudnorm"),
         "-y",
         str(audio_path),
+        *timeline_video_null_output(source_path),
     ]
     try:
         if cancel_event is not None and run_func is subprocess.run:
@@ -305,6 +309,8 @@ def extract_audio_excerpt(
         seconds(lead),
         "-t",
         seconds(duration),
+        "-map",
+        "0:a:0",
         "-vn",
         "-acodec",
         "pcm_s16le",
@@ -313,9 +319,10 @@ def extract_audio_excerpt(
         "-ac",
         "1",
         "-af",
-        "aresample,loudnorm",
+        timeline_audio_filter("loudnorm"),
         "-y",
         str(output_path),
+        *timeline_video_null_output(source_path),
     ]
     try:
         if cancel_event is not None and run_func is subprocess.run:

@@ -598,6 +598,11 @@
       busy = false;
     }
   }
+  function captionIssues(job: JobRecord) {
+    const issues = job.result_json?.subtitle_issues as
+      { issues_total?: number } | undefined;
+    return job.status === 'succeeded' ? Number(issues?.issues_total ?? 0) : 0;
+  }
   function jobLabel(job: JobRecord) {
     if (isVideoTailWarning(job)) {
       return job.result_json?.video_tail_decision === 'extend'
@@ -1038,6 +1043,17 @@
                 >
                   <FailureText text={job.error_message} />
                 </div>{/if}
+              {#if captionIssues(job)}
+                <p class="mt-1 text-xs">
+                  {captionIssues(job) === 1
+                    ? '1 caption in this export is'
+                    : `${captionIssues(job).toLocaleString()} captions in this export are`}
+                  over the limits for reading speed, length or timing.
+                  <a class="underline" href={`/sessions/${sessionId}/text`}
+                    >Look at the captions</a
+                  >
+                </p>
+              {/if}
               {#if isStorageWait(job) && job.available_at}
                 <p class="muted mt-2 text-xs">
                   Next check <time datetime={job.available_at}

@@ -337,7 +337,7 @@ def advance_timing(
                 factor,
                 sample_rate_hz=sample_rate,
                 channels=channels,
-                ffmpeg_executable="ffmpeg",
+                ffmpeg_executable=None,
                 cancel_event=cancel_event,
             )
             processed = _streaming_audio_duration_ms(destination)

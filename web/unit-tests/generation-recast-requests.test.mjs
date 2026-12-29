@@ -25,10 +25,12 @@ const {
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
-test('recast and undo requests send JSON bodies and replay unchanged acceptance', async (t) => {
+test('recast and undo requests send JSON bodies and repeat a lost one under its key', async (t) => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     requests.push({ url, request });
+    if (requests.length === 2 || requests.length === 5)
+      throw new TypeError('The connection was lost');
     return Response.json({
       id: 'run',
       session_id: 'project',
@@ -43,11 +45,13 @@ test('recast and undo requests send JSON bodies and replay unchanged acceptance'
   const start = { ...selection, expected_selection_hash: 'selection-hash' };
   const attempt = new ApiMutationAttempt();
   await previewRecast('project', selection);
-  await startRecast('project', start, attempt);
+  await assert.rejects(startRecast('project', start, attempt));
   await startRecast('project', start, attempt);
   await previewUndoRecast('run');
   const undoAttempt = new ApiMutationAttempt();
-  await undoRecast('run', { selection_hash: 'undo-hash' }, undoAttempt);
+  await assert.rejects(
+    undoRecast('run', { selection_hash: 'undo-hash' }, undoAttempt)
+  );
   await undoRecast('run', { selection_hash: 'undo-hash' }, undoAttempt);
 
   for (const { request } of requests) {

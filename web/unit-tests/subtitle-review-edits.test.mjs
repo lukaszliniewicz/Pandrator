@@ -81,13 +81,13 @@ test('a burst of typing copies the edited cue only, and undo, unsaved state and 
   review.flushSync();
   const cue = () => edits.payload.columns[0].segments[7];
   function type(character) {
-    edits.checkpoint();
     cue().text += character;
     review.flushSync();
   }
 
   const typed = 'twenty-one key presses';
   const stringify = t.mock.method(JSON, 'stringify');
+  edits.enterField();
   for (const character of typed) type(character);
   const sizes = stringify.mock.calls.map((call) => call.result.length);
   stringify.mock.restore();
@@ -98,12 +98,13 @@ test('a burst of typing copies the edited cue only, and undo, unsaved state and 
   assert.ok(Math.max(...sizes) < 1000);
   assert.equal(shown, true);
 
-  // Undo steps back one key press at a time, and keeps the last twenty.
+  // Everything typed until the field is left is one step.
   edits.undo();
-  assert.equal(cue().text, 'Cue 7twenty-one key presse');
+  assert.equal(cue().text, 'Cue 7');
   assert.equal(edits.payload.rows[7].cells.captions[0].text, cue().text);
-  while (edits.undo());
-  assert.equal(cue().text, 'Cue 7tw');
+  assert.equal(edits.canUndo, false);
+  type('?');
+  assert.equal(edits.canUndo, true);
 
   // Typing the saved wording back is not an unsaved change.
   cue().text = 'Cue 7';
@@ -121,12 +122,12 @@ test('a burst of typing copies the edited cue only, and undo, unsaved state and 
   }));
   edits.payload.columns[0].segments.splice(7, 1, ...halves);
   edits.payload.rows[7].cells.captions.splice(0, 1, ...halves);
+  edits.enterField();
   type('!');
   type('?');
   assert.equal(shown, true);
   edits.undo();
-  assert.equal(cue().text, 'left!');
-  edits.undo();
+  assert.equal(cue().text, 'left');
   assert.equal(edits.payload.rows[7].cells.captions.length, 2);
   edits.undo();
   assert.equal(edits.payload.columns[0].segments.length, CUES);
@@ -165,4 +166,41 @@ test('a burst of typing copies the edited cue only, and undo, unsaved state and 
   review.setBrowserIdentity('instance', 'another-user', 1);
   review.settleReviewDraft('draft');
   assert.equal(review.readReviewDraft('draft'), undefined);
+});
+
+test('undo goes back field by field, over a box that was ticked and a cue that was removed', () => {
+  const edits = new review.SubtitleReviewEdits();
+  const payload = largeReview();
+  edits.baseline = review.reviewContent(payload);
+  edits.payload = payload;
+  const cues = () => edits.payload.columns[0].segments;
+
+  // Entering a field and leaving it as it was is no step.
+  edits.enterField();
+  edits.enterField();
+  assert.equal(edits.canUndo, false);
+
+  edits.checkpoint();
+  cues().splice(3, 1);
+  edits.enterField();
+  for (const character of 'a sentence of more than twenty characters')
+    cues()[0].text += character;
+  edits.enterField();
+  cues()[1].text = 'Second field';
+  // The state is kept before the box changes, not after.
+  edits.checkpoint();
+  cues()[1].starts_new_turn = true;
+
+  edits.undo();
+  assert.ok(!cues()[1].starts_new_turn);
+  assert.equal(cues()[1].text, 'Second field');
+  edits.undo();
+  assert.equal(cues()[1].text, 'Cue 1');
+  assert.ok(cues()[0].text.endsWith('characters'));
+  edits.undo();
+  assert.equal(cues()[0].text, 'Cue 0');
+  assert.equal(cues().length, CUES - 1);
+  edits.undo();
+  assert.equal(cues().length, CUES);
+  assert.equal(edits.canUndo, false);
 });
