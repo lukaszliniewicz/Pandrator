@@ -418,7 +418,7 @@ precision. It adds about 502 MiB to the download; allow 3 GiB extra disk space
 for one precision, including cache and temporary files. The same setting works
 when updating an existing Kokoro installation. No Python binding or system
 MeCab configuration is required. See
-[Japanese with Kokoro](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/providers-and-voices.md#japanese-with-kokoro).
+[Japanese with Kokoro](../docs/guides/providers-and-voices.md#japanese-with-kokoro).
 
 ## Shared model browser
 
@@ -445,7 +445,7 @@ families while retaining their individual capabilities.
 ## Getting help
 
 Use [GitHub Issues](https://github.com/lukaszliniewicz/Pandrator/issues) for
-problems or suggestions. After a failure, use **Download diagnostics** in the
+problems or suggestions. After a failure, use **Save a report for support** in the
 Manager WebUI and attach the ZIP with the action you attempted. The bundle
 excludes Manager databases, sessions, credential files, and raw environment
 variables; it also redacts known sensitive fields and local paths. Review it

@@ -22,6 +22,9 @@ dependencies = [
   "EbookLib>=0.18,<1",
   "hasami>=0.0.1,<1",
   "huggingface-hub>=1.25,<3",
+  # Burned subtitles need FFmpeg with libass, which conda-forge's build for
+  # Windows does not have. Everything else uses the FFmpeg of the environment.
+  "imageio-ffmpeg>=0.8.2,<0.9; sys_platform == 'win32'",
   "jieba==0.42.1",
   "litellm>=1.100.5,<1.101",
   "mutagen>=1.47,<2",
@@ -43,6 +46,7 @@ dependencies = [
   "psutil>=6,<8",
   "requests>=2.32,<3",
   "sqlalchemy>=2.1.10,<2.2",
+  "urllib3>=2.3,<3",
   "waitress>=3.0.1,<4",
   "websockets>=15,<18",
 ]
@@ -140,8 +144,3 @@ pythonPlatform = "All"
 reportImportCycles = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
 failOnWarnings = true
-
-[tool.vulture]
-paths = ["pandrator", "pandrator_manager", "pandrator_mcp", "scripts"]
-exclude = ["*/build/*", "*/dist/*", "*/.venv/*", "*/.pixi/*"]
-min_confidence = 100

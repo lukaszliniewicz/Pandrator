@@ -871,52 +871,6 @@ def build_mix_filter_complex(
     return f"{source};{voice};{voice_routing};{mix}"
 
 
-def build_mix_audio_command(
-    original_audio_path: str | os.PathLike[str],
-    amplified_dubbed_audio_path: str | os.PathLike[str],
-    mixed_audio_path: str | os.PathLike[str],
-    *,
-    source_gain_db: float = 0.0,
-    voice_gain_db: float = 0.0,
-    voice_lufs: float = -16.0,
-    ducking: str = "strong",
-    attack_ms: int = 25,
-    release_ms: int = 350,
-    normalize_voice: bool = True,
-    output_gain_db: float = 0.0,
-    ffmpeg_executable: str = "ffmpeg",
-) -> list[str]:
-    mix_filter = build_mix_filter_complex(
-        source_gain_db=source_gain_db,
-        voice_gain_db=voice_gain_db,
-        voice_lufs=voice_lufs,
-        ducking=ducking,
-        attack_ms=attack_ms,
-        release_ms=release_ms,
-        normalize_voice=normalize_voice,
-        output_gain_db=output_gain_db,
-    )
-    return [
-        ffmpeg_executable,
-        "-y",
-        *LOCAL_MEDIA_INPUT_OPTIONS,
-        "-i",
-        str(original_audio_path),
-        *LOCAL_MEDIA_INPUT_OPTIONS,
-        "-i",
-        str(amplified_dubbed_audio_path),
-        "-filter_complex",
-        mix_filter,
-        "-map",
-        "[mixed]",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        str(mixed_audio_path),
-    ]
-
-
 def build_mix_preview_command(
     source_media_path: str | os.PathLike[str],
     dubbed_audio_path: str | os.PathLike[str],

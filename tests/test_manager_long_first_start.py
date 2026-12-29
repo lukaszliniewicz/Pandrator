@@ -158,7 +158,9 @@ class LongFirstStartTests(_FixtureEngine):
     def test_a_start_that_does_nothing_ends_at_its_limit(self) -> None:
         self._register("import time; time.sleep(120)", limit=1)
         started = time.monotonic()
-        with _writing(0), self.assertRaisesRegex(RuntimeError, "startup timeout"):
+        with _writing(0), self.assertRaisesRegex(
+            RuntimeError, "did not answer within 1 second of its start"
+        ):
             self.supervisor.start("tts.fixture")
         self.assertLess(time.monotonic() - started, 20)
         (service,) = self.application.store.list_services()
@@ -231,6 +233,326 @@ class LongFirstStartTests(_FixtureEngine):
         self.supervisor.shutdown(stop_children=True)
         self.assertLess(time.monotonic() - started, 20)
         self.assertFalse(self.supervisor._pending)
+
+
+class StartFailureTests(_FixtureEngine):
+    def _register_script(
+        self,
+        script: str,
+        *,
+        executable: str | None = None,
+        component_id: str = "fixture",
+        label: str = "Fixture engine",
+        kind: str = "tcp",
+        limit: float = 10,
+    ) -> None:
+        self.supervisor.register(
+            ManagedProcessSpec(
+                service_id="tts.fixture",
+                component_id=component_id,
+                label=label,
+                executable=executable or sys.executable,
+                arguments=("-c", script) if executable is None else (),
+                cwd=str(self.folder),
+                readiness=(
+                    HealthProbeSpec(
+                        kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
+                    )
+                    if kind == "tcp"
+                    else HealthProbeSpec(kind="none")
+                ),
+                startup_timeout_seconds=limit,
+            )
+        )
+
+    def test_a_start_that_finds_no_program_names_it(self) -> None:
+        self._register_script(
+            "",
+            executable="audiocpp_server.exe",
+            component_id="audio_cpp",
+            label="Local speech models (audio.cpp)",
+        )
+        expected = (
+            "audiocpp_server.exe is missing. An antivirus program may have removed it. "
+            "Repair audio.cpp on the Manager's page."
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.supervisor.start("tts.fixture")
+        self.assertEqual(expected, str(raised.exception))
+        (service,) = self.application.store.list_services()
+        self.assertEqual(expected, service.failure)
+        self.assertEqual(HealthState.FAILED, service.health.state)
+        self.assertIsNone(service.process)
+        self.assertIsNone(service.exit_code)
+        self.assertIsNone(service.exit_signal)
+        from pandrator_manager.failures import explain
+
+        explanation = explain(raised.exception, folder=self.folder)
+        self.assertIsNotNone(explanation)
+        assert explanation is not None
+        self.assertEqual(expected, explanation.explanation)
+
+        client = create_api(
+            self.application, self.supervisor, client_secret=SECRET
+        ).test_client()
+        listing = client.get(
+            "/v1/services", headers={"Authorization": f"Bearer {SECRET}"}
+        ).get_json()["items"]
+        self.assertEqual(expected, listing[0]["failure"])
+        response = client.post(
+            "/v1/runtime/start",
+            headers={
+                "Authorization": f"Bearer {SECRET}",
+                "Idempotency-Key": "start-missing-program",
+            },
+            json={"service_ids": ["tts.fixture"]},
+        )
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(expected, response.get_json()["error"]["message"])
+
+    def test_a_program_that_ends_names_its_exit_code_and_what_it_said(self) -> None:
+        self._register_script(
+            "import sys\nprint('dns error: no route to the package server', flush=True)\n"
+            "sys.exit(1)\n"
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.supervisor.start("tts.fixture")
+        sentence = str(raised.exception)
+        self.assertIn("Fixture engine stopped during its start (exit code 1).", sentence)
+        self.assertIn("It says:", sentence)
+        self.assertIn("dns error", sentence)
+        (service,) = self.application.store.list_services()
+        self.assertEqual(sentence, service.failure)
+        self.assertEqual(1, service.exit_code)
+        self.assertIsNone(service.exit_signal)
+
+    @unittest.skipIf(os.name == "nt", "signals are not named on Windows")
+    def test_a_program_that_ends_with_a_signal_names_the_signal(self) -> None:
+        self._register_script(
+            "import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n"
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.supervisor.start("tts.fixture")
+        sentence = str(raised.exception)
+        self.assertIn(
+            "Fixture engine stopped during its start (SIGSEGV: it crashed).",
+            sentence,
+        )
+        (service,) = self.application.store.list_services()
+        self.assertEqual(sentence, service.failure)
+        self.assertEqual("SIGSEGV", service.exit_signal)
+        self.assertIsNone(service.exit_code)
+
+    def test_a_start_that_says_nothing_reports_the_silence_at_twenty_and_sixty(self) -> None:
+        self._register_script("import time; time.sleep(120)", limit=60)
+        cancellation = CancellationToken()
+        said: list[str] = []
+        errors: list[BaseException] = []
+
+        def start() -> None:
+            try:
+                self.supervisor.start(
+                    "tts.fixture",
+                    cancellation=cancellation,
+                    report=lambda detail, _written: said.append(detail),
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        with (
+            mock.patch.object(runtime, "START_SILENCE_SECONDS", 0.5),
+            mock.patch.object(runtime, "START_SILENCE_MINUTE_SECONDS", 2.5),
+        ):
+            thread = threading.Thread(target=start, daemon=True)
+            self.addCleanup(thread.join, 20)
+            self.addCleanup(cancellation.request)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not any("minute" in line for line in said):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            cancellation.request()
+            thread.join(10)
+        self.assertIn("Fixture engine is starting", said)
+        self.assertIn(
+            "Fixture engine is still starting. "
+            "Loading a large model can take a few minutes.",
+            said,
+        )
+        self.assertLess(
+            said.index("Fixture engine is starting"),
+            said.index(
+                "Fixture engine is still starting. "
+                "Loading a large model can take a few minutes."
+            ),
+        )
+        self.assertIsInstance(errors[0], CancellationRequested)
+
+    def test_a_start_that_has_been_installing_says_nothing_arrived(self) -> None:
+        self._register_script("import time; time.sleep(120)", limit=60)
+        cancellation = CancellationToken()
+        said: list[str] = []
+        errors: list[BaseException] = []
+
+        def start() -> None:
+            try:
+                self.supervisor.start(
+                    "tts.fixture",
+                    cancellation=cancellation,
+                    report=lambda detail, _written: said.append(detail),
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        counters = SimpleNamespace(write_bytes=25_000_000)
+        with (
+            mock.patch.object(
+                psutil.Process, "io_counters", lambda _process: counters, create=True
+            ),
+            mock.patch.object(runtime, "WRITTEN_SAMPLE_SECONDS", 0.1),
+            mock.patch.object(runtime, "START_SILENCE_SECONDS", 0.5),
+            mock.patch.object(runtime, "START_SILENCE_MINUTE_SECONDS", 2.5),
+        ):
+            thread = threading.Thread(target=start, daemon=True)
+            self.addCleanup(thread.join, 20)
+            self.addCleanup(cancellation.request)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not any(
+                line == "Nothing has arrived for a minute." for line in said
+            ):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            cancellation.request()
+            thread.join(10)
+        self.assertIn("Nothing has arrived for 20 seconds.", said)
+        self.assertIn("Nothing has arrived for a minute.", said)
+        self.assertLess(
+            said.index("Nothing has arrived for 20 seconds."),
+            said.index("Nothing has arrived for a minute."),
+        )
+        self.assertIsInstance(errors[0], CancellationRequested)
+
+    def test_a_start_that_runs_into_its_limit_names_the_real_limit(self) -> None:
+        self._register_script("", limit=15 * 60)
+        spec = self.supervisor.spec("tts.fixture")
+        assert spec is not None
+        self.assertEqual(
+            "Fixture engine did not answer within 15 minutes of its start.",
+            self.supervisor._stopped_sentence(
+                spec,
+                during_start=True,
+                exit_code=None,
+                exit_signal=None,
+                log_path=None,
+            ),
+        )
+
+    def test_windows_status_codes_are_shown_as_people_find_them(self) -> None:
+        self._register_script("")
+        spec = self.supervisor.spec("tts.fixture")
+        assert spec is not None
+        cases = {
+            0xC0000135: "a file it needs is missing",
+            0xC0000005: "it crashed",
+            0xC000007B: "it is not made for this computer",
+            0xC000001D: "this processor lacks an instruction it needs",
+        }
+        for code, words in cases.items():
+            with self.subTest(code=f"0x{code:08X}"):
+                self.assertEqual(
+                    f"Fixture engine stopped during its start "
+                    f"(exit code 0x{code:08X}: {words}).",
+                    self.supervisor._stopped_sentence(
+                        spec,
+                        during_start=True,
+                        exit_code=code,
+                        exit_signal=None,
+                        log_path=None,
+                    ),
+                )
+        self.assertEqual(
+            "Fixture engine stopped during its start (exit code 0xC0009999).",
+            self.supervisor._stopped_sentence(
+                spec,
+                during_start=True,
+                exit_code=0xC0009999,
+                exit_signal=None,
+                log_path=None,
+            ),
+        )
+
+    def test_signals_that_name_a_reason_keep_the_signal_name(self) -> None:
+        self._register_script("")
+        spec = self.supervisor.spec("tts.fixture")
+        assert spec is not None
+        cases = {
+            "SIGILL": "this processor lacks an instruction it needs",
+            "SIGKILL": "the system ended it, often because memory ran out",
+        }
+        for name, words in cases.items():
+            with self.subTest(signal=name):
+                self.assertEqual(
+                    f"Fixture engine stopped during its start ({name}: {words}).",
+                    self.supervisor._stopped_sentence(
+                        spec,
+                        during_start=True,
+                        exit_code=None,
+                        exit_signal=name,
+                        log_path=None,
+                    ),
+                )
+
+    def test_a_jump_of_the_clock_does_not_end_a_first_start(self) -> None:
+        self.supervisor.register(
+            ManagedProcessSpec(
+                service_id="tts.fixture",
+                component_id="fixture",
+                label="Fixture engine",
+                executable=sys.executable,
+                arguments=("-c", "import time; time.sleep(120)"),
+                cwd=str(self.folder),
+                readiness=HealthProbeSpec(kind="none"),
+                startup_timeout_seconds=60,
+            )
+        )
+        real_monotonic = time.monotonic
+        began = real_monotonic()
+        jumped = {"done": False}
+
+        def clock() -> float:
+            now = real_monotonic()
+            if not jumped["done"] and now - began >= 0.05:
+                jumped["done"] = True
+                return now + 3600.0
+            return now
+
+        errors: list[BaseException] = []
+
+        def start() -> None:
+            try:
+                self.supervisor.start("tts.fixture")
+            except BaseException as error:
+                errors.append(error)
+
+        with mock.patch.object(runtime.time, "monotonic", clock):
+            thread = threading.Thread(target=start, daemon=True)
+            self.addCleanup(thread.join, 20)
+            thread.start()
+            thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual([], errors)
+        self.assertIsNotNone(self.supervisor.snapshot()[0].process)
+        self.supervisor.stop("tts.fixture")
+
+    def test_a_service_without_a_probe_must_live_before_it_is_healthy(self) -> None:
+        self._register_script(
+            "import time; time.sleep(0.3); raise SystemExit(4)",
+            kind="none",
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.supervisor.start("tts.fixture")
+        self.assertIn("exit code 4", str(raised.exception))
 
 
 class EndingAStartTests(_FixtureEngine):

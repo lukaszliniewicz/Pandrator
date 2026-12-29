@@ -4,7 +4,23 @@
 // No ports, no server, no build.
 /*global console */
 import assert from 'node:assert/strict';
-import {
+import { Buffer } from 'node:buffer';
+import { fileURLToPath, URL } from 'node:url';
+import { build } from 'esbuild';
+
+const bundle = await build({
+  stdin: {
+    contents:
+      "export * from './tts-service-records'; export * from './service-changes';",
+    resolveDir: fileURLToPath(new URL('../src/lib', import.meta.url)),
+    loader: 'ts'
+  },
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'browser'
+});
+const {
   connectionModeRecord,
   discoveredRecordFrom,
   editedRecord,
@@ -12,8 +28,12 @@ import {
   recordById,
   removeRecord,
   replacedDiscoveryRecord,
-  saveRecord
-} from '../src/lib/tts-service-records.ts';
+  saveRecord,
+  changedFields,
+  withChanges
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
 
 const ADDRESS = 'http://127.0.0.1:8020';
 
@@ -113,6 +133,34 @@ function testAnEditedServiceSendsNoCopyOfTheCatalogue() {
     ...kept,
     default_model: 'tts-1'
   });
+}
+
+function testOnlyWhatWasChangedGoesIntoWhatIsSavedNow() {
+  const opened = saved('xtts', { settings: { top_p: 0.8, temperature: 0.7 } });
+  const edited = {
+    ...opened,
+    default_model: 'v2',
+    settings: { top_p: 0.8, temperature: 0.9 }
+  };
+  const changes = changedFields(opened, edited);
+  assert.deepEqual(changes, {
+    default_model: 'v2',
+    settings: { temperature: 0.9 }
+  });
+  assert.deepEqual(changedFields(opened, { ...opened }), {});
+  // Meanwhile somebody else has moved the server and set another value.
+  const now = saved('xtts', {
+    api_base: 'http://127.0.0.1:9000',
+    settings: { top_p: 0.5, temperature: 0.7 }
+  });
+  assert.deepEqual(withChanges(now, changes), {
+    ...now,
+    default_model: 'v2',
+    settings: { top_p: 0.5, temperature: 0.9 }
+  });
+  // The first settings that are saved are complete.
+  const first = editedRecord([saved('xtts')], opened, changes);
+  assert.deepEqual(first.settings, { top_p: 0.8, temperature: 0.9 });
 }
 
 function testSavingOneServiceKeepsTheOtherAndItsKey() {
@@ -322,6 +370,7 @@ const tests = [
   testLookupIgnoresTheAddress,
   testTheFirstSaveKeepsVoiceCloning,
   testAnEditedServiceSendsNoCopyOfTheCatalogue,
+  testOnlyWhatWasChangedGoesIntoWhatIsSavedNow,
   testSavingOneServiceKeepsTheOtherAndItsKey,
   testSavingAgainReplacesOnlyTheSameId,
   testUsingAProfileAtAKnownAddressAddsItsOwnRecord,

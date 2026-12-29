@@ -8,6 +8,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -15,6 +17,7 @@ from unittest import mock
 
 from dulwich import porcelain
 
+from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
@@ -24,16 +27,20 @@ from pandrator_manager.models import (
     ComponentDefinition,
     DesiredComponentState,
     HealthProbeSpec,
+    HealthResult,
     HealthState,
     ManagedProcessSpec,
+    ManagedService,
     OperationKind,
     OperationState,
+    ProcessIdentity,
     TaskState,
 )
 from pandrator_manager.operations import OperationEngine, service_tasks
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor import runtime as supervisor_runtime
 
 
 class _StopInterrupted(BaseException):
@@ -133,7 +140,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id=component_id,
             label="Fixture service",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(active),
             startup_timeout_seconds=3,
             shutdown_timeout_seconds=1,
@@ -267,6 +274,691 @@ class ServiceRecoveryTests(unittest.TestCase):
             self.assertEqual(active, self.original_slot)
             self.assertEqual(supervisor.spec("fixture.service"), self.original_spec)
         self.assertFalse((application.context.layout.staging / operation.id).exists())
+
+    def test_a_port_taken_by_another_program_shows_stopped_with_the_reason(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            self.application.store.save_service(
+                ManagedService(
+                    id="fixture.service",
+                    component_id="fixture",
+                    service_key="fixture.service",
+                    desired_running=True,
+                    port=port,
+                    health=HealthResult(
+                        state=HealthState.HEALTHY,
+                        service_id="fixture.service",
+                    ),
+                    process=ProcessIdentity(
+                        pid=4194000,
+                        create_time=1.0,
+                        executable=sys.executable,
+                        manager_instance_id="old",
+                    ),
+                )
+            )
+            spec = ManagedProcessSpec(
+                service_id="fixture.service",
+                component_id="fixture",
+                label="Fixture service",
+                executable=sys.executable,
+                arguments=("-c", "import time; time.sleep(600)"),
+                cwd=str(self.base),
+                ports=(port,),
+                startup_timeout_seconds=3,
+            )
+            self.supervisor.register(spec)
+            failures = self.supervisor.restore_desired()
+            self.assertIn("fixture.service", failures)
+            self.assertIn("is in use", failures["fixture.service"])
+            (service,) = self.supervisor.snapshot()
+            self.assertIsNone(service.process)
+            self.assertEqual(HealthState.STOPPED, service.health.state)
+            self.assertIn("port", service.health.message)
+            self.assertIn("port", service.failure or "")
+
+    def test_restoring_a_slow_engine_can_be_stopped_while_it_starts(self) -> None:
+        spec = ManagedProcessSpec(
+            service_id="engine.service",
+            component_id="fixture",
+            label="Slow engine",
+            executable=sys.executable,
+            arguments=("-c", "import time; time.sleep(600)"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
+            ),
+            startup_timeout_seconds=30,
+            shutdown_timeout_seconds=1,
+        )
+        self.supervisor.register(spec)
+        self.application.store.save_service(
+            ManagedService(
+                id="engine.service",
+                component_id="fixture",
+                service_key="engine.service",
+                desired_running=True,
+                health=HealthResult(
+                    state=HealthState.STOPPED,
+                    service_id="engine.service",
+                ),
+            )
+        )
+        errors: list[BaseException] = []
+
+        def restore() -> None:
+            try:
+                self.supervisor.restore_desired(
+                    lifecycle_lock=self.application.lifecycle_lock
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        restorer = threading.Thread(target=restore, daemon=True)
+        self.addCleanup(restorer.join, 10)
+        self.addCleanup(self.supervisor.shutdown, stop_children=True)
+        restorer.start()
+        deadline = time.monotonic() + 10
+        while not any(
+            service.id == "engine.service" and service.process is not None
+            for service in self.application.store.list_services()
+        ):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        started = time.monotonic()
+        stopped = self.supervisor.stop("engine.service")
+
+        self.assertLess(time.monotonic() - started, 2.0)
+        restorer.join(10)
+        self.assertFalse(restorer.is_alive())
+        self.assertEqual([], errors)
+        self.assertIsNone(stopped.process)
+        self.assertFalse(stopped.desired_running)
+        self.assertEqual(HealthState.STOPPED, stopped.health.state)
+
+    def _restore_service(
+        self,
+        service_id: str,
+        *,
+        readiness: HealthProbeSpec | None = None,
+    ) -> ManagedProcessSpec:
+        spec = ManagedProcessSpec(
+            service_id=service_id,
+            component_id="fixture",
+            label=service_id,
+            executable=sys.executable,
+            arguments=("-c", "import time; time.sleep(600)"),
+            cwd=str(self.base),
+            readiness=readiness or HealthProbeSpec(kind="none"),
+            startup_timeout_seconds=30,
+            shutdown_timeout_seconds=1,
+        )
+        self.supervisor.register(spec)
+        self.application.store.save_service(
+            ManagedService(
+                id=service_id,
+                component_id="fixture",
+                service_key=service_id,
+                desired_running=True,
+                health=HealthResult(
+                    state=HealthState.STOPPED,
+                    service_id=service_id,
+                ),
+            )
+        )
+        return spec
+
+    def _wait_for_process(self, service_id: str) -> None:
+        deadline = time.monotonic() + 20
+        while not any(
+            item.id == service_id and item.process is not None
+            for item in self.application.store.list_services()
+        ):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+    def test_restoring_does_not_start_a_service_stopped_while_it_waits(self) -> None:
+        self._restore_service("first.service")
+        self._restore_service("second.service")
+        stop_started = threading.Event()
+        stop_done = threading.Event()
+        stopped: list[ManagedService] = []
+        errors: list[BaseException] = []
+        results: list[dict[str, str]] = []
+
+        class _WaitForStopBeforeSecond:
+            def __init__(self, lock) -> None:
+                self.lock = lock
+                self.count = 0
+
+            def __enter__(self):
+                self.count += 1
+                if self.count == 2 and not stop_done.wait(10):
+                    raise AssertionError("Stop on the waiting service did not finish.")
+                self.lock.acquire()
+                return self
+
+            def __exit__(self, *_args):
+                self.lock.release()
+                return False
+
+        def restore() -> None:
+            try:
+                results.append(
+                    self.supervisor.restore_desired(
+                        lifecycle_lock=_WaitForStopBeforeSecond(
+                            self.application.lifecycle_lock
+                        )
+                    )
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        def stop_second() -> None:
+            stop_started.set()
+            stopped.append(self.supervisor.stop("second.service"))
+            stop_done.set()
+
+        with mock.patch.object(
+            supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.2
+        ):
+            restorer = threading.Thread(target=restore, daemon=True)
+            self.addCleanup(restorer.join, 10)
+            restorer.start()
+            self._wait_for_process("first.service")
+            stopper = threading.Thread(target=stop_second, daemon=True)
+            self.addCleanup(stopper.join, 10)
+            stopper.start()
+            self.assertTrue(stop_started.wait(5))
+            restorer.join(15)
+            stopper.join(10)
+        self.assertFalse(restorer.is_alive())
+        self.assertFalse(stopper.is_alive())
+        self.assertEqual([], errors)
+        self.assertEqual([{}], results)
+        self.assertEqual("second.service", stopped[0].id)
+        self.assertFalse(stopped[0].desired_running)
+        self.assertNotIn("second.service", self.supervisor._runtime)
+        self.assertFalse(
+            (
+                self.application.context.layout.logs
+                / "services"
+                / "second.service.log"
+            ).exists()
+        )
+
+    def test_stopping_the_service_being_restored_goes_on_to_the_next(self) -> None:
+        never_ready = HealthProbeSpec(
+            kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
+        )
+        self._restore_service("first.service", readiness=never_ready)
+        self._restore_service("second.service")
+        results: list[dict[str, str]] = []
+        errors: list[BaseException] = []
+
+        def restore() -> None:
+            try:
+                results.append(self.supervisor.restore_desired())
+            except BaseException as error:
+                errors.append(error)
+
+        restorer = threading.Thread(target=restore, daemon=True)
+        self.addCleanup(restorer.join, 10)
+        with mock.patch.object(supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.2):
+            restorer.start()
+            self._wait_for_process("first.service")
+            stopped_first = self.supervisor.stop("first.service")
+            self._wait_for_process("second.service")
+            stopped_second = self.supervisor.stop("second.service")
+            restorer.join(15)
+        self.assertFalse(restorer.is_alive())
+        self.assertEqual([], errors)
+        self.assertEqual([{}], results)
+        self.assertFalse(stopped_first.desired_running)
+        self.assertFalse(stopped_second.desired_running)
+        self.assertIsNone(stopped_first.process)
+        self.assertIsNone(stopped_second.process)
+
+    def test_restoring_passes_over_a_service_removed_before_its_turn(self) -> None:
+        self._restore_service("first.service")
+        self._restore_service("second.service")
+
+        class _RemoveBeforeSecond:
+            def __init__(self, lock, owner) -> None:
+                self.lock = lock
+                self.owner = owner
+                self.count = 0
+
+            def __enter__(self):
+                self.lock.acquire()
+                self.count += 1
+                if self.count == 2:
+                    self.owner.supervisor.unregister("second.service")
+                return self
+
+            def __exit__(self, *_args):
+                self.lock.release()
+                return False
+
+        lock = _RemoveBeforeSecond(self.application.lifecycle_lock, self)
+        with (
+            mock.patch.object(supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.2),
+            self.assertNoLogs(level="ERROR"),
+        ):
+            failures = self.supervisor.restore_desired(lifecycle_lock=lock)
+        self.assertEqual({}, failures)
+        self.assertNotIn("second.service", self.supervisor._specs)
+        self.assertNotIn("second.service", self.supervisor._runtime)
+        self.assertFalse(
+            (
+                self.application.context.layout.logs
+                / "services"
+                / "second.service.log"
+            ).exists()
+        )
+
+    def _api(self):
+        secret = "s" * 43
+        client = create_api(
+            self.application,
+            self.supervisor,
+            client_secret=secret,
+        ).test_client()
+        return client, {"Authorization": f"Bearer {secret}"}
+
+    def test_stop_during_an_operations_first_start_is_refused_and_it_finishes(self) -> None:
+        installed = self._submit(
+            OperationKind.INSTALL,
+            DesiredComponentState(options={"start_after_install": True}),
+        )
+        engine = self._engine(self.application, self.supervisor)
+        errors: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                engine._execute(installed.id)
+            except BaseException as error:
+                errors.append(error)
+
+        client, auth = self._api()
+        with mock.patch.object(supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.5):
+            worker = threading.Thread(target=run, daemon=True)
+            self.addCleanup(worker.join, 20)
+            worker.start()
+            deadline = time.monotonic() + 15
+            while not any(
+                service.id == "fixture.service" and service.process is not None
+                for service in self.application.store.list_services()
+            ):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            response = client.post(
+                "/v1/runtime/stop",
+                headers={**auth, "Idempotency-Key": "stop-during-operation-start"},
+                json={"service_ids": ["fixture.service"]},
+            )
+            worker.join(20)
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(
+            "maintenance_in_progress",
+            response.get_json()["error"]["code"],
+        )
+        self.assertEqual([], errors)
+        self.assertEqual(
+            OperationState.SUCCEEDED,
+            self.application.store.get_operation(installed.id).state,
+        )
+        self.assertTrue(
+            any(
+                service.id == "fixture.service" and service.process is not None
+                for service in self.supervisor.snapshot()
+            )
+        )
+
+    def test_stop_during_a_network_change_does_not_end_its_start(self) -> None:
+        from pandrator_manager.runtime_specs import PANDRATOR_API_SERVICE
+
+        self._restore_service(PANDRATOR_API_SERVICE)
+        with mock.patch.object(supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 1.0):
+            initial = self.supervisor.start(PANDRATOR_API_SERVICE)
+            self.assertIsNotNone(initial.process)
+            client, auth = self._api()
+            network_client = create_api(
+                self.application,
+                self.supervisor,
+                client_secret=auth["Authorization"].removeprefix("Bearer "),
+            ).test_client()
+            stop_client, stop_auth = self._api()
+            answers: list[tuple[str, int, dict]] = []
+
+            def change_network() -> None:
+                response = network_client.put(
+                    "/v1/network/application",
+                    headers={**auth, "Idempotency-Key": "network-while-starting"},
+                    json={
+                        "exposure": {
+                            "mode": "local",
+                            "bind_host": "127.0.0.1",
+                            "port": 18199,
+                            "public_url": None,
+                            "trusted_hosts": [],
+                            "proxy_hops": 0,
+                            "allow_insecure_remote": False,
+                        },
+                        "restart_if_running": True,
+                    },
+                )
+                answers.append(
+                    ("network", response.status_code, response.get_json(silent=True) or {})
+                )
+
+            changer = threading.Thread(target=change_network, daemon=True)
+            self.addCleanup(changer.join, 15)
+            changer.start()
+            old_pid = initial.process.pid
+            deadline = time.monotonic() + 10
+            while not any(
+                service.id == PANDRATOR_API_SERVICE
+                and service.process is not None
+                and service.process.pid != old_pid
+                for service in self.application.store.list_services()
+            ):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            stop_response = stop_client.post(
+                "/v1/runtime/stop",
+                headers={
+                    **stop_auth,
+                    "Idempotency-Key": "stop-during-network-change",
+                },
+                json={"service_ids": [PANDRATOR_API_SERVICE]},
+            )
+            changer.join(15)
+        self.assertEqual(200, stop_response.status_code)
+        self.assertEqual(1, len(answers))
+        self.assertEqual(200, answers[0][1], answers[0][2])
+
+    def test_stop_during_a_dependency_start_reaches_the_requested_service(self) -> None:
+        api_spec = ManagedProcessSpec(
+            service_id="pandrator.api",
+            component_id="pandrator",
+            label="API",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        worker_spec = ManagedProcessSpec(
+            service_id="pandrator.worker",
+            component_id="pandrator",
+            label="Worker",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            dependencies=("pandrator.api",),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        self.supervisor.register(api_spec)
+        self.supervisor.register(worker_spec)
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[str] = []
+        outcomes: list[str] = []
+
+        def tracked(spec, *, cancellation=None, **kwargs):
+            del kwargs
+            calls.append(spec.service_id)
+            if spec.service_id == "pandrator.api":
+                entered.set()
+                self.assertTrue(release.wait(5))
+            cancellation.raise_if_requested()
+            outcomes.append(spec.service_id)
+            return None
+
+        with mock.patch.object(
+            self.supervisor, "_start_one_tracked", side_effect=tracked
+        ):
+            def start_worker():
+                from pandrator_manager.errors import CancellationRequested
+
+                try:
+                    self.supervisor.start("pandrator.worker")
+                except CancellationRequested:
+                    pass
+
+            starter = threading.Thread(target=start_worker, daemon=True)
+            starter.start()
+            self.addCleanup(release.set)
+            self.addCleanup(starter.join, 10)
+            self.assertTrue(entered.wait(5))
+            self.assertIn("pandrator.worker", self.supervisor.starting_names())
+            began = time.monotonic()
+            self.supervisor.request_stop(("pandrator.worker",))
+            self.assertLess(time.monotonic() - began, 2.0)
+            release.set()
+            starter.join(10)
+
+        self.assertEqual(calls, ["pandrator.api"])
+        self.assertEqual(outcomes, [])
+        self.assertEqual(self.supervisor.starting_names(), set())
+
+    def test_stop_reaches_a_start_waiting_for_the_start_lock(self) -> None:
+        api_spec = ManagedProcessSpec(
+            service_id="pandrator.api",
+            component_id="pandrator",
+            label="API",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        worker_spec = ManagedProcessSpec(
+            service_id="pandrator.worker",
+            component_id="pandrator",
+            label="Worker",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            dependencies=("pandrator.api",),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        self.supervisor.register(api_spec)
+        self.supervisor.register(worker_spec)
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[str] = []
+
+        def tracked(spec, *, cancellation=None, **kwargs):
+            del kwargs
+            if spec.service_id == "pandrator.api":
+                entered.set()
+                self.assertTrue(release.wait(5))
+            cancellation.raise_if_requested()
+            calls.append(spec.service_id)
+            return None
+
+        def start_worker():
+            from pandrator_manager.errors import CancellationRequested
+
+            try:
+                self.supervisor.start("pandrator.worker")
+            except CancellationRequested:
+                pass
+
+        def start_api():
+            from pandrator_manager.errors import CancellationRequested
+
+            try:
+                self.supervisor.start("pandrator.api")
+            except CancellationRequested:
+                pass
+
+        with mock.patch.object(
+            self.supervisor, "_start_one_tracked", side_effect=tracked
+        ):
+            api_thread = threading.Thread(target=start_api, daemon=True)
+            api_thread.start()
+            self.addCleanup(release.set)
+            self.addCleanup(api_thread.join, 10)
+            self.assertTrue(entered.wait(5))
+            worker_thread = threading.Thread(target=start_worker, daemon=True)
+            worker_thread.start()
+            self.addCleanup(worker_thread.join, 10)
+            deadline = time.monotonic() + 5
+            while "pandrator.worker" not in self.supervisor.starting_names():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            self.supervisor.request_stop(("pandrator.worker",))
+            release.set()
+            api_thread.join(10)
+            worker_thread.join(10)
+
+        self.assertNotIn("pandrator.worker", calls)
+
+    def test_stop_reaches_every_start_that_waits_for_one_service(self) -> None:
+        from pandrator_manager.errors import CancellationRequested
+
+        self.supervisor.register(
+            ManagedProcessSpec(
+                service_id="slow.service",
+                component_id="slow",
+                label="Slow",
+                executable=sys.executable,
+                arguments=("-c", "pass"),
+                cwd=str(self.base),
+                readiness=HealthProbeSpec(
+                    kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+                ),
+            )
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes: list[str] = []
+
+        def tracked(spec, *, cancellation=None, **kwargs):
+            del spec, kwargs
+            entered.set()
+            self.assertTrue(release.wait(5))
+            cancellation.raise_if_requested()
+            outcomes.append("started")
+
+        def start() -> None:
+            try:
+                self.supervisor.start("slow.service")
+            except CancellationRequested:
+                outcomes.append("stopped")
+
+        with mock.patch.object(
+            self.supervisor, "_start_one_tracked", side_effect=tracked
+        ):
+            threads = [threading.Thread(target=start, daemon=True) for _ in range(2)]
+            self.addCleanup(release.set)
+            for thread in threads:
+                thread.start()
+                self.addCleanup(thread.join, 10)
+                self.assertTrue(entered.wait(5))
+            deadline = time.monotonic() + 5
+            while len(self.supervisor._starting) < 3:  # one at work, one waiting
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            self.supervisor.request_stop(("slow.service",))
+            release.set()
+            for thread in threads:
+                thread.join(10)
+
+        self.assertEqual(outcomes, ["stopped", "stopped"])
+        self.assertEqual(self.supervisor.starting_names(), set())
+
+    def test_stop_on_an_automatic_restart_ends_it(self) -> None:
+        spec = ManagedProcessSpec(
+            service_id="slow.restart",
+            component_id="fixture",
+            label="Slow restart",
+            executable=sys.executable,
+            arguments=("-c", "import time; time.sleep(600)"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
+            ),
+            startup_timeout_seconds=5,
+            shutdown_timeout_seconds=1,
+        )
+        self.supervisor.register(spec)
+        self.supervisor._pending["slow.restart"] = supervisor_runtime._PendingRestart(
+            spec=spec,
+            restart_count=1,
+            due_monotonic=0,
+        )
+        monitor = threading.Thread(target=self.supervisor.monitor_once, daemon=True)
+        self.addCleanup(monitor.join, 10)
+        self.addCleanup(self.supervisor.request_stop, ("slow.restart",))
+        monitor.start()
+        self._wait_for_process("slow.restart")
+        client, auth = self._api()
+        started = time.monotonic()
+        response = client.post(
+            "/v1/runtime/stop",
+            headers={**auth, "Idempotency-Key": "stop-automatic-restart"},
+            json={"service_ids": ["slow.restart"]},
+        )
+        self.assertLess(time.monotonic() - started, 2.0)
+        monitor.join(10)
+        self.assertEqual(200, response.status_code)
+        service = response.get_json()["items"][0]
+        self.assertFalse(service["desired_running"])
+        self.assertIsNone(service["process"])
+
+    def test_stop_ends_an_automatic_restart_within_a_second(self) -> None:
+        spec = ManagedProcessSpec(
+            service_id="slow.restart",
+            component_id="fixture",
+            label="Slow restart",
+            executable=sys.executable,
+            arguments=("-c", "import time; time.sleep(600)"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
+            ),
+            startup_timeout_seconds=30,
+            shutdown_timeout_seconds=1,
+        )
+        self.supervisor.register(spec)
+        self.supervisor._pending["slow.restart"] = supervisor_runtime._PendingRestart(
+            spec=spec,
+            restart_count=1,
+            due_monotonic=0,
+        )
+        monitor = threading.Thread(target=self.supervisor.monitor_once, daemon=True)
+        self.addCleanup(monitor.join, 10)
+        self.addCleanup(self.supervisor.request_stop, ("slow.restart",))
+        monitor.start()
+        deadline = time.monotonic() + 10
+        while not any(
+            service.id == "slow.restart" and service.process is not None
+            for service in self.application.store.list_services()
+        ):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+        started = time.monotonic()
+        stopped = self.supervisor.stop("slow.restart")
+
+        self.assertLess(time.monotonic() - started, 1.5)
+        monitor.join(10)
+        self.assertFalse(monitor.is_alive())
+        self.assertFalse(stopped.desired_running)
+        self.assertEqual(HealthState.STOPPED, stopped.health.state)
+        self.assertIsNone(stopped.process)
 
     def test_resume_keeps_original_running_intent(self) -> None:
         self._resume(rollback=False)
@@ -685,7 +1377,9 @@ class ServiceRecoveryTests(unittest.TestCase):
                     }
                 )
                 self.supervisor.replace_spec(spec)
-                with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
+                with self.assertRaisesRegex(
+                    RuntimeError, "did not answer within 0.3 seconds of its start"
+                ):
                     self.supervisor.start("fixture.service")
                 self.assertNotIn("fixture.service", self.supervisor._runtime)
                 failed = self.application.store.list_services()[0]

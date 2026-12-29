@@ -215,19 +215,6 @@ def write_authenticated_json(
     )
 
 
-def read_authenticated_json(path: Path, secret: str) -> dict[str, Any]:
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    payload = raw["payload"]
-    expected = str(raw["authentication"])
-    if not isinstance(payload, dict) or not verify_authentication(
-        payload,
-        expected,
-        secret,
-    ):
-        raise ValueError("Authenticated control record is invalid.")
-    return payload
-
-
 def detached_process_options() -> DetachedProcessOptions:
     if os.name == "nt":
         return {

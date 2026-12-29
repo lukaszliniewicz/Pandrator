@@ -326,8 +326,8 @@ def test_stored_rows_of_018_and_021_heal_to_the_current_catalogue(monkeypatch):
         {"provider_configs": [audio_saved]}, "audio_cpp"
     )
     assert audio is not None
-    assert all(model in audio["models"] for model in fresh["audio_cpp"]["models"])
-    assert "hand_typed_model" in audio["models"]
+    # What it offers is what is installed beside it, so its own list stands.
+    assert audio["models"] == ["hand_typed_model"]
     assert audio["default_model"] == "hand_typed_model"
     assert audio["api_key"] == "sk-audio-own"
     assert audio["model_catalog"] == fresh["audio_cpp"]["model_catalog"]

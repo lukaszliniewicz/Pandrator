@@ -136,11 +136,14 @@ class HostPreflight:
         *,
         desired: dict[str, DesiredComponentState],
         tasks: tuple[TaskSpec, ...],
+        additional_disk_bytes: int = 0,
     ) -> tuple[PreflightCheck, ...]:
         checks: list[PreflightCheck] = []
         detected_compute = detect_compute(self.context)
         mutating_components = {str(task.component_id) for task in tasks if task.component_id}
-        estimated_disk = sum(task.estimated_disk_bytes for task in tasks)
+        estimated_disk = sum(task.estimated_disk_bytes for task in tasks) + max(
+            0, int(additional_disk_bytes)
+        )
         try:
             free_disk = shutil.disk_usage(self.context.layout.root).free
         except OSError as error:

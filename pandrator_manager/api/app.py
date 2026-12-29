@@ -7,11 +7,10 @@ import html
 import logging
 import threading
 import time
-from collections.abc import Mapping
 from functools import partial, wraps
 from io import BytesIO
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from flask import (
@@ -42,10 +41,9 @@ from ..autostart import (
     START_AT_LOGIN_SETTING,
     read_start_at_login_preference,
 )
-from ..context import DirectStartSignal
 from ..control_files import is_loopback
 from ..diagnostics import build_diagnostic_bundle
-from ..errors import ManagerError, NotFoundError
+from ..errors import ConflictError, ManagerError, NotFoundError
 from ..measurements import header as measurements_header
 from ..models import API_VERSION
 from ..network import (
@@ -88,6 +86,17 @@ def _host_name(value: str) -> str:
         return str(urlsplit(f"//{value}").hostname or "")
     except ValueError:
         return ""
+
+
+def _accepted_language(value: str | None) -> str | None:
+    """The interface language a plan was asked for, from Accept-Language."""
+
+    for item in str(value or "").split(","):
+        tag = item.split(";", 1)[0].strip().lower().replace("_", "-")
+        if not tag or tag == "*":
+            continue
+        return tag[:32]
+    return None
 
 
 def _tail(path: Path, maximum_bytes: int) -> str:
@@ -158,6 +167,10 @@ def create_api(
     # For requests that only ask something to end: they must not wait for what
     # they are to end, and the first start of an engine lasts up to half an hour.
     ending_lock = threading.Lock()
+    # For plans, recovery sessions and automation revocations: they do not
+    # change running services, so an engine's first start does not hold them.
+    # One lock keeps requests with the same idempotency key in order.
+    planning_lock = threading.Lock()
     api_shutdown = shutdown_event if shutdown_event is not None else threading.Event()
     application_runtime = ApplicationRuntime(
         application,
@@ -171,6 +184,9 @@ def create_api(
     # Keys of requests to stop something that have no answer yet.
     arrived: set[str] = set()
     arrival_lock = threading.Lock()
+    # Idempotency keys being worked on across all lock groups, with the
+    # request of each and the lock of the group working on it.
+    active_keys: dict[str, tuple[dict[str, Any], threading.Lock]] = {}
     automation = ManagerAutomationService(
         application.store,
         manager_instance_id=str(application.instance_id or ""),
@@ -194,6 +210,7 @@ def create_api(
         "components",
         "component",
         "doctor",
+        "library_check",
         "services",
         "service",
         "application_status",
@@ -201,6 +218,7 @@ def create_api(
         "manager_update",
         "operation",
         "operation_tasks",
+        "operation_speech_check",
         "activity",
         "automation_principal",
     }
@@ -209,6 +227,7 @@ def create_api(
         "release_plans",
         "uninstall_plans",
         "retry_operation",
+        "start_library_check",
     }
     automation_runtime_endpoints = {
         "application_start",
@@ -361,14 +380,12 @@ def create_api(
         handler,
         *,
         lock: threading.Lock = mutation_lock,
-        before: Callable[[Mapping[str, DirectStartSignal]], None] | None = None,
+        before: Callable[[], None] | None = None,
     ):
         """Answer a repeated request with the first answer.
 
         ``before`` runs ahead of the lock, once for each key: a repetition
-        that overtakes the answer must not act a second time. It gets the
-        direct starts that were running when the request arrived: a later one
-        is not this request's to end.
+        that overtakes the answer must not act a second time.
         """
 
         @wraps(handler)
@@ -415,8 +432,8 @@ def create_api(
                 "/v1/application/launch",
             }
 
-            def answer():
-                with lock:
+            def answer(wait_lock: threading.Lock | None = None):
+                with wait_lock or lock:
                     if record_answer:
                         replay = application.store.api_idempotency_result(
                             key,
@@ -437,24 +454,48 @@ def create_api(
                             )
                     return result
 
-            if before is None:
-                return answer()
             with arrival_lock:
-                first = (
-                    application.store.api_idempotency_result(key, request_payload) is None
-                    and key not in arrived
-                )
-                if first:
-                    arrived.add(key)
-                running = dict(application_runtime.direct_starts)
-            if not first:
-                return answer()
+                active = active_keys.get(key)
+                if active is not None and active[0] != request_payload:
+                    raise ConflictError(
+                        "Idempotency key was already used for a different request."
+                    )
+                owner = active is None
+                active_lock = active[1] if active is not None else None
+                if owner:
+                    active_keys[key] = (request_payload, lock)
             try:
-                before(running)
-                return answer()
-            finally:
+                if active is not None:
+                    if record_answer:
+                        replay = application.store.api_idempotency_result(
+                            key,
+                            request_payload,
+                        )
+                        if replay is not None:
+                            payload, status_code = replay
+                            return jsonify(payload), status_code
+                    return answer(active_lock)
+                if before is None:
+                    return answer()
                 with arrival_lock:
-                    arrived.discard(key)
+                    first = (
+                        application.store.api_idempotency_result(key, request_payload) is None
+                        and key not in arrived
+                    )
+                    if first:
+                        arrived.add(key)
+                if not first:
+                    return answer()
+                try:
+                    before()
+                    return answer()
+                finally:
+                    with arrival_lock:
+                        arrived.discard(key)
+            finally:
+                if owner:
+                    with arrival_lock:
+                        active_keys.pop(key, None)
 
         return wrapped
 
@@ -890,7 +931,7 @@ def create_api(
         return jsonify(items=automation.clients())
 
     @api.delete("/v1/automation/clients/<client_id>")
-    @idempotent
+    @partial(idempotent, lock=planning_lock)
     def automation_client_revoke(client_id: str):
         if (
             g.recovery_session is None
@@ -1019,6 +1060,14 @@ def create_api(
             )
         )
 
+    @api.post("/v1/doctor/library")
+    def start_library_check():
+        return jsonify(application.start_library_check(stop=api_shutdown))
+
+    @api.get("/v1/doctor/library")
+    def library_check():
+        return jsonify(application.library_check_status())
+
     @api.get("/v1/diagnostics/bundle")
     def diagnostics_bundle():
         bundle = build_diagnostic_bundle(application, supervisor, stop=api_shutdown)
@@ -1116,10 +1165,7 @@ def create_api(
     @api.post("/v1/application/stop")
     @partial(
         idempotent,
-        before=lambda running: application_runtime.end_direct_starts(
-            running,
-            PANDRATOR_SERVICE_STOP_ORDER,
-        ),
+        before=lambda: supervisor.request_stop(PANDRATOR_SERVICE_STOP_ORDER),
     )
     def application_stop():
         return jsonify(application_runtime.stop())
@@ -1169,7 +1215,7 @@ def create_api(
         return jsonify(result)
 
     @api.post("/v1/plans")
-    @idempotent
+    @partial(idempotent, lock=planning_lock)
     def plans():
         try:
             payload = PlanRequest.model_validate(
@@ -1200,6 +1246,9 @@ def create_api(
                 kind=payload.kind,
                 desired=payload.desired,
                 expected_revision=payload.expected_revision,
+                interface_language=_accepted_language(
+                    request.headers.get("Accept-Language")
+                ),
             )
         except PlannerValidationError as error:
             raise ManagerError(
@@ -1230,7 +1279,7 @@ def create_api(
         return jsonify(application.manager_update())
 
     @api.post("/v1/releases/plans")
-    @idempotent
+    @partial(idempotent, lock=planning_lock)
     def release_plans():
         payload = ReleasePlanRequest.model_validate(
             request.get_json(silent=False) or {}
@@ -1244,7 +1293,7 @@ def create_api(
         return jsonify(plan.model_dump(mode="json")), 201
 
     @api.post("/v1/uninstall/plans")
-    @idempotent
+    @partial(idempotent, lock=planning_lock)
     def uninstall_plans():
         payload = UninstallPlanRequest.model_validate(
             request.get_json(silent=False) or {}
@@ -1299,8 +1348,26 @@ def create_api(
             ]
         )
 
+    @api.get("/v1/operations/<operation_id>/speech-check.wav")
+    def operation_speech_check(operation_id: str):
+        operation = application.store.get_operation(operation_id)
+        from ..operations.service_tasks import speech_check_file
+
+        path = speech_check_file(application.context.layout, operation.id)
+        if not path.is_file():
+            raise NotFoundError(
+                "The test sentence has no recording.",
+                {"operation_id": operation.id},
+            )
+        return send_file(
+            path,
+            mimetype="audio/wav",
+            max_age=0,
+            conditional=True,
+        )
+
     @api.post("/v1/operations/<operation_id>/retry")
-    @idempotent
+    @partial(idempotent, lock=planning_lock)
     def retry_operation(operation_id: str):
         try:
             plan = application.retry_plan(operation_id)
@@ -1514,19 +1581,19 @@ def create_api(
     def runtime_start():
         return runtime_action("start")
 
-    def end_requested_starts(running: Mapping[str, DirectStartSignal]) -> None:
+    def end_requested_starts() -> None:
         selected = RuntimeRequest.model_validate(
             request.get_json(silent=True) or {}
         ).service_ids
         services = application.store.list_services()
         known = {
-            *running,
             *(service.id for service in services),
             *(service.component_id for service in services),
+            *supervisor.starting_names(),
         }
         # One unknown name refuses the whole request, so it must end nothing.
         if set(selected) <= known:
-            application_runtime.end_direct_starts(running, selected)
+            supervisor.request_stop(selected)
 
     @api.post("/v1/runtime/stop")
     @partial(idempotent, before=end_requested_starts)
@@ -1567,7 +1634,7 @@ def create_api(
         return jsonify(status="manager_stopping")
 
     @api.post("/v1/recovery-sessions")
-    @idempotent
+    @partial(idempotent, lock=planning_lock)
     def recovery_session():
         token = sessions.mint_launch_token()
         base_url = (

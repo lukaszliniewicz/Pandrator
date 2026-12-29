@@ -354,6 +354,133 @@ test('over an unencrypted address access for others cannot be chosen, and the pa
   );
 });
 
+test('the library is read through on request, with its progress and result', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let check: Record<string, unknown> = {
+    running: false,
+    finished_at: null,
+    estimated_percent: null,
+    result: null
+  };
+  let slow: Promise<void> | null = null;
+  let held = () => {};
+  await page.route('**/v1/doctor/library', async (route) => {
+    if (route.request().method() === 'POST')
+      check = { ...check, running: true, estimated_percent: 40 };
+    const answer = { ...check };
+    if (route.request().method() === 'GET' && slow) {
+      held();
+      await slow;
+    }
+    return fulfillJson(route, answer);
+  });
+  await page.goto('/recovery');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  const status = page.locator('#library-check-status');
+  await expect(status).toContainText('Not read through yet');
+  await page.getByRole('button', { name: 'Check the library' }).click();
+  await expect(status).toHaveText('Reading the whole library…');
+  const progress = page.getByRole('progressbar', {
+    name: 'Progress of the library check'
+  });
+  await expect(progress).toHaveAttribute('value', '0.4');
+  check = {
+    running: false,
+    finished_at: '2026-12-28T20:00:00Z',
+    estimated_percent: null,
+    result: {
+      status: 'error',
+      quick_check: ['Tree 7 page 12: btreeInitPage() returns error code 11']
+    }
+  };
+  await expect(status).toContainText(/Damage found on .*Tree 7 page 12/, {
+    timeout: 5_000
+  });
+  await expect(progress).toBeHidden();
+  await expect(
+    page.getByRole('button', { name: 'Check the library' })
+  ).toBeEnabled();
+
+  // The Manager was started again, and its first answer takes its time.
+  check = {
+    running: false,
+    finished_at: null,
+    estimated_percent: null,
+    result: null,
+    last_check: check
+  };
+  await page.reload();
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await expect(status).toContainText(/Damage found on .*Tree 7 page 12/);
+  let answer = () => {};
+  slow = new Promise((resolve) => (answer = resolve));
+  const askedFirst = new Promise<void>((resolve) => (held = resolve));
+  await page.reload();
+  await askedFirst;
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await page.getByRole('button', { name: 'Check the library' }).click();
+  await expect(status).toHaveText('Reading the whole library…');
+  slow = null;
+  const late = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/v1/doctor/library') &&
+      response.request().method() === 'GET'
+  );
+  answer();
+  await (await late).finished();
+  // The page has read it once a task queued after it has run.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  await expect(status).toHaveText('Reading the whole library…');
+  await expect(progress).toBeVisible();
+});
+
+test('an import says which files were here already and where the older ones are', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const report = {
+    valid: true,
+    source_digest: 'digest',
+    positively_identified: [],
+    legacy_data: { file_count: 3, size_bytes: 2_000_000 }
+  };
+  await page.route('**/v1/legacy', (route) =>
+    fulfillJson(route, { available: true, report })
+  );
+  const kept = '/home/me/Pandrator/data/legacy-conflicts/pandrator.sqlite3';
+  await page.route('**/v1/legacy/import', (route) =>
+    fulfillJson(route, {
+      status: 'imported',
+      report,
+      restart_manager_required: false,
+      conflicts: [
+        {
+          source: '/old/pandrator.sqlite3',
+          existing: '/home/me/Pandrator/data/pandrator.sqlite3',
+          preserved_as: kept
+        },
+        {
+          source: '/old/voices/a.wav',
+          existing: '/home/me/Pandrator/data/voices/a.wav',
+          preserved_as: '/home/me/Pandrator/data/legacy-conflicts/a.wav'
+        }
+      ]
+    })
+  );
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.goto('/recovery');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await page
+    .getByRole('button', { name: 'Look for an older installation' })
+    .click();
+  await page.getByRole('button', { name: 'Import it' }).click();
+  const status = page.locator('#legacy-status');
+  await expect(status).toContainText(`The older one was kept as ${kept}`);
+  await expect(status).toContainText('put aside: 1 file');
+});
+
 test('a check runs once, says so, and shows its result in its place', async ({
   page
 }) => {
@@ -371,7 +498,7 @@ test('a check runs once, says so, and shows its result in its place', async ({
   const button = page.locator('#run-doctor');
   await button.click();
   await expect(button).toHaveText('Checking…');
-  await expect(page.locator('#doctor-summary')).toContainText('few minutes');
+  await expect(page.locator('#doctor-summary')).toContainText('Checking what');
   await button.click({ force: true });
   await button.press('Enter');
   answer();

@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -25,10 +26,12 @@ from pandrator_manager.artifacts import (
 )
 from pandrator_manager.cli import main as manager_cli_main
 from pandrator_manager.components import ComponentRegistry, builtin_registry
+from pandrator_manager.components import host as host_probe
 from pandrator_manager.components.builtin import (
     BUILTIN_COMPONENTS,
     AudioCppComponentDriver,
     MarkerComponentDriver,
+    sentence_model_cached,
 )
 from pandrator_manager.components.host import resolve_auto_compute
 from pandrator_manager.context import CancellationToken, ManagerContext, WorkspaceLayout
@@ -68,6 +71,7 @@ from pandrator_manager.network import private_network_candidates
 from pandrator_manager.processes import CommandRunner, CommandSpec
 from pandrator_manager.runtime_specs import component_runtime_spec
 from pandrator_manager.state import ManagerStore
+from pandrator_manager.state import migrations as state_migrations
 
 
 def _installed_workspace(directory: str | Path) -> WorkspaceLayout:
@@ -935,6 +939,76 @@ class StateStoreTests(unittest.TestCase):
                 migrated.setting("migration-fixture"),
             )
 
+    def test_manager_migrations_are_one_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            connection = sqlite3.connect(database, isolation_level=None)
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("BEGIN IMMEDIATE")
+                state_migrations.migrate(connection)
+                self.assertTrue(connection.in_transaction)
+            finally:
+                connection.close()
+            with closing(sqlite3.connect(database)) as reopened:
+                tables = {
+                    row[0]
+                    for row in reopened.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+            self.assertNotIn("settings", tables)
+            self.assertNotIn("schema_migrations", tables)
+
+    def test_a_migration_interrupted_after_its_first_statement_can_be_repeated(self):
+        class Killed(BaseException):
+            pass
+
+        original = state_migrations.MIGRATIONS
+
+        def interrupted(connection):
+            connection.execute(
+                """
+                CREATE TABLE automation_clients (
+                    client_id TEXT PRIMARY KEY,
+                    client_name TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    manager_instance_id TEXT NOT NULL,
+                    application_instance_id TEXT NOT NULL,
+                    canonical_application_origin TEXT NOT NULL,
+                    canonical_recovery_origin TEXT NOT NULL,
+                    scopes_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    last_used_at REAL,
+                    revoked_at REAL
+                )
+                """
+            )
+            raise Killed()
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            state_migrations.MIGRATIONS = tuple(
+                (version, interrupted if version == 6 else migration)
+                for version, migration in original
+            )
+            try:
+                with self.assertRaises(Killed):
+                    ManagerStore(database)
+            finally:
+                state_migrations.MIGRATIONS = original
+            store = ManagerStore(database)
+            self.assertEqual(store.schema_version(), 6)
+            with closing(sqlite3.connect(database)) as connection:
+                names = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+            self.assertIn("automation_clients", names)
+            self.assertIn("automation_tokens", names)
+
     def test_idempotency_rejects_reusing_a_key_for_another_request(self):
         from pandrator_manager.models import OperationRecord, OperationState
 
@@ -1271,6 +1345,8 @@ class RegistryAndPlanningTests(unittest.TestCase):
         self.assertEqual("vulkan", fish.environment["FISHS2_BACKEND"])
 
     def test_rocm_requires_a_supported_gpu_agent_and_polaris_falls_back_to_cpu(self):
+        host_probe._rocm_report.cache_clear()
+        self.addCleanup(host_probe._rocm_report.cache_clear)
         definition = builtin_registry().definition("kokoro")
         context = ManagerContext(
             layout=WorkspaceLayout.from_value("fixture"),
@@ -1305,6 +1381,8 @@ class RegistryAndPlanningTests(unittest.TestCase):
         self.assertEqual(ComputeVariant.CPU, resolved)
 
     def test_rocm_auto_selection_accepts_a_supported_gpu_agent(self):
+        host_probe._rocm_report.cache_clear()
+        self.addCleanup(host_probe._rocm_report.cache_clear)
         definition = builtin_registry().definition("kokoro")
         context = ManagerContext(
             layout=WorkspaceLayout.from_value("fixture"),
@@ -1337,6 +1415,23 @@ class RegistryAndPlanningTests(unittest.TestCase):
             resolved = resolve_auto_compute(context, definition)
 
         self.assertEqual(ComputeVariant.ROCM, resolved)
+
+    def test_the_slow_rocm_probe_is_asked_once_unless_it_failed(self):
+        host_probe._rocm_report.cache_clear()
+        self.addCleanup(host_probe._rocm_report.cache_clear)
+        answers = [
+            subprocess.TimeoutExpired("rocminfo", 15),
+            subprocess.CompletedProcess(["rocminfo"], 0, stdout="  Name:  gfx1100\n"),
+        ]
+        with (
+            mock.patch.object(host_probe.shutil, "which", return_value="/usr/bin/rocminfo"),
+            mock.patch.object(host_probe.subprocess, "run", side_effect=answers) as run,
+        ):
+            found = [
+                host_probe._rocm_capability(system="linux", environment={})[0] for _ in range(4)
+            ]
+        self.assertEqual([False, True, True, True], found)
+        self.assertEqual(2, run.call_count)
 
     def test_builtin_registry_has_stable_components_and_unique_runtime_ownership(self):
         definitions = builtin_registry().definitions()
@@ -1504,11 +1599,18 @@ class RegistryAndPlanningTests(unittest.TestCase):
                 },
             )
 
-        start = plan.tasks[-1]
-        self.assertEqual("pandrator:start", start.id)
+        sentence_model = plan.tasks[-1]
+        self.assertEqual("pandrator:sentence-model", sentence_model.id)
+        self.assertEqual("download_sentence_model", sentence_model.kind)
+        self.assertEqual(("pandrator:start",), sentence_model.dependencies)
+        start = next(task for task in plan.tasks if task.id == "pandrator:start")
         self.assertEqual("start_application", start.kind)
         self.assertEqual(
-            {task.id for task in plan.tasks[:-1]},
+            {
+                task.id
+                for task in plan.tasks
+                if task.id not in {"pandrator:start", "pandrator:sentence-model"}
+            },
             set(start.dependencies),
         )
 
@@ -1821,6 +1923,55 @@ class LegacyImporterTests(unittest.TestCase):
             self.assertTrue((layout.state / "legacy").is_dir())
             self.assertTrue(fish.is_dir())
 
+    def test_sentence_model_files_must_come_from_one_snapshot(self):
+        from pandrator_manager.components.builtin import SENTENCE_MODEL_FILES
+
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            context = ManagerContext(layout=layout, environment={})
+            hub = layout.cache / "huggingface" / "hub"
+            pinned = {
+                (repository, filename): revision
+                for repository, filename, revision, _size in SENTENCE_MODEL_FILES
+            }
+            folders = {}
+            for (repository, filename), revision in pinned.items():
+                folder = (
+                    hub
+                    / ("models--" + repository.replace("/", "--"))
+                    / "snapshots"
+                    / revision
+                )
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / filename).write_bytes(b"model")
+                folders[(repository, filename)] = folder
+
+            self.assertTrue(sentence_model_cached(context))
+
+            config_folder = folders[(
+                "segment-any-text/sat-12l-sm",
+                "config.json",
+            )]
+            (config_folder / "config.json").unlink()
+            unrelated = config_folder.parent / "other-revision"
+            unrelated.mkdir()
+            (unrelated / "config.json").write_bytes(b"model")
+            self.assertFalse(sentence_model_cached(context))
+
+            (config_folder / "config.json").write_bytes(b"model")
+            self.assertTrue(sentence_model_cached(context))
+
+            older = config_folder.parent / ("b" * 40)
+            older.mkdir()
+            for filename in ("model_optimized.onnx", "config.json"):
+                (older / filename).write_bytes(b"old model")
+            pinned_model = folders[(
+                "segment-any-text/sat-12l-sm",
+                "model_optimized.onnx",
+            )]
+            (pinned_model / "model_optimized.onnx").unlink()
+            self.assertTrue(sentence_model_cached(context))
+
     def test_known_legacy_data_directories_are_not_reported_as_unknown(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
@@ -2075,6 +2226,64 @@ class LegacyImporterTests(unittest.TestCase):
                 replay["data_reconciliation"],
             )
 
+    def test_legacy_import_reports_conflicts_and_refuses_a_held_lifecycle_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            layout = application.context.layout
+            (layout.root / "config.json").write_text(
+                '{"silero_support": false}',
+                encoding="utf-8",
+            )
+            legacy_database = layout.root / "pandrator.sqlite3"
+            with closing(sqlite3.connect(legacy_database)) as database:
+                database.execute("CREATE TABLE fixture(value TEXT NOT NULL)")
+                database.execute("INSERT INTO fixture VALUES ('old')")
+                database.commit()
+            (layout.root / "migration-web-v1.json").write_text(
+                '{"version":1,"status":"complete"}',
+                encoding="utf-8",
+            )
+            layout.data.mkdir(parents=True, exist_ok=True)
+            (layout.data / "pandrator.sqlite3").write_bytes(b"new database")
+            report = application.legacy_report()
+            assert report is not None
+            holding = threading.Event()
+            release = threading.Event()
+
+            # The lock is held by another thread; the import refuses at once.
+            def hold_only():
+                with application.lifecycle_lock:
+                    holding.set()
+                    release.wait(10)
+
+            holder = threading.Thread(target=hold_only)
+            holder.start()
+            self.assertTrue(holding.wait(10))
+            try:
+                with self.assertRaises(ManagerError) as raised:
+                    application.import_legacy(
+                        source_digest=report.source_digest,
+                        confirmed=True,
+                    )
+            finally:
+                release.set()
+                holder.join(10)
+            self.assertEqual(raised.exception.code, "maintenance_in_progress")
+            self.assertEqual(raised.exception.http_status, 409)
+            imported = application.import_legacy(
+                source_digest=report.source_digest,
+                confirmed=True,
+            )
+            self.assertEqual(len(imported["conflicts"]), 1)
+            self.assertEqual(
+                imported["conflicts"][0]["source"],
+                str(legacy_database),
+            )
+            self.assertIn(
+                "legacy-conflicts",
+                imported["conflicts"][0]["preserved_as"],
+            )
+
     def test_malformed_legacy_config_is_quarantined_only_after_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(directory)
@@ -2189,7 +2398,7 @@ class CoreAdapterTests(unittest.TestCase):
             session.get.assert_called_once_with(
                 "https://example.invalid/artifact.bin",
                 stream=True,
-                timeout=(30, 300),
+                timeout=(30, 30),
                 allow_redirects=False,
                 verify=str(ca_bundle.resolve()),
             )

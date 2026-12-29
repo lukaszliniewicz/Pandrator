@@ -624,6 +624,22 @@ class ComponentRepairSlotTests(unittest.TestCase):
         for name in names:
             self.assertEqual("new", (existing / name).read_text())
 
+    def test_an_update_cut_off_between_two_files_goes_on_from_there(self):
+        first, *others = generated_runtime_files("voxcpm")
+        old = {"pyproject.toml": "kept", "run.py": "kept"}
+        # The first of them was moved before the computer went off.
+        _result, stage, existing = self._activate(
+            "voxcpm",
+            "update-voxcpm",
+            OperationKind.UPDATE,
+            "e" * 40,
+            {"pyproject.toml": "new", "run.py": "new"} | dict.fromkeys(others, "new"),
+            old | {first: "new"} | dict.fromkeys(others, "old"),
+        )
+        self.assertFalse(stage.exists())
+        for name in (first, *others):
+            self.assertEqual("new", (existing / name).read_text())
+
     def test_update_after_repair_keeps_the_repaired_slot_at_the_same_revision(self):
         revision = f"crispasr-{CRISPASR_VERSION}-cpu"
         self._activate(

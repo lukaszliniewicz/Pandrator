@@ -18,6 +18,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from pandrator.runtime import DataPaths
 
@@ -123,7 +124,7 @@ def probe_video(path: Path, cancel_event: threading.Event | None = None) -> Vide
              *LOCAL_MEDIA_INPUT_OPTIONS, str(path)],
             capture_stdout=True, cancel_event=cancel_event, timeout_seconds=PROBE_TIMEOUT_SECONDS,
         )
-        payload = json.loads(result.stdout)
+        payload = read_ffprobe_json(result.stdout)
         streams = payload.get("streams", [])
         video = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
         audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), None)

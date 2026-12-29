@@ -34,6 +34,12 @@ export function setNotice(node, value) {
   node.classList.toggle("hidden", !value);
 }
 
+/** Say what went wrong where the person can see it: it may be under the edge. */
+export function showProblem(node, value) {
+  setNotice(node, value);
+  node.scrollIntoView({ block: "nearest" });
+}
+
 /** @type {WeakMap<Element, string>} */
 const drawn = new WeakMap();
 

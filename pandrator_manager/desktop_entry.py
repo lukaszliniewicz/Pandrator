@@ -6,12 +6,14 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 from ._version import __version__
 from .context import WorkspaceLayout
 from .control_files import atomic_write
+from .file_lock import FileLock
 from .launcher_runtime import installed_launcher, stable_launcher_path
 from .windows_shortcut import write_windows_shortcut
 
@@ -256,7 +258,9 @@ def _windows_value(name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _record_windows_shortcut(layout: WorkspaceLayout) -> None:
+def _record_windows_shortcut(owner: str) -> None:
+    """Say whose the shortcut is: the root of an installation, or "" for nobody's."""
+
     import winreg
 
     with winreg.CreateKeyEx(
@@ -270,8 +274,38 @@ def _record_windows_shortcut(layout: WorkspaceLayout) -> None:
             WINDOWS_SHORTCUT_VALUE,
             0,
             winreg.REG_SZ,
-            str(layout.root),
+            owner,
         )
+
+
+def _windows_shortcut_owner() -> str:
+    """The installation whose shortcut is in the Start menu."""
+
+    recorded = _windows_value(WINDOWS_SHORTCUT_VALUE)
+    if recorded is not None:
+        return recorded
+    # An older Manager recorded only itself, and wrote both or neither.
+    return _windows_value("InstallLocation") or ""
+
+
+def _forget_windows_uninstall(layout: WorkspaceLayout) -> None:
+    """Take this installation off the list, but keep whose the shortcut is."""
+
+    import winreg
+
+    # The place comes last: what a refusal leaves still says whose it is.
+    names = [name for name in windows_uninstall_values(layout, Path()) if name != "InstallLocation"]
+    with winreg.CreateKeyEx(
+        winreg.HKEY_CURRENT_USER,
+        WINDOWS_UNINSTALL_KEY,
+        0,
+        winreg.KEY_SET_VALUE,
+    ) as key:
+        for name in (*names, "InstallLocation"):
+            try:
+                winreg.DeleteValue(key, name)
+            except FileNotFoundError:
+                pass
 
 
 def _remove_windows_uninstall() -> None:
@@ -284,6 +318,20 @@ def _remove_windows_uninstall() -> None:
         pass
 
 
+@contextmanager
+def _windows_entry_lock(shortcut: Path) -> Iterator[None]:
+    """Keep this user's other installations from the entry they share."""
+
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(shortcut.with_suffix(".lock"))
+    if not lock.acquire(timeout=20.0):
+        raise TimeoutError("another installation of Pandrator is changing its menu entry")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 def _install_windows_entry(
     layout: WorkspaceLayout,
     executable: Path,
@@ -292,12 +340,14 @@ def _install_windows_entry(
     home: str | os.PathLike[str] | None,
 ) -> Path:
     # The entry under Installed apps comes first, so that it is there without
-    # the shortcut too. Whose shortcut it is, is recorded once it is written.
-    _write_windows_uninstall(layout, executable)
+    # the shortcut too. Whose shortcut it is, is recorded once it is written;
+    # until then it stays with the installation that had it.
     shortcut = windows_start_menu_shortcut_path(environ=environ, home=home)
-    shortcut.parent.mkdir(parents=True, exist_ok=True)
-    write_windows_shortcut(shortcut, executable)
-    _record_windows_shortcut(layout)
+    with _windows_entry_lock(shortcut):
+        _record_windows_shortcut(_windows_shortcut_owner())
+        _write_windows_uninstall(layout, executable)
+        write_windows_shortcut(shortcut, executable)
+        _record_windows_shortcut(str(layout.root))
     return shortcut
 
 
@@ -349,10 +399,29 @@ def _linux_entry_belongs_to(entry: Path, layout: WorkspaceLayout) -> bool:
 
 
 def _is_windows_root(value: str | None, layout: WorkspaceLayout) -> bool:
-    return value is not None and (
+    return bool(value) and (
         Path(value).expanduser().resolve(strict=False)
         == layout.root.resolve(strict=False)
     )
+
+
+def _remove_windows_entry(layout: WorkspaceLayout, shortcut: Path) -> None:
+    listed = _windows_value("InstallLocation")
+    owner = _windows_shortcut_owner()
+    had_shortcut = _is_windows_root(owner, layout)
+    if had_shortcut:
+        shortcut.unlink(missing_ok=True)
+    if _is_windows_root(listed, layout):
+        if owner and not had_shortcut:
+            _record_windows_shortcut(owner)
+            _forget_windows_uninstall(layout)
+        else:
+            _remove_windows_uninstall()
+    elif had_shortcut:
+        if listed:
+            _record_windows_shortcut("")
+        else:
+            _remove_windows_uninstall()
 
 
 def remove_desktop_entry(
@@ -376,10 +445,6 @@ def remove_desktop_entry(
                 pass
         return
     if selected_system == "windows":
-        if _is_windows_root(_windows_value(WINDOWS_SHORTCUT_VALUE), layout):
-            windows_start_menu_shortcut_path(
-                environ=environ,
-                home=home,
-            ).unlink(missing_ok=True)
-        if _is_windows_root(_windows_value("InstallLocation"), layout):
-            _remove_windows_uninstall()
+        shortcut = windows_start_menu_shortcut_path(environ=environ, home=home)
+        with _windows_entry_lock(shortcut):
+            _remove_windows_entry(layout, shortcut)

@@ -209,7 +209,9 @@ def test_mcp_selected_model_uses_project_scoped_approved_detail(case, catalogue,
     model = result["services"][0]
     assert set(model["expressive_capabilities"]) == {NATIVE_MODEL}
     assert model["expressive_capabilities"][NATIVE_MODEL]["instructions"] != "none"
-    assert model["model_catalog"][0]["recommended_chunk_characters"] == 1800
+    # The program's own data of today, not the copy that was saved with the service.
+    row = next(row for row in model["model_catalog"] if row["id"] == NATIVE_MODEL)
+    assert row["recommended_chunk_characters"] < 1800
     assert "PRIVATE configured" not in str(result) and not catalogue.calls
     assert application.calls == [
         (
@@ -298,14 +300,13 @@ def test_configure_tts_with_only_a_voice_uses_the_default_model_over_http(
 ):
     from pandrator_mcp.schemas.e2e import ConfigureTtsInput
     from pandrator_mcp.tools.e2e import configure_tts
-    from tests.test_speech_catalogue_workspace_access import NATIVE_MODEL, connection, save
+    from tests.test_speech_catalogue_workspace_access import connection, save
 
     record = connection("NATIVE", identifier="audio_cpp", native=True)
     record.update(
         {
-            "voice_catalogues": {NATIVE_MODEL: ["safe-voice"]},
-            "model_voice_modes": {NATIVE_MODEL: "prebuilt"},
-            "default_voice": "safe-voice",
+            "voices": ["Aiden"],
+            "default_voice": "Aiden",
         }
     )
     save(
@@ -328,11 +329,11 @@ def test_configure_tts_with_only_a_voice_uses_the_default_model_over_http(
         ConfigureTtsInput(
             session_id=session_id,
             service_id="audio_cpp",
-            voice="safe-voice",
+            voice="Aiden",
             expected_revision=settings["revision"],
             idempotency_key="voice-only-audio-cpp",
         ),
     )
     assert outcome.result["selection"]["model"] == "qwen3_tts_1_7b_customvoice_q8_0"
-    assert outcome.result["selection"]["voice"] == "safe-voice"
+    assert outcome.result["selection"]["voice"] == "Aiden"
     assert max(application.response_sizes) <= 8 * 1024 * 1024

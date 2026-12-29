@@ -69,6 +69,7 @@ from .models import (
     StrictModel,
     TaskState,
 )
+from .processes.assistants import stop_assistant_connections
 from .processes.identity import (
     IdentityInspectionFailed,
     IdentityMismatch,
@@ -619,6 +620,7 @@ def prepare_uninstall_handoff(
         "handoff_descriptor": str(external),
         "status_path": str(status),
         "purge_data": purge_data,
+        "data_path": str(layout.data),
         "preserved_data": None if purge_data else str(layout.data),
     }
 
@@ -1107,6 +1109,7 @@ def _finish_uninstall(
         "status": "succeeded_with_cleanup_residue" if problems else "succeeded",
         "operation_id": operation_id,
         "purged_data": payload.purge_data,
+        "data_path": str(layout.data),
         "preserved_data": None if payload.purge_data else str(layout.data),
         "export_data": payload.export_data,
         "cleanup_residue": residue if problems else None,
@@ -1168,6 +1171,7 @@ def _run_uninstall_handoff(
         _tray_stopped, tray_error = stop_tray_background(layout)
         if tray_error:
             raise RuntimeError(tray_error)
+        stop_assistant_connections(layout.root)
         _move_to_quarantine(layout, payload, moved)
         secret = _read_secret(layout, operation_id)
         _write_authenticated(

@@ -12,6 +12,8 @@ from .model_acquisition import require_model_acquisition
 from .preparation_control import raise_if_stopped, report_wait
 
 __all__ = [
+    "SENTENCE_SEGMENTER_DOWNLOAD_BYTES",
+    "SENTENCE_SEGMENTER_FILE_SIZES",
     "WTPSPLIT_MODEL",
     "SentenceSegmenterAssets",
     "cached_sentence_segmenter_identity",
@@ -30,6 +32,13 @@ _COMMITS = {
 _MODEL_FILENAME = "model_optimized.onnx"
 _CONFIG_FILENAME = "config.json"
 _TOKENIZER_FILENAME = "tokenizer.json"
+# Published sizes at the pinned revisions above.
+SENTENCE_SEGMENTER_FILE_SIZES = {
+    (_MODEL_REPOSITORY, _MODEL_FILENAME): 556_287_754,
+    (_MODEL_REPOSITORY, _CONFIG_FILENAME): 967,
+    (_TOKENIZER_REPOSITORY, _TOKENIZER_FILENAME): 9_096_718,
+}
+SENTENCE_SEGMENTER_DOWNLOAD_BYTES = sum(SENTENCE_SEGMENTER_FILE_SIZES.values())
 _WORTH_REPORTING_BYTES = 20_000_000
 _INCOMPLETE_CACHE_MESSAGE = "The sentence segmentation model cache is incomplete."
 

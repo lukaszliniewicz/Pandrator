@@ -12,7 +12,7 @@ from .accounts.execution_actor import UserActor, current_execution_actor
 from .database import Database
 from .http_serialization import model_payload as _model_dict
 from .model_base import as_utc
-from .models import Artifact, Document, DocumentRevision, Segment, SessionRecord, TimedWord
+from .models import Artifact, Document, DocumentRevision, Segment, SessionRecord
 
 
 def list_session_documents(database: Database, session_id: str) -> dict[str, Any]:
@@ -97,53 +97,3 @@ def list_session_documents(database: Database, session_id: str) -> dict[str, Any
                 }
             )
         return {"items": items}
-
-
-def list_revision_words(
-    database: Database, revision_id: str, *, cursor: int, limit: int
-) -> dict[str, Any]:
-    with database.session() as db_session:
-        actor = current_execution_actor.get()
-        if actor is None:
-            if db_session.get(DocumentRevision, revision_id) is None:
-                raise KeyError(revision_id)
-        else:
-            session_id = db_session.scalar(
-                select(Document.session_id)
-                .join(DocumentRevision, DocumentRevision.document_id == Document.id)
-                .where(DocumentRevision.id == revision_id)
-            )
-            if session_id is None:
-                raise KeyError(revision_id)
-            require_current_session_access(db_session, session_id, ProjectAction.READ)
-        rows = list(
-            db_session.scalars(
-                select(TimedWord)
-                .where(TimedWord.revision_id == revision_id, TimedWord.ordinal >= cursor)
-                .order_by(TimedWord.ordinal)
-                .limit(limit + 1)
-            ).all()
-        )
-        has_more = len(rows) > limit
-        rows = rows[:limit]
-        return {
-            "items": [
-                _model_dict(
-                    word,
-                    (
-                        "id",
-                        "revision_id",
-                        "segment_id",
-                        "ordinal",
-                        "text",
-                        "start_ms",
-                        "end_ms",
-                        "speaker",
-                        "confidence",
-                        "metadata_json",
-                    ),
-                )
-                for word in rows
-            ],
-            "next_cursor": rows[-1].ordinal + 1 if rows and has_more else None,
-        }

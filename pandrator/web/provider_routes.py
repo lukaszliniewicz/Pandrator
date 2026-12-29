@@ -126,6 +126,23 @@ def _service_address(
     return None
 
 
+def _saved_key_belongs_to_connection(
+    reference: object,
+    provider_id: object,
+    options: dict[str, Any] | None,
+) -> bool:
+    """Whether a saved reference belongs to this connection, not to its service."""
+    backend = credential_backend(reference)
+    if backend == "database":
+        return reference_key(reference) == provider_credential_key(provider_id)
+    if backend == "environment":
+        # Nobody but the person who set up an own server names a variable for it.
+        return bool((options or {}).get("is_custom")) or credential_reference_input(
+            reference
+        ) == str((options or {}).get("api_key_env") or "").strip()
+    return True
+
+
 def _same_credential_place(
     old_key: object,
     old_options: dict[str, Any] | None,
@@ -133,6 +150,8 @@ def _same_credential_place(
     new_key: object,
     new_options: dict[str, Any] | None,
     new_base_url: object,
+    *,
+    saved_key_is_own_connection: bool = False,
 ) -> tuple[bool, str, str]:
     """Whether a blank field may keep the saved key at the place it now leads to.
 
@@ -144,7 +163,8 @@ def _same_credential_place(
     old_own, old_place = _credential_place(old_key, old_options, old_base_url)
     new_own, new_place = _credential_place(new_key, new_options, new_base_url)
     if old_own and new_own:
-        return True, old_place, new_place
+        same = old_place == new_place or saved_key_is_own_connection
+        return same, old_place, new_place
     if not old_own and not new_own:
         return old_place == new_place, old_place, new_place
     if old_own:
@@ -491,6 +511,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     effective_provider_key,
                     effective_options,
                     effective_base_url,
+                    saved_key_is_own_connection=_saved_key_belongs_to_connection(
+                        previous_secret_ref, provider.id, provider.options_json
+                    ),
                 )
                 explicit_new_reference = (
                     "secret_ref" in changes

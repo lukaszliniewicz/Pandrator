@@ -126,9 +126,6 @@ class ApplicationSourceMethods(ApplicationRequests):
             idempotency_key=idempotency_key,
         )
 
-    def upload_status(self, upload_id: str) -> dict[str, Any]:
-        return self._request_json(f"/api/v1/uploads/{quote(upload_id, safe='')}")
-
     def upload_chunk(
         self,
         upload_id: str,

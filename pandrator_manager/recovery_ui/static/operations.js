@@ -264,13 +264,17 @@ const cancelledTitles = {
 };
 
 /** Nobody can be asked about the end of a removal: the Manager goes with it. */
-export function renderRemoval() {
+/** @param {string} kept Where the projects stay, if they do. */
+export function renderRemoval(kept = "") {
   setManagerHealth("connecting", "Pandrator is being removed");
   byId("operation-title").textContent = "Pandrator is being removed";
   byId("operation-detail").textContent =
     "This takes a few minutes, and you can close this page. If Pandrator is still there afterwards, open the Manager again: it says what was in the way.";
   byId("operation-progress").removeAttribute("value");
-  byId("operation-note").classList.add("hidden");
+  setNotice(
+    byId("operation-note"),
+    `${kept} The file you downloaded to install Pandrator is not removed.`.trim(),
+  );
   byId("cancel-operation").classList.add("hidden");
   byId("operation-failure").classList.add("hidden");
   showMessage("");

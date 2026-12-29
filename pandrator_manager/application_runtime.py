@@ -6,7 +6,7 @@ import logging
 import sqlite3
 import subprocess
 import threading
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,7 +100,6 @@ class ApplicationRuntime:
         self.shutdown_event = (
             shutdown_event if shutdown_event is not None else threading.Event()
         )
-        self.direct_starts: dict[str, DirectStartSignal] = {}
 
     @contextmanager
     def lifecycle(self, action: str):
@@ -138,29 +137,16 @@ class ApplicationRuntime:
         self, service_id: str, action: str = "start", *, stoppable: bool = True
     ) -> ManagedService:
         signal = DirectStartSignal(self.shutdown_event)
-        if stoppable:
-            self.direct_starts[service_id] = signal
         try:
-            return getattr(self.supervisor, action)(service_id, cancellation=signal)
+            return getattr(self.supervisor, action)(
+                service_id,
+                cancellation=signal,
+                stoppable=stoppable,
+            )
         except CancellationRequested as error:
             raise RuntimeError(
                 "It was stopped before it had finished starting."
             ) from error
-        finally:
-            self.direct_starts.pop(service_id, None)
-
-    def end_direct_starts(
-        self,
-        running: Mapping[str, DirectStartSignal],
-        selected: Collection[str],
-    ) -> None:
-        components = {
-            service.id: service.component_id
-            for service in self.application.store.list_services()
-        }
-        for service_id, signal in running.items():
-            if not selected or {service_id, components.get(service_id)} & set(selected):
-                signal.request()
 
     def emit_application_event(
         self,
@@ -389,7 +375,7 @@ class ApplicationRuntime:
             return str(error) or "Pandrator MCP could not be started."
         return None
 
-    def start(self, *, stoppable: bool = True) -> dict:
+    def start(self) -> dict:
         with self.lifecycle("start"):
             self.emit_application_event("application.action_requested", "start")
             try:
@@ -397,7 +383,7 @@ class ApplicationRuntime:
                 self.refresh_specs()
                 for service_id in PANDRATOR_WORKER_SERVICES:
                     if self.supervisor.spec(service_id) is not None:
-                        self.start_directly(service_id, stoppable=stoppable)
+                        self.start_directly(service_id)
             except Exception as error:
                 self.emit_application_event(
                     "application.action_failed",
@@ -411,7 +397,7 @@ class ApplicationRuntime:
                     str(error) or "Pandrator could not be started.",
                     http_status=409,
                 ) from error
-            mcp_error = self.start_mcp_if_available(stoppable=stoppable)
+            mcp_error = self.start_mcp_if_available()
             self.emit_application_event("application.started", "start", error=mcp_error)
             if self.environment is not None:
                 self.environment.pop("PANDRATOR_OWNER_PASSWORD", None)
@@ -529,6 +515,13 @@ class ApplicationRuntime:
                     "open",
                     error=str(error),
                 )
+                if not self.snapshot()["running"]:
+                    raise ManagerError(
+                        "application_changing",
+                        "Pandrator is being updated or stopped at the moment. "
+                        "Try again shortly.",
+                        http_status=409,
+                    ) from error
                 raise ManagerError(
                     "application_launch_failed",
                     "Pandrator is running, but the browser sign-in handoff failed.",

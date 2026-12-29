@@ -3192,19 +3192,6 @@ def build_openapi_document() -> dict:
                     "getManagerDoctorReport", "Non-mutating host diagnostics"
                 )
             },
-            "/api/v1/manager/legacy": {
-                "get": operation(
-                    "getManagerLegacyImportReport",
-                    "Read-only legacy workspace inspection",
-                )
-            },
-            "/api/v1/manager/legacy/import": {
-                "post": operation(
-                    "importManagerLegacyWorkspace",
-                    "Import the exact reviewed legacy workspace",
-                    "ManagerLegacyImportRequest",
-                )
-            },
             "/api/v1/manager/services": {
                 "get": operation("listManagerServices", "Manager service inventory")
             },

@@ -26,7 +26,7 @@ from pandrator_manager import __version__
 from pandrator_manager.api import create_api
 from pandrator_manager.api.app import _scoped_recovery_cookie_name
 from pandrator_manager.application import create_application
-from pandrator_manager.application_runtime import browser_handoff_url
+from pandrator_manager.application_runtime import ApplicationRuntime, browser_handoff_url
 from pandrator_manager.auth import (
     RecoverySessionManager,
     derive_browser_session_keys,
@@ -380,7 +380,9 @@ class SupervisorIntegrationTests(unittest.TestCase):
                 }
             )
             supervisor.register(spec)
-            with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
+            with self.assertRaisesRegex(
+                RuntimeError, "did not answer within 0.5 seconds of its start"
+            ):
                 supervisor.start(spec.service_id)
             self.assertIsNone(supervisor.snapshot()[0].process)
 
@@ -419,7 +421,7 @@ class SupervisorIntegrationTests(unittest.TestCase):
                     supervisor_runtime, "capture_identity", capture_then_release
                 ),
                 self.assertRaisesRegex(
-                    RuntimeError, r"stopped while .* \(exit code 3\).*\.log"
+                    RuntimeError, r"stopped during its start \(exit code 3\)"
                 ) as raised,
             ):
                 supervisor.start(spec.service_id)
@@ -945,6 +947,166 @@ class ApiContractTests(unittest.TestCase):
             operation["security"],
         )
 
+    def test_planning_and_recovery_do_not_wait_for_a_running_start(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def hold_start(_runtime):
+            started.set()
+            self.assertTrue(release.wait(5))
+            return {}
+
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        with (
+            mock.patch.object(ApplicationRuntime, "start", hold_start),
+            # A graphics card of this computer that answers late is not what is measured.
+            mock.patch("pandrator_manager.components.host._rocm_report", return_value=""),
+        ):
+            starting = threading.Thread(
+                target=lambda: self.client.post(
+                    "/v1/application/start",
+                    headers={**self.auth, "Idempotency-Key": "start-that-waits"},
+                    json={},
+                ),
+                daemon=True,
+            )
+            starting.start()
+            self.addCleanup(release.set)
+            self.addCleanup(starting.join, 10)
+            self.assertTrue(started.wait(5))
+            began = time.monotonic()
+            plan = self.client.post(
+                "/v1/plans",
+                headers={**self.auth, "Idempotency-Key": "plan-while-starting"},
+                json=body,
+            )
+            recovery = self.client.post(
+                "/v1/recovery-sessions",
+                headers={**self.auth, "Idempotency-Key": "recovery-while-starting"},
+                json={},
+            )
+            revoke = self.client.delete(
+                "/v1/automation/clients/" + str(uuid.uuid4()),
+                headers={**self.auth, "Idempotency-Key": "revoke-while-starting"},
+            )
+            elapsed = time.monotonic() - began
+            release.set()
+            starting.join(10)
+        self.assertEqual(201, plan.status_code)
+        self.assertEqual(200, recovery.status_code)
+        self.assertEqual(404, revoke.status_code)
+        self.assertLess(elapsed, 2.0)
+
+    def test_two_plan_requests_with_one_key_are_served_one_after_the_other(self):
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[dict] = []
+        original = self.application.plan
+
+        def slow_plan(**kwargs):
+            calls.append(kwargs)
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return original(**kwargs)
+
+        answers: list[tuple[int, dict]] = []
+        with mock.patch.object(self.application, "plan", side_effect=slow_plan):
+            def post():
+                response = self.api.test_client().post(
+                    "/v1/plans",
+                    headers={**self.auth, "Idempotency-Key": "same-plan-key"},
+                    json=body,
+                )
+                answers.append((response.status_code, response.get_json()))
+
+            self.addCleanup(release.set)
+            first = threading.Thread(target=post, daemon=True)
+            first.start()
+            self.addCleanup(first.join, 10)
+            self.assertTrue(entered.wait(5))
+            second = threading.Thread(target=post, daemon=True)
+            second.start()
+            self.addCleanup(second.join, 10)
+            time.sleep(0.2)
+            release.set()
+            first.join(10)
+            second.join(10)
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([201, 201], sorted(code for code, _ in answers))
+        self.assertEqual(answers[0][1]["id"], answers[1][1]["id"])
+
+    def test_one_key_is_not_run_in_two_lock_groups_at_once(self):
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        entered = threading.Event()
+        release = threading.Event()
+        start_calls: list[str] = []
+        from pandrator_manager.application_runtime import ApplicationRuntime
+
+        original_plan = self.application.plan
+        original_start = ApplicationRuntime.start
+
+        def slow_plan(**kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return original_plan(**kwargs)
+
+        def counted_start(runtime):
+            start_calls.append("called")
+            return original_start(runtime)
+
+        answers: list[tuple[str, int, dict]] = []
+        with (
+            mock.patch.object(self.application, "plan", side_effect=slow_plan),
+            mock.patch.object(ApplicationRuntime, "start", counted_start),
+        ):
+            def post(path, payload):
+                response = self.api.test_client().post(
+                    path,
+                    headers={**self.auth, "Idempotency-Key": "one-key"},
+                    json=payload,
+                )
+                answers.append((path, response.status_code, response.get_json()))
+
+            self.addCleanup(release.set)
+            first = threading.Thread(
+                target=post, args=("/v1/plans", body), daemon=True
+            )
+            first.start()
+            self.addCleanup(first.join, 10)
+            self.assertTrue(entered.wait(5))
+            post("/v1/application/start", {})
+            second = threading.Thread(
+                target=post, args=("/v1/plans", body), daemon=True
+            )
+            second.start()
+            self.addCleanup(second.join, 10)
+            time.sleep(0.2)
+            release.set()
+            first.join(10)
+            second.join(10)
+
+        self.assertEqual(start_calls, [])
+        refused = next(item for item in answers if item[0] == "/v1/application/start")
+        self.assertEqual(refused[1], 409)
+        self.assertEqual(
+            refused[2]["error"]["message"],
+            "Idempotency key was already used for a different request.",
+        )
+        plans = [item for item in answers if item[0] == "/v1/plans"]
+        self.assertEqual([item[1] for item in plans], [201, 201])
+        self.assertEqual(plans[0][2]["id"], plans[1][2]["id"])
+
     def test_plans_and_operations_are_exact_and_idempotent(self):
         body = {
             "kind": "install",
@@ -1394,6 +1556,58 @@ class ApiContractTests(unittest.TestCase):
             timeout=(3, 10),
         )
 
+    def test_opening_a_running_application_takes_no_maintenance_guard(self):
+        api_service = mock.Mock(
+            id="pandrator.api",
+            process=mock.Mock(),
+            endpoint="http://127.0.0.1:8097",
+        )
+        api_service.health.state.value = "healthy"
+        api_service.model_dump.return_value = {"id": "pandrator.api"}
+        worker_service = mock.Mock(id="pandrator.worker", process=mock.Mock())
+        worker_service.model_dump.return_value = {"id": "pandrator.worker"}
+        handoff = mock.Mock(status_code=200)
+        handoff.json.return_value = {"token": "browser-token"}
+        # An operation or another change holds the lifecycle lock.
+        self.application.lifecycle_lock = threading.Lock()
+        self.application.lifecycle_lock.acquire()
+        self.addCleanup(self.application.lifecycle_lock.release)
+        with (
+            mock.patch.object(
+                self.application,
+                "list_components",
+                return_value=[
+                    {
+                        "definition": {"id": "pandrator"},
+                        "inspection": {"state": "present"},
+                    }
+                ],
+            ),
+            mock.patch.object(
+                self.supervisor,
+                "snapshot",
+                return_value=[api_service, worker_service],
+            ),
+            mock.patch(
+                "pandrator_manager.application_runtime.requests.Session"
+            ) as session_factory,
+        ):
+            session_factory.return_value.__enter__.return_value.post.return_value = handoff
+            response = self.client.post(
+                "/v1/application/launch",
+                headers={
+                    **self.auth,
+                    "Idempotency-Key": "launch-no-maintenance-guard",
+                },
+                json={},
+            )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(
+            "http://127.0.0.1:8097/#bootstrap=browser-token",
+            response.get_json()["launch_url"],
+        )
+
     def test_launch_does_not_start_an_application_that_is_only_slow(self):
         def service(service_id, state):
             item = mock.Mock(
@@ -1435,6 +1649,64 @@ class ApiContractTests(unittest.TestCase):
 
         self.assertEqual(200, response.status_code)
         start.assert_not_called()
+
+    def test_launch_failure_while_pandrator_is_being_updated_or_stopped(self):
+        running_api = mock.Mock(
+            id="pandrator.api",
+            process=mock.Mock(),
+            endpoint="http://127.0.0.1:8097",
+        )
+        running_api.health.state.value = "healthy"
+        running_api.model_dump.return_value = {"id": "pandrator.api"}
+        running_worker = mock.Mock(id="pandrator.worker", process=mock.Mock())
+        running_worker.model_dump.return_value = {"id": "pandrator.worker"}
+        stopped_api = mock.Mock(
+            id="pandrator.api",
+            process=None,
+            endpoint="http://127.0.0.1:8097",
+        )
+        stopped_api.health.state.value = "stopped"
+        stopped_api.model_dump.return_value = {"id": "pandrator.api"}
+        stopped_worker = mock.Mock(id="pandrator.worker", process=None)
+        stopped_worker.model_dump.return_value = {"id": "pandrator.worker"}
+        with (
+            mock.patch.object(
+                self.application,
+                "list_components",
+                return_value=[
+                    {
+                        "definition": {"id": "pandrator"},
+                        "inspection": {"state": "present"},
+                    }
+                ],
+            ),
+            mock.patch.object(
+                self.supervisor,
+                "snapshot",
+                side_effect=[
+                    [running_api, running_worker],
+                    [stopped_api, stopped_worker],
+                ],
+            ),
+            mock.patch(
+                "pandrator_manager.application_runtime.requests.Session"
+            ) as session_factory,
+        ):
+            outbound = session_factory.return_value.__enter__.return_value
+            outbound.post.side_effect = requests.ConnectionError("connection refused")
+            response = self.client.post(
+                "/v1/application/launch",
+                headers={**self.auth, "Idempotency-Key": "launch-while-changing"},
+                json={},
+            )
+        self.assertEqual(409, response.status_code)
+        error = response.get_json()["error"]
+        self.assertEqual("application_changing", error["code"])
+        self.assertEqual(
+            "Pandrator is being updated or stopped at the moment. "
+            "Try again shortly.",
+            error["message"],
+        )
 
     def test_services_report_the_last_restart_nobody_asked_for(self):
         spec = ManagedProcessSpec(

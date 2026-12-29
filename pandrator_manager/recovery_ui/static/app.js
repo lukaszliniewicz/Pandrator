@@ -19,6 +19,7 @@ import {
   setNotice,
   setText,
   showButtons,
+  showProblem,
   text,
   updateButton,
 } from "./dom.js";
@@ -34,6 +35,7 @@ import {
 } from "./request.js";
 import {
   isPollingStopped,
+  READ_TIMEOUT_MS,
   readSnapshot,
   replaceSnapshot,
   resumePolling,
@@ -71,6 +73,7 @@ import {
   updateFailureContext,
   wentOnWithout,
 } from "./operations.js";
+import { checkLibrary, readLibraryCheck } from "./library-check.js";
 
 // Kept apart from the snapshot: asked for every half hour, not at every poll.
 const UPDATES_INTERVAL_MS = 30 * 60 * 1000;
@@ -1941,7 +1944,7 @@ async function saveNetwork() {
       application: snapshot.network?.application || {},
     });
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
     return;
   }
   networkBusy = true;
@@ -1962,7 +1965,7 @@ async function saveNetwork() {
         : "Pandrator is restricted to this device.",
     );
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
   } finally {
     networkBusy = false;
     renderNetwork();
@@ -2134,11 +2137,9 @@ async function downloadDiagnostics() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    showMessage(
-      "Diagnostic bundle downloaded. Review it before attaching it to an issue.",
-    );
+    showMessage("The report is saved. Read it before you send it to somebody.");
   } catch (error) {
-    showMessage(`Diagnostics could not be downloaded: ${error.message}`, true);
+    showMessage(`The report could not be made. ${error.message}`, true);
   }
 }
 
@@ -2260,11 +2261,11 @@ async function saveAutostart(enabled) {
       body: JSON.stringify({ enabled }),
     });
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
     // A refusal can come after a part of the change was made.
-    snapshot.autostart = await requestJson("/v1/autostart").catch(
-      () => snapshot.autostart,
-    );
+    snapshot.autostart = await requestJson("/v1/autostart", {
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    }).catch(() => snapshot.autostart);
     return error.message;
   } finally {
     autostartBusy = false;
@@ -2622,6 +2623,15 @@ function renderPlanItems(plan) {
         );
       }
     }
+    if (id === "pandrator")
+      for (const extra of plan.impacts?.downloads || [])
+        item.append(
+          text(
+            "p",
+            `Also downloaded once: ${extra.label} (${bytes(extra.bytes)})`,
+            "meta",
+          ),
+        );
     root.append(item);
   }
 }
@@ -2714,6 +2724,10 @@ function purgeSentence(uninstall) {
   return `This deletes ${what} voices and recordings${data.path ? ` in ${data.path}` : ""}${size}. It cannot be undone.`;
 }
 
+function keptSentence(uninstall) {
+  return `Your projects, voices and settings stay on this computer${uninstall.data_path ? `, in ${uninstall.data_path}` : ""}.`;
+}
+
 function showPlan(plan, title = "") {
   if (planSubmitting) return;
   selectedPlan = plan;
@@ -2743,7 +2757,7 @@ function showPlan(plan, title = "") {
         "div",
         impacts.uninstall.purge_data
           ? purgeSentence(impacts.uninstall)
-          : "Your projects, voices and settings stay on this computer.",
+          : keptSentence(impacts.uninstall),
       ),
     );
     if (impacts.uninstall.export_data) {
@@ -2890,16 +2904,19 @@ async function executePlan() {
         ? "Keep this page open. It lets your other devices in when the installation has finished."
         : "You can close this page. The work goes on without it.",
     );
+    const removed = selectedPlan.impacts?.uninstall;
     closePlan({ force: true });
     focusActiveOperation();
     if (kind === "uninstall") {
       stopPolling();
       removalStarted = true;
-      renderRemoval();
+      renderRemoval(
+        removed && !removed.purge_data ? keptSentence(removed) : "",
+      );
     } else {
       showMessage(
         loginProblem &&
-          `Pandrator will not start when you log in: ${loginProblem} You can try again under Maintenance.`,
+          `The setting for starting at login was not saved: ${loginProblem} You can look at it again under Maintenance.`,
         Boolean(loginProblem),
       );
     }
@@ -3113,9 +3130,7 @@ function renderDoctor(report) {
 async function runDoctor() {
   const root = byId("doctor-summary");
   root.classList.add("muted");
-  root.replaceChildren(
-    text("p", "Checking. With a large library this can take a few minutes."),
-  );
+  root.replaceChildren(text("p", "Checking what the Manager installed…"));
   try {
     renderDoctor(await requestJson("/v1/doctor"));
   } catch (error) {
@@ -3230,6 +3245,38 @@ async function inspectLegacy() {
   }
 }
 
+/** What this installation had already, so that the older file was only put beside it. */
+function renderImportConflicts(conflicts) {
+  if (!conflicts.length) return;
+  const root = byId("legacy-status");
+  const library = conflicts.find((item) =>
+    /pandrator\.sqlite3$/.test(item.existing || ""),
+  );
+  if (library) {
+    root.append(
+      text(
+        "p",
+        `The older projects are not in Pandrator's list: this installation has a library of its own already. The older one was kept as ${library.preserved_as}.`,
+        "problem",
+      ),
+    );
+  }
+  const others = conflicts.filter((item) => item !== library);
+  if (!others.length) return;
+  const details = document.createElement("details");
+  details.className = "legacy-unknown";
+  details.append(
+    text(
+      "summary",
+      `Already here, so the older copy was put aside: ${count(others.length, "file", "files")}`,
+    ),
+  );
+  const list = document.createElement("ul");
+  for (const item of others) list.append(text("li", item.preserved_as));
+  details.append(list);
+  root.append(details);
+}
+
 async function importLegacy(report) {
   if (
     !window.confirm(
@@ -3253,6 +3300,7 @@ async function importLegacy(report) {
       report: { ...result.report, already_imported: true },
     });
     await refresh();
+    renderImportConflicts(result.conflicts || []);
     showMessage(
       result.restart_manager_required
         ? "Imported. Restart the Manager before starting what was imported."
@@ -3291,7 +3339,7 @@ async function reviewRelease() {
     });
     showPlan(operationPlan, "Activate signed update");
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
   }
 }
 
@@ -3343,7 +3391,7 @@ async function reviewUninstall() {
     });
     showPlan(operationPlan, "Uninstall Pandrator");
   } catch (error) {
-    setNotice(problem, error.message);
+    showProblem(problem, error.message);
   }
 }
 
@@ -3436,6 +3484,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   byId("cancel-plan").addEventListener("click", () => closePlan());
   onPress(byId("cancel-operation"), cancelOperation);
   onPress(byId("run-doctor"), runDoctor, "Checking…");
+  onPress(byId("check-library"), checkLibrary);
   for (const id of ["download-diagnostics", "download-failure-diagnostics"])
     onPress(byId(id), downloadDiagnostics, "Collecting…");
   byId("copy-failure-summary").addEventListener("click", copyIssueSummary);
@@ -3451,6 +3500,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     await establishBrowserSession();
     await refresh();
     void readUpdates();
+    void readLibraryCheck();
     schedulePoll(poll);
   } catch (error) {
     showMessage(error.message, true);

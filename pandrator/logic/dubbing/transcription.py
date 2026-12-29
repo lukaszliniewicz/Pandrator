@@ -861,10 +861,6 @@ def transcribe_source_file_with_metadata(
     )
 
 
-def transcribe_source_file(*args, **kwargs) -> str:
-    return transcribe_source_file_with_metadata(*args, **kwargs).srt_path
-
-
 def postprocess_transcribed_srt(srt_path: str | os.PathLike[str]) -> str:
     """Normalize cue numbering without applying TTS-oriented merge heuristics.
 
@@ -880,7 +876,3 @@ def postprocess_transcribed_srt(srt_path: str | os.PathLike[str]) -> str:
     output_path = path.with_name(f"{path.stem}_normalized{path.suffix}")
     output_path.write_text(renumbered, encoding="utf-8")
     return str(output_path)
-
-
-def transcribe_video_file(session_dir, video_file, settings, **kwargs) -> str:
-    return transcribe_source_file(session_dir, video_file, settings, **kwargs)

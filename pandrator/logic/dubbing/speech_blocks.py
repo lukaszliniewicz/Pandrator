@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import re
-import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from itertools import pairwise
-from pathlib import Path
 from typing import Any, cast
 
 from pandrator.logic.speaker_labels import strip_matching_speaker_label
@@ -1315,60 +1311,3 @@ def create_speech_blocks(
             include_optimized_text=optimized_subtitles is not None,
         )
     ]
-
-
-def _write_json_atomic(path: Path, payload: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(temp_path, path)
-    finally:
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-
-
-def generate_speech_blocks_file(
-    session_dir: str | os.PathLike[str],
-    srt_file: str | os.PathLike[str],
-    target_language: str = "en",
-    min_chars: int = 10,
-    max_chars: int = 220,
-    merge_threshold: int = 1500,
-    *,
-    continuation_threshold_ms: int | None = None,
-    max_internal_gap_ms: int | None = None,
-    speaker_by_subtitle: Mapping[int, str] | None = None,
-    speech_srt_content: str | None = None,
-    generation_mode: str = "passage",
-) -> str:
-    """Generate a speech-block JSON file next to a dubbing run/session."""
-    session_path = Path(session_dir)
-    srt_path = Path(srt_file)
-    with srt_path.open("r", encoding="utf-8-sig") as handle:
-        srt_content = handle.read()
-
-    blocks = create_speech_blocks(
-        srt_content,
-        target_language=target_language,
-        min_chars=min_chars,
-        max_chars=max_chars,
-        merge_threshold=merge_threshold,
-        continuation_threshold_ms=continuation_threshold_ms,
-        max_internal_gap_ms=max_internal_gap_ms,
-        speaker_by_subtitle=speaker_by_subtitle,
-        speech_srt_content=speech_srt_content,
-        generation_mode=generation_mode,
-    )
-
-    output_path = session_path / f"{srt_path.stem}_speech_blocks.json"
-    _write_json_atomic(output_path, blocks)
-    logger.info("Generated %d speech block(s): %s", len(blocks), output_path)
-    return str(output_path)

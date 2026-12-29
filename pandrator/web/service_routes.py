@@ -848,6 +848,7 @@ def register_service_routes(
             SpeechSampleError,
             request_speech_sample,
         )
+        from pandrator.logic.tts_io_policy import tts_io_scope
 
         from .credentials import redact_secret_text
 
@@ -858,26 +859,36 @@ def register_service_routes(
         raw_api_key = str(payload.api_key or "")
         api_key = raw_api_key.strip()
         fence()
+
+        def redact_sample_diagnostic(value):
+            message = redact_secret_text(str(value), (api_key, raw_api_key))
+            for secret in (api_key, raw_api_key):
+                if secret:
+                    message = message.replace(secret, "[REDACTED]")
+            return message
+
         try:
-            sample = request_speech_sample(
-                base_url=payload.base_url,
-                api_key=api_key,
-                speech_path=payload.speech_path,
-                adapter=payload.adapter,
-                provider=payload.provider,
-                request_fields=payload.request_fields,
-                request_defaults=payload.request_defaults,
-                model=payload.model,
-                voice=payload.voice,
-                text=payload.text,
-            )
+            with tts_io_scope(
+                fence,
+                allow_environment_credentials=_allow_host_adc,
+                allow_host_adc=_allow_host_adc,
+                redact_diagnostic=redact_sample_diagnostic,
+            ):
+                sample = request_speech_sample(
+                    base_url=payload.base_url,
+                    api_key=api_key,
+                    speech_path=payload.speech_path,
+                    adapter=payload.adapter,
+                    provider=payload.provider,
+                    request_fields=payload.request_fields,
+                    request_defaults=payload.request_defaults,
+                    model=payload.model,
+                    voice=payload.voice,
+                    text=payload.text,
+                )
         except SpeechSampleError as error:
             fence()
-            message = redact_secret_text(str(error), (api_key, raw_api_key))
-            for value in (api_key, raw_api_key):
-                if value:
-                    message = message.replace(value, "[REDACTED]")
-            return error_response("speech_sample_failed", message, 502)
+            return error_response("speech_sample_failed", redact_sample_diagnostic(str(error)), 502)
         fence()
         response = Response(sample.audio, content_type=sample.media_type)
         response.headers["Cache-Control"] = "no-store"

@@ -14,6 +14,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import quote
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.logic import google_tts_catalogue_http, tts_handler
@@ -33,7 +34,7 @@ from .credentials import (
 from .database import Database
 from .job_execution import current_job_lease
 from .managed_services import configured_tts_provider_ids, normalize_tts_provider_id
-from .models import Voice, Workspace, utcnow
+from .models import Voice, VoiceSample, Workspace, utcnow
 from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
 from .voice_provider_effects import (
     VoiceProviderEffect,
@@ -387,6 +388,7 @@ def _execution_workspace(
     session: Session,
     workspace_id: str | None = None,
     voice_id: str | None = None,
+    allow_cancel_requested: bool = False,
 ) -> Workspace:
     workspace = require_voice_sample_execution_workspace(
         session,
@@ -394,6 +396,7 @@ def _execution_workspace(
         "voice.google_design",
         voice_id=voice_id,
         expected_workspace_id=workspace_id,
+        allow_cancel_requested=allow_cancel_requested,
     )
     check_voice_provider_settings(session, payload, workspace.id)
     pin = payload.get("google_credential_sha256")
@@ -504,12 +507,27 @@ def design_google_voice(
             else binding_fingerprint(voice, service_id)
         )
 
-    def prove(session: Session | None = None, *, created: bool = False) -> Voice:
+    def has_samples(session: Session) -> bool:
+        return (
+            session.scalar(
+                select(VoiceSample.id).where(VoiceSample.voice_id == voice_id).limit(1)
+            )
+            is not None
+        )
+
+    def prove(
+        session: Session | None = None, *, created: bool = False, cleanup: bool = False
+    ) -> Voice:
         if session is None:
             with context.database.snapshot_session() as current:
-                return prove(current, created=created)
+                return prove(current, created=created, cleanup=cleanup)
         _execution_workspace(
-            context, proof_payload, session=session, workspace_id=workspace_id, voice_id=voice_id
+            context,
+            proof_payload,
+            session=session,
+            workspace_id=workspace_id,
+            voice_id=voice_id,
+            allow_cancel_requested=cleanup,
         )
         if credential_namespace(session, workspace_id).host_credentials_allowed != host_allowed:
             raise ValueError("The host credential policy changed during execution.")
@@ -563,10 +581,26 @@ def design_google_voice(
             raise ValueError("Google voice creation was cancelled before dispatch.")
         resolve_current()
 
+    token: str | None = None
+
+    def cleanup_owns_design(session: Session, current: Voice) -> bool:
+        _, current_design = _design_metadata(current)
+        stored_job = effect._job(session)
+        previous = effect._load(stored_job) if stored_job is not None else None
+        if previous is not None and previous["state"] != "prepared":
+            return False
+        if previous is not None and previous["token"] == token:
+            # This execution reserved the "creating" marker itself.
+            return True
+        # Direct Host calls have no receipt, so the design must still be queued.
+        return current_design.get("state") == "queued"
+
     def discard_queued_voice() -> dict[str, Any]:
         try:
             with context.database.immediate_session() as session:
-                current = prove(session)
+                current = prove(session, cleanup=True)
+                if has_samples(session) or not cleanup_owns_design(session, current):
+                    return {}
                 session.delete(current)
         except Exception:
             pass
@@ -641,7 +675,7 @@ def design_google_voice(
         # only be updated under current authority and the original full binding.
         try:
             with context.database.immediate_session() as session:
-                current = prove(session)
+                current = prove(session, cleanup=True)
                 metadata, current_design = _design_metadata(current)
                 current_design.update(state=state, warning=warning)
                 if error_code is not None:
@@ -650,7 +684,11 @@ def design_google_voice(
                 current.metadata_json = metadata
                 current.revision += 1
                 current.updated_at = utcnow()
-                if delete_voice:
+                safe_to_delete = not has_samples(session)
+                if safe_to_delete and not dispatched:
+                    safe_to_delete = cleanup_owns_design(session, current)
+                # User-added recordings outlive a refusal or cancellation.
+                if delete_voice and safe_to_delete:
                     session.delete(current)
         except Exception:
             return

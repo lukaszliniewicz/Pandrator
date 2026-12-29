@@ -10,6 +10,7 @@ import time
 import unittest
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -474,6 +475,73 @@ def test_removed_custom_connection_is_a_configuration_fault_before_any_attempt()
     validate.assert_not_called()
 
 
+def test_vertex_auth_transport_failure_is_retried(monkeypatch):
+    import google.auth
+    from google.auth.exceptions import TransportError
+
+    settings = {"service": tts_handler.VERTEX_SERVICE}
+    attempts = []
+    real_access_token = tts_handler._vertex_access_token
+
+    class RefreshingCredentials:
+        valid = False
+        token = None
+
+        def refresh(self, _request):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise TransportError("Connection broken: network is unreachable")
+            self.token = "synthetic-token"
+            self.valid = True
+
+    monkeypatch.setattr(
+        google.auth, "default", lambda **_kwargs: (RefreshingCredentials(), "synthetic-project")
+    )
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+
+    def request_audio(_text, _tts_settings):
+        real_access_token({"vertex_project": "synthetic-project"})
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(tts_handler, "_request_vertex_ai_audio", request_audio)
+    monkeypatch.setattr(tts_handler, "_decode_audio_response", lambda _response: object())
+    monkeypatch.setattr(tts_handler, "wait_for_retry", lambda *_args, **_kwargs: True)
+    with patch.object(tts_handler.time, "sleep", lambda _delay: None):
+        result = tts_handler.text_to_audio("Hello.", settings, max_attempts=3)
+    assert result is not None
+    assert len(attempts) == 2
+
+
+def test_exhausted_vertex_auth_transport_failure_names_the_network(monkeypatch):
+    import google.auth
+    from google.auth.exceptions import TransportError
+
+    settings = {"service": tts_handler.VERTEX_SERVICE}
+    attempts = []
+
+    class BrokenCredentials:
+        valid = False
+        token = None
+
+        def refresh(self, _request):
+            attempts.append(1)
+            raise TransportError("Connection broken: Failed to establish a new connection")
+
+    monkeypatch.setattr(
+        google.auth, "default", lambda **_kwargs: (BrokenCredentials(), "synthetic-project")
+    )
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setattr(tts_handler, "wait_for_retry", lambda *_args, **_kwargs: True)
+    with patch.object(tts_handler.time, "sleep", lambda _delay: None):
+        with pytest.raises(tts_handler.TtsGenerationError) as raised:
+            tts_handler.text_to_audio("Hello.", settings, max_attempts=3)
+    assert len(attempts) == 3
+    assert raised.value.retryable
+    message = str(raised.value)
+    assert "Failed to establish a new connection" in message
+    assert "credentials are not configured" not in message
+
+
 def test_missing_vertex_credentials_stop_after_one_attempt(monkeypatch):
     import google.auth
     from google.auth.exceptions import DefaultCredentialsError
@@ -524,7 +592,66 @@ def test_fake_server_401_stops_after_one_attempt_and_keeps_provider_reason():
     assert "after 1 attempt(s)" in str(raised.value)
 
 
-def test_fake_server_429_reset_in_milliseconds_waits_seconds_and_recovers():
+def test_shared_429_cooldown_is_published_before_the_local_budget_exits(monkeypatch):
+    from pandrator.logic.tts_retry import TtsRetryGate
+    from tests.test_tts_retry import FakeClock
+
+    clock = FakeClock()
+    provider_times = []
+
+    def gate_waiter(delay, _event=None):
+        clock.advance(delay)
+        return True
+
+    monkeypatch.setattr(
+        tts_handler, "_TTS_RETRY_GATE", TtsRetryGate(clock=clock, waiter=gate_waiter)
+    )
+    monkeypatch.setattr(tts_handler, "wait_for_retry", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(tts_handler, "_decode_audio_response", lambda _response: object())
+
+    def rate_limited():
+        provider_times.append(clock())
+        return (
+            429,
+            {"Content-Type": "application/json", "Retry-After": "5"},
+            b'{"detail":"slow down"}',
+        )
+
+    def ok():
+        provider_times.append(clock())
+        return (200, {"Content-Type": "audio/wav"}, _wav_audio())
+
+    with _FakeSpeechServer([rate_limited, ok]) as server:
+        with pytest.raises(tts_handler.TtsGenerationError):
+            tts_handler.text_to_audio(
+                "Hello.",
+                silero_settings(retry_timeout_seconds=1),
+                silero_base_url=server.url,
+                max_attempts=2,
+            )
+        result = tts_handler.text_to_audio(
+            "Hello.",
+            silero_settings(retry_timeout_seconds=20),
+            silero_base_url=server.url,
+            max_attempts=2,
+        )
+    assert result is not None
+    assert provider_times == [0.0, 5.0]
+
+
+def test_fake_server_429_reset_in_milliseconds_waits_seconds_and_recovers(monkeypatch):
+    from pandrator.logic.tts_retry import TtsRetryGate
+    from tests.test_tts_retry import FakeClock
+
+    clock = FakeClock()
+
+    def gate_waiter(delay, _event=None):
+        clock.advance(delay)
+        return True
+
+    monkeypatch.setattr(
+        tts_handler, "_TTS_RETRY_GATE", TtsRetryGate(clock=clock, waiter=gate_waiter)
+    )
     reset_ms = int((time.time() + 30) * 1000)
     with _FakeSpeechServer([
         (
@@ -538,6 +665,7 @@ def test_fake_server_429_reset_in_milliseconds_waits_seconds_and_recovers():
 
         def wait(delay, _event=None):
             delays.append(float(delay))
+            clock.advance(float(delay))
             return True
 
         with (

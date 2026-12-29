@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Sequence
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
@@ -250,7 +251,7 @@ def probe_audio_stream(
         timeout_seconds=MEDIA_PROBE_TIMEOUT_SECONDS,
     )
     try:
-        payload = json.loads(result.stdout)
+        payload = read_ffprobe_json(result.stdout)
         streams = payload.get("streams") if isinstance(payload, dict) else None
         stream = streams[0] if isinstance(streams, list) and streams else {}
         format_payload = payload.get("format") if isinstance(payload, dict) else {}

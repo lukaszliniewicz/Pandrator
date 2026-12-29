@@ -37,8 +37,8 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.21.3 / Manager 0.9.41
 Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NVIDIA card Ubuntu 22.04 and Debian 12 also work. Reserve about 5 GB of free disk space for a first setup; a graphics card is optional.
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
-· [Installation help](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/getting-started/installation.md)
-· [User guides](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/README.md)
+· [Installation help](docs/getting-started/installation.md)
+· [User guides](docs/README.md)
 
 ## New in 0.21.3
 
@@ -49,7 +49,7 @@ Linux needs glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or later); with an NV
 - **Installing and updating.** When a first start fails, the Manager says why and offers to try again. An update that cannot start leaves your previous version running.
 - **Keys.** An endpoint of your own no longer receives the computer's `OPENAI_API_KEY`: if yours relied on it, enter the key in Connections.
 
-The database does not change. See the [0.21.3 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.3) and [detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/release-changes-0.21.3.md). [0.21.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.1) corrected faults that lost text, edits or work: **if an audiobook made before it lacks a passage, clean the source again.** [0.21.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) shows which voice models suit your computer and brings in translations you have already approved; its first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/provider-lifecycle.md) lists what to use instead.
+The database does not change. See the [0.21.3 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.3) and [detailed changes](docs/release-changes-0.21.3.md). [0.21.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.1) corrected faults that lost text, edits or work: **if an audiobook made before it lacks a passage, clean the source again.** [0.21.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) shows which voice models suit your computer and brings in translations you have already approved; its first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead.
 
 ## Try your first workflow
 
@@ -66,7 +66,7 @@ The database does not change. See the [0.21.3 release notes](https://github.com/
 Local models download separately on first setup; speed and memory requirements
 vary by engine and hardware. The Manager shows the available compute options.
 The Windows launcher is currently unsigned, so Windows may show an unknown
-publisher warning; the [installation guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/getting-started/installation.md)
+publisher warning; the [installation guide](docs/getting-started/installation.md)
 explains this and the release checksums.
 
 ### Choosing your first speech model
@@ -95,19 +95,19 @@ when you already have the voice you want.
 Breeze's open weights and self-hosted outputs are for research and non-commercial
 use. For other languages or voice options, compare the
 [broader matrix](#models-and-providers), then filter the application's **Audio models**
-catalogue by language and capability. See [providers and voices](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/providers-and-voices.md)
+catalogue by language and capability. See [providers and voices](docs/guides/providers-and-voices.md)
 for setup and voice references.
 
 ## What would you like to make?
 
 | Start with… | Make… | Guide |
 | --- | --- | --- |
-| A book, document, or pasted text | Narrated audio or an M4B audiobook with chapters and cover art | [First audiobook](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/getting-started/first-audiobook.md) |
-| An audio/video file or existing subtitles | Reviewed, corrected, or translated subtitles | [First subtitles](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/getting-started/first-subtitles.md) |
-| A video or subtitle file | Synchronized speech and a dubbed video | [First voiceover](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/getting-started/first-voiceover.md) |
-| A description or an audio clip | Reusable sound effects, music, and a mixed soundtrack | [Sounds and mixing](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/sounds-and-mixing.md) |
-| A recording and optional captions | Transcript-guided cuts, reviewed boundaries, and an edited video | [Recording editing with MCP](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_mcp/guides/workflows.md#media-editing) |
-| A short clip or your microphone | A TXT, SRT, or JSON transcript without creating a session | [Quick Transcribe](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/quick-transcription.md) |
+| A book, document, or pasted text | Narrated audio or an M4B audiobook with chapters and cover art | [First audiobook](docs/getting-started/first-audiobook.md) |
+| An audio/video file or existing subtitles | Reviewed, corrected, or translated subtitles | [First subtitles](docs/getting-started/first-subtitles.md) |
+| A video or subtitle file | Synchronized speech and a dubbed video | [First voiceover](docs/getting-started/first-voiceover.md) |
+| A description or an audio clip | Reusable sound effects, music, and a mixed soundtrack | [Sounds and mixing](docs/reference/sounds-and-mixing.md) |
+| A recording and optional captions | Transcript-guided cuts, reviewed boundaries, and an edited video | [Recording editing with MCP](pandrator_mcp/guides/workflows.md#media-editing) |
+| A short clip or your microphone | A TXT, SRT, or JSON transcript without creating a session | [Quick Transcribe](docs/reference/quick-transcription.md) |
 
 ## Use the AI assistant you already have
 
@@ -139,7 +139,7 @@ Use it to:
 - **Coordinate a whole workflow**: import a file, process the text, select a
   voice, generate speech, and return verified deliverables.
 
-After [connecting your MCP host](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md), try a
+After [connecting your MCP host](docs/operations/agent-connections.md), try a
 request such as:
 
 > Use Pandrator to correct this recording's English subtitles and translate
@@ -154,11 +154,11 @@ speech generation still use the engines you select in Pandrator.
 Your host's normal usage limits and costs apply. If its model runs in the
 cloud, the text it processes is sent there, even when Pandrator runs locally.
 
-See the [passive workflow guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/passive-dispatch.md),
-[end-to-end agent guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/agent-workflows.md), and the
-[reusable workflow skill](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_mcp/skills/pandrator-workflows/SKILL.md).
+See the [passive workflow guide](docs/guides/passive-dispatch.md),
+[end-to-end agent guide](docs/guides/agent-workflows.md), and the
+[reusable workflow skill](pandrator_mcp/skills/pandrator-workflows/SKILL.md).
 The skill adds workflow guidance; the MCP connection supplies the tools.
-See [skill installation](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_mcp/README.md#optional-workflow-skill) to add it
+See [skill installation](pandrator_mcp/README.md#optional-workflow-skill) to add it
 to your host.
 
 ## Features in more detail
@@ -189,8 +189,8 @@ to your host.
   or voiceovers. Adjust timing, volume, trim, and fades while retaining the
   original speech recordings.
 
-See [sounds and mixing](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/sounds-and-mixing.md) and
-[choosing a sound or music model](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/sound-and-music-models.md).
+See [sounds and mixing](docs/reference/sounds-and-mixing.md) and
+[choosing a sound or music model](docs/reference/sound-and-music-models.md).
 
 ### Subtitles, voiceovers, and recording edits
 
@@ -270,7 +270,7 @@ remain supported for compatibility. Installed components stay manageable;
 uninstalled ones appear under **Older engines**. In a saved session,
 **Switch to audio.cpp** proposes a matching model family for review. Voices and
 engine settings are not assumed interchangeable, and existing takes remain
-intact. See [switching providers](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/providers-and-voices.md#switching-from-a-compatibility-provider).
+intact. See [switching providers](docs/guides/providers-and-voices.md#switching-from-a-compatibility-provider).
 
 Optional **RVC** converts the voice of generated audio, keeping the original
 and converted takes available. It is a separate post-processing step.
@@ -288,7 +288,7 @@ and converted takes available. It is a separate post-processing step.
 
 | Provider | Voice options | Speech language coverage |
 | --- | --- | --- |
-| **OpenAI** | Preset voices with `gpt-4o-mini-tts`, `tts-1`, and `tts-1-hd`. OpenAI shuts all three down on 6 January 2027 ([what to use instead](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/provider-lifecycle.md)). | 57 listed languages, including English, Mandarin Chinese, French, German, Japanese, Polish, and Dutch. |
+| **OpenAI** | Preset voices with `gpt-4o-mini-tts`, `tts-1`, and `tts-1-hd`. OpenAI shuts all three down on 6 January 2027 ([what to use instead](docs/reference/provider-lifecycle.md)). | 57 listed languages, including English, Mandarin Chinese, French, German, Japanese, Polish, and Dutch. |
 | **Google Gemini / Vertex AI** | Preset voices and custom voice creation on supported models. | Multilingual, including English, Mandarin Chinese, French, German, Spanish, Polish, and Dutch; the full list depends on the model and route. |
 | **ElevenLabs** | Account voices, cloning, and voice design through the native integration. | Depends on the model; Multilingual v2 lists 29 languages, while newer models offer broader coverage. |
 | **Azure Speech** | MAI Voice 2.1 and MAI Voice 2.1 Flash preset voices. | Depends on the selected model and voice; the catalogue shows the available languages and locales. |
@@ -310,7 +310,7 @@ optimization can use a configured LLM. **DeepL** is also available for
 translation. The passive MCP route above lets your existing host model do
 language work instead.
 
-The [providers and voices guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/providers-and-voices.md) covers
+The [providers and voices guide](docs/guides/providers-and-voices.md) covers
 setup, compute choices, voice references, and model imports.
 
 ## Your computer, your choice of providers
@@ -322,23 +322,23 @@ requirements, and licences differ. Check the engine's details before a long run.
 
 Pandrator is designed for one owner and listens locally by default. You can
 also run it on a home server or GPU host; follow the
-[remote and headless guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/remote-and-headless.md) for setup
-and the [privacy guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/security/privacy-and-security.md) for data flows.
+[remote and headless guide](docs/operations/remote-and-headless.md) for setup
+and the [privacy guide](docs/security/privacy-and-security.md) for data flows.
 
 ## Go further
 
 | Topic | Documentation |
 | --- | --- |
-| Setup and step-by-step workflows | [Documentation index](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/README.md) |
-| Engines, voice references, and model imports | [Providers and voices](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/providers-and-voices.md) |
-| PDF/EPUB extraction and cleanup | [Document ingestion](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/document-ingestion.md) |
-| Correction, translation, and glossaries | [Language workflows](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/correction-and-translation.md) |
-| Pronunciation and narration preparation | [Pronunciation](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/pronunciation-and-speech.md) · [Speech optimization](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/speech-optimization.md) |
-| Character voices and delivery | [Generation controls](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/generation-controls.md) |
-| Sound effects, music, and mixing | [Sounds and mixing](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/sounds-and-mixing.md) |
-| Supported output formats | [Formats and exports](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/reference/formats-and-exports.md) |
-| Installation, updates, and repair | [Manager guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_manager/README.md) |
-| MCP connection and workflow skill setup | [MCP guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/pandrator_mcp/README.md) |
+| Setup and step-by-step workflows | [Documentation index](docs/README.md) |
+| Engines, voice references, and model imports | [Providers and voices](docs/guides/providers-and-voices.md) |
+| PDF/EPUB extraction and cleanup | [Document ingestion](docs/reference/document-ingestion.md) |
+| Correction, translation, and glossaries | [Language workflows](docs/guides/correction-and-translation.md) |
+| Pronunciation and narration preparation | [Pronunciation](docs/guides/pronunciation-and-speech.md) · [Speech optimization](docs/reference/speech-optimization.md) |
+| Character voices and delivery | [Generation controls](docs/reference/generation-controls.md) |
+| Sound effects, music, and mixing | [Sounds and mixing](docs/reference/sounds-and-mixing.md) |
+| Supported output formats | [Formats and exports](docs/reference/formats-and-exports.md) |
+| Installation, updates, and repair | [Manager guide](pandrator_manager/README.md) |
+| MCP connection and workflow skill setup | [MCP guide](pandrator_mcp/README.md) |
 
 ## Removing Pandrator
 
@@ -346,22 +346,20 @@ Open the Manager, choose **Maintenance**, then **Uninstall Pandrator**. It
 stops everything first. Your projects stay unless you choose to delete them.
 Deleting the folder by hand often fails on Windows: speech engines keep running
 after the Manager is closed, and hold their folder.
-[What stays behind](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/updates-data-and-repair.md#uninstall-choices)
+[What stays behind](docs/operations/updates-data-and-repair.md#uninstall-choices)
 
 ## Help and feedback
 
-Stuck on setup? Start with [troubleshooting](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/troubleshooting.md).
+Stuck on setup? Start with [troubleshooting](docs/operations/troubleshooting.md).
 Found a bug or have an idea? [Open an issue](https://github.com/lukaszliniewicz/Pandrator/issues)
 with your operating system, engine/provider, and steps to reproduce it. For
-installation or service failures, the Manager's **Download diagnostics** bundle
-can help; inspect it before sharing. Report security faults privately through
-[SECURITY.md](https://github.com/lukaszliniewicz/Pandrator/blob/main/SECURITY.md), not as a public issue.
+installation or service failures, **Save a report for support** in the Manager
+helps; read the file before you send it. Report security faults privately through
+[SECURITY.md](SECURITY.md), not as a public issue.
 
 ## License
 
-Pandrator's source code is available under the [MIT License](https://github.com/lukaszliniewicz/Pandrator/blob/main/LICENSE).
+Pandrator's source code is available under the [MIT License](LICENSE).
 Third-party models, dependencies, and providers have their own licences and
-usage terms. Four libraries that Pandrator loads are under licences that ask more of you if
-you pass on a complete installation, or offer it to others over a network: PyMuPDF and
-EbookLib (AGPL-3.0), mutagen and Unidecode (GPL-2.0 or later). Check those separately, and use source media and voice references
+usage terms. Check those separately, and use source media and voice references
 you have the rights to use.

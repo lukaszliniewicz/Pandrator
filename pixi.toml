@@ -42,7 +42,7 @@ check-requirements = "python scripts/generate_requirements.py --check"
 check-docs = "python scripts/check_docs.py"
 lint = "ruff check ."
 typecheck = "python scripts/check_types.py"
-dead-code = "vulture"
+dead-code = "python scripts/check_unused.py"
 quality = { depends-on = ["lint", "typecheck", "dead-code"] }
 test-fast = "python scripts/test_shards.py fast"
 test-full = "python -m pytest -q tests"

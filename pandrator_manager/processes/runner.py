@@ -91,7 +91,7 @@ class CommandRunner:
         *,
         cancellation: CancellationSignal | None = None,
         base_environment: Mapping[str, str] | None = None,
-        on_tick: Callable[[], object] | None = None,
+        on_tick: Callable[[subprocess.Popen], object] | None = None,
         tick_seconds: float = 2.0,
     ) -> None:
         self.cancellation = cancellation or CancellationToken()
@@ -185,7 +185,7 @@ class CommandRunner:
                 if self.on_tick is not None and time.monotonic() >= next_tick:
                     next_tick = time.monotonic() + self.tick_seconds
                     try:
-                        current = self.on_tick()
+                        current = self.on_tick(process)
                     except Exception:
                         logging.exception("Progress check for %s failed", spec.label)
                     else:

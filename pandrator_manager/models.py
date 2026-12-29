@@ -349,6 +349,16 @@ class OperationPlan(StrictModel):
     expires_at: datetime
     digest: str
 
+    @property
+    def additional_downloads(self) -> list[dict[str, Any]]:
+        """What is downloaded besides the components.
+
+        It travels in ``impacts``: clients up to 0.9.41 refuse a plan that has
+        a field of its own for it.
+        """
+
+        return list(self.impacts.get("downloads") or [])
+
     @model_validator(mode="after")
     def validate_task_graph(self) -> "OperationPlan":
         task_ids = [task.id for task in self.tasks]
@@ -463,6 +473,10 @@ class ManagedService(StrictModel):
     health: HealthResult | None = None
     process: ProcessIdentity | None = None
     restart_count: int = Field(default=0, ge=0)
+    # How it ended, when a process did, and why it failed, in words for a person.
+    exit_code: int | None = None
+    exit_signal: str | None = None
+    failure: str | None = None
 
 
 class HealthProbeSpec(StrictModel):

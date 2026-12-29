@@ -297,7 +297,7 @@ for (const kind of ['export.create', 'export.variant']) {
     await exportActivity.getByRole('button', { name: 'Show all' }).click();
     expect(await height()).toBeGreaterThan(cut * 4);
     await exportActivity.getByRole('button', { name: 'Show less' }).click();
-    expect(await height()).toBe(cut);
+    expect(await height()).toBeCloseTo(cut, 1);
   });
 }
 

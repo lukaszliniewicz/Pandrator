@@ -1197,10 +1197,10 @@ class TextPipelineCacheSeamTests(unittest.TestCase):
             library_calls, (normalizer.normalize.call_count, segmenter.split.call_count)
         )
 
-    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.is_available")
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter._get_segmenter")
     @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
     def test_dialogue_context_decides_the_chunking_before_the_model_is_asked(
-        self, split_text, is_available
+        self, split_text, get_segmenter
     ):
         split_text.side_effect = self._split
         settings = {
@@ -1218,7 +1218,7 @@ class TextPipelineCacheSeamTests(unittest.TestCase):
         with using(self._cache()):
             records = preprocess_text(text, settings)
 
-        is_available.assert_not_called()
+        get_segmenter.assert_not_called()
         self.assertTrue(records)
 
     def test_active_is_none_after_using_exits_normally_or_by_an_exception(self):

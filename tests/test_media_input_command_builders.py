@@ -45,12 +45,6 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
     ("command_factory", "inputs", "output_suffix"),
     [
         pytest.param(
-            lambda: audio_sync.build_mix_audio_command(_MEDIA_A, _MEDIA_B, _AUDIO_OUTPUT),
-            [_MEDIA_A, _MEDIA_B],
-            ["-ar", "48000", "-ac", "2", _AUDIO_OUTPUT],
-            id="audio-sync-mix-audio",
-        ),
-        pytest.param(
             lambda: audio_sync.build_mix_preview_command(_MEDIA_A, _MEDIA_B, _AUDIO_OUTPUT),
             [_MEDIA_A, _MEDIA_B],
             ["-c:a", "pcm_s16le", _AUDIO_OUTPUT],

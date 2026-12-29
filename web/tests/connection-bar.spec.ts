@@ -58,6 +58,15 @@ async function rememberStreams(page: Page) {
 const streams = (page: Page) =>
   page.evaluate(() => window.__eventSources?.length ?? 0);
 
+/** Until the stream is open, its opening would undo an error made up here. */
+const openStream = (page: Page) =>
+  expect
+    .poll(() => page.evaluate(() => window.__eventSources?.at(-1)?.readyState))
+    .toBe(1);
+
+// A page that closes drops requests that a route is still answering.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 async function dropStream(page: Page) {
   await page.evaluate(() => {
     for (const source of window.__eventSources ?? []) {
@@ -122,7 +131,7 @@ test('an update is noticed when the browser opened the updates again itself', as
   const server = await serverSwitch(page);
   await signIn(page);
   await page.goto('/sources');
-  await expect.poll(() => streams(page)).toBeGreaterThan(0);
+  await openStream(page);
   server.to('gone');
   // Without closing it, as a browser does that goes on trying.
   await page.evaluate(() => {
@@ -146,7 +155,7 @@ test('one slow or lost answer shows nothing', async ({ page }) => {
   await rememberStreams(page);
   await signIn(page);
   await page.goto('/sources');
-  await expect.poll(() => streams(page)).toBeGreaterThan(0);
+  await openStream(page);
   let asked = 0;
   await page.route('**/api/v1/health', (route) => {
     asked += 1;

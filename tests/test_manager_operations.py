@@ -8,6 +8,7 @@ import time
 import unittest
 import uuid
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -32,6 +33,8 @@ from pandrator_manager.models import (
     ManagedProcessSpec,
     ManagedService,
     OperationKind,
+    OperationPlan,
+    OperationRecord,
     OperationState,
     TaskSpec,
     TaskState,
@@ -145,6 +148,172 @@ class OperationEngineTests(unittest.TestCase):
         )
         self.assertTrue(created)
         return plan, operation
+
+    def _speech_check_operation(self, *, third_task: bool = False):
+        now = datetime.now(timezone.utc)
+        plan = OperationPlan(
+            id=str(uuid.uuid4()),
+            kind=OperationKind.INSTALL,
+            workspace=str(self.application.context.layout.workspace),
+            expected_revision=self.application.store.configuration_revision(),
+            desired={},
+            inspections={},
+            tasks=(
+                TaskSpec(
+                    id="speech-check",
+                    kind="speech_check",
+                    label="Test sentence",
+                    component_id="pandrator",
+                ),
+                TaskSpec(
+                    id="after-check",
+                    kind="fixture_follow_up",
+                    label="Follow-up task",
+                    component_id="pandrator",
+                    dependencies=("speech-check",),
+                ),
+                *(
+                    (
+                        TaskSpec(
+                            id="final-check",
+                            kind="fixture_final",
+                            label="Final task",
+                            component_id="pandrator",
+                            dependencies=("after-check",),
+                        ),
+                    )
+                    if third_task
+                    else ()
+                ),
+            ),
+            created_at=now,
+            expires_at=now + timedelta(minutes=5),
+            digest="fixture-speech-check-plan",
+        )
+        self.application.store.save_plan(plan)
+        record = OperationRecord(
+            id=str(uuid.uuid4()),
+            plan_id=plan.id,
+            kind=plan.kind,
+            state=OperationState.QUEUED,
+        )
+        self.application.store.begin_operation(
+            plan,
+            record,
+            idempotency_key=str(uuid.uuid4()),
+            request_payload={},
+            now=now,
+            actual_revision=plan.expected_revision,
+        )
+        return record.id
+
+    def test_stopping_the_test_sentence_keeps_the_installation_and_runs_later_tasks(self):
+        operation_id = self._speech_check_operation()
+        executed: list[str] = []
+
+        class Handler(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                if task.kind == "speech_check":
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {"status": "skipped", "keep_installation": True}
+                executed.append(task.id)
+                return {}
+
+        engine = OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            task_handler=Handler(),
+        )
+        engine._execute(operation_id)
+
+        self.assertEqual(
+            self.application.store.get_operation(operation_id).state,
+            OperationState.SUCCEEDED,
+        )
+        self.assertEqual(executed, ["after-check"])
+        self.assertFalse(self.application.store.cancellation_requested(operation_id))
+
+    def test_saved_keep_installation_survives_a_restart(self):
+        operation_id = self._speech_check_operation()
+        executed: list[str] = []
+
+        class Handler(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                if task.kind == "speech_check":
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {"status": "skipped", "keep_installation": True}
+                executed.append(task.id)
+                return {}
+
+        class Restart(BaseException):
+            pass
+
+        native_update = self.application.store.update_operation
+
+        def interrupt(operation):
+            if operation.state == OperationState.RUNNING and executed == []:
+                try:
+                    native_update(operation)
+                finally:
+                    if self.application.store.operation_tasks(operation_id)[0].state == TaskState.SUCCEEDED:
+                        raise Restart()
+            return native_update(operation)
+
+        with (
+            mock.patch.object(
+                self.application.store, "update_operation", side_effect=interrupt
+            ),
+            self.assertRaises(Restart),
+        ):
+            OperationEngine(
+                self.application.context,
+                self.application.store,
+                self.application.registry,
+                task_handler=Handler(),
+            )._execute(operation_id)
+
+        OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            task_handler=Handler(),
+        )._execute(operation_id)
+
+        self.assertEqual(
+            self.application.store.get_operation(operation_id).state,
+            OperationState.SUCCEEDED,
+        )
+        self.assertEqual(executed, ["after-check"])
+
+    def test_a_second_stop_after_keeping_the_installation_cancels_the_rest(self):
+        operation_id = self._speech_check_operation(third_task=True)
+        executed: list[str] = []
+
+        class Handler(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                if task.kind == "speech_check":
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {"status": "skipped", "keep_installation": True}
+                if task.kind == "fixture_follow_up":
+                    executed.append(task.id)
+                    execution.store.request_cancellation(execution.operation.id)
+                    return {}
+                executed.append(task.id)
+                return {}
+
+        OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            task_handler=Handler(),
+        )._execute(operation_id)
+
+        self.assertEqual(executed, ["after-check"])
+        self.assertEqual(
+            self.application.store.get_operation(operation_id).state,
+            OperationState.CANCELLED,
+        )
 
     def test_install_journals_tasks_and_activates_versioned_slot(self):
         engine = OperationEngine(
@@ -538,7 +707,10 @@ class OperationEngineTests(unittest.TestCase):
                 mock.call.replace_spec(api_spec),
                 mock.call.replace_spec(worker_spec),
                 mock.call.start(
-                    "pandrator.worker", cancellation=execution.cancellation, report=mock.ANY
+                    "pandrator.worker",
+                    cancellation=execution.cancellation,
+                    report=mock.ANY,
+                    stoppable=False,
                 ),
             ],
         )
@@ -606,7 +778,10 @@ class OperationEngineTests(unittest.TestCase):
 
         self.assertTrue(validated["kept_running"])
         supervisor.start.assert_called_once_with(
-            "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+            "fixture.service",
+            cancellation=execution.cancellation,
+            report=mock.ANY,
+            stoppable=False,
         )
         # The first start of an engine is its installation: the operation shows it.
         supervisor.start.call_args.kwargs["report"]("Fixture: 40 MB", 40_000_000)
@@ -628,9 +803,12 @@ class OperationEngineTests(unittest.TestCase):
             supervisor.start.call_args_list,
             [
                 mock.call(
-                    "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+                    "fixture.service",
+                    cancellation=execution.cancellation,
+                    report=mock.ANY,
+                    stoppable=False,
                 ),
-                mock.call("fixture.service"),
+                mock.call("fixture.service", stoppable=False),
             ],
         )
 

@@ -12,13 +12,22 @@ from unittest import mock
 
 import pytest
 import requests
+from pydantic import ValidationError
 
 from pandrator_manager import client as client_module
-from pandrator_manager.client import ManagerApiError, ManagerClient, ManagerUnavailable
+from pandrator_manager.client import (
+    ManagerApiError,
+    ManagerClient,
+    ManagerUnavailable,
+    read_answer,
+)
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.desktop import HOST_TEMP_MARKER, host_process_environment
 from pandrator_manager.environments.temporary import platform_temp_variables
-from pandrator_manager.models import ConnectionDescriptor
+from pandrator_manager.models import (
+    ConnectionDescriptor,
+    DoctorReport,
+)
 
 # TMPDIR, or TMP and TEMP on Windows.
 TEMP_VARIABLES = platform_temp_variables()
@@ -548,3 +557,25 @@ def test_packaged_tray_start_gets_a_temp_folder_and_installation_cwd(tmp_path):
     assert folder.is_dir()
     restored = host_process_environment(kwargs["env"])
     assert restored[TEMP_VARIABLES[0]] == "/host/tmp"
+
+
+def test_a_client_reads_the_answer_of_a_newer_manager():
+    check = {
+        "id": "disk",
+        "category": "workspace",
+        "status": "pass",
+        "message": "There is room.",
+    }
+    answer = {
+        "healthy": True,
+        "checks": [check, {**check, "advice": "new", "since": "0.99"}],
+        "summary": {"pass": 2},
+        "history": ["new"],
+    }
+    report = read_answer(DoctorReport, answer)
+    assert [item.message for item in report.checks] == ["There is room."] * 2
+    assert "history" in answer
+
+    del answer["healthy"]
+    with pytest.raises(ValidationError):
+        read_answer(DoctorReport, answer)

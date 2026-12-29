@@ -120,6 +120,7 @@ def _self_check() -> dict:
         "index.html",
         "app.js",
         "choices.js",
+        "library-check.js",
         "dom.js",
         "models.js",
         "model-groups.js",

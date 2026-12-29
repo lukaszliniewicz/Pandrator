@@ -51,6 +51,25 @@ def _supported_rocm_architecture(value: str) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=4)
+def _rocm_report(executable: str) -> str:
+    """What ``rocminfo`` says, asked once per Manager process.
+
+    It can take ten seconds to answer, and one plan asks three times. A probe
+    that failed raises, so it is not remembered.
+    """
+
+    return subprocess.run(
+        (executable,),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=15,
+        check=True,
+    ).stdout
+
+
 def _rocm_capability(
     *,
     system: str,
@@ -70,22 +89,14 @@ def _rocm_capability(
         return False, "No ROCm GPU probe was found."
 
     try:
-        result = subprocess.run(
-            (executable,),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        report = _rocm_report(executable)
+    except subprocess.CalledProcessError:
+        return False, "ROCm is installed, but its GPU probe did not succeed."
     except (OSError, subprocess.SubprocessError):
         return False, "ROCm is installed, but its GPU probe could not run."
-    if result.returncode:
-        return False, "ROCm is installed, but its GPU probe did not succeed."
 
     architectures = tuple(
-        sorted({match.casefold() for match in _ROCM_ARCHITECTURE.findall(result.stdout)})
+        sorted({match.casefold() for match in _ROCM_ARCHITECTURE.findall(report)})
     )
     if not architectures:
         return (

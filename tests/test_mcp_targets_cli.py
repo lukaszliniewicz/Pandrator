@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from pandrator_mcp.__main__ import main
+from pandrator_mcp.__main__ import _shell_argument, main
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.credentials import (
     CredentialReference,
@@ -515,7 +515,10 @@ class TargetCliTests(unittest.TestCase):
                 "--replace",
             )
             self.assertEqual(2, result)
-            self.assertRegex(error, r"target --config \S+ logout")
+            self.assertIn(
+                f"target --config {_shell_argument(path)} logout",
+                json.loads(error)["error"]["message"],
+            )
             unchanged = TargetStore(path).load(missing_ok=False)[0]
             self.assertEqual(before, unchanged)
 

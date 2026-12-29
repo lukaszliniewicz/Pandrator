@@ -434,6 +434,73 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
         self.assertIn("Path /tts was taken as a path prefix.", result["evidence"])
         self.assertNotIn("http://h:8000/v1/models", calls)
 
+    def test_another_route_of_the_server_does_not_replace_an_assumed_prefix(self):
+        responses = {
+            "http://h:8000/tts/v1/models": FakeResponse(200, {"data": [{"id": "prefix-model"}]}),
+            "http://h:8000/v1/models": FakeResponse(200, {"data": [{"id": "origin-model"}]}),
+            "http://h:8000/v1/audio/speech": FakeResponse(405, None, "text/plain"),
+        }
+
+        def fake_get(url, **kwargs):
+            del kwargs
+            return responses.get(url, FakeResponse())
+
+        with patch(
+            "pandrator.logic.tts_endpoint_discovery.requests.get",
+            side_effect=fake_get,
+        ):
+            result = tts_endpoint_discovery.discover_tts_endpoint("http://h:8000/tts")
+
+        self.assertEqual("/tts/v1/audio/speech", result["speech_path"])
+        self.assertEqual(["prefix-model"], result["models"])
+
+    def test_documented_route_beats_an_assumed_prefix_route(self):
+        speech_schema = {
+            "requestBody": {
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "input": {"type": "string"},
+                                "voice": {"type": "string"},
+                            },
+                        }
+                    }
+                }
+            },
+            "responses": {
+                "200": {"content": {"audio/wav": {"schema": {"type": "string"}}}}
+            },
+        }
+        openapi = {
+            "info": {"title": "Mounted API"},
+            "paths": {
+                "/tts": {"post": speech_schema},
+                "/tts/voices": {"get": {"responses": {"200": {}}}},
+            },
+        }
+        responses = {
+            "http://h:8000/openapi.json": FakeResponse(200, openapi),
+            "http://h:8000/tts/voices": FakeResponse(200, {"data": [{"id": "nova"}]}),
+            "http://h:8000/tts": FakeResponse(200, "<html>docs</html>", "text/html"),
+        }
+
+        def fake_get(url, **kwargs):
+            del kwargs
+            return responses.get(url, FakeResponse())
+
+        with patch(
+            "pandrator.logic.tts_endpoint_discovery.requests.get",
+            side_effect=fake_get,
+        ):
+            result = tts_endpoint_discovery.discover_tts_endpoint("http://h:8000/tts")
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual("/tts", result["speech_path"])
+        self.assertFalse(result["route_assumed"])
+        self.assertEqual("high", result["confidence"])
+
     def test_ambiguous_tts_path_falls_back_to_speech_route_after_empty_prefix(self):
         responses = {
             "http://h:8000/v1/models": FakeResponse(

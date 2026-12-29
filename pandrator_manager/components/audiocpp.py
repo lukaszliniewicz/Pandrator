@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+import subprocess
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ..audio_cpp_inventory import load_audio_cpp_packages
 from ..audio_cpp_packages import (
@@ -19,6 +21,7 @@ from ..audio_cpp_packages import (
 )
 from ..context import ManagerContext
 from ..models import ComputeVariant
+from ..sizes import unpacked_archive_bytes
 from .host import (
     compute_choices,
     host_meets_glibc,
@@ -75,6 +78,10 @@ class AudioCppAsset:
     @property
     def url(self) -> str:
         return f"{self.release_base}/{self.name}"
+
+    @property
+    def unpacked_bytes(self) -> int:
+        return unpacked_archive_bytes(self.size_bytes, self.installed_bytes)
 
 
 MANUAL_MODEL_IDS = (
@@ -262,6 +269,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             ComputeVariant.VULKAN,
             minimum_glibc="2.38",
             size_bytes=95_517_504,
+            installed_bytes=249_133_077,
         ),
     ),
     # Best-effort Linux CUDA: upstream publishes only the
@@ -289,7 +297,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             kind=TOOLS_KIND,
             minimum_glibc="2.38",
             size_bytes=95_517_504,
-            installed_bytes=137_424_493,
+            installed_bytes=137_428_288,
         ),
     ),
     ("windows", "x86_64", ComputeVariant.CPU): (
@@ -325,6 +333,72 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
         ),
     ),
 }
+
+
+# Long enough for a device probe on a slow graphics driver, short enough not
+# to hold an installation.
+DEVICE_LIST_TIMEOUT_SECONDS = 30.0
+
+
+def list_devices(
+    executable: Path,
+    cwd: Path,
+    environment: Mapping[str, str] | None = None,
+    *,
+    timeout: float = DEVICE_LIST_TIMEOUT_SECONDS,
+) -> dict[str, Any] | None:
+    """Ask audio.cpp which backend devices this computer offers.
+
+    Returns None when the probe could not run or gave no usable answer, so a
+    caller can leave the usual start-time check to report the failure.
+    """
+
+    try:
+        completed = subprocess.run(
+            [str(executable), "--list-devices", "--json"],
+            cwd=str(cwd),
+            env=dict(environment) if environment is not None else None,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=timeout,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if completed.returncode != 0:
+        return None
+    text = (completed.stdout or "").strip()
+    payload: object = None
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            break
+    return payload if isinstance(payload, dict) else None
+
+
+def backend_has_device(payload: Mapping[str, Any] | None, backend: str) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    devices = payload.get("devices")
+    if not isinstance(devices, list):
+        return False
+    wanted = str(backend or "").strip().casefold()
+    return any(
+        isinstance(item, Mapping)
+        and str(item.get("backend") or "").strip().casefold() == wanted
+        for item in devices
+    )
 
 
 def model_package(package_id: str) -> AudioCppModelPackage:

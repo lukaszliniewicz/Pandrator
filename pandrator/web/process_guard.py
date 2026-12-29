@@ -55,32 +55,6 @@ def _liveness_record(directory: Path, worker_id: str, pid: int) -> Path:
     return directory / f"{_worker_digest(worker_id)}-{int(pid)}.json"
 
 
-def _process_is_current(payload: dict[str, Any]) -> bool:
-    """Return whether a marker still identifies the same live process."""
-    try:
-        pid = int(payload.get("pid") or 0)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if psutil is not None:
-        try:
-            if not psutil.pid_exists(pid):
-                return False
-            expected_create_time = payload.get("process_create_time")
-            if expected_create_time is None:
-                return True
-            actual_create_time = psutil.Process(pid).create_time()
-            return abs(float(expected_create_time) - float(actual_create_time)) <= 0.01
-        except (OSError, TypeError, ValueError, psutil.Error):
-            return False
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
-
-
 class WorkerLiveness:
     """Own this worker process's liveness record while it serves the queue.
 

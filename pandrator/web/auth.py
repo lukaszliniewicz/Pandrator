@@ -890,20 +890,3 @@ class AuthService:
             if token is None:
                 raise KeyError(token_id)
             token.revoked_at = utcnow()
-
-    def cleanup_expired_tokens(self, *, grace_days: int = 30) -> int:
-        cutoff = utcnow() - timedelta(days=max(1, int(grace_days)))
-        removed = 0
-        with self.database.session() as session:
-            tokens = list(
-                session.scalars(
-                    select(ApiToken).where(ApiToken.expires_at.is_not(None))
-                ).all()
-            )
-            for token in tokens:
-                expires_at = _aware(token.expires_at)
-                if expires_at is not None and expires_at < cutoff:
-                    session.delete(token)
-                    removed += 1
-        return removed
-

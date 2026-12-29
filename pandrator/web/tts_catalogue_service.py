@@ -703,12 +703,8 @@ class TtsCatalogueService:
                 service.update(discovery)
                 warning = catalogue.get("voice_catalogue_warning")
                 if warning:
+                    # An optional voice-list warning is not a synthesis outage.
                     self._mark_discovery_failure(service, key, warning, api_key)
-                    if unknown_online:
-                        service["online"] = False
-                        service["availability_reason"] = str(
-                            (service.get("catalogue") or {}).get("error") or ""
-                        )
                 else:
                     if unknown_online and catalogue:
                         service["online"] = True

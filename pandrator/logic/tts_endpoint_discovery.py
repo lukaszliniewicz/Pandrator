@@ -720,27 +720,45 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
             prefix_evidence,
             prefix_warnings,
         )
+
+        def try_route() -> dict[str, Any]:
+            route_base = _base_path_url(normalized_base_url)
+            route_prefix = urlparse(route_base).path.rstrip("/")
+            route_evidence: list[str] = []
+            route_warnings: list[str] = []
+            found = _discover_tts_endpoint_once(
+                normalized_base_url,
+                route_base,
+                route_prefix,
+                api_key,
+                route_evidence,
+                route_warnings,
+            )
+            found["evidence"].append(
+                f"Path {ambiguous_path} was taken as the speech route."
+            )
+            return found
+
         if _result_found_under_prefix(prefix_result, prefix_path):
+            if not prefix_result.get("route_assumed"):
+                prefix_result["evidence"].append(
+                    f"Path {ambiguous_path} was taken as a path prefix."
+                )
+                return prefix_result
+            # A documented route wins over an assumed prefix speech path.
+            route_result = try_route()
+            # Another speech route of the same server is not the one entered.
+            if (
+                route_result.get("success")
+                and not route_result.get("route_assumed")
+                and str(route_result.get("speech_path") or "").rstrip("/") == ambiguous_path
+            ):
+                return route_result
             prefix_result["evidence"].append(
                 f"Path {ambiguous_path} was taken as a path prefix."
             )
             return prefix_result
-        route_base = _base_path_url(normalized_base_url)
-        route_prefix = urlparse(route_base).path.rstrip("/")
-        route_evidence: list[str] = []
-        route_warnings: list[str] = []
-        route_result = _discover_tts_endpoint_once(
-            normalized_base_url,
-            route_base,
-            route_prefix,
-            api_key,
-            route_evidence,
-            route_warnings,
-        )
-        route_result["evidence"].append(
-            f"Path {ambiguous_path} was taken as the speech route."
-        )
-        return route_result
+        return try_route()
 
     base_path_url = _base_path_url(normalized_base_url)
     prefix_path = urlparse(base_path_url).path.rstrip("/")

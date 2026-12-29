@@ -39,6 +39,20 @@ from .handlers import FilesystemTaskHandler
 PRODUCT_COMPONENT = "pandrator"
 # A running task's reports are stored at most this often, or per full percent.
 PROGRESS_INTERVAL_SECONDS = 2.0
+# How long a download may receive nothing before the operation says so.
+PROGRESS_STALL_SECONDS = 20.0
+PROGRESS_STALL_TEXT = "Nothing received for 20 seconds. Trying again."
+# Tasks that wait on a download, where silence means a quiet network.
+_STALL_WATCHED_KINDS = frozenset(
+    {
+        "stage_component",
+        "stage_crispasr",
+        "stage_audio_cpp",
+        "download_release",
+        "ensure_runtime_tool",
+        "download_sentence_model",
+    }
+)
 
 
 class _TaskProgress:
@@ -50,6 +64,8 @@ class _TaskProgress:
         operation: OperationRecord,
         records: list[OperationTaskRecord],
         task_id: str,
+        *,
+        stall_seconds: float | None = None,
     ) -> None:
         self.engine = engine
         self.operation = operation
@@ -70,20 +86,47 @@ class _TaskProgress:
         self.stored_at = 0.0
         self.stored_percent = int(operation.progress * 100)
         self.stored_phase = ""
+        self._lock = threading.RLock()
+        self._stall_seconds = stall_seconds
+        self._last_activity = time.monotonic()
+        self._last_fraction: float | None = None
+        self._last_detail: str | None = None
+        self._last_normal_detail: str | None = None
+        self._stalled = False
+        self._closed = threading.Event()
+        self._watchdog: threading.Thread | None = None
+        if stall_seconds is not None and stall_seconds > 0:
+            self._watchdog = threading.Thread(
+                target=self._watch,
+                name="pandrator-task-progress-stall",
+                daemon=True,
+            )
+            self._watchdog.start()
 
-    def __call__(self, fraction: float | None, detail: str | None) -> None:
+    def _watch(self) -> None:
+        assert self._stall_seconds is not None
+        interval = min(0.5, max(0.02, self._stall_seconds / 10))
+        while not self._closed.wait(interval):
+            with self._lock:
+                if self._closed.is_set() or self._stalled:
+                    continue
+                if time.monotonic() - self._last_activity < self._stall_seconds:
+                    continue
+                self._last_normal_detail = self.operation.detail
+                self.operation.detail = PROGRESS_STALL_TEXT
+                self._stalled = True
+                self._store(force=True)
+
+    def _store(self, *, force: bool = False) -> None:
         operation = self.operation
-        if fraction is not None:
-            reached = self.base + self.share * min(max(fraction, 0.0), 1.0)
-            operation.progress = max(operation.progress, min(reached, 1.0))
-        operation.detail = detail[:300] if detail else None
         now = time.monotonic()
         percent = int(operation.progress * 100)
         # What is being done stands before the colon, how far it is after it.
         # A new phase may last minutes without another report.
         phase = (operation.detail or "").partition(":")[0]
         if (
-            now - self.stored_at < PROGRESS_INTERVAL_SECONDS
+            not force
+            and now - self.stored_at < PROGRESS_INTERVAL_SECONDS
             and percent == self.stored_percent
             and phase == self.stored_phase
         ):
@@ -99,6 +142,37 @@ class _TaskProgress:
         self.stored_percent = percent
         self.stored_phase = phase
 
+    def __call__(self, fraction: float | None, detail: str | None) -> None:
+        with self._lock:
+            operation = self.operation
+            bounded_detail = detail[:300] if detail else None
+            activity = (
+                fraction is not None
+                and (
+                    self._last_fraction is None
+                    or fraction > self._last_fraction
+                )
+            ) or bounded_detail != self._last_detail
+            if fraction is not None:
+                self._last_fraction = max(
+                    self._last_fraction if self._last_fraction is not None else 0.0,
+                    fraction,
+                )
+                reached = self.base + self.share * min(max(fraction, 0.0), 1.0)
+                operation.progress = max(operation.progress, min(reached, 1.0))
+            self._last_detail = bounded_detail
+            if activity:
+                self._last_activity = time.monotonic()
+            was_stalled = self._stalled
+            self._stalled = False
+            operation.detail = bounded_detail
+            self._store(force=was_stalled)
+
+    def close(self) -> None:
+        self._closed.set()
+        if self._watchdog is not None and self._watchdog.is_alive():
+            self._watchdog.join(timeout=1)
+
 
 def _task_weights(tasks: Iterable[TaskSpec]) -> dict[str, int]:
     """How much of an operation each task is, by the bytes it brings.
@@ -106,24 +180,52 @@ def _task_weights(tasks: Iterable[TaskSpec]) -> dict[str, int]:
     Pandrator and the engines with a Python of their own bring most of theirs
     when they first start. The estimate is with the task that fetches their
     source, which takes seconds, and the bar stood at its end from then on.
+    When a speech model is installed, though, the engine's model download uses
+    Pandrator's Python first, so those bytes count there.
     """
 
     tasks = tuple(tasks)
-    weights = {
-        task.id: max(1, task.estimated_download_bytes + task.estimated_disk_bytes)
-        for task in tasks
-    }
+    weights: dict[str, int] = {}
+    for task in tasks:
+        weight = max(
+            1,
+            task.estimated_download_bytes + task.estimated_disk_bytes,
+        )
+        declared = task.inputs.get("weight")
+        if type(declared) is int and declared > 0:
+            weight = max(weight, declared)
+        weights[task.id] = weight
     starts = {
         task.component_id: task.id
         for task in tasks
         if task.kind in {"validate_service", "start_application"}
     }
+    python_fetch = next(
+        (
+            task.id
+            for task in tasks
+            if task.kind == "stage_audio_cpp"
+            and (
+                (
+                    isinstance(task.inputs.get("model_changes"), dict)
+                    and bool(task.inputs["model_changes"].get("add"))
+                )
+                or bool(task.inputs.get("model_refreshes"))
+            )
+        ),
+        None,
+    )
     for task in tasks:
         start = starts.get(task.component_id)
         if task.kind == "stage_component" and start is not None:
             later = weights[task.id] * 9 // 10
             weights[task.id] -= later
-            weights[start] += later
+            target = (
+                python_fetch
+                if task.component_id == "pandrator" and python_fetch is not None
+                else start
+            )
+            weights[target] += later
     return weights
 
 
@@ -354,7 +456,8 @@ class OperationEngine:
                     continue
                 if task_record.state == TaskState.SUCCEEDED:
                     continue
-                cancellation.raise_if_requested()
+                if not self._library_upgraded(execution):
+                    cancellation.raise_if_requested()
                 self._assert_dependencies(task_record, current_records, left_out)
                 try:
                     self._run_task(execution, task_record)
@@ -403,7 +506,8 @@ class OperationEngine:
                         completed_record.result,
                     )
                     return
-            cancellation.raise_if_requested()
+            if not self._library_upgraded(execution):
+                cancellation.raise_if_requested()
             operation.state = OperationState.SUCCEEDED
             operation.progress = 1.0
             operation.current_task_id = None
@@ -467,6 +571,20 @@ class OperationEngine:
                     "Could not persist success event for operation %s",
                     operation.id,
                 )
+
+    @staticmethod
+    def _library_upgraded(execution: OperationTaskContext) -> bool:
+        """Whether a finished release activation already upgraded the library.
+
+        After that point a cancel request has nothing left to undo: the old
+        release could not open the upgraded library, so the operation finishes
+        as succeeded instead of reporting a cancellation that kept the new
+        release.
+        """
+        return any(
+            isinstance(result, dict) and result.get("library_upgraded") is True
+            for result in execution.prior_results.values()
+        )
 
     @staticmethod
     def _left_out(operation: OperationRecord) -> dict[str, dict[str, Any]]:
@@ -619,17 +737,24 @@ class OperationEngine:
             component_id=record.task.component_id,
         )
         result: dict = {}
-        execution.report_progress = _TaskProgress(
+        progress = _TaskProgress(
             self,
             operation,
             self.store.operation_tasks(operation.id),
             record.task.id,
+            stall_seconds=(
+                PROGRESS_STALL_SECONDS
+                if record.task.kind in _STALL_WATCHED_KINDS
+                else None
+            ),
         )
+        execution.report_progress = progress
         try:
             result = self.task_handler.execute(execution, record.task)
             if self.fault_injector is not None:
                 self.fault_injector(operation, record.task, result)
         except Exception as error:
+            progress.close()
             operation.detail = None
             finished = self._now()
             self.store.update_operation_task(
@@ -652,8 +777,12 @@ class OperationEngine:
                 component_id=record.task.component_id,
             )
             raise
+        progress.close()
         operation.detail = None
         finished = self._now()
+        keep_installation = bool(
+            isinstance(result, dict) and result.get("keep_installation")
+        )
         self.store.update_operation_task(
             operation.id,
             record.task.id,
@@ -662,6 +791,7 @@ class OperationEngine:
             result=result,
             started_at=now,
             finished_at=finished,
+            consume_cancellation=keep_installation,
         )
         self._event(
             operation,

@@ -80,12 +80,14 @@ class _Supervisor:
     def unregister(self, service_id: str) -> ManagedProcessSpec | None:
         return self.specs.pop(service_id, None)
 
-    def start(self, service_id: str, *, cancellation=None):
+    def start(self, service_id: str, *, cancellation=None, stoppable=True):
         if self.fail_start is not None:
             raise self.fail_start
         spec = self.specs[service_id]
         for dependency in spec.dependencies:
-            self.start(dependency, cancellation=cancellation)
+            self.start(
+                dependency, cancellation=cancellation, stoppable=stoppable
+            )
         self.started.append(service_id)
         self.running.add(service_id)
         return self.snapshot()[0]

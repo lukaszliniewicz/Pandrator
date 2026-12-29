@@ -1,4 +1,5 @@
 import type { TtsDiscovery, TtsService } from './api-models';
+import { withChanges } from './service-changes';
 
 // Saved speech services are told apart by their id alone. Several services use
 // one address by default (XTTS, VoxCPM and FishS2 all use 127.0.0.1:8020), so
@@ -166,18 +167,20 @@ export function editedRecord(
   service: TtsService,
   changes: Partial<TtsService>
 ): TtsService {
-  const saved = recordById(records, service.id);
-  if (saved) return { ...saved, ...changes };
-  return {
+  const saved: TtsService = recordById(records, service.id) ?? {
     id: service.id,
     name: service.name,
     kind: service.kind,
     provider: service.provider,
     adapter: service.adapter,
     api_base: service.api_base,
-    connection_mode: service.connection_mode ?? 'external',
-    ...changes
+    connection_mode: service.connection_mode ?? 'external'
   };
+  // The server takes saved settings as a whole, so the first ones are complete.
+  const base = changes.settings
+    ? { ...saved, settings: saved.settings ?? service.settings }
+    : saved;
+  return withChanges<TtsService>(base, changes);
 }
 
 // The record that a switch between external and managed-local writes for one

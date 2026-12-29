@@ -28,6 +28,7 @@ from .models import (
 )
 from .network import EndpointExposure
 from .releases.bundles import active_release_bundle
+from .tls import ca_bundle_environment
 
 PANDRATOR_API_SERVICE = "pandrator.api"
 PANDRATOR_MCP_SERVICE = "pandrator.mcp"
@@ -298,6 +299,7 @@ def pandrator_runtime_specs(
         "PANDRATOR_MANAGER_DESCRIPTOR": str(layout.descriptor),
         "PANDRATOR_MANAGER_CREDENTIAL": str(layout.credential),
         "PANDRATOR_WORKSPACE": str(layout.workspace),
+        **ca_bundle_environment({**os.environ, **(preferences or {})}),
         **(preferences or {}),
         "PANDRATOR_EXPECTED_WORKERS": worker_count,
     }
@@ -513,6 +515,7 @@ def component_runtime_spec(
         "HF_HOME": str(layout.cache / "huggingface"),
         "PIP_CACHE_DIR": str(layout.cache / "pip"),
         **pixi_environment(layout),
+        **ca_bundle_environment(os.environ),
         "PANDRATOR_MODELS_DIR": str(layout.data / "models"),
     }
 

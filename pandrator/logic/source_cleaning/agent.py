@@ -34,7 +34,7 @@ def _agent_usage_summary(
     except (TypeError, ValueError):
         cost = 0.0
     try:
-        call_count = int(usage.get("call_count") or 0)
+        call_count = int(usage.get("provider_response_count") or usage.get("call_count") or 0)
     except (TypeError, ValueError):
         call_count = 0
     tokens = {
@@ -809,6 +809,9 @@ def _record_llm_call(
 
     totals = result.llm_usage
     totals["call_count"] = int(totals.get("call_count") or 0) + 1
+    totals["provider_response_count"] = int(
+        totals.get("provider_response_count") or 0
+    ) + llm_handler.usage_response_count(usage)
     totals["request_context_chars_total"] = (
         int(totals.get("request_context_chars_total") or 0) + call["request_context_chars"]
     )

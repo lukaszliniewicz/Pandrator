@@ -258,7 +258,15 @@ test('passages that were read at the second attempt can be changed and saved', a
       }
       return route.fulfill(
         readable
-          ? { json: PASSAGE_DEFAULTS_BODY }
+          ? {
+              json: {
+                ...PASSAGE_DEFAULTS_BODY,
+                effective: {
+                  ...PASSAGE_DEFAULTS_BODY.effective,
+                  preferred_chars: 190
+                }
+              }
+            }
           : { status: 500, json: { error: { message: 'The disk is slow.' } } }
       );
     }
@@ -268,9 +276,11 @@ test('passages that were read at the second attempt can be changed and saved', a
   readable = true;
   await dialog.getByRole('button', { name: 'Read them again' }).click();
   await expect(dialog.getByText('The disk is slow.')).toHaveCount(0);
-  await dialog
-    .getByLabel('Preferred passage size (soft)', { exact: true })
-    .fill('200');
+  const preferred = dialog.getByLabel('Preferred passage size (soft)', {
+    exact: true
+  });
+  await expect(preferred).toHaveValue('190');
+  await preferred.fill('200');
   await dialog.getByRole('button', { name: 'Save settings' }).click();
   await expect.poll(() => saved?.value?.preferred_chars).toBe(200);
 });

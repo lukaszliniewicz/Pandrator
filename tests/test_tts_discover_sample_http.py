@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.logic import tts_discovery_sample
+from pandrator.logic import tts_discovery_sample, tts_handler
 from pandrator.web import models as m
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
@@ -387,6 +387,127 @@ def test_sample_rejects_invalid_bodies_without_sending_a_request(case):
     assert seen == []
 
 
+@pytest.mark.parametrize("step", (1024, 1))
+def test_sample_deadline_holds_until_the_last_byte(case, monkeypatch, step):
+    monkeypatch.setattr(tts_discovery_sample, "TTS_DISCOVER_SAMPLE_TIMEOUT_SECONDS", 1)
+    audio = wav_bytes()
+
+    def responder(handler, _record, _stop):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "audio/wav")
+        handler.send_header("Content-Length", str(len(audio)))
+        handler.end_headers()
+        for offset in range(0, len(audio), step):
+            try:
+                handler.wfile.write(audio[offset : offset + step])
+                handler.wfile.flush()
+            except OSError:
+                return
+            time.sleep(0.35)
+
+    with sample_server(responder) as (server, _seen, _stop):
+        started = time.monotonic()
+        response = case.client.post(
+            SAMPLE_PATH,
+            json=sample_body(f"http://127.0.0.1:{server.server_port}"),
+            headers={"X-CSRF-Token": case.csrf},
+        )
+        elapsed = time.monotonic() - started
+
+    assert response.status_code == 502
+    assert "timed out" in response.get_json()["error"]["message"]
+    assert elapsed < 3
+
+
+def test_sample_never_sends_a_key_to_another_address(case):
+    def responder(handler, _record, _stop):
+        send_bytes(handler, 200, wav_bytes(), "audio/wav")
+
+    with (
+        sample_server(responder) as (entered, seen, _stop),
+        sample_server(responder) as (elsewhere, elsewhere_seen, _stop),
+    ):
+        entered_url = f"http://127.0.0.1:{entered.server_port}"
+        other_url = f"http://127.0.0.1:{elsewhere.server_port}/v1/audio/speech"
+        response = case.client.post(
+            SAMPLE_PATH,
+            json=sample_body(entered_url, api_key=SECRET, speech_path=other_url),
+            headers={"X-CSRF-Token": case.csrf},
+        )
+
+    assert response.status_code == 502
+    message = response.get_json()["error"]["message"]
+    assert entered_url in message
+    assert other_url in message
+    assert seen == []
+    assert elsewhere_seen == []
+
+
+def test_sample_refuses_an_https_to_http_downgrade(case):
+    def responder(handler, _record, _stop):
+        send_bytes(handler, 200, wav_bytes(), "audio/wav")
+
+    with sample_server(responder) as (server, seen, _stop):
+        entered_url = "https://speech.example.invalid"
+        downgraded_url = f"http://127.0.0.1:{server.server_port}/v1/audio/speech"
+        response = case.client.post(
+            SAMPLE_PATH,
+            json=sample_body(entered_url, api_key=SECRET, speech_path=downgraded_url),
+            headers={"X-CSRF-Token": case.csrf},
+        )
+
+    assert response.status_code == 502
+    message = response.get_json()["error"]["message"]
+    assert entered_url in message
+    assert downgraded_url in message
+    assert seen == []
+
+
+def test_sample_never_takes_googles_own_route(case, monkeypatch):
+    calls = []
+
+    def native(_payload, endpoint, **_kwargs):
+        calls.append(endpoint)
+        return object()
+
+    monkeypatch.setattr(tts_handler, "_request_gemini_native_audio", native)
+    response = case.client.post(
+        SAMPLE_PATH,
+        json=sample_body(
+            tts_handler.GEMINI_AUDIO_BASE_URL, api_key="synthetic-google-key", provider="gemini"
+        ),
+        headers={"X-CSRF-Token": case.csrf},
+    )
+
+    assert response.status_code == 502
+    assert (
+        "Gemini is a service of its own in the list"
+        in response.get_json()["error"]["message"]
+    )
+    assert calls == []
+
+
+def test_sample_redacts_a_key_split_across_the_detail_cut(case):
+    key = "prefix-of-a-long-synthetic-sample-key-" + "Z" * 40
+    detail = "x" * 975 + key
+
+    def responder(handler, _record, _stop):
+        body = json.dumps({"error": {"message": detail}}).encode()
+        send_bytes(handler, 401, body, "application/json")
+
+    with sample_server(responder) as (server, _seen, _stop):
+        response = case.client.post(
+            SAMPLE_PATH,
+            json=sample_body(f"http://127.0.0.1:{server.server_port}", api_key=key),
+            headers={"X-CSRF-Token": case.csrf},
+        )
+
+    assert response.status_code == 502
+    text = response.get_data(as_text=True)
+    assert key[:20] not in text
+    assert key not in text
+
+
 @pytest.mark.parametrize(
     ("data", "media_type"),
     [
@@ -400,3 +521,22 @@ def test_sample_rejects_invalid_bodies_without_sending_a_request(case):
 def test_sample_sniffs_supported_audio_formats(data, media_type):
     assert tts_discovery_sample._sniff_audio_media_type(data) == media_type
     assert tts_discovery_sample._sniff_audio_media_type(b"not audio") == ""
+
+
+@pytest.mark.parametrize(
+    ("entered", "speech_path", "same"),
+    [
+        ("https://voice.example", "https://voice.example:443/tts", True),
+        ("http://voice.example:80", "http://voice.example/tts", True),
+        ("https://voice.example", "https://voice.example:8443/tts", False),
+        ("https://voice.example", "http://voice.example/tts", False),
+    ],
+)
+def test_a_port_that_goes_without_saying_is_the_same_server(entered, speech_path, same):
+    from pandrator.logic.tts_discovery_sample import SpeechSampleError, _validate_sample_url
+
+    if same:
+        assert _validate_sample_url(entered, speech_path) == speech_path
+    else:
+        with pytest.raises(SpeechSampleError, match="another server"):
+            _validate_sample_url(entered, speech_path)

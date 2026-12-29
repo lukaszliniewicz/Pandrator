@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from typing import Any, Mapping
+from urllib.parse import urlparse
 
 import requests
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 
 from . import tts_handler
 from .tts_io_policy import redact_tts_diagnostic
-from .tts_retry import TtsRetryBudgetExceeded, retry_budget_scope
+from .tts_retry import TtsRetryBudgetExceeded, current_retry_budget, retry_budget_scope
 
 TTS_DISCOVER_SAMPLE_TIMEOUT_SECONDS = 90
 TTS_DISCOVER_SAMPLE_MAX_BYTES = 20 * 1024 * 1024
@@ -80,7 +82,26 @@ def _sniff_audio_media_type(data: bytes) -> str:
     return ""
 
 
-def _audio_response_error_detail(body: bytes, content_type: str) -> str:
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    parsed = urlparse(url)
+    return (
+        parsed.scheme,
+        parsed.hostname,
+        parsed.port or {"http": 80, "https": 443}.get(parsed.scheme),
+    )
+
+
+def _validate_sample_url(base_url: str, speech_path: str) -> str:
+    sample_url = tts_handler._configured_endpoint_url(base_url, speech_path)
+    if _origin(sample_url) != _origin(str(base_url or "").strip()):
+        raise SpeechSampleError(
+            f"The speech address {sample_url} leads to another server than "
+            f"{base_url}, so nothing was sent to it."
+        )
+    return sample_url
+
+
+def _audio_response_error_detail(body: bytes, content_type: str, api_key: str = "") -> str:
     text = body.decode("utf-8", errors="replace")
     detail: Any = ""
     if "json" in content_type.lower() or text.lstrip().startswith(("{", "[")):
@@ -100,7 +121,17 @@ def _audio_response_error_detail(body: bytes, content_type: str) -> str:
         detail = text if not text.lstrip().startswith(("<", "{", "[")) else ""
     if not isinstance(detail, str):
         detail = ""
-    return " ".join(redact_tts_diagnostic(detail).split())[:1000]
+    safe_detail = " ".join(redact_tts_diagnostic(detail).split())
+    if api_key:
+        safe_detail = safe_detail.replace(api_key, "[REDACTED]")
+    return safe_detail[:1000]
+
+
+def _limit_next_read(response: requests.Response, seconds: float) -> None:
+    try:
+        response.raw._fp.fp.raw._sock.settimeout(seconds)
+    except (AttributeError, OSError):
+        pass  # Without its socket, the timeout of the request itself holds.
 
 
 def _read_bounded_response(response: requests.Response) -> bytes:
@@ -113,11 +144,27 @@ def _read_bounded_response(response: requests.Response) -> bytes:
         if len(content) > limit:
             raise SpeechSampleError(_SAMPLE_TOO_LARGE)
         return content
+    budget = current_retry_budget()
     chunks: list[bytes] = []
     total = 0
-    for chunk in response.iter_content(chunk_size=64 * 1024):
+    while True:
+        if budget is not None:
+            remaining = budget.remaining_seconds(start=True)
+            if remaining <= 0:
+                raise SpeechSampleError(_SAMPLE_TIMED_OUT)
+            _limit_next_read(response, remaining)
+        try:
+            # One packet at a time, so that a server which sends its answer byte by
+            # byte cannot outlive the deadline either.
+            chunk = response.raw.read1(64 * 1024, decode_content=True)
+        except ReadTimeoutError as error:
+            raise SpeechSampleError(_SAMPLE_TIMED_OUT) from error
+        except HTTPError as error:
+            raise SpeechSampleError(
+                f"Could not read the service's answer: {error}"
+            ) from error
         if not chunk:
-            continue
+            break
         total += len(chunk)
         if total > limit:
             raise SpeechSampleError(_SAMPLE_TOO_LARGE)
@@ -138,6 +185,7 @@ def request_speech_sample(
     voice: str,
     text: str,
 ) -> SpeechSampleResult:
+    _validate_sample_url(base_url, speech_path)
     settings = _sample_settings(
         base_url=base_url,
         api_key=api_key,
@@ -150,6 +198,7 @@ def request_speech_sample(
         voice=voice,
     )
     timeout = TTS_DISCOVER_SAMPLE_TIMEOUT_SECONDS
+    response = None
     try:
         with retry_budget_scope(timeout):
             response = tts_handler._request_openai_compatible_audio(
@@ -158,9 +207,10 @@ def request_speech_sample(
                 single_request=True,
                 stream=True,
             )
-    except TtsRetryBudgetExceeded as error:
-        raise SpeechSampleError(_SAMPLE_TIMED_OUT) from error
-    except requests.exceptions.Timeout as error:
+            status = int(response.status_code)
+            content_type = str(response.headers.get("Content-Type") or "")
+            body = _read_bounded_response(response)
+    except (TtsRetryBudgetExceeded, requests.exceptions.Timeout) as error:
         raise SpeechSampleError(_SAMPLE_TIMED_OUT) from error
     except requests.exceptions.RequestException as error:
         raise SpeechSampleError(f"Could not reach the service: {error}") from error
@@ -170,28 +220,17 @@ def request_speech_sample(
         raise SpeechSampleError(
             str(error) or "The service could not produce a sample."
         ) from error
-    try:
-        status = int(response.status_code)
-        content_type = str(response.headers.get("Content-Type") or "")
-        body = _read_bounded_response(response)
-    except SpeechSampleError:
-        raise
-    except requests.exceptions.Timeout as error:
-        raise SpeechSampleError(_SAMPLE_TIMED_OUT) from error
-    except requests.exceptions.RequestException as error:
-        raise SpeechSampleError(
-            f"Could not read the service's answer: {error}"
-        ) from error
     finally:
-        response.close()
+        if response is not None:
+            response.close()
     if status != 200:
-        detail = _audio_response_error_detail(body, content_type)
+        detail = _audio_response_error_detail(body, content_type, api_key)
         if detail:
             raise SpeechSampleError(f"The service answered {status}: {detail}")
         raise SpeechSampleError(f"The service answered {status}.")
     media_type = _sniff_audio_media_type(body)
     if not media_type:
-        detail = _audio_response_error_detail(body, content_type)
+        detail = _audio_response_error_detail(body, content_type, api_key)
         if detail:
             raise SpeechSampleError(f"The service answered 200: {detail}")
         raise SpeechSampleError(

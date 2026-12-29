@@ -63,7 +63,7 @@ class SentenceSegmenterTests(unittest.TestCase):
     @patch("pandrator.logic.sentence_segmenter._create_segmenter", side_effect=RuntimeError("missing"))
     def test_returns_none_when_runtime_is_unavailable(self, _create_segmenter):
         self.assertIsNone(sentence_segmenter.split_text("One. Two."))
-        self.assertFalse(sentence_segmenter.is_available())
+        self.assertIsNone(sentence_segmenter._get_segmenter())
 
     def test_a_failed_model_is_tried_again_after_a_minute(self):
         stand_in = MagicMock()
@@ -151,7 +151,7 @@ class ScalarSentenceBoundaryContractTests(unittest.TestCase):
                 segmenter.predict_proba.return_value = [0.1, 0.8]
                 self.assertEqual([0.1, 0.8],
                                  sentence_segmenter.predict_boundaries("A.")["probabilities"])
-        self.assertTrue(sentence_segmenter.is_available())
+        self.assertIsNotNone(sentence_segmenter._get_segmenter())
         create_segmenter.assert_called_once_with()
 
     @patch("pandrator.logic.sentence_segmenter._create_segmenter")

@@ -138,10 +138,6 @@ def _font_choice(settings: dict, language: str) -> tuple[Path, int, str]:
     )
 
 
-def _font_path(settings: dict, language: str) -> Path:
-    return _font_choice(settings, language)[0]
-
-
 def prepare_book_layout(settings: dict, text: str, language: str) -> BookLayout:
     validate_book_settings(settings)
     options = {**BOOK_DEFAULTS, **settings}
@@ -318,7 +314,10 @@ def render_book_video(
         if before_io is not None:
             before_io()
         write_book_ass(cues, ass, options, layout, title)
-        filter_value = f"subtitles=filename='{escape_ffmpeg_subtitles_filter_path(str(ass))}':fontsdir='{escape_ffmpeg_subtitles_filter_path(str(fonts))}'"
+        filter_value = (
+            f"subtitles=filename={escape_ffmpeg_subtitles_filter_path(str(ass))}"
+            f":fontsdir={escape_ffmpeg_subtitles_filter_path(str(fonts))}"
+        )
         duration = f"{duration_ms / 1000:.3f}"
         command = [
             ffmpeg,

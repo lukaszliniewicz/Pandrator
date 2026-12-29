@@ -3,6 +3,7 @@ import logging
 import math
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable, cast
@@ -286,13 +287,18 @@ class ChatCompletionResult:
         return asdict(self)
 
 
-def _result_response_count(result: ChatCompletionResult) -> int:
-    usage = result.usage if isinstance(result.usage, dict) else {}
+def usage_response_count(usage: Any) -> int:
+    """Return the physical number of provider responses a usage record reports."""
+    values = usage if isinstance(usage, dict) else {}
     try:
-        count = int(usage.get("provider_response_count") or 0)
+        count = int(values.get("provider_response_count") or 0)
     except (TypeError, ValueError):
         count = 0
     return count if count > 0 else 1
+
+
+def _result_response_count(result: ChatCompletionResult | str) -> int:
+    return usage_response_count(getattr(result, "usage", None))
 
 
 def _result_usage_tokens(usage: Any) -> dict[str, Any]:
@@ -392,10 +398,11 @@ def sum_completion_results(
         except (TypeError, ValueError):
             pass
         for key, value in _result_usage_tokens(item.usage).items():
-            if isinstance(value, float):
-                tokens[key] = float(tokens.get(key) or 0.0) + value
+            previous = tokens.get(key)
+            if isinstance(value, float) or isinstance(previous, float):
+                tokens[key] = float(previous or 0.0) + float(value)
             else:
-                tokens[key] = int(tokens.get(key) or 0) + int(value)
+                tokens[key] = int(previous or 0) + int(value)
         for source in _result_cost_sources(item):
             if source not in sources:
                 sources.append(source)
@@ -431,6 +438,28 @@ def carry_completion_usage(
         except Exception:
             pass
     return combined
+
+
+def merge_failed_worker_usage(
+    primary: BaseException,
+    failures: Iterable[BaseException],
+) -> BaseException:
+    """Fold each failed worker's partial result into the error that propagates."""
+    primary_result = getattr(primary, "result", None)
+    partials: list[ChatCompletionResult] = []
+    seen: set[int] = set()
+    for error in failures:
+        partial = getattr(error, "result", None)
+        if (
+            isinstance(partial, ChatCompletionResult)
+            and partial is not primary_result
+            and id(partial) not in seen
+        ):
+            seen.add(id(partial))
+            partials.append(partial)
+    if partials:
+        carry_completion_usage(primary, sum_completion_results(partials))
+    return primary
 
 
 def interrupted_error(
@@ -836,16 +865,6 @@ def _resolve_api_key(provider_config: dict[str, Any]) -> str:
         return explicit
     api_key_env = str(provider_config.get("api_key_env") or "").strip()
     return os.getenv(api_key_env, "").strip() if api_key_env else ""
-
-
-def _is_local_base_url(api_base: str | None) -> bool:
-    normalized = _normalize_base_url(api_base).lower()
-    if not normalized:
-        return False
-    return any(
-        normalized.startswith(f"http://{host}") or normalized.startswith(f"https://{host}")
-        for host in LOCAL_BASE_URL_HOSTS
-    )
 
 
 def _common_provider_env(provider_key: str) -> str:

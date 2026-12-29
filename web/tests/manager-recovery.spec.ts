@@ -332,11 +332,21 @@ test('a first installation says which extra it went on without', async ({
       id: 'retry-plan',
       digest: 'retry-digest',
       kind: 'install',
+      desired: { pandrator: { present: true } },
       tasks: [],
       warnings: [],
       confirmations: [],
-      estimated_download_bytes: 0,
-      estimated_disk_bytes: 0
+      impacts: {
+        downloads: [
+          {
+            id: 'sentence-model',
+            label: 'Finding sentences in 85 languages',
+            bytes: 565_385_439
+          }
+        ]
+      },
+      estimated_download_bytes: 565_385_439,
+      estimated_disk_bytes: 565_385_439
     });
   });
   await page.goto('/recovery');
@@ -359,7 +369,7 @@ test('a first installation says which extra it went on without', async ({
     'Everything else is installed. The connection was interrupted'
   );
   await expect(
-    failure.getByRole('button', { name: 'Download diagnostics' })
+    failure.getByRole('button', { name: 'Save a report for support' })
   ).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/recovery');
   await failure.getByRole('button', { name: 'Try again' }).click();
@@ -369,6 +379,9 @@ test('a first installation says which extra it went on without', async ({
   // The answer comes after the request: before it there is nothing to close.
   const plan = page.locator('#plan-dialog');
   await expect(plan).toBeVisible();
+  await expect(plan).toContainText(
+    /Also downloaded once: Finding sentences in 85 languages \(\d+ MB\)/
+  );
   await page.keyboard.press('Escape');
   await expect(plan).toBeHidden();
 
@@ -471,7 +484,9 @@ test('the page says what happens when Pandrator is removed', async ({
         confirmations: [],
         estimated_download_bytes: 0,
         estimated_disk_bytes: 0,
-        impacts: { uninstall: { purge_data: false } }
+        impacts: {
+          uninstall: { purge_data: false, data_path: '/home/me/Pandrator/data' }
+        }
       },
       'Uninstall Pandrator'
     );
@@ -482,6 +497,7 @@ test('the page says what happens when Pandrator is removed', async ({
     .click();
   const panel = page.locator('#active-operation');
   await expect(panel).toContainText('Pandrator is being removed');
+  await expect(panel).toContainText('stay on this computer, in /home/me/');
   await expect(panel).toContainText('open the Manager again');
   await expect(
     panel.getByRole('button', { name: 'Cancel safely' })
@@ -1091,10 +1107,139 @@ test('what is chosen for an engine stays until it is applied', async ({
 
   // Pandrator itself, with all projects, is removed on the Manager's page.
   await expect(
-    page.getByRole('heading', { name: 'Uninstall Pandrator' })
+    page.getByRole('heading', { name: 'Uninstall, or import an old version' })
   ).toBeVisible();
   await expect(page.getByText('Also delete my projects')).toHaveCount(0);
   await expect(page.getByText('Open setup / recovery')).toBeVisible();
+});
+
+test('a choice still open here is fitted to what was installed elsewhere meanwhile', async ({
+  page
+}) => {
+  const version = (id: string) => ({
+    id,
+    label: 'Second model',
+    model_info: {
+      id,
+      label: 'Second model',
+      family: 'second',
+      category: 'tts' as const,
+      capabilities: ['tts']
+    }
+  });
+  const audioCpp = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  audioCpp.definition.models = [
+    { ...version('first_q8_0'), label: 'First model' },
+    version('second_q4_0'),
+    version('second_q8_0')
+  ];
+  audioCpp.desired.options = { models: ['first_q8_0'] };
+  audioCpp.inspection.installed_model_ids = ['first_q8_0'];
+  const crisp = component('crispasr', 'CrispASR', 'stt.crispasr');
+  const choice = (value: string, engines?: string[]) => ({
+    value,
+    label: value,
+    ...(engines ? { requires: { engine: engines } } : {})
+  });
+  crisp.definition.install_options = [
+    {
+      key: 'engine',
+      label: 'Engine',
+      state_field: 'options',
+      default: 'parakeet',
+      choices: ['parakeet', 'whisper', 'moss'].map((value) => choice(value))
+    },
+    {
+      key: 'precision',
+      label: 'Precision',
+      state_field: 'quantization',
+      default: 'q8_0',
+      choices: [choice('q8_0'), choice('q5_0', ['whisper'])]
+    }
+  ];
+  crisp.desired.options = { engine: 'parakeet' };
+  crisp.desired.quantization = 'q8_0';
+  crisp.inspection.resolved.options = { engine: 'parakeet' };
+  crisp.inspection.resolved.quantization = 'q8_0';
+  const kokoro = component('kokoro', 'Kokoro', 'tts.kokoro');
+  const kokoroService: RuntimeService = {
+    id: 'tts.kokoro',
+    component_id: 'kokoro',
+    desired_running: false,
+    endpoint: 'http://127.0.0.1:9',
+    process: null,
+    health: { state: 'stopped', service_id: 'tts.kokoro' }
+  };
+  const planned: Array<Record<string, unknown>> = [];
+  await page.route('**/api/v1/manager/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/manager/status')
+      return fulfillJson(route, {
+        available: true,
+        configured: true,
+        status: { configuration_revision: 3, active_operation_id: null }
+      });
+    if (path === '/api/v1/manager/components')
+      return fulfillJson(route, { items: [audioCpp, crisp, kokoro] });
+    if (path === '/api/v1/manager/services')
+      return fulfillJson(route, { items: [kokoroService] });
+    if (path === '/api/v1/manager/releases')
+      return fulfillJson(route, { current: {}, items: [] });
+    if (path === '/api/v1/manager/runtime/start') {
+      kokoroService.desired_running = true;
+      kokoroService.process = { pid: 1 };
+      kokoroService.health.state = 'healthy';
+      return fulfillJson(route, {});
+    }
+    if (path === '/api/v1/manager/plans') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      planned.push(body);
+      return fulfillJson(route, {
+        id: 'plan',
+        digest: 'digest',
+        kind: body.kind,
+        desired: body.desired,
+        tasks: [{ id: 'one', label: 'Do it', kind: 'x' }],
+        preflight: [],
+        warnings: [],
+        confirmations: [],
+        estimated_download_bytes: 0,
+        estimated_disk_bytes: 0
+      });
+    }
+    return fulfillJson(route, {});
+  });
+  await signIn(page);
+  await page.goto('/providers?tab=local');
+  const audioCard = page.locator('#component-audio_cpp');
+  const crispCard = page.locator('#component-crispasr');
+  await audioCard.getByLabel('I want').selectOption({ label: 'Everything' });
+  const second = audioCard.getByRole('checkbox', { name: /Second model/ });
+  await second.check();
+  await audioCard.getByText('Details', { exact: true }).last().click();
+  await audioCard
+    .getByRole('combobox', { name: 'Version' })
+    .selectOption('second_q4_0');
+  await crispCard.getByLabel('Engine').selectOption('whisper');
+  await crispCard.getByLabel('Precision').selectOption('q5_0');
+
+  // Somebody else installs the other version and another engine.
+  audioCpp.inspection.installed_model_ids = ['first_q8_0', 'second_q8_0'];
+  crisp.desired.options = { engine: 'moss' };
+  const kokoroCard = page.locator('#component-kokoro');
+  await kokoroCard.getByRole('button', { name: 'Start' }).click();
+  await expect(kokoroCard.getByText('Running')).toBeVisible();
+  await expect(crispCard.getByLabel('Engine')).toHaveValue('moss');
+  await expect(crispCard.getByLabel('Precision')).toHaveValue('q8_0');
+
+  await audioCard.getByRole('button', { name: 'Apply model changes' }).click();
+  await expect.poll(() => planned.length).toBe(1);
+  expect(planned[0]).toMatchObject({
+    desired: {
+      audio_cpp: { options: { models: ['first_q8_0', 'second_q4_0'] } }
+    }
+  });
 });
 
 test('Pandrator reviews eligible local updates as one exact batch plan', async ({
@@ -1169,6 +1314,8 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
         estimated_disk_bytes: 0
       });
     } else if (path.startsWith('/api/v1/manager/operations')) {
+      kokoro.inspection.installed_revision =
+        'fedcba9876543210fedcba9876543210fedcba98';
       await fulfillJson(route, {
         id: 'batch',
         kind: 'update',
@@ -1227,6 +1374,7 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Update 2 engines' }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(card.getByText('rev fedcba98', { exact: true })).toBeVisible();
   // The update kept what the engine ran on, so the choice still waits.
   await expect(batchButton).toBeEnabled();
   await expect(device).toHaveValue('cuda');

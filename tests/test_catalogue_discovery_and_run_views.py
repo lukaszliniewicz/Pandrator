@@ -288,6 +288,31 @@ def test_discovery_failure_preserves_health_and_redacts_catalogue_error(app_case
     assert health.call_count == discovery.call_count == 1
 
 
+def test_optional_voice_discovery_warning_keeps_commercial_health_unknown(app_case, monkeypatch):
+    _client, _headers, services = app_case
+    config = configure_old_native(services)
+    with services["database"].session() as session:
+        workspace_id = initial_personal_workspace(session).id
+        session.get(WorkspaceSetting, (workspace_id, "services.tts")).value_json = config
+    catalogue = services["tts_catalogue"]
+    monkeypatch.setattr(
+        catalogue.providers, "health", Mock(return_value=TtsHealth(None, None))
+    )
+    monkeypatch.setattr(
+        catalogue.providers,
+        "enrich_catalog",
+        Mock(return_value={"voice_catalogue_warning": "Some voices could not be listed."}),
+    )
+
+    fresh, _ = catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
+    row = fresh["services"][0]
+    assert row["online"] is None
+    assert row["available"] is None
+    assert not row["availability_reason"]
+    assert row["voice_catalogue_warning"] == "Some voices could not be listed."
+    assert row["catalogue"]["complete"] is False
+
+
 @pytest.mark.parametrize(
     ("provenance", "available", "expected"),
     [

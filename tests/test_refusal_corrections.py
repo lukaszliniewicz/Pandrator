@@ -253,6 +253,179 @@ def test_dubbing_retains_usage_from_earlier_protocol_attempts(stage):
     assert spent.usage["provider_response_count"] == 3
 
 
+@pytest.mark.parametrize("stage", ["correction", "translation"])
+def test_dubbing_partial_summary_counts_provider_responses(stage):
+    from pandrator.logic.dubbing import llm_correction, llm_translation
+    from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+    srt = "1\n00:00:01,000 --> 00:00:02,000\nHello world.\n"
+    provider = {
+        "id": "lm",
+        "name": "lm",
+        "provider": "openai",
+        "api_base": "http://127.0.0.1:9/v1",
+        "api_key": "sk-testkey-123456",
+        "is_custom": True,
+        "models": ["m"],
+    }
+    settings = {
+        "correction_model" if stage == "correction" else "translation_model": "custom:lm/m",
+        "original_language": "English",
+        "llm_provider_configs": [provider],
+        "request_timeout_seconds": 5,
+        "char_limit": 6000,
+        "max_segments_per_batch": 40,
+        "context": True,
+        "glossary_enabled": False,
+    }
+    if stage == "translation":
+        settings.update({"translation_backend": "llm", "target_language": "de"})
+    calls = []
+
+    def completion(**_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return ChatCompletionResult(
+                content="not json",
+                usage={
+                    "prompt_tokens": 4,
+                    "completion_tokens": 2,
+                    "provider_response_count": 3,
+                },
+                cost=0.03,
+                cost_source="fixture",
+            )
+        raise LLMRequestError(
+            "later refusal",
+            status_code=401,
+            result=ChatCompletionResult(
+                model="openai/m",
+                usage={
+                    "prompt_tokens": 5,
+                    "completion_tokens": 1,
+                    "provider_response_count": 2,
+                },
+                cost=0.07,
+                cost_source="response_usage",
+            ),
+        )
+
+    run = (
+        llm_correction.correct_srt_content
+        if stage == "correction"
+        else llm_translation.translate_srt_content
+    )
+    with pytest.raises(LLMRequestError) as raised:
+        run(srt, settings, completion_func=completion)
+    spent = raised.value.result
+    assert spent is not None
+    assert spent.cost == pytest.approx(0.1)
+    assert spent.usage["provider_response_count"] == 5
+
+
+def test_source_cleaning_partial_summary_counts_provider_responses():
+    from pandrator.logic.source_cleaning import agent as cleaning_agent
+
+    agent_result = cleaning_agent.SourceCleaningAgentResult()
+    cleaning_agent._record_llm_call(
+        agent_result,
+        1,
+        {
+            "usage": {
+                "prompt_tokens": 4,
+                "completion_tokens": 2,
+                "provider_response_count": 3,
+            },
+            "cost": 0.03,
+            "cost_source": "fixture",
+        },
+    )
+    summary = cleaning_agent._agent_usage_summary(agent_result, "openai/gpt-5.4-mini")
+    assert summary is not None
+    assert summary.cost == pytest.approx(0.03)
+    assert summary.usage["provider_response_count"] == 3
+
+
+def test_sum_completion_results_keeps_fractional_usage_cost():
+    first = llm_handler.ChatCompletionResult(
+        content="",
+        usage={"prompt_tokens": 1, "cost": 0.02},
+        cost=0.02,
+        cost_source="fixture",
+    )
+    second = llm_handler.ChatCompletionResult(
+        content="",
+        usage={"prompt_tokens": 1, "cost": 0},
+        cost=0,
+        cost_source="fixture",
+    )
+    combined = llm_handler.sum_completion_results([first, second])
+    assert combined is not None
+    assert combined.usage["cost"] == pytest.approx(0.02)
+
+
+@pytest.mark.parametrize("stage", ["correction", "translation"])
+def test_dubbing_merges_partial_usage_from_failed_sibling_workers(stage):
+    import threading
+
+    from pandrator.logic.dubbing import llm_correction, llm_translation
+    from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+
+    srt = (
+        "1\n00:00:01,000 --> 00:00:02,000\nFirst line.\n\n"
+        "2\n00:00:12,000 --> 00:00:13,000\nSecond line.\n\n"
+        "3\n00:00:23,000 --> 00:00:24,000\nThird line.\n"
+    )
+    provider = {
+        "id": "lm",
+        "name": "lm",
+        "provider": "openai",
+        "api_base": "http://127.0.0.1:9/v1",
+        "api_key": "sk-testkey-123456",
+        "is_custom": True,
+        "models": ["m"],
+    }
+    settings = {
+        "correction_model" if stage == "correction" else "translation_model": "custom:lm/m",
+        "original_language": "English",
+        "llm_provider_configs": [provider],
+        "request_timeout_seconds": 5,
+        "char_limit": 6000,
+        "max_segments_per_batch": 1,
+        "llm_concurrent_calls": 3,
+        "context": True,
+        "glossary_enabled": False,
+    }
+    if stage == "translation":
+        settings.update({"translation_backend": "llm", "target_language": "de"})
+    barrier = threading.Barrier(3, timeout=5)
+
+    def completion(**_kwargs):
+        barrier.wait()
+        raise LLMRequestError(
+            "refused",
+            status_code=401,
+            result=ChatCompletionResult(
+                model="openai/m",
+                usage={"prompt_tokens": 3, "provider_response_count": 1},
+                cost=0.02,
+                cost_source="response_usage",
+            ),
+        )
+
+    run = (
+        llm_correction.correct_srt_content
+        if stage == "correction"
+        else llm_translation.translate_srt_content
+    )
+    with pytest.raises(LLMRequestError) as raised:
+        run(srt, settings, completion_func=completion)
+    spent = raised.value.result
+    assert spent is not None
+    assert spent.cost == pytest.approx(0.06)
+    assert spent.usage["prompt_tokens"] == 9
+
+
 def test_passage_wording_uses_plain_grammatical_singular_and_plural():
     from pandrator.web.tts_optimization import (
         own_words_message,

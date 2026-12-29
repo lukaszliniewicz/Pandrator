@@ -42,7 +42,7 @@ export function checkedLabel(checkedAt: string, now = new Date()): string {
 
 /**
  * The services as read again, each with the answer it gave before where the
- * server has forgotten it meanwhile. A changed address starts afresh.
+ * server has forgotten it meanwhile. A changed address or key starts afresh.
  */
 export function withEarlierAnswers(
   services: TtsService[],
@@ -55,7 +55,9 @@ export function withEarlierAnswers(
       service.online != null ||
       service.catalogue?.checked_at ||
       known.api_base !== service.api_base ||
-      known.credential_configured !== service.credential_configured
+      known.credential_configured !== service.credential_configured ||
+      known.credential_source !== service.credential_source ||
+      known.credential_reference !== service.credential_reference
     )
       return service;
     return {

@@ -47,6 +47,7 @@ def require_voice_sample_execution_workspace(
     sample_ids: Iterable[str] = (),
     artifact_ids: Iterable[str] = (),
     expected_workspace_id: str | None = None,
+    allow_cancel_requested: bool = False,
 ) -> Workspace:
     if type(kind) is not str or kind not in _KINDS or type(payload) is not dict:
         raise AccessDenied()
@@ -108,7 +109,7 @@ def require_voice_sample_execution_workspace(
             or header.project_id is not None
             or header.session_id is not None
             or header.workflow_run_id is not None
-            or header.status != "running"
+            or header.status not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
             or header.lease_owner != lease["owner_id"]
             or type(header.lease_generation) is not int
             or header.lease_generation != lease["lease_generation"]
@@ -124,6 +125,7 @@ def require_voice_sample_execution_workspace(
                     actor,
                     required_scopes=("app.read", "app.write", "app.run"),
                     allow_host=type(actor) is HostActor,
+                    allow_cancel_requested=allow_cancel_requested,
                 )
             except PermissionError:
                 raise AccessDenied() from None
@@ -166,7 +168,9 @@ def require_voice_sample_execution_workspace(
                 Job.project_id.is_(None),
                 Job.session_id.is_(None),
                 Job.workflow_run_id.is_(None),
-                Job.status == "running",
+                Job.status.in_(
+                    {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
+                ),
                 Job.lease_owner == lease["owner_id"],
                 Job.lease_generation == lease["lease_generation"],
             )

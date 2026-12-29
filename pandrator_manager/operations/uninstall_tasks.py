@@ -116,7 +116,7 @@ class UninstallTasks:
                 None,
             )
             if current is None or current.process is None:
-                supervisor.start(service_id)
+                supervisor.start(service_id, stoppable=False)
 
     @staticmethod
     def _link_like(path: Path) -> bool:
@@ -233,7 +233,9 @@ class UninstallTasks:
                             if self._link_like(selected):
                                 raise ManagerError(
                                     "unsafe_data_export",
-                                    "Data export refuses symbolic links and junctions.",
+                                    f"Pandrator cannot export a link: {selected}. "
+                                    "Remove the link yourself; what it leads to "
+                                    "is left alone.",
                                     {"path": str(selected)},
                                     409,
                                 )

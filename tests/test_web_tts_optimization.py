@@ -220,6 +220,35 @@ class TtsOptimizationResumeTests(unittest.TestCase):
             )
         self.assertEqual(3, len(calls))
 
+    def test_batch_pool_merges_partial_usage_from_every_failed_worker(self):
+        from pandrator.web.tts_optimization import _run_batch_pool
+
+        barrier = threading.Barrier(3, timeout=5)
+
+        def fail(_batch):
+            barrier.wait()
+            raise LLMRequestError(
+                "provider down",
+                result=ChatCompletionResult(
+                    model="provider/model",
+                    usage={"prompt_tokens": 3, "provider_response_count": 1},
+                    cost=0.02,
+                    cost_source="fixture",
+                ),
+            )
+
+        with self.assertRaises(LLMRequestError) as raised:
+            _run_batch_pool(
+                [[(index, f"Line {index}.")] for index in range(3)],
+                workers=3,
+                completion_func=object(),
+                process=fail,
+                on_result=lambda _result: None,
+                thread_name_prefix="failed-usage-test",
+            )
+        self.assertAlmostEqual(0.06, raised.exception.result.cost)
+        self.assertEqual(9, raised.exception.result.usage["prompt_tokens"])
+
     def test_fail_after_ten_units_hands_over_finished_batches(self):
         calls = []
         published = []
