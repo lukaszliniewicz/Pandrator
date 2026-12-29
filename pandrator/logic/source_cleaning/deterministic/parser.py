@@ -538,9 +538,31 @@ def unpack_epub_structure(
                 except (ET.ParseError, KeyError, OSError, UnicodeError, ValueError):
                     pass
             
+        # EPUB 3 names its navigation document in the manifest with the 'nav'
+        # property. It is often outside the spine, so parse it explicitly and
+        # let build_global_toc_map read its links (skipping page lists and
+        # landmarks).
+        nav_hrefs: list[str] = []
+        for _item_id, item in manifest.items():
+            properties = item.get("properties") or []
+            if isinstance(properties, str):
+                properties = properties.split()
+            if "nav" not in properties:
+                continue
+            nav_href = item["href"]
+            parsed_docs[nav_href] = parse_single_document(
+                z, opf_dir, nav_href,
+                epub_table_mode=epub_table_mode,
+                epub_image_mode=epub_image_mode,
+                language=metadata.get("language", "en"),
+            )
+            nav_hrefs.append(nav_href)
+            break
+
         return {
             "metadata": metadata,
             "spine": spine_items,
             "parsed_documents": parsed_docs,
-            "ncx_toc": ncx_toc
+            "ncx_toc": ncx_toc,
+            "nav_hrefs": nav_hrefs,
         }

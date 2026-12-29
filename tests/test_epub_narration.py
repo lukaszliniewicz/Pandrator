@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 from ebooklib import epub
 
-from pandrator.logic.file_handler import extract_text_from_epub
+from pandrator.logic.file_handler import extract_text_from_epub_with_left_out
 from pandrator.logic.source_cleaning.deterministic import (
-    extract_clean_epub,
+    extract_clean_epub_with_left_out,
     extract_epub_with_diagnostics,
 )
 from pandrator.logic.source_cleaning.deterministic.illustrations import is_visual_material_block
@@ -24,6 +24,7 @@ from pandrator.logic.source_cleaning.epub_narration import (
     _meaningful,
     prepare_narration_html,
 )
+from tests.epub_text import extract_clean_epub
 
 
 def blocks(markup, *, tables="headers", images="descriptions", language="en"):
@@ -338,11 +339,13 @@ def test_raw_structure_and_index_keep_source_markup_without_narration(tmp_path):
         assert not any(block["text"].startswith("Row 1") for block in raw_doc["blocks"])
 
 
-@pytest.mark.parametrize("entry", [extract_clean_epub, extract_epub_with_diagnostics, extract_text_from_epub])
+@pytest.mark.parametrize("entry", [
+    extract_clean_epub_with_left_out, extract_epub_with_diagnostics, extract_text_from_epub_with_left_out,
+])
 def test_public_api_modes_are_keyword_only_strict_and_forwarded(tmp_path, entry):
     path = write_epub(tmp_path / "modes.epub", '<p>Main prose.</p>' + TABLE + '<img alt="A valley"/>')
     value = entry(path, False, True, epub_table_mode="skip", epub_image_mode="skip")
-    text = value if isinstance(value, str) else value.text
+    text = value[0] if isinstance(value, tuple) else value.text
     assert "Main prose." in text and "Harvest" not in text and "valley" not in text
     with pytest.raises(ValueError, match="table mode"):
         entry("missing.epub", epub_table_mode="invalid")

@@ -463,7 +463,30 @@ class ArtifactService:
             }
             artifact.updated_at = removed_at
             self._retire_output_references(session, session_id, artifact, removed_at)
+            self.retire_source_cover(session, artifact_id, removed_at)
         return {"artifact_id": artifact_id, "state": "deleted"}
+
+    def retire_source_cover(self, session, source_artifact_id: str, removed_at) -> None:
+        """Deleting a source deletes the EPUB cover registered with it."""
+        cover_children = session.scalars(
+            select(Artifact)
+            .join(ArtifactEdge, ArtifactEdge.child_artifact_id == Artifact.id)
+            .where(
+                ArtifactEdge.parent_artifact_id == source_artifact_id,
+                Artifact.role == "epub_cover",
+                Artifact.state != "deleted",
+            )
+        ).all()
+        for cover in cover_children:
+            cover_path = self.paths.managed_path(cover.relative_path)
+            if cover_path.exists():
+                cover_path.unlink()
+            cover.state = "deleted"
+            cover.metadata_json = {
+                **dict(cover.metadata_json or {}),
+                "deleted_at": removed_at.isoformat(),
+            }
+            cover.updated_at = removed_at
 
     def _ensure_within_session_storage(
         self,

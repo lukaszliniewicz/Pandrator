@@ -391,10 +391,10 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 created["run_id"], lambda _fraction, _message: None, Event()
             )
         self.assertEqual("ready", prepared["status"])
-        self.assertEqual(6, prepared["batch_count"])
+        self.assertEqual(5, prepared["batch_count"])
 
         final = None
-        for ordinal in range(6):
+        for ordinal in range(5):
             claim = self.client.post(
                 f"/api/v1/source-cleaning-dispatch-runs/{created['run_id']}/claim",
                 json={"lease_seconds": 900},
@@ -412,14 +412,6 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 for proposal in claimed["batch"]["proposals"]
             ]
             operations = []
-            if phase == "metadata":
-                operations.append(
-                    {
-                        "op": "set_metadata",
-                        "metadata": {"title": "A Test Book", "author": "Ada Author"},
-                        "reason": "Confirmed from the source metadata.",
-                    }
-                )
             if phase == "navigation":
                 self.assertIn("block-0", claimed["batch"]["valid_block_ids"])
                 operations.append(
@@ -481,7 +473,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         assert final is not None
         self.assertEqual("completed", final["run_status"])
         self.assertTrue(final["finalized"])
-        self.assertEqual(5, final["accepted_operation_count"])
+        self.assertEqual(4, final["accepted_operation_count"])
         with self.extension["database"].session() as session:
             artifact = session.get(Artifact, final["result_artifact_id"])
             self.assertIsNotNone(artifact)
@@ -731,7 +723,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 "lease_token": claim["lease_token"],
                 "result": {
                     "kind": "source_cleaning",
-                    "phase": "metadata",
+                    "phase": "navigation",
                     "decisions": [],
                     "operations": [
                         {
@@ -780,7 +772,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 "lease_token": claim["lease_token"],
                 "result": {
                     "kind": "source_cleaning",
-                    "phase": "metadata",
+                    "phase": "navigation",
                     "decisions": [],
                     "operations": [
                         {
@@ -847,7 +839,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             )
 
         first = claim("source-cleaning-share-claim-1")
-        self.assertEqual("metadata", first["batch"]["phase"])
+        self.assertEqual("navigation", first["batch"]["phase"])
         self.assertEqual(200, submit(first, [], "source-cleaning-share-submit-1").status_code)
         second = claim("source-cleaning-share-claim-2")
         everything = second["batch"]["valid_block_ids"]
@@ -1118,7 +1110,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 "lease_token": claimed.get_json()["lease_token"],
                 "result": {
                     "kind": "source_cleaning",
-                    "phase": "metadata",
+                    "phase": "navigation",
                     "decisions": [],
                 },
             },

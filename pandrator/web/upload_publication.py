@@ -52,6 +52,9 @@ def publish_multipart_upload(
         if not attach_to_session and ownership.project_id is None:
             raise ValueError("Staged uploads require an existing project.")
         require_writable_upload_owner(session, session_id)
+    from pandrator.logic.text_reading import validate_text_source
+
+    text_read = validate_text_source(temporary)
     digest = sha256_file(temporary)
     destination = paths.uploads / f"{uuid.uuid4()}-{filename}"
     prepared = replace(
@@ -63,6 +66,7 @@ def publish_multipart_upload(
     staged = temporary.lstat()
     staged_identity = (staged.st_dev, staged.st_ino)
     upload_id = str(uuid.uuid4())
+    cover_path: Path | None = None
     with upload_activity(paths, session_id=session_id, upload_id=upload_id):
         published_identity: tuple[int, int] | None = None
         try:
@@ -79,6 +83,11 @@ def publish_multipart_upload(
                     published_identity = (created.st_dev, created.st_ino)
                     with temporary.open("rb") as source:
                         copyfileobj(source, output)
+            epub_metadata = {}
+            if purpose == "source" and filename.lower().endswith(".epub"):
+                from .epub_source_metadata import prepare_epub_book_metadata
+
+                epub_metadata, cover_path = prepare_epub_book_metadata(destination, paths)
             with database.immediate_session() as session:
                 current_ownership = require_upload_creation_access(
                     session, session_id=session_id, workspace_id=ownership.workspace_id
@@ -95,11 +104,21 @@ def publish_multipart_upload(
                     project_id=ownership.project_id,
                     workspace_id=ownership.workspace_id,
                     calculate_hash=False,
-                    metadata={"original_filename": original_filename, "purpose": purpose},
+                    metadata={
+                        "original_filename": original_filename,
+                        "purpose": purpose,
+                        **text_read.report,
+                    },
                     _prepared=prepared,
                 )
                 source_asset = None
                 attachment = None
+                if epub_metadata:
+                    from .epub_source_metadata import attach_prepared_epub_metadata
+
+                    attach_prepared_epub_metadata(
+                        session, artifacts, artifact, epub_metadata, cover_path
+                    )
                 if purpose == "source":
                     kind = Path(filename).suffix.lower().lstrip(".") or "file"
                     if session_id and attach_to_session:
@@ -130,6 +149,8 @@ def publish_multipart_upload(
                     "sha256": digest,
                 }
         except Exception:
+            if cover_path is not None:
+                cover_path.unlink(missing_ok=True)
             if published_identity is not None:
                 try:
                     visible = destination.lstat()

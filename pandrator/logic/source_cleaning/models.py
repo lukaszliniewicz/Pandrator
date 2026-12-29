@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .left_out import LeftOut
 
 
 @dataclass
@@ -159,6 +162,7 @@ class CleaningResult:
     warnings: list[str]
     deleted_block_ids: list[str]
     report: dict[str, Any]
+    left_out: list[LeftOut] = field(default_factory=list)
 
 
 @dataclass

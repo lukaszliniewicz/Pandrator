@@ -88,19 +88,22 @@ def _save_metadata_and_cover(output_path: str, output_format: str, metadata: dic
                 with Image.open(io.BytesIO(cover_data)) as image:
                     decoded_format = image.format
                     image.load()
-                    if decoded_format == "JPEG":
+                    if decoded_format == "JPEG" and image.mode in {"RGB", "L"}:
                         fmt = MP4Cover.FORMAT_JPEG
-                    elif decoded_format == "PNG":
-                        fmt = MP4Cover.FORMAT_PNG
-                    elif decoded_format == "WEBP":
-                        png_buffer = io.BytesIO()
-                        image.convert("RGBA").save(png_buffer, format="PNG")
-                        cover_data = png_buffer.getvalue()
+                    elif decoded_format == "PNG" and image.mode in {"RGB", "RGBA", "L"}:
                         fmt = MP4Cover.FORMAT_PNG
                     else:
-                        raise ValueError(
-                            f"Unsupported M4B cover image format: {decoded_format}"
+                        # Palette, CMYK, WebP and GIF covers are converted the
+                        # same way as uploaded covers, to a playable PNG.
+                        has_alpha = (
+                            image.mode in {"RGBA", "LA", "PA"}
+                            or "transparency" in image.info
                         )
+                        converted = image.convert("RGBA") if has_alpha else image.convert("RGB")
+                        png_buffer = io.BytesIO()
+                        converted.save(png_buffer, format="PNG")
+                        cover_data = png_buffer.getvalue()
+                        fmt = MP4Cover.FORMAT_PNG
                 audio["covr"] = [MP4Cover(cover_data, imageformat=fmt)]
             audio.save()
 

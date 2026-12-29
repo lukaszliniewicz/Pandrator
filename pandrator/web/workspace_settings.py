@@ -1062,6 +1062,7 @@ class WorkspaceSettingsService:
         )
         session_context: dict[str, Any] = {}
         output_context: dict[str, Any] = {}
+        book_fields: dict[str, Any] = {}
         if section == "text":
             # Before provider-aware budgets existed, an explicitly stored
             # max_sentence_length was the user's manual policy.  Infer that
@@ -1089,6 +1090,25 @@ class WorkspaceSettingsService:
             session_context = {"language": speech_language}
         elif section == "output":
             output_context = cls._output_context(session, session_record)
+            from .epub_source_metadata import book_metadata_for_session, session_has_language
+
+            if session_record.workflow_kind == "audiobook":
+                book = book_metadata_for_session(session, session_id)
+                explicit = {**global_value, **override_value}
+                for output_key, book_key in (
+                    ("title", "title"),
+                    ("artist", "author"),
+                    ("cover_artifact_id", "cover_artifact_id"),
+                    ("language", "language"),
+                ):
+                    if output_key == "language" and session_has_language(session, session_id):
+                        continue
+                    # A person's empty field stays empty.
+                    if output_key in explicit:
+                        continue
+                    if book.get(book_key):
+                        book_fields[output_key] = book[book_key]
+                session_context.update(book_fields)
             # A subtitle workspace should produce a portable subtitle file
             # without requiring users to opt out of application-wide media
             # defaults. Session overrides still win when deliberately set.
@@ -1238,6 +1258,9 @@ class WorkspaceSettingsService:
             key: field["origin"]
             for key, field in settings_provenance(result, list(effective)).items()
         }
+        if section == "output" and book_fields:
+            for key in book_fields:
+                result["origins"][key] = "from the EPUB"
         if section == "tts":
             result["tts_route"] = cls._tts_route(
                 global_value=global_value,

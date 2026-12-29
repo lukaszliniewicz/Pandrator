@@ -5,13 +5,13 @@ import unittest
 from bs4 import BeautifulSoup
 from ebooklib import epub
 
-from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
 from pandrator.logic.source_cleaning.deterministic.parser import EPUBHTMLParser
 from pandrator.logic.source_cleaning.epub_adapter import (
     _extract_tag_text_entries,
     _iter_textual_tags,
     build_source_document,
 )
+from tests.epub_text import extract_clean_epub
 
 
 class EpubRubyTests(unittest.TestCase):

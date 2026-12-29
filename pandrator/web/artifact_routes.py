@@ -73,6 +73,9 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         with database.snapshot_session() as db_session:
             output_only = request.args.get("output_only") == "true"
             statement = select(Artifact).where(visible_artifact_clause(db_session, access))
+            if request.args.get("role") != "epub_cover":
+                # Part of its book: only the export form asks for it by name.
+                statement = statement.where(Artifact.role != "epub_cover")
             if output_only:
                 statement = statement.where(
                     (Artifact.role == "export")

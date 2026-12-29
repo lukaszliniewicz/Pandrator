@@ -470,7 +470,10 @@ class WorkflowExecutionPlanService:
         session_settings = list(
             db_session.scalars(
                 select(SessionSetting)
-                .where(SessionSetting.session_id == session_id)
+                .where(
+                    SessionSetting.session_id == session_id,
+                    SessionSetting.section != "left_out_choices",
+                )
                 .order_by(SessionSetting.section)
             ).all()
         )

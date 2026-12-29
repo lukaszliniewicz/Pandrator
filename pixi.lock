@@ -5369,6 +5369,7 @@ packages:
   - flask>=3.1,<4
   - google-auth>=2,<3
   - beautifulsoup4>=4.12,<5
+  - charset-normalizer>=3.4,<4
   - deepl>=1.20,<2
   - ebooklib>=0.18,<1
   - hasami>=0.0.1,<1

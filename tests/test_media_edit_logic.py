@@ -676,8 +676,14 @@ def test_read_caption_text_accepts_utf8_bom_and_utf16_bom_and_names_other_encodi
     assert read_caption_text(path) == plain
     path.write_bytes(plain.encode("utf-16"))
     assert read_caption_text(path) == plain
-    path.write_bytes("Dzień dobry".encode("cp1250"))
-    with pytest.raises(ValueError, match="napisy.srt.*UTF-8"):
+    polish = (
+        "1\n00:00:00,000 --> 00:00:03,000\n"
+        "Dzień dobry, wczoraj poszedłem do księgarni po nową powieść.\r\n"
+    )
+    path.write_bytes(polish.encode("cp1250"))
+    assert read_caption_text(path) == polish
+    path.write_bytes(bytes([0xFF, 0xFE, 0x00, 0x01, 0x81, 0x00, 0x8D, 0x00, 0x00, 0xC3, 0x28]))
+    with pytest.raises(ValueError, match="napisy.srt.*Save the file as UTF-8"):
         read_caption_text(path)
 
 

@@ -6,8 +6,9 @@ import re
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class EpubExtractionResult:
     error_code: str | None
     message: str
     probe: EpubSourceProbe
+    left_out: tuple[Any, ...] = field(default_factory=tuple)
 
     @property
     def ok(self) -> bool:

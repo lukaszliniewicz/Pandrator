@@ -133,48 +133,52 @@ def build_global_toc_map(structure: dict) -> dict[str, str]:
                 if base not in toc_map:
                     toc_map[base] = title
 
-    # 2. Extract anchors from all HTML files in spine classified as TOC
-    for _idx, item in enumerate(spine):
+    # 2. Extract anchors from all HTML files in spine, and the EPUB 3 nav
+    # document, classified as TOC
+    nav_hrefs = set(structure.get("nav_hrefs") or [])
+    toc_sources = [*spine, *({"href": href} for href in nav_hrefs)]
+    for _idx, item in enumerate(toc_sources):
         href = item["href"]
         if href not in parsed_docs:
             continue
         doc = parsed_docs[href]
-        
-        # Check if classified as TOC
-        if is_toc_file(href, doc, spine):
-            blocks = doc.get("blocks", [])
-            for block in blocks:
-                navigation_values = set()
-                for key in ("epub_type", "epub_types", "role", "roles"):
-                    values = block.get(key, [])
-                    if isinstance(values, str):
-                        values = values.split()
-                    navigation_values.update(str(value).lower() for value in values)
-                if navigation_values.intersection({
-                    "page-list", "pagelist", "doc-pagelist", "doc-page-list",
-                    "landmarks", "landmark", "doc-landmarks", "doc-landmark",
-                }):
-                    # Page destinations and landmarks are navigation evidence,
-                    # never chapter-title authority. Keep them in the raw index.
-                    continue
-                for part in block.get("parts", []):
-                    if part.get("type") == "anchor":
-                        h = part.get("href", "")
-                        title = part.get("content", "").strip()
-                        if h and title:
-                            # Resolve path relative to the TOC file's directory
-                            target_file = h.split("#")[0].strip()
-                            frag = h.split("#")[1].strip() if "#" in h else ""
+
+        # Skip documents that are neither a declared nav nor a TOC page.
+        if href not in nav_hrefs and not is_toc_file(href, doc, spine):
+            continue
+        blocks = doc.get("blocks", [])
+        for block in blocks:
+            navigation_values = set()
+            for key in ("epub_type", "epub_types", "role", "roles"):
+                values = block.get(key, [])
+                if isinstance(values, str):
+                    values = values.split()
+                navigation_values.update(str(value).lower() for value in values)
+            if navigation_values.intersection({
+                "page-list", "pagelist", "doc-pagelist", "doc-page-list",
+                "landmarks", "landmark", "doc-landmarks", "doc-landmark",
+            }):
+                # Page destinations and landmarks are navigation evidence,
+                # never chapter-title authority. Keep them in the raw index.
+                continue
+            for part in block.get("parts", []):
+                if part.get("type") == "anchor":
+                    h = part.get("href", "")
+                    title = part.get("content", "").strip()
+                    if h and title:
+                        # Resolve path relative to the TOC file's directory
+                        target_file = h.split("#")[0].strip()
+                        frag = h.split("#")[1].strip() if "#" in h else ""
                             
-                            curr_dir = os.path.dirname(href)
-                            resolved_file = os.path.normpath(os.path.join(curr_dir, target_file)).replace("\\", "/")
-                            resolved_href = resolved_file.lower()
-                            if frag:
-                                resolved_href += f"#{frag.lower()}"
+                        curr_dir = os.path.dirname(href)
+                        resolved_file = os.path.normpath(os.path.join(curr_dir, target_file)).replace("\\", "/")
+                        resolved_href = resolved_file.lower()
+                        if frag:
+                            resolved_href += f"#{frag.lower()}"
                                 
-                            toc_map[resolved_href] = title
-                            base_lower = resolved_file.lower()
-                            if base_lower not in toc_map:
-                                toc_map[base_lower] = title
+                        toc_map[resolved_href] = title
+                        base_lower = resolved_file.lower()
+                        if base_lower not in toc_map:
+                            toc_map[base_lower] = title
                                 
     return toc_map

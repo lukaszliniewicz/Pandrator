@@ -2414,6 +2414,7 @@ class Worker:
         status: str,
         lease_generation: int,
         *,
+        reason: str | None = None,
         accept_expired_lease: bool = False,
     ) -> None:
         """Record terminal state for this claim's active runs without reading bodies."""
@@ -2443,7 +2444,15 @@ class Worker:
                     AgentRun.session_id == current_job.session_id,
                     AgentRun.status.in_({"queued", "running", "retrying"}),
                 )
-                .values(status=status, updated_at=now)
+                .values(
+                    status=status,
+                    # A handler that wrote its own reason knew more.
+                    error_message=func.coalesce(
+                        AgentRun.error_message,
+                        self.queue.secret_redactor.redact(reason) if reason else None,
+                    ),
+                    updated_at=now,
+                )
                 .execution_options(synchronize_session=False)
             )
 
@@ -2514,7 +2523,11 @@ class Worker:
     ) -> None:
         self._record_outcome(
             lambda: self._update_agent_run_status(
-                job, "failed", lease_generation, accept_expired_lease=accept_expired_lease
+                job,
+                "failed",
+                lease_generation,
+                reason=message,
+                accept_expired_lease=accept_expired_lease,
             )
         )
         self._record_outcome(

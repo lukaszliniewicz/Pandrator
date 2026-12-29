@@ -8089,6 +8089,31 @@ export interface components {
              */
             updated_at: string;
         };
+        /** LeftOutPutBackRequest */
+        LeftOutPutBackRequest: {
+            /** Entry Ids */
+            entry_ids?: string[];
+            /**
+             * Expected Clean Text Artifact Id
+             * @default null
+             */
+            expected_clean_text_artifact_id?: string | null;
+            /**
+             * Expected Content Hash
+             * @default null
+             */
+            expected_content_hash?: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason?: string | null;
+            /**
+             * Take Back
+             * @default false
+             */
+            take_back?: boolean;
+        };
         /** LinkSubmissionDetailResponse */
         LinkSubmissionDetailResponse: {
             /** Changes */

@@ -6,6 +6,7 @@ import re
 from typing import TypedDict
 from urllib.parse import unquote
 
+from ..left_out import LeftOut
 from .note_content import get_footnote_text_multi_block as get_footnote_text_multi_block
 from .note_content import is_marker_only
 from .note_targets import NoteDocumentIndex
@@ -876,6 +877,10 @@ def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) ->
     return strip_note_label(note_text, marker) == note_text
 
 
+def _word_tokens(text: str) -> list[str]:
+    return re.findall(r"[^\W\d_]+", str(text or "").lower(), re.UNICODE)
+
+
 def _emptied_note_headings(doc_href: str, blocks: list[dict], consumed: set[tuple[str, int]]) -> set[int]:
     """Find "Notes" headings, with their subheadings, when every note has moved."""
     def level(block: dict) -> int:
@@ -915,6 +920,8 @@ def reposition_footnotes_in_document(
     detected_lang: str = "en",
     backlink_map: dict | None = None,
     document_index: NoteDocumentIndex | None = None,
+    left_out: list | None = None,
+    line_of_index_out: dict[int, int] | None = None,
 ) -> list[str]:
     """
     Repositions footnotes in a document inline, immediately following their marker sentences.
@@ -933,6 +940,8 @@ def reposition_footnotes_in_document(
             continue
 
         line_of_block[position] = line_of_index[block_idx] = len(cleaned_lines)
+        if line_of_index_out is not None:
+            line_of_index_out[block_idx] = len(cleaned_lines)
         parts = block.get("parts", [])
         
         # Filter anchors to reject backlinks and cross-references (xref)
@@ -1038,6 +1047,21 @@ def reposition_footnotes_in_document(
                 ):
                     note_text = note_text.removeprefix(heading).lstrip()
             fn_text: str | None = clean_footnote_text(note_text, marker)
+            if left_out is not None and fn_text:
+                from collections import Counter
+
+                lost = Counter(_word_tokens(note_text)) - Counter(_word_tokens(fn_text))
+                if lost:
+                    left_out.append(
+                        LeftOut(
+                            " ".join(lost.elements()),
+                            "note",
+                            target_doc_key_resolved,
+                            file=target_doc_key_resolved,
+                            block_index=consumed_idxs[0] if consumed_idxs else None,
+                            part=True,
+                        )
+                    )
             if not fn_text:
                 continue
             for c_idx in consumed_idxs:
@@ -1049,6 +1073,16 @@ def reposition_footnotes_in_document(
                 and classify_footnote_improved(fn_text, detected_lang)["class"] == "reference"
             ):
                 # The note goes, and its marker with it.
+                if left_out is not None:
+                    left_out.append(
+                        LeftOut(
+                            text=note_text,
+                            reason="note",
+                            place=doc_href,
+                            file=doc_href,
+                            block_index=block_idx,
+                        )
+                    )
                 fn_text = None
             resolved_footnotes.append((anchor, fn_text))
                     
@@ -1078,6 +1112,23 @@ def reposition_footnotes_in_document(
                 unplaced.append((anchor_content if found >= 0 else "", found, fn_text))
 
         marked_text = plain_text
+        if left_out is not None and spans:
+            markers = " ".join(
+                marked_text[start:end]
+                for start, end in spans
+                if re.search(r"[^\W\d_]", marked_text[start:end])
+            )
+            if markers:
+                left_out.append(
+                    LeftOut(
+                        markers,
+                        "note",
+                        doc_href,
+                        file=doc_href,
+                        block_index=block_idx,
+                        part=True,
+                    )
+                )
         plain_text, marker_positions = _cut_markers(marked_text, spans)
         placed = [
             (marker_positions[span_index], fn_text)
@@ -1115,6 +1166,18 @@ def reposition_footnotes_in_document(
     for position in _emptied_note_headings(doc_href, blocks, repositioned_block_ids):
         if position in line_of_block:
             cleaned_lines[line_of_block[position]] = ""
+            if left_out is not None:
+                heading = str(blocks[position].get("text") or "").strip()
+                if heading:
+                    left_out.append(
+                        LeftOut(
+                            heading,
+                            "note",
+                            doc_href,
+                            file=doc_href,
+                            block_index=blocks[position]["block_index"],
+                        )
+                    )
     return cleaned_lines
 
 def _looks_like_dedicated_note_document(parsed_doc: dict | None) -> bool:
