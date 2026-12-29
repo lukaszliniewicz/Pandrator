@@ -123,13 +123,15 @@ def speech_plan_review(session_id: str, plan_revision_id: str | None) -> NextAct
 
 
 def transcription(
-    transcription_id: str, status: str, *, wait_seconds: int = 0
+    transcription_id: str, status: str, *, wait_seconds: int = 0, format: str = ""
 ) -> list[NextAction]:
     if status == "succeeded":
+        # Without it the result comes as plain text, whatever was chosen.
+        chosen = {"format": format} if format in {"txt", "srt", "json"} else {}
         return [
             NextAction(
                 tool="pandrator_transcription_result",
-                arguments={"id": transcription_id},
+                arguments={"id": transcription_id, **chosen},
                 reason="Read the finished transcript.",
             )
         ]
@@ -200,9 +202,10 @@ def after_work(work: dict[str, Any], state: str) -> list[NextAction]:
         return [download(item) for item in files[:3]]
     if kind.startswith(_VOICE_KINDS):
         voice_id = summary.get("voice_id")
+        workspace_id = summary.get("workspace_id")
         return [voice_in_catalog(
             voice_id if isinstance(voice_id, str) else None,
-            None,
+            workspace_id if isinstance(workspace_id, str) else None,
             reason="Read the voice as it is now.",
         )]
     if kind == "speech.prepare" and session_id:

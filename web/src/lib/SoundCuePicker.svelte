@@ -110,12 +110,17 @@
     ].filter((variant) => variant.status === 'ready')
   );
   const attempt = new ApiMutationAttempt();
+  /** The gain set here. Another one is somebody's choice and stays, 0 included. */
+  let suggestedGain = 0;
   function selectVariant(variant: SoundCandidate | null) {
     selected = variant;
     if (!cue && variant?.provenance.kind === 'music') {
       playback.mode = 'overlay';
-      // Quiet enough for the speech over it, until somebody chooses otherwise.
-      if (playback.gain_db === 0) playback.gain_db = -12;
+      if (playback.gain_db === suggestedGain) {
+        // Quiet enough for the speech over it.
+        suggestedGain = -12;
+        playback.gain_db = suggestedGain;
+      }
     }
   }
   let searched = $state('');
@@ -123,10 +128,11 @@
     const request = ++serial;
     loading = true;
     error = '';
-    if (!cursor) searched = query;
+    const wanted = cursor ? searched : query;
     try {
-      const result = await soundList(searched, cursor, false, workspaceId);
+      const result = await soundList(wanted, cursor, false, workspaceId);
       if (alive && request === serial) {
+        searched = wanted;
         items = cursor ? [...items, ...result.items] : result.items;
         moreItems = result.next_cursor;
         detail = null;

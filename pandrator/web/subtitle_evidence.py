@@ -123,6 +123,10 @@ def evidence_resource_keys(evidence_id: str, routes: Sequence[str]) -> list[str]
     return keys
 
 
+class SourceMissing(FileNotFoundError):
+    """The recording a check listens to is not on the disk any more."""
+
+
 class NoSpeechFound(ValueError):
     """A recogniser answered, and nothing it heard belongs to the caption."""
 
@@ -139,6 +143,8 @@ def _failure_category(error: BaseException) -> str:
         return "No speech was found at this caption."
     if status in {401, 403} or _SIGN_IN.search(text):
         return "The service did not accept its key. The person who runs Pandrator can check it."
+    if isinstance(error, SourceMissing):
+        return "The source recording is missing. Add it to the project again, then repeat the check."
     if isinstance(error, FileNotFoundError) or _MODEL_MISSING.search(text):
         return "The model for this check is not installed."
     if "language" in text.lower():
@@ -1820,7 +1826,7 @@ class SubtitleEvidenceService:
             if _execution is not None:
                 _execution.check()
             if not source_path.is_file():
-                raise FileNotFoundError(source_path)
+                raise SourceMissing(source_path)
             media_sha256 = self._media_sha256(media, source_path, cancel_event)
             root = Path(self.session_dir_resolver(session_id)) / "subtitle-evidence" / evidence_id
             if _execution is not None:

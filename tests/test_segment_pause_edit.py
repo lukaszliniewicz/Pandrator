@@ -910,7 +910,7 @@ def test_mcp_tools_list_the_pause_inputs():
         "session_id": "session-1",
         "segment_id": "segment-1",
         "expected_revision": 1,
-        "idempotency_key": "pause:1",
+        "idempotency_key": "pause:first",
     }
     Draft202012Validator(single).validate({**base, "silence_after_ms": PAUSE_MS})
     Draft202012Validator(single).validate({**base, "clear_silence_after": True})
@@ -949,7 +949,7 @@ def test_tools_send_the_pause_and_its_clear():
         "session_id": "session-1",
         "segment_id": "segment-1",
         "expected_revision": 1,
-        "idempotency_key": "pause:1",
+        "idempotency_key": "pause:first",
     }
     update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, silence_after_ms=0))
     update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, clear_silence_after=True))

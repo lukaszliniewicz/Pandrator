@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,10 +14,11 @@ from mcp import Client
 import pandrator_mcp.server as adapter
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas.common import is_private_setting_name
+from pandrator_mcp.schemas.e2e import ConfigureTtsInput, TtsCatalogInput
 from pandrator_mcp.schemas.generation import ListGenerationSegmentsInput
 from pandrator_mcp.schemas.sessions import PatchSessionSettingsInput
 from pandrator_mcp.schemas.transcription import LocalFileTranscriptionSource
-from pandrator_mcp.tools.e2e import _naming_speech_services
+from pandrator_mcp.tools.e2e import _naming_speech_services, configure_tts, tts_catalog
 from tests.test_mcp_transcription_options import option_runtime
 
 
@@ -135,3 +137,36 @@ def test_a_speech_service_that_does_not_exist_is_named_with_those_that_do() -> N
     assert str(caught.value) == (
         "There is no speech service called kokorro. The services are: kokoro, xtts."
     )
+
+
+@pytest.mark.parametrize("tool", ["catalogue", "configure"])
+def test_the_services_named_are_those_of_the_place_asked_about(tool) -> None:
+    asked: list[dict] = []
+
+    class Application:
+        def get_session_settings(self, *_args):
+            return {}
+
+        def tts_catalog(self, **scope):
+            if scope.get("service_id"):
+                raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
+            asked.append(scope)
+            return {"services": [{"id": "kokoro"}]}
+
+    runtime = SimpleNamespace(require_application=lambda: Application())
+    with pytest.raises(PandratorMcpError, match="The services are: kokoro"):
+        if tool == "catalogue":
+            tts_catalog(runtime, TtsCatalogInput(
+                service_id="kokorro", workspace_id="shared-1", session_id="session-1"
+            ))
+        else:
+            configure_tts(runtime, ConfigureTtsInput(
+                session_id="session-1", service_id="kokorro", expected_revision=1,
+                voice="alba", idempotency_key="configure:0001",
+            ))
+    place = {"session_id": "session-1"}
+    if tool == "catalogue":
+        place["workspace_id"] = "shared-1"
+    assert asked and {
+        key: value for key, value in asked[-1].items() if key in ("workspace_id", "session_id")
+    } == place

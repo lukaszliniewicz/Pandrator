@@ -805,15 +805,28 @@ def _detail_model_for_service(
 
 
 @contextmanager
-def _naming_speech_services(application: Any, service_id: str | None):
-    """Answer a speech service that does not exist with those that do."""
+def _naming_speech_services(
+    application: Any, service_id: str | None, place: dict[str, Any] | None = None
+):
+    """Answer a speech service that does not exist with those that do.
+
+    ``place`` is the workspace and session asked about: their services can
+    differ from those of the caller's own workspace.
+    """
 
     try:
         yield
     except PandratorMcpError as error:
         if error.code != "not_found" or not service_id:
             raise
-        listed = application.tts_catalog(refresh=False, view="compact").get("services")
+        where = {
+            key: value
+            for key, value in (place or {}).items()
+            if key in ("workspace_id", "session_id")
+        }
+        listed = application.tts_catalog(
+            refresh=False, view="compact", **where
+        ).get("services")
         names = [
             str(item.get("id") or item.get("name") or "")[:80]
             for item in listed or []
@@ -841,7 +854,7 @@ def tts_catalog(
     application = runtime.require_application()
     requested_service = _normalized_id(arguments.service_id) if arguments.service_id else None
     scope = _catalog_scope_arguments(arguments, requested_service)
-    with _naming_speech_services(application, arguments.service_id):
+    with _naming_speech_services(application, arguments.service_id, scope):
         if arguments.detail == "full":
             if requested_service and arguments.model:
                 payload = application.tts_catalog(
@@ -1106,7 +1119,9 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
         current_model = str(
             current_override.get("model") or current_override.get("xtts_model") or ""
         ).strip()
-        with _naming_speech_services(application, arguments.service_id):
+        with _naming_speech_services(
+            application, arguments.service_id, {"session_id": arguments.session_id}
+        ):
             compact = application.tts_catalog(
                 refresh=False,
                 service_id=requested_service,

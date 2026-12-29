@@ -263,6 +263,7 @@ class ApiGuards:
         workspace_id: str | None,
         session_id: str | None = None,
         flat_sections: tuple[str, ...] = (),
+        compare_choices: bool = True,
     ):
         """Inline run settings may select connections but not configure them.
 
@@ -270,7 +271,9 @@ class ApiGuards:
         its workspace is checked when ``workspace_id`` is not given; without
         a session, every connection and host field counts and ``workspace_id``
         names the workspace checked. A guest keeps to the services, models and
-        voices of the project.
+        voices of the project. A route that can answer a repeated request from
+        what it stored passes ``compare_choices=False`` and compares only a new
+        one, with ``require_guest_run_choices``.
         """
         try:
             for value in values:
@@ -282,9 +285,10 @@ class ApiGuards:
                     flat_sections=flat_sections,
                     where=where,
                 )
-            require_guest_run_choices(
-                self.services.database, session_id, *values, flat_sections=flat_sections
-            )
+            if compare_choices:
+                require_guest_run_choices(
+                    self.services.database, session_id, *values, flat_sections=flat_sections
+                )
         except ConnectionScopeDenied as error:
             return self.connection_scope_response(error)
         return None

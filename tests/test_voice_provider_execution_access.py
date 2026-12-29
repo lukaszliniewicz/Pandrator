@@ -159,7 +159,10 @@ def test_member_worker_upload_removal_receipts_and_real_actor_records(provider_c
         assert saved.status == "succeeded", saved.error_message
         assert saved.external_effect_json["state"] == "completed"
         assert saved.external_effect_json["binding_state"] == state
-        assert saved.external_effect_json["handler_result"] == saved.result_json
+        # A publication's answer also names the workspace, which the receipt
+        # leaves out so that older programs can still read it.
+        named = {"workspace_id": f.users.workspace_id} if operation == "voice.publish" else {}
+        assert saved.result_json == {**saved.external_effect_json["handler_result"], **named}
         with f.case.database.snapshot_session() as session:
             assert session.get_one(m.JobActorRecord, queued.id).user_id == f.users.alice_id
     assert f.calls == ["upload", "delete"] and binding(f) is None

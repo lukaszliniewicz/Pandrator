@@ -1043,3 +1043,73 @@ def test_only_the_padding_of_a_lossy_codec_is_evened_out(
     assert samples[16000:] == [500] * 8000
     if extra_frames < 0:
         assert samples[15900:16000] == [0] * 100
+
+
+def _finished(domain: SoundMixDomain, session_id: str, **values: Any) -> None:
+    with domain.database.immediate_session() as session:
+        owner = job_creation_ownership(session, session_id=session_id)
+        values.setdefault("finished_at", utcnow())
+        session.add(
+            Job(
+                session_id=session_id, workspace_id=owner.workspace_id,
+                project_id=owner.project_id, **values,
+            )
+        )
+
+
+def test_an_assembly_error_stays_with_the_sounds_it_was_about(domain: SoundMixDomain) -> None:
+    project = domain.create_session("audiobook", 16000, with_takes=True)
+    mode = {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0}
+    domain.add_cue(project, {"kind": "before_segment", "segment_id": project["segment_ids"][1]}, mode)
+    session_id, base_id = project["session_id"], project["base"].id
+    failed_on = domain.service.get_status(session_id, base_id)["sound_plan_id"]
+    # The sound is corrected before the assembly that failed on it is recorded as done.
+    domain.add_cue(
+        project, {"kind": "after_segment", "segment_id": project["segment_ids"][1]}, mode,
+        revision=1,
+    )
+    result = {"artifact_id": base_id, "sound_mix_error": "The bell has no place."}
+    _finished(
+        domain, session_id, kind="generation.assemble", status="succeeded",
+        result_json={**result, "sound_mix_plan_id": failed_on},
+    )
+    assert domain.service.get_status(session_id, base_id)["error"] is None
+
+
+def test_a_new_mix_that_failed_is_said_beside_the_older_one(domain: SoundMixDomain) -> None:
+    project = domain.create_session("audiobook", 16000, with_takes=True)
+    domain.add_cue(
+        project,
+        {"kind": "before_segment", "segment_id": project["segment_ids"][1]},
+        {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0},
+    )
+    session_id, base_id = project["session_id"], project["base"].id
+    prepared = domain.service.prepare(session_id, base_id)
+
+    def mix(name: str) -> None:
+        path = domain.paths.artifacts / name
+        _write_pcm(path, 8000, 1000)
+        domain.artifacts.register(
+            path, kind="audio", role="sound_mix.audio", session_id=session_id,
+            metadata={"sound_mix": {
+                "sound_plan_id": prepared.sound_plan_id, "base_artifact_id": base_id,
+            }},
+        )
+
+    def status() -> tuple[str, str | None, str | None]:
+        found = domain.service.get_status(session_id, base_id)
+        return found["status"], found["error"], found.get("last_error")
+
+    mix("older.wav")
+    assert status() == ("ready", None, None)
+    _finished(
+        domain, session_id, kind="sound.mix", status="failed",
+        payload_json=dict(prepared.payload), error_message="The bell cannot be read.",
+    )
+    assert status() == ("ready", None, "The bell cannot be read.")
+    with domain.database.immediate_session() as session:
+        for artifact in session.scalars(select(Artifact).where(Artifact.role == "sound_mix.audio")):
+            artifact.state = "stale"
+    assert status() == ("stale", None, "The bell cannot be read.")
+    mix("newer.wav")
+    assert status() == ("ready", None, None)

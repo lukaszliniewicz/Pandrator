@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session, defer
 
 from pandrator.logic.dubbing.passage_regroup import selection_is_partial
@@ -48,14 +48,23 @@ from .job_lease_fence import (
     require_job_lease,
 )
 from .jobs import JobQueue
-from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, Job, new_id, utcnow
+from .models import (
+    Artifact,
+    AudioTake,
+    GenerationRun,
+    GenerationSegment,
+    Job,
+    generation_run_takes_table,
+    new_id,
+    utcnow,
+)
 from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 from .pronunciation_marks import PronunciationMarks
 from .pronunciations import CONTEXT_KEY as PRONUNCIATION_CONTEXT_KEY
 from .pronunciations import pronunciation_backend
 from .speech_input_contracts import SpeechInputOwner
 from .tts_provider_contracts import TtsSynthesisResult, synthesize_with_optional_timing
-from .voice_conversion import new_recording_conversion, recordings_to_convert
+from .voice_conversion import in_voice, new_recording_conversion, recordings_to_convert
 from .voice_execution_identity import voice_execution_workspace
 from .workflow_generation_finalization import (
     finalize_generation_run,
@@ -93,6 +102,32 @@ if TYPE_CHECKING:
     from .manager_proxy import LocalManagerProxy
     from .models import SessionRecord
     from .tts_providers import TtsProviderRegistry
+
+
+def _keep_converted_take(
+    session: Session, session_id: str, segment: GenerationSegment, run_id: str, take_id: str
+) -> None:
+    """Have a conversion run play a recording that is in its voice already."""
+
+    from .output_assembly_lifecycle import mark_output_assemblies_stale
+
+    session.execute(
+        insert(generation_run_takes_table)
+        .prefix_with("OR IGNORE")
+        .values(run_id=run_id, block_id=segment.id, take_id=take_id)
+    )
+    take = session.get_one(AudioTake, take_id)
+    if take.is_active:
+        return
+    # It was converted into another voice since: this recording plays again.
+    for item in session.scalars(
+        select(AudioTake).where(AudioTake.generation_segment_id == segment.id)
+    ):
+        item.is_active = item.id == take_id
+        item.revision += 1
+    segment.revision += 1
+    segment.updated_at = utcnow()
+    mark_output_assemblies_stale(session, session_id)
 
 
 def _spoken_text_for_request(
@@ -790,6 +825,7 @@ def _run_generation(
         # Before the first passage: nothing is spoken for a conversion that cannot follow.
         rvc_handler.require_rvc(rvc_settings)
     conversion_sources: dict[str, str] = {}
+    already_converted: dict[str, str] = {}
     if operation == "rvc":
         with context.database.session() as session:
             conversion_sources = recordings_to_convert(
@@ -799,6 +835,10 @@ def _run_generation(
                 segment_ids=segment_ids,
                 source_run_id=str(rvc_settings.get("source_run_id") or "").strip(),
             )
+            already_converted = in_voice(
+                session, conversion_sources, str(rvc_settings.get("rvc_model") or "").strip()
+            )
+        completed_take_ids.difference_update(already_converted)
         # A book need not be complete to be converted.
         segment_ids = [item for item in segment_ids if item in conversion_sources]
         if not segment_ids:
@@ -814,7 +854,7 @@ def _run_generation(
         sum(1 for segment_id in segment_ids if segment_id in completed_take_ids)
         if resuming
         else 0
-    )
+    ) + sum(1 for segment_id in segment_ids if segment_id in already_converted)
     # Kept blocks the loop has already passed. They are added to the reported
     # done count, so keeping them does not make the loop's own index lag.
     kept_seen = 0
@@ -1234,6 +1274,17 @@ def _run_generation(
                 continue
             if segment is None:
                 raise KeyError(segment_id)
+            if segment_id in already_converted:
+                _keep_converted_take(
+                    session, session_id, segment, output_run_id, already_converted[segment_id]
+                )
+                own_write(session)
+                kept_seen += 1
+                progress(
+                    (index + 1) / len(segment_ids),
+                    f"Kept segment {index + 1} of {len(segment_ids)}, already in this voice",
+                )
+                continue
             segment.status = "running"
             segment.updated_at = utcnow()
             own_write(session)

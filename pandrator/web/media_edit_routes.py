@@ -562,12 +562,6 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             key, key_error = _mutation_key()
             if key_error is not None:
                 return key_error
-            if payload.model is not None:
-                require_guest_run_choices(
-                    media_edit.database,
-                    session_id,
-                    {"correction": {"model_name": payload.model}},
-                )
             with media_edit.database.immediate_session() as db_session:
                 reservation = None
                 if key is not None:
@@ -582,6 +576,13 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                     replay = _replay_response(reservation)
                     if replay is not None:
                         return replay
+                if payload.model is not None:
+                    # Only a new request is held to the project's present choice.
+                    require_guest_run_choices(
+                        media_edit.database,
+                        session_id,
+                        {"correction": {"model_name": payload.model}},
+                    )
                 _active_revision(session_id, payload.revision)
                 settings, settings_hash = _settings_snapshot(session_id, "correction")
                 if payload.model is not None:

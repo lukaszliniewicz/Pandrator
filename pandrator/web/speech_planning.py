@@ -157,6 +157,8 @@ COMMON_TITLECASE_WORDS = frozenset(
 )
 
 
+# Raised only when a plan made under the earlier prompt must not be used again:
+# a new number sends every such text to the model once more, which costs money.
 SPEECH_PROMPT_REVISION = 4
 POLISH_PRONUNCIATION_GUIDANCE = """For Polish-target speech, evaluate pronunciation candidates using Polish grapheme-to-phoneme behavior. An i after a consonant can soften or palatalize that consonant. If the target pronunciation keeps a consonant hard, choose an orthographic form that preserves the hardness, often y or another context-appropriate vowel. Do not apply this mechanically: judge the complete pronunciation, the surrounding sounds, and Polish inflection."""
 

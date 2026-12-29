@@ -114,6 +114,10 @@ test('the state of a mix is told in words, with the reason of a failure', () => 
     mix('idle', { error: 'The clip “Rain” is empty.' }),
     /no sounds in it yet.*“Rain”/
   );
+  assert.match(
+    mix('ready', { last_error: 'The clip “Rain” is empty.' }),
+    /not be mixed again\. The clip “Rain” is empty\. The earlier mix is still there\./
+  );
   for (const status of ['idle', 'queued', 'running', 'stale', 'canceled'])
     assert.doesNotMatch(mix(status), /idle|queued|stale|canceled/);
 });

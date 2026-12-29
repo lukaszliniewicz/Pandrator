@@ -291,3 +291,72 @@ test('every saved sound can be reached', async ({ page }) => {
   );
   expect(server.searches).toEqual(['first', 'page-2']);
 });
+
+test('a chosen gain and the found sounds stay when more is looked for', async ({
+  page
+}) => {
+  const { id } = await project(page);
+  const asked: string[] = [];
+  let refused = false;
+  await page.route('**/api/v1/sounds?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    asked.push(`${query.get('query') ?? ''}|${query.get('cursor') ?? ''}`);
+    if (refused)
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: 'busy', message: 'Try again in a moment.' } }
+      });
+    return route.fulfill({
+      json: {
+        items: [{ id: 'theme', name: 'Theme', preferred_variant: null }],
+        next_cursor: 'page-2'
+      }
+    });
+  });
+  const music = (name: string) => ({
+    id: `variant-${name}`,
+    status: 'ready',
+    artifact_id: `artifact-${name}`,
+    item_id: 'theme',
+    duration_seconds: 20,
+    job_id: null,
+    sample_rate: 48000,
+    channels: 2,
+    created_at: '2026-12-29T10:00:00Z',
+    provenance: { kind: 'music' }
+  });
+  await page.route('**/api/v1/sounds/theme*', (route) =>
+    route.fulfill({
+      json: {
+        id: 'theme',
+        name: 'Theme',
+        preferred_variant: music('one'),
+        variants: { items: [music('one'), music('two')], next_cursor: null }
+      }
+    })
+  );
+  await page.goto(`/sessions/${id}/generation`);
+  await page
+    .getByRole('button', { name: 'Add sound effect to segment 1' })
+    .click();
+  const picker = page.getByRole('dialog', { name: 'Add sound or music' });
+  const theme = picker.getByRole('button', { name: 'Theme' }).first();
+  await expect(theme).toBeVisible();
+
+  // A search that fails leaves the list and what "More sounds" goes on with.
+  refused = true;
+  await picker.getByLabel('Search saved sounds').fill('rain');
+  await picker.getByRole('button', { name: 'Search sounds' }).click();
+  await expect(picker).toContainText('Try again in a moment.');
+  refused = false;
+  await picker.getByRole('button', { name: 'More sounds' }).click();
+  await expect.poll(() => asked.at(-1)).toBe('|page-2');
+
+  await theme.click();
+  await picker.getByText('Gain, trim and fades').click();
+  const gain = picker.getByLabel('Gain (dB)');
+  await expect(gain).toHaveValue('-12');
+  await gain.fill('0');
+  await picker.getByLabel('Sound variant').selectOption('variant-two');
+  await expect(gain).toHaveValue('0');
+});

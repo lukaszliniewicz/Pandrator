@@ -322,7 +322,12 @@ def left_out_speed_note(tts_settings: Mapping[str, Any], family: str, model: str
         or (isinstance(model_settings, Mapping) and model in model_settings)
     ):
         return ""
-    name = _UNSUPPORTED_SPEED_FAMILIES.get(family, "Ming3 TTS")
+    if family == "ming3_tts":
+        return (
+            f"Speed {speed} is left out: Ming3 TTS takes Slow, Medium or Fast instead, "
+            "as Speed under Model tuning."
+        )
+    name = _UNSUPPORTED_SPEED_FAMILIES[family]
     return f"Speed {speed} is left out: {name} has no speed control and speaks at its own pace."
 
 

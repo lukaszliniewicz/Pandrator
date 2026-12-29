@@ -927,10 +927,9 @@ def test_generation_step_carries_the_plan_estimate(case):
     service = WorkflowExecutionPlanService(
         case.database, None, None, None, None  # type: ignore[arg-type]
     )
-    resolved = SimpleNamespace(payload={"settings": SETTINGS})
     steps = [{"order": 1, "stage": "generate_audio", "decision": "run"}]
     service._apply_generation_estimate(
-        steps, session_id=session_id, resolved=resolved, supplied={}  # type: ignore[arg-type]
+        steps, session_id=session_id, speech=SETTINGS["tts"]
     )
     assert steps[0]["estimated_seconds"] == estimate["estimated_seconds"]
     assert steps[0]["estimate_basis"] == estimate["estimate_basis"]
@@ -939,7 +938,7 @@ def test_generation_step_carries_the_plan_estimate(case):
     fresh_session = case.sessions.create("Fresh").id
     fresh_steps = [{"order": 1, "stage": "generate_audio", "decision": "run"}]
     service._apply_generation_estimate(
-        fresh_steps, session_id=fresh_session, resolved=resolved, supplied={}  # type: ignore[arg-type]
+        fresh_steps, session_id=fresh_session, speech=SETTINGS["tts"]
     )
     assert fresh_steps[0]["estimated_seconds"] is None
     assert fresh_steps[0]["estimate_basis"] == "no_history"

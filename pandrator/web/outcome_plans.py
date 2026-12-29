@@ -27,6 +27,18 @@ def outcome_includes(transformations: Mapping[str, Any], stage: str) -> bool:
     return bool(transformations.get(stage) or transformations.get(noun))
 
 
+def apply_outcome_to_settings(
+    stage: str, settings: dict[str, Any], transformations: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The settings a step of a run has once the saved outcome has had its say.
+
+    A run and its plan both take them from here, so a plan names what the run calls.
+    """
+    if stage == "generate_audio":
+        settings["llm_tts_optimization"] = bool(transformations.get("llm_tts_optimization"))
+    return settings
+
+
 def resolved_transformations(
     database: Database, session: Session, session_id: str, stored: dict[str, Any]
 ) -> dict[str, Any]:

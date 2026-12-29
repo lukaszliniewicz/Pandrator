@@ -30,6 +30,7 @@ from .database import Database
 from .export_audio_version import (
     active_plan_assemblies,
     bind_expected_assembly,
+    describe_assemblies,
     describe_export_audio,
     named_version_artifact_id,
     run_can_be_exported,
@@ -66,7 +67,7 @@ from .models import (
     generation_revision_blocks_table,
     utcnow,
 )
-from .outcome_plans import resolve_workflow_inputs
+from .outcome_plans import apply_outcome_to_settings, resolve_workflow_inputs
 from .plan_disclosures import (
     data_sent,
     is_external,
@@ -1138,7 +1139,9 @@ class WorkflowExecutionPlanService:
         source_id = ""
         try:
             with self.database.snapshot_session() as db_session:
-                if run_id:
+                if exports_current_recordings(settings):
+                    assembly = self._assembly_of(db_session, resolved.source_artifact_id)
+                elif run_id:
                     run = db_session.get(GenerationRun, run_id)
                     if run is None or run.session_id != session_id:
                         return None
@@ -1267,6 +1270,15 @@ class WorkflowExecutionPlanService:
         )
         try:
             with self.database.snapshot_session() as db_session:
+                if exports_current_recordings(settings):
+                    # Resolving the stage has found the assembly of the recordings
+                    # chosen now; another one says nothing about this export.
+                    assembly = self._assembly_of(db_session, resolved.source_artifact_id)
+                    if assembly is None:
+                        return {"status": "will_be_made", "version": None, "candidates": []}
+                    artifact = db_session.get_one(Artifact, assembly.artifact_id)
+                    version = describe_assemblies(db_session, session_id, (artifact,))[0]
+                    return {"status": "named", "version": version, "candidates": []}
                 if not run_id:
                     described = describe_export_audio(db_session, session_id)
                     version = described["version"] or {}
@@ -1355,6 +1367,22 @@ class WorkflowExecutionPlanService:
                 exc_info=True,
             )
             return None
+
+    @staticmethod
+    def _assembly_of(db_session: Session, artifact_id: str | None) -> OutputAssembly | None:
+        """The completed assembly that made this file."""
+
+        if not artifact_id:
+            return None
+        return db_session.scalar(
+            select(OutputAssembly)
+            .where(
+                OutputAssembly.artifact_id == artifact_id,
+                OutputAssembly.status == "completed",
+            )
+            .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
+            .limit(1)
+        )
 
     @staticmethod
     def _current_session_assembly(
@@ -2008,6 +2036,9 @@ class WorkflowExecutionPlanService:
                 "reuse_stages and rerun_stages apply only to continuation plans.",
                 422,
             )
+        if target_stage == "generate_audio":
+            # It always runs with the steps before it, so the plan has to name them.
+            continuation = True
         if requested_reuse_stages & requested_rerun_stages:
             conflict = sorted(requested_reuse_stages & requested_rerun_stages)[0]
             raise WorkflowPlanError(
@@ -2139,6 +2170,10 @@ class WorkflowExecutionPlanService:
             # was added or removed after the figures were measured): the
             # figures and their binding describe none of what the plan lists.
             speech_timing = None
+            reviewed_assembly_artifact_id = ""
+        planned_export = resolved.payload.get("settings")
+        if isinstance(planned_export, dict) and exports_current_recordings(planned_export):
+            # The export job binds what it assembles or finds; see the resolution.
             reviewed_assembly_artifact_id = ""
         chosen_run = (
             export_audio.get("chosen_run")
@@ -2306,6 +2341,17 @@ class WorkflowExecutionPlanService:
             )
         running = {str(step.get("stage") or "") for step in steps if _step_will_run(step)}
         step_settings = self._step_settings(resolved, sorted(running), target_stage)
+        with execution_actor_scope(context.actor), self.database.snapshot_session() as db_session:
+            transformations = workflow_transformations(
+                db_session,
+                session_id,
+                db_session.scalar(
+                    select(OutcomePlan).where(OutcomePlan.session_id == session_id)
+                ),
+                self.database,
+            )
+        for stage, values in step_settings.items():
+            apply_outcome_to_settings(stage, values, transformations)
         with execution_actor_scope(context.actor):
             services = step_services(
                 self.database,
@@ -2372,6 +2418,11 @@ class WorkflowExecutionPlanService:
                     "those changes. To export the repaired version, plan the export "
                     f"with generation_run_id {used['repaired_generation_run_id']}."
                 )
+        if (export_audio or {}).get("status") == "will_be_made":
+            warnings.append(
+                "The audio of your current recordings will be made when the export runs, "
+                "so there are no measurements of it yet."
+            )
         if speech_timing is not None:
             tail = speech_timing.get("tail")
             if (

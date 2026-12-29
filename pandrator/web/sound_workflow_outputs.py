@@ -12,12 +12,16 @@ from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .workflow_output_context import OutputWorkflowContext, require_output_access
 
 
+def _latest_plan_id(session_id: str):
+    return select(ProjectSoundPlan.id).where(
+        ProjectSoundPlan.session_id == session_id
+    ).order_by(ProjectSoundPlan.revision.desc()).limit(1)
+
+
 def has_output_sounds(context: OutputWorkflowContext, session_id: str, settings: dict) -> bool:
     if settings.get("include_sounds", True) is False or getattr(context, "_render_sound_mix", None) is None:
         return False
-    latest = select(ProjectSoundPlan.id).where(
-        ProjectSoundPlan.session_id == session_id
-    ).order_by(ProjectSoundPlan.revision.desc()).limit(1).scalar_subquery()
+    latest = _latest_plan_id(session_id).scalar_subquery()
     with context.database.snapshot_session() as session:
         require_output_access(context, session)
         return bool(session.scalar(select(exists().where(
@@ -62,6 +66,10 @@ def finish_sound_assembly(
     # Timed speech is mixed after the source soundtrack master, during export.
     if context._session_record(str(audio.session_id)).workflow_kind != "audiobook":
         return result
+    with context.database.snapshot_session() as session:
+        require_output_access(context, session)
+        # A sound that is corrected makes a new plan; an error stays with this one.
+        plan_id = session.scalar(_latest_plan_id(str(audio.session_id)))
     try:
         mixed = render_output_sounds(
             context, audio, session_id=str(audio.session_id), settings=settings,
@@ -69,7 +77,10 @@ def finish_sound_assembly(
             cancel_event=cancel_event,
         )
     except ValueError as error:
-        return {**result, "sound_mix_status": "not_rendered", "sound_mix_error": str(error)}
+        return {
+            **result, "sound_mix_status": "not_rendered", "sound_mix_error": str(error),
+            "sound_mix_plan_id": plan_id,
+        }
     if mixed.id == audio.id:
         return result
     return {**result, "sound_mix_artifact_id": mixed.id, "sound_mix_status": "ready"}

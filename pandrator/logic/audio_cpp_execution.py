@@ -106,8 +106,8 @@ def local_audio_cpp_lock(
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a+b") as handle:
             if sys.platform == "win32":
-                handle.seek(0)
-                if not handle.read(1):
+                # Whoever holds the lock keeps others from reading the byte as well.
+                if os.fstat(handle.fileno()).st_size == 0:
                     handle.write(b"0")
                     handle.flush()
             while True:

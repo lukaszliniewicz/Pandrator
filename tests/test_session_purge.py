@@ -1894,7 +1894,7 @@ except UploadBusy:
         _uploads(harness).write_chunk(upload["id"], 0, io.BytesIO(b"abcdefghij"))
 
 
-def test_complete_preserves_chunks_if_registration_transaction_fails(harness, monkeypatch):
+def test_complete_keeps_the_upload_if_registration_transaction_fails(harness, monkeypatch):
     database, paths, _sessions, _purge = harness
     record, _ = _session(harness)
     uploads, upload, directory = _upload(harness, record)
@@ -1910,7 +1910,7 @@ def test_complete_preserves_chunks_if_registration_transaction_fails(harness, mo
     monkeypatch.setattr(database, "immediate_session", fail_before_commit)
     with pytest.raises(OSError, match="commit interrupted"):
         uploads.complete(upload["id"])
-    assert (directory / "00000000.part").read_bytes() == b"1234567890"
+    assert (directory / "assembled.part").read_bytes() == b"1234567890"
     assert not list(paths.uploads.iterdir())
     with database.session() as session:
         assert session.get(UploadSessionRecord, upload["id"]).state == "open"
@@ -2059,7 +2059,7 @@ def test_expiry_skips_busy_activity_and_retries_after_release(harness):
     assert uploads.cleanup_expired() == 1 and not directory.exists()
 
 
-def test_complete_revalidates_after_preparation_and_preserves_chunks_on_trash(harness, monkeypatch):
+def test_complete_revalidates_after_preparation_and_keeps_the_upload_on_trash(harness, monkeypatch):
     database, paths, sessions, purge = harness
     record, _ = _session(harness)
     other, _ = _session(harness, "other")
@@ -2092,7 +2092,7 @@ def test_complete_revalidates_after_preparation_and_preserves_chunks_on_trash(ha
     monkeypatch.setattr(uploads.artifacts, "prepare_registration", prepare)
     with pytest.raises(ValueError, match="trashed or purging"):
         uploads.complete(upload["id"])
-    assert (directory / "00000000.part").read_bytes() == b"1234567890"
+    assert (directory / "assembled.part").read_bytes() == b"1234567890"
     assert not list(directory.glob("assembled-*.part")) and not list(paths.uploads.iterdir())
     with database.session() as session:
         assert session.get(UploadSessionRecord, upload["id"]).state == "open"

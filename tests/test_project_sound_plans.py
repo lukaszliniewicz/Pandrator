@@ -452,3 +452,53 @@ def test_new_music_under_speech_is_quiet(sound_project):
             )
         gains.append(added["cue"]["playback"]["gain_db"])
     assert gains == [-12.0, 0.0, 0.0]
+
+
+def test_what_is_not_sent_with_a_change_stays_as_stored(sound_project):
+    database, service, (project_id, _target, _speech, segment_id, variant_id) = sound_project
+    with database.immediate_session() as session:
+        record = session.get(SessionRecord, project_id)
+        record.workflow_kind = "voiceover"
+        # An earlier version let a sound at a word into a timed project, left out of the mix.
+        cue_id = service.add_in_session(session, project_id, _create(variant_id, segment_id))[
+            "cue"
+        ]["logical_id"]
+    with database.immediate_session() as session:
+        cue = session.scalars(select(ProjectSoundCue)).one()
+        cue.anchor_json = {"kind": "after_word", "segment_id": segment_id, "quote": "Hello",
+                           "occurrence": 1, "start": 0, "end": 5}
+        cue.included, cue.placement_status = False, "needs_placement"
+    with database.immediate_session() as session:
+        changed = service.update_in_session(
+            session, project_id, cue_id,
+            {"expected_revision": 1, "playback": {"mode": "overlay", "gain_db": -3.0}},
+        )["cue"]
+    assert (changed["included"], changed["placement_status"]) == (False, "needs_placement")
+
+
+def test_saving_the_same_time_again_makes_a_source_time_cue_ready(sound_project):
+    database, service, (project_id, target_id, _speech_id, _segment_id, variant_id) = sound_project
+    anchor = {"kind": "source_time", "time_seconds": 1.25}
+    with database.immediate_session() as session:
+        session.get(SessionRecord, project_id).workflow_kind = "voiceover"
+        session.get(SessionRecord, target_id).workflow_kind = "voiceover"
+        service.add_in_session(
+            session, project_id,
+            {"expected_revision": 0, "variant_id": variant_id, "anchor": anchor},
+        )
+    with database.immediate_session() as session:
+        clone_sound_plan(session, project_id, target_id, {}, carry_media_assets=False)
+    cue = service.get_plan(target_id)["cues"]["items"][0]
+    assert cue["placement_status"] == "needs_placement"
+    playback = {"mode": "overlay", "gain_db": -3.0}
+    with database.immediate_session() as session:
+        changed = service.update_in_session(
+            session, target_id, cue["logical_id"], {"expected_revision": 1, "playback": playback}
+        )["cue"]
+    assert changed["placement_status"] == "needs_placement"
+    with database.immediate_session() as session:
+        changed = service.update_in_session(
+            session, target_id, cue["logical_id"],
+            {"expected_revision": 2, "anchor": anchor, "playback": playback},
+        )["cue"]
+    assert changed["placement_status"] == "ready"

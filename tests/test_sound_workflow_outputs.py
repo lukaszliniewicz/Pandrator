@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import os
+import shutil
 import threading
 import wave
 from dataclasses import replace
@@ -12,6 +15,7 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.api import create_app
+from pandrator.web.artifacts import link_or_copy
 from pandrator.web.models import (
     Artifact,
     AudioTake,
@@ -351,6 +355,13 @@ def test_book_assembly_keeps_dry_receipt_and_reports_pending_mix(case):
     assert pending["artifact_id"] == base.id
     assert pending["sound_mix_status"] == "not_rendered"
     assert pending["sound_mix_error"] == "Sound cues still need placement."
+    with case["database"].session() as db:
+        plan_id = db.scalar(
+            select(ProjectSoundPlan.id)
+            .where(ProjectSoundPlan.session_id == session.id)
+            .order_by(ProjectSoundPlan.revision.desc())
+        )
+    assert pending["sound_mix_plan_id"] == plan_id
     assert pending["paths"] == dry_result["paths"]
 
     subtitle_session = _session(case, "subtitles", "Subtitle-only assembly")
@@ -407,3 +418,25 @@ def test_finish_sound_assembly_skips_input_resolution_when_sounds_are_disabled(c
     )
 
     assert returned is result
+
+
+@pytest.mark.parametrize("was_there", [False, True])
+def test_a_copy_that_fails_leaves_nothing_of_its_own(tmp_path, monkeypatch, was_there):
+    source, destination = tmp_path / "source.wav", tmp_path / "copy.wav"
+    source.write_bytes(b"x" * 64)
+    if was_there:
+        destination.write_bytes(b"an older file")
+
+    def no_link(*_args):
+        raise OSError(errno.EPERM, "No hard links here")
+
+    def half_a_copy(_source, target):
+        with open(target, "r+b" if was_there else "wb") as stream:
+            stream.write(b"x")
+        raise OSError(errno.ENOSPC, "Disk full")
+
+    monkeypatch.setattr(os, "link", no_link)
+    monkeypatch.setattr(shutil, "copy2", half_a_copy)
+    with pytest.raises(OSError, match="Disk full"):
+        link_or_copy(source, destination)
+    assert destination.exists() is was_there

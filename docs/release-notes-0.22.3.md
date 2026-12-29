@@ -11,7 +11,7 @@
 - **Large files.** An interrupted upload goes on where it stopped, it can be stopped, and XTTS models can be uploaded in the browser.
 - **Project links.** A guest can take a project from the upload to the finished audiobook, with the voices you chose.
 - **Copies in a shared workspace** work for projects whose recording was attached or changed.
-- **What leaves your computer.** A plan names every service that will get your text, and asks before.
+- **Where your text goes.** A plan names every service that will get it, and asks before anything goes to one outside your own network.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.22.3/docs/release-changes-0.22.3.md) · [Installation guide](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.22.3/docs/getting-started/installation.md)
 

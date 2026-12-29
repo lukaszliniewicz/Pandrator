@@ -238,7 +238,8 @@ class ApplicationGenerationMethods(ApplicationRequests):
             params["fields"] = ",".join(fields)
         if segment_ids is not None:
             params["segment_ids"] = ",".join(segment_ids)
-        if view != "full":
+        # A short answer keeps the chosen take only, unless the takes are asked for.
+        if view != "full" and "takes" not in (fields or ()):
             params["take_history"] = "selected"
         if around_ordinal is not None or source_cue_id is not None:
             params["radius"] = radius

@@ -84,8 +84,10 @@ from .settings_policy import (
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
     without_chapter_pause_marker,
+    without_cleared_switches,
     without_empty_format,
     without_single_work_details,
+    without_stale_switches,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .source_resolution import classify_source, resolve_media_source
@@ -504,6 +506,11 @@ def _speech_layers(
     layers[3] = (
         normalize_tts_model_aliases(provider_defaults) if section == "tts" else provider_defaults
     )
+    if section == "tts":
+        for above in range(1, len(layers)):
+            layers[:above] = [
+                without_cleared_switches(below, layers[above]) for below in layers[:above]
+            ]
     return layers, selected
 
 
@@ -525,12 +532,15 @@ def branch_settings_hash(snapshot: Mapping[str, Any]) -> str:
         dict(snapshot.get(name) or {})
         for name in ("builtin", "global", "session_context", "override")
     ]
+    # Only the built-in values were written differently then; a stored empty
+    # value was hashed as it is.
+    layers[0] = legacy_xtts_vocabulary(layers[0])
     for layer in (layers[1], layers[3]):
         if "voice" in layer:
             layer["speaker"] = layer["voice"]
         elif "speaker" in layer:
             layer["voice"] = layer["speaker"]
-    return stable_hash(legacy_xtts_vocabulary(_merge(*layers)))
+    return stable_hash(_merge(*layers))
 
 
 def _tts_service_defaults(
@@ -1597,6 +1607,8 @@ class WorkspaceSettingsService:
         section = self._validate_section(section)
         require_current_session_access(session, session_id, ProjectAction.EDIT)
         stored = self._require_section_reach(session, session_id, section, value)
+        if section == "tts":
+            value = without_stale_switches(value, stored)
         if section == "output":
             self._require_cover(session, value, stored)
         if section == "tts":

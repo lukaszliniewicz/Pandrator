@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -786,6 +787,29 @@ def _same_call_or_moved(
     )
 
 
+@cache
+def _word_character() -> str:
+    r"""What counts as part of a word: letters, digits, "_" and combining marks.
+
+    ``\w`` leaves the marks out, which would end "cafe" inside a "café"
+    written with a separate accent. Variation selectors are not letters' marks.
+    """
+
+    spans: list[list[int]] = []
+    # Every script's marks are below this.
+    for code in range(0x20000):
+        if 0xFE00 <= code <= 0xFE0F or unicodedata.category(chr(code))[0] != "M":
+            continue
+        if spans and spans[-1][1] == code - 1:
+            spans[-1][1] = code
+        else:
+            spans.append([code, code])
+    marks = "".join(
+        chr(first) if first == last else f"{chr(first)}-{chr(last)}" for first, last in spans
+    )
+    return rf"[\w{marks}]"
+
+
 def _word_pattern(term: str, *, match_case: bool, whole_word: bool) -> tuple[re.Pattern, bool]:
     """Find plain text; the flag says that whole_word could not apply."""
 
@@ -794,10 +818,11 @@ def _word_pattern(term: str, *, match_case: bool, whole_word: bool) -> tuple[re.
     if whole_word and not unspaced:
         # A border only where the term itself begins or ends in a word, so
         # that "Dr." and "C++" are found.
-        if unicodedata.category(term[0])[0] in "LNM":
-            body = r"(?<!\w)" + body
-        if unicodedata.category(term[-1])[0] in "LNM":
-            body += r"(?!\w)"
+        word = _word_character()
+        if re.match(word, term[0]):
+            body = f"(?<!{word}){body}"
+        if re.match(word, term[-1]):
+            body += f"(?!{word})"
     return re.compile(body, 0 if match_case else re.IGNORECASE), unspaced
 
 

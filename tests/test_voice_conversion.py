@@ -44,7 +44,7 @@ class Services:
     def get(self, _url, **_options):
         if not self.online:
             raise requests.ConnectionError("refused")
-        return Mock(json=lambda: {"ready": True, "models": ["narrator"]})
+        return Mock(json=lambda: {"ready": True, "models": ["narrator", "other"]})
 
     def post(self, _url, *, files, **_options):
         if not self.online or len(self.converted) == self.lost_after:
@@ -283,3 +283,53 @@ def test_a_conversion_that_fails_never_returns_the_recording(answer, sentence):
         pytest.raises(RuntimeError, match=sentence),
     ):
         rvc_handler.process_with_rvc(AudioSegment.silent(duration=50), {"rvc_model": "x"})
+
+
+def test_a_model_the_service_no_longer_has_stops_the_run_before_anything_is_spoken(
+    case, services
+):
+    run(case)
+    services.spoken.clear()
+    gone = {"rvc": {"enabled": True, "model": "gone", "rvc_model": "gone"}}
+    stopped = run(
+        case,
+        operation="regenerate",
+        segment_ids=case.segment_ids[:1],
+        selected_segment_override={"tts": {"voice": "other"}, **gone},
+    )
+    assert services.spoken == []
+    with stored(case, stopped) as (record, job):
+        assert record.status == "failed"
+        assert "\u201cgone\u201d" in job.error_message
+
+
+def test_a_recording_already_in_the_chosen_voice_is_not_converted_again(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    spoken_and_converted = active(case)
+    services.converted.clear()
+
+    again = run(case, operation="rvc", run_override=CONVERT)
+
+    assert services.converted == []
+    assert active(case) == spoken_and_converted
+    with stored(case, again) as (record, job):
+        assert (record.status, job.status) == ("completed", "succeeded")
+
+
+def test_the_voice_a_recording_was_made_with_is_chosen_again_without_converting(
+    case, services
+):
+    run(case)
+    run(case, run_override=CONVERT)
+    other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
+    services.converted.clear()
+    run(case, operation="rvc", run_override=other)
+    assert len(services.converted) == 3
+    assert [kind for kind, _length in active(case)] == ["rvc", "rvc", "rvc"]
+
+    services.converted.clear()
+    run(case, operation="rvc", run_override=CONVERT)
+
+    assert services.converted == []
+    assert [kind for kind, _length in active(case)] == ["tts_rvc", "tts_rvc", "tts_rvc"]

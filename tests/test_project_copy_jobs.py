@@ -945,6 +945,11 @@ def test_reviewed_pronunciations_travel_and_suggestions_stay_behind(job_case):
         session_id=case.source.id, source_form="Siobhan", phonetic="shi-vawn",
         language="en", workspace_id=case.source_workspace,
     )
+    # One that was switched off is no suggestion that waits for a review.
+    library.create(
+        {**common, "source_form": "Aoife", "phonetic": "ee-fa", "status": "disabled"},
+        workspace_id=case.source_workspace,
+    )
     preview = preview_with_connections(
         case, _context(case.principal), case.source.project_id, case.destination
     )

@@ -58,6 +58,7 @@ from .settings_policy import (
     validate_voiceover_repair_settings,
     without_chapter_pause_marker,
     without_single_work_details,
+    without_stale_switches,
 )
 from .source_narration_settings import validate_source_narration_settings
 from .workspace_settings import migrate_legacy_subtitle_settings
@@ -357,8 +358,11 @@ class GlobalSettingsService:
                     **BUILTIN_DEFAULTS["tts"],
                     **(record.value_json if record is not None else {}),
                 }
-                prepared_value = normalize_tts_voice_aliases(
-                    prepare_tts_provider_switch(previous, prepared_value)
+                prepared_value = without_stale_switches(
+                    normalize_tts_voice_aliases(
+                        prepare_tts_provider_switch(previous, prepared_value)
+                    ),
+                    record.value_json if record is not None else {},
                 )
             if setting_key == "defaults.source_passages":
                 from pandrator.logic.dubbing.source_passage_settings import (

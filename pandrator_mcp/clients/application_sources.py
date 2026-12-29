@@ -246,6 +246,8 @@ class ApplicationSourceMethods(ApplicationRequests):
             method="PUT",
             body=body,
             content_type="application/octet-stream",
+            # The same part twice changes nothing on the server.
+            replay_safe=True,
         )
 
     def start_transcription(

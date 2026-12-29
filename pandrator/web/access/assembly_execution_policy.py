@@ -19,6 +19,7 @@ from ..accounts.execution_actor import (
 )
 from ..accounts.models import Workspace
 from ..credential_identity import credential_namespace
+from ..export_contract import exports_current_recordings
 from ..job_execution import current_job_lease
 from ..models import (
     GenerationPlan,
@@ -219,11 +220,7 @@ def _stored_payload(session: Session, header: _JobHeader) -> dict[str, Any]:
 def _asked_for_current_recordings(session: Session, header: _JobHeader) -> bool:
     """Whether this export was submitted for the recordings chosen now, and for no run."""
     settings = _stored_payload(session, header).get("settings")
-    return (
-        type(settings) is dict
-        and settings.get("current_recordings") is True
-        and not settings.get("generation_run_id")
-    )
+    return type(settings) is dict and exports_current_recordings(settings)
 
 
 def _bridge_payload(session: Session, root: _Root, header: _JobHeader) -> None:

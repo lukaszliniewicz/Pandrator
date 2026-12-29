@@ -664,3 +664,13 @@ def test_export_helper_denies_direct_dispatch_or_missing_user_lease(case: Any):
         _export(case, actor, job)
     with pytest.raises(AccessDenied):
         _export(case, actor, None)
+
+
+def test_a_blank_run_beside_current_recordings_is_no_run(case: Any):
+    actor = credential(case, "member").actor
+    _assembly_id, job, payload = _job(case, actor, kind="export.variant", selected=False)
+    settings = {"current_recordings": True, "generation_run_id": "   "}
+    _change(
+        case, Job, job.id, payload_json={"session_id": case.a.id, "settings": settings}
+    )
+    assert _call(case, actor, job, payload).generation_run_id is None

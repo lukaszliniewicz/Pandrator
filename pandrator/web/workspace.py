@@ -72,6 +72,7 @@ from .settings_policy import (
     _merge,
     _secret_free,
     adapt_runtime_settings,
+    merge_over,
     stable_hash,
     without_zero_chapter_pauses,
 )
@@ -2582,9 +2583,10 @@ class GenerationService(GenerationHistoryReader):
         source_tts = source_snapshot.get("tts")
         override_tts = run_override.get("tts")
         if isinstance(override_tts, dict):
-            source_tts = _merge(
-                source_tts if isinstance(source_tts, dict) else {}, override_tts
-            )
+            source_tts = merge_over(
+                {"tts": source_tts if isinstance(source_tts, dict) else {}},
+                {"tts": override_tts},
+            )["tts"]
         return settings_source_material_diff(source_tts, resolved.get("tts"))
 
     @staticmethod
@@ -2600,14 +2602,14 @@ class GenerationService(GenerationHistoryReader):
             snapshot = deepcopy(prepared.get("settings_source_snapshot") or {})
             for key in RUN_REQUEST_KEYS:
                 snapshot.pop(key, None)
-            snapshot = _merge(snapshot, run_override)
+            snapshot = merge_over(snapshot, run_override)
         elif source_run is not None and settings_source_mode != "current":
             source_snapshot = dict(source_run.settings_snapshot_json or {})
             # A previous alternate take is a useful source for ordinary
             # settings, but its *selected-only* precedence must not leak
             # into a later regeneration unless it is requested again.
             source_snapshot.pop("selected_segment_override", None)
-            snapshot = _merge(source_snapshot, run_override)
+            snapshot = merge_over(source_snapshot, run_override)
         else:
             resolved_for_new = prepared["resolved_for_new"]
             snapshot, _ = resolved_for_new
@@ -2620,7 +2622,7 @@ class GenerationService(GenerationHistoryReader):
                 selected_segment_override["tts"] = filter_segment_tts_override(
                     snapshot.get("tts"), selected_tts
                 )
-            snapshot = _merge(snapshot, selected_segment_override)
+            snapshot = merge_over(snapshot, selected_segment_override)
             snapshot["selected_segment_override"] = deepcopy(
                 selected_segment_override
             )

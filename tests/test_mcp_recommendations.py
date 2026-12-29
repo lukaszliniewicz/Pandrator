@@ -158,11 +158,13 @@ def test_a_multilingual_session_goal_creates_a_project_not_an_in_session_transla
     steps = result["steps"]
     tools = [step["tool"] for step in steps]
     assert "pandrator_create_translation_project" in tools
-    assert {
-        "session_id": "session-1",
-        "kind": "correction",
-        "idempotency_key": "recommend-correct:session-1",
-    } in [step.get("arguments") for step in steps]
+    correction = next(
+        step["arguments"] for step in steps
+        if step.get("arguments", {}).get("kind") == "correction"
+    )
+    assert correction["session_id"] == "session-1"
+    # The key also names what the run would work on.
+    assert correction["idempotency_key"].startswith("recommend-correct:session-1:")
     assert not any(
         step.get("arguments", {}).get("kind") == "translation" for step in steps
     )
@@ -236,3 +238,74 @@ def test_a_session_read_without_membership_asks_the_project_link():
     tools = [step["tool"] for step in result["steps"]]
     assert "pandrator_create_translation_project" not in tools
     assert "pandrator_plan_export_variant" in tools
+
+
+def _subtitles_recommendation(goal: str, stages: list, *, revision: int = 1):
+    class _Subtitles(_Application):
+        def get_session(self, requested):
+            return {**super().get_session(requested), "workflow_kind": "subtitles",
+                    "revision": revision}
+
+        def get_workflow(self, _session_id):
+            return {"sources": [{"id": "upload-1"}], "stages": stages}
+
+    runtime = cast(
+        McpRuntime, SimpleNamespace(require_application=lambda: _Subtitles(None))
+    )
+    return recommend_next_steps(
+        runtime, RecommendNextStepsInput(session_id="session-1", goal=goal)
+    )
+
+
+def _stage(key: str, artifact_id: str | None = None, status: str = "ready") -> dict:
+    return {
+        "key": key, "status": status, "included": True, "executable": True,
+        "selected_artifact_id": artifact_id,
+        "artifact": {"id": artifact_id, "state": "current"} if artifact_id else None,
+    }
+
+
+def _keys(result: dict) -> dict[str, str]:
+    return {
+        step["arguments"].get("kind", "optimise"): step["arguments"]["idempotency_key"]
+        for step in result["steps"]
+        if step["tool"].endswith("dispatch_run")
+    }
+
+
+def test_a_new_input_gives_a_recommended_run_a_new_key():
+    goal = "Correct and translate the subtitles, then speech optimisation"
+
+    def keys(transcript: str, revision: int = 1) -> dict[str, str]:
+        return _keys(_subtitles_recommendation(goal, [
+            _stage("transcribe", transcript, "completed"),
+            _stage("correct"), _stage("translate"),
+        ], revision=revision))
+
+    first = keys("transcript-1")
+    assert set(first) == {"correction", "translation", "optimise"}
+    # The same recommendation again is the same request, whatever else changed.
+    assert keys("transcript-1", revision=7) == first
+    assert not set(keys("transcript-2").values()) & set(first.values())
+
+
+def test_a_key_without_a_named_input_follows_the_revision():
+    goal = "Correct the subtitles"
+    stages = [{"key": "transcribe", "status": "completed"}, {"key": "correct", "status": "ready"}]
+    first = _keys(_subtitles_recommendation(goal, stages, revision=1))
+    assert first == _keys(_subtitles_recommendation(goal, stages, revision=1))
+    assert first != _keys(_subtitles_recommendation(goal, stages, revision=2))
+
+
+def test_a_passive_run_waits_for_the_subtitles_it_needs():
+    for goal in ("Translate the subtitles", "Correct the subtitles"):
+        waiting = _subtitles_recommendation(
+            goal, [_stage("transcribe"), _stage("correct"), _stage("translate")]
+        )
+        assert waiting["next_action"]["tool"] == "pandrator_plan_workflow", goal
+        assert waiting["next_action"]["arguments"]["target_stage"] == "transcribe"
+        ready = _subtitles_recommendation(goal, [
+            _stage("transcribe", "transcript-1", "completed"),
+            _stage("correct"), _stage("translate"),
+        ])
+        assert ready["next_action"]["tool"] == "pandrator_create_dispatch_run", goal

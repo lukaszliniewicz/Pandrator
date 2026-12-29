@@ -41,7 +41,8 @@ without first writing a temporary host file. Its normal stages are:
    under `chosen_run`; when `chosen_run.output_generation_run_id` is set, that
    run holds the audio: choose it only when `chosen_run.output_run_exportable`
    is true, and otherwise treat it as a non-exportable run by its
-   `output_run_status`.
+   `output_run_status`. With `current_recordings=true` the status is `named`
+   when that audio exists and `will_be_made` when the export assembles it first.
 
 Whole-document speech optimization and generation-time batch optimization are
 alternative places to perform the same kind of transformation. Review the plan

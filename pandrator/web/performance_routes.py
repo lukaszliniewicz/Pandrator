@@ -12,7 +12,7 @@ from . import performance_entries, plan_blocks
 from . import performance_plans as plans
 from .access.contracts import ProjectAction
 from .access.session_policy import require_session_access
-from .guest_choices import require_guest_markup
+from .guest_choices import require_guest_markup, resolved_sections
 from .guest_run_choices import require_guest_run_choices
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .performance_read_projections import (
@@ -99,6 +99,14 @@ def register_performance_routes(app, context) -> None:
             session, session_id, "tts"
         )["effective"]
         return adapt_runtime_settings("tts", dict(effective))
+
+    def saved_analysis_model(session, session_id, purpose):
+        """The model the project's owner saved for this kind of analysis."""
+        if not guest_is_asking():
+            return None
+        tts = resolved_sections(services.database, session, session_id, ("tts",))["tts"]
+        preferences = tts.get("speech_analysis_preferences") or {}
+        return (preferences.get(purpose) or {}).get("model_name") or None
 
     def write(session_id, operation, schema, callback, *, plan_id=None, batch_id=None):
         try:
@@ -275,7 +283,9 @@ def register_performance_routes(app, context) -> None:
 
         def operation(session, _plan, body):
             payload = PerformancePlanCreateRequest.model_validate(body)
-            if payload.model_name:
+            if payload.model_name and payload.model_name != saved_analysis_model(
+                session, session_id, payload.purpose
+            ):
                 require_guest_run_choices(
                     services.database,
                     session_id,

@@ -162,8 +162,8 @@ def _download_lock(destination: Path, event: threading.Event | None):
         check_cancelled(event)
     try:
         with destination.with_suffix(".lock").open("a+b") as lock:
-            lock.seek(0)
-            if not lock.read(1):
+            # On Windows nobody can read the byte while another process holds it.
+            if os.fstat(lock.fileno()).st_size == 0:
                 lock.write(b"0")
                 lock.flush()
             while True:

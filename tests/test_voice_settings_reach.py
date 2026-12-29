@@ -14,15 +14,21 @@ from pandrator.logic.audio_cpp_speech_payload import left_out_speed_note
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import _material_settings
+from pandrator.web.generation_audio_identity import (
+    _material_settings,
+    plan_audio_identities,
+    settings_hash_matches,
+)
 from pandrator.web.generation_provider_preflight import generation_provider_preflight
-from pandrator.web.models import SessionSetting, WorkspaceSetting
+from pandrator.web.models import GenerationSegment, SessionSetting, WorkspaceSetting
 from pandrator.web.settings_policy import (
     BUILTIN_DEFAULTS,
     SETTING_SECTIONS,
     adapt_runtime_settings,
+    merge_over,
     stable_hash,
 )
+from pandrator.web.voice_conversion import new_recording_conversion
 from pandrator.web.workspace_settings import branch_settings_hash
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -54,6 +60,8 @@ class VoiceSettingsReachTests(unittest.TestCase):
         token = tokens.issue()
         app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=tokens)
         services = app.extensions["pandrator"]
+        self.generation = services["generation"]
+        self.plan = None
         self.database = services["database"]
         self.addCleanup(self.database.dispose)
         self.settings = services["workspace_settings"]
@@ -217,6 +225,11 @@ class VoiceSettingsReachTests(unittest.TestCase):
             )
         self.assertEqual("", left_out_speed_note({"speed": 1.2}, "kokoro_tts", "kokoro"))
         self.assertEqual("", left_out_speed_note({"speed": 1}, "voxcpm2", "voxcpm2_q8_0"))
+        self.assertEqual(
+            "Speed 1.2 is left out: Ming3 TTS takes Slow, Medium or Fast instead, "
+            "as Speed under Model tuning.",
+            left_out_speed_note({"speed": 1.2}, "ming3_tts", "ming3_tts_q8_0"),
+        )
 
     def page(self, section):
         response = self.client.get(
@@ -278,6 +291,149 @@ class VoiceSettingsReachTests(unittest.TestCase):
                                         used.pop(key, None)
                                         shown.pop(key, None)
                         self.assertEqual(shown, used, section)
+
+    def identity(self, snapshot=None):
+        """The identity a recording of the one block would be checked against."""
+        if self.plan is None:
+            self.generation.create_plan(
+                self.session_id, source_revision_id=None, settings={},
+                segments=[{"text": "One."}],
+            )
+            with self.database.session() as session:
+                self.plan = session.query(GenerationSegment.plan_revision_id, GenerationSegment.id).one()
+        revision_id, segment_id = self.plan
+        with self.database.session() as session:
+            return plan_audio_identities(
+                session, revision_id, snapshot or self.settings.resolve(self.session_id)[0]
+            )[segment_id]
+
+    def recorded_in_0222(self, **held):
+        """The hash on a take of 0.22.2: today's material with what it wrote instead."""
+        material = _material_settings(self.resolve())
+        for name, (_value, built_in) in XTTS_VALUES.items():
+            material.setdefault(name, built_in)
+        material.update(held)
+        return stable_hash({"tts": material, "rvc": new_recording_conversion(self.resolve())})
+
+    def test_a_recording_made_with_only_the_old_model_name_stays_current(self):
+        self.store(project={"xtts_model": "my-xtts"})
+        recorded = self.recorded_in_0222(model=tts_handler.XTTS_DEFAULT_MODEL)
+        identity = self.identity()
+        self.assertNotEqual(recorded, identity["settings_hash"])
+        self.assertTrue(settings_hash_matches(identity, recorded))
+        self.assertLessEqual(len(identity["legacy_settings_hashes"]), 8)
+        for changed in (
+            {"xtts_model": "another-xtts"},
+            {"model": "another-xtts", "xtts_model": "another-xtts"},
+            {"model": tts_handler.XTTS_DEFAULT_MODEL},
+        ):
+            with self.subTest(changed=changed):
+                self.store(project=changed)
+                self.assertFalse(settings_hash_matches(self.identity(), recorded))
+
+    def test_a_recording_made_beside_an_emptied_value_stays_current(self):
+        for layers, held in (
+            ({"project": {"temperature": None}}, {"temperature": None, "xtts_send_temperature": False}),
+            ({"project": {"temperature": ""}}, {"temperature": "", "xtts_send_temperature": False}),
+            ({"workspace": {"temperature": None}}, {"temperature": None, "xtts_send_temperature": False}),
+            (
+                {"project": {"temperature": None, "xtts_send_temperature": True}},
+                {"temperature": None, "xtts_send_temperature": True},
+            ),
+            (
+                {"workspace": {"xtts_send_temperature": True}, "project": {"temperature": None}},
+                {"temperature": None, "xtts_send_temperature": True},
+            ),
+        ):
+            with self.subTest(layers=layers):
+                self.store(**layers)
+                recorded = self.recorded_in_0222(**held)
+                identity = self.identity()
+                self.assertTrue(settings_hash_matches(identity, recorded))
+                self.assertLessEqual(len(identity["legacy_settings_hashes"]), 8)
+                self.store(project={"temperature": 0.3})
+                self.assertFalse(settings_hash_matches(self.identity(), recorded))
+
+    def test_a_run_frozen_by_0222_keeps_its_identity_after_the_value_changed(self):
+        self.store()
+        frozen = self.resolve()
+        frozen["tts"].update(temperature=None, xtts_send_temperature=False)
+        recorded = self.recorded_in_0222(temperature=None, xtts_send_temperature=False)
+        self.store(project={"temperature": 0.3})
+        self.assertTrue(settings_hash_matches(self.identity(frozen), recorded))
+
+    def test_a_branch_with_an_emptied_value_does_not_look_changed(self):
+        self.store(project={"temperature": None}, workspace={"top_k": None})
+        with self.database.session() as session:
+            snapshot = self.settings.get_in_session(session, self.session_id, "tts")
+        earlier = dict(BUILTIN_DEFAULTS["tts"])
+        for name, (_value, built_in) in XTTS_VALUES.items():
+            earlier[name] = built_in
+            earlier[f"xtts_send_{name}"] = False
+        earlier.update({"top_k": None})
+        earlier.update(snapshot["session_context"])
+        earlier.update({"service": "xtts", "temperature": None})
+        self.assertEqual(stable_hash(earlier), branch_settings_hash(snapshot))
+
+    def save(self, layer, value, *, patch=False):
+        """Save a layer as a page or an assistant does, and return what is stored."""
+        url = (
+            f"/api/v1/sessions/{self.session_id}/settings/tts"
+            if layer == "project" else "/api/v1/settings/defaults.tts"
+        )
+        current = self.client.get(url, headers=self.headers).get_json()
+        response = (self.client.patch if patch else self.client.put)(
+            url, json={"value": value},
+            headers={**self.headers, "If-Match": f'"{current["revision"]}"'},
+        )
+        self.assertEqual(200, response.status_code, response.get_json())
+        with self.database.session() as session:
+            if layer == "project":
+                return session.get(SessionSetting, (self.session_id, "tts")).value_json
+            return session.query(WorkspaceSetting).filter_by(key="defaults.tts").one().value_json
+
+    def test_a_layer_saved_whole_drops_the_old_switch_of_a_value_it_changes(self):
+        stored = {"temperature": 0.3, "xtts_send_temperature": True}
+        for layer in ("project", "workspace"):
+            for value, expected in ((None, {}), (0.6, {"temperature": 0.6})):
+                with self.subTest(layer=layer, value=value):
+                    self.store(**{layer: stored})
+                    whole = {**stored, "temperature": value}
+                    if layer == "project":
+                        whole["service"] = "xtts"
+                    saved = self.save(layer, whole)
+                    self.assertNotIn("xtts_send_temperature", saved)
+                    self.assertEqual(expected, self.xtts_request())
+            with self.subTest(layer=layer, value="unchanged"):
+                self.store(**{layer: stored})
+                whole = {**stored, "service": "xtts"} if layer == "project" else dict(stored)
+                saved = self.save(layer, whole)
+                self.assertIs(True, saved["xtts_send_temperature"])
+                self.assertEqual({"temperature": 0.3}, self.xtts_request())
+            with self.subTest(layer=layer, value="switch changed too"):
+                self.store(**{layer: stored})
+                whole = {"temperature": 0.75, "xtts_send_temperature": False}
+                saved = self.save(layer, {**whole, "service": "xtts"} if layer == "project" else whole)
+                self.assertIs(False, saved["xtts_send_temperature"])
+
+    def test_a_patched_value_drops_the_old_switch_of_its_layer(self):
+        stored = {"temperature": 0.3, "xtts_send_temperature": True, "top_k": 20, "xtts_send_top_k": True}
+        self.store(project=stored)
+        saved = self.save("project", {"temperature": None}, patch=True)
+        self.assertNotIn("xtts_send_temperature", saved)
+        self.assertIs(True, saved["xtts_send_top_k"])
+        self.assertEqual({"top_k": 20}, self.xtts_request())
+
+    def test_a_cleared_value_is_not_sent_for_a_switch_saved_below_it(self):
+        below = {"temperature": 0.3, "xtts_send_temperature": True}
+        self.store(workspace=below, project={"temperature": None})
+        self.assertEqual({}, self.xtts_request())
+        self.assertNotIn("xtts_send_temperature", self.page("tts")["effective"])
+        self.store(workspace=below)
+        self.assertEqual({}, self.xtts_request({"tts": {"temperature": ""}}))
+        # A run made again from frozen settings merges the same way.
+        frozen = merge_over({"tts": {**below, "service": "xtts"}}, {"tts": {"temperature": None}})
+        self.assertNotIn("xtts_send_temperature", frozen["tts"])
 
     def resolve_all(self):
         return self.settings.resolve(self.session_id)[0]

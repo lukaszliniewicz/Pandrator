@@ -11,6 +11,7 @@ import requests
 from urllib3.exceptions import HTTPError, ReadTimeoutError
 
 from . import tts_handler
+from .network_reach import AddressNotAllowed
 from .tts_io_policy import redact_tts_diagnostic
 from .tts_retry import TtsRetryBudgetExceeded, current_retry_budget, retry_budget_scope
 
@@ -214,7 +215,7 @@ def request_speech_sample(
         raise SpeechSampleError(_SAMPLE_TIMED_OUT) from error
     except requests.exceptions.RequestException as error:
         raise SpeechSampleError(f"Could not reach the service: {error}") from error
-    except SpeechSampleError:
+    except (SpeechSampleError, AddressNotAllowed):
         raise
     except Exception as error:
         raise SpeechSampleError(

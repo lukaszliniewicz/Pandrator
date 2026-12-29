@@ -29,6 +29,13 @@ class RVCHandlerTests(unittest.TestCase):
             timeout=rvc_handler.RVC_HEALTH_TIMEOUT_SECONDS,
         )
 
+    @patch("pandrator.logic.rvc_handler.requests.get")
+    def test_a_service_that_cannot_list_its_models_does_not_stop_a_run(self, get):
+        healthy = Mock(json=lambda: {"ready": True}, raise_for_status=lambda: None)
+        for answer in (rvc_handler.requests.ReadTimeout(), rvc_handler.requests.HTTPError("404")):
+            get.side_effect = [healthy, answer]
+            rvc_handler.require_rvc({"rvc_model": "alpha"})
+
     @patch("pandrator.logic.rvc_handler.requests.post")
     def test_process_with_rvc_posts_audio_and_parameters(self, post):
         post.return_value = Mock(ok=True, content=wav_bytes())

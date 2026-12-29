@@ -1695,5 +1695,5 @@ def capture_current_project(
             tuple(sorted(blockers)),
             active_jobs,
             json.dumps(options, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-            suggestions_left=len(pronunciations) - len(rows["pronunciation_entries"]),
+            suggestions_left=sum(row["status"] == "proposed" for row in pronunciations),
         )
