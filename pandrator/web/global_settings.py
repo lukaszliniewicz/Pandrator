@@ -33,6 +33,11 @@ from .models import (
     WorkspaceSettingHistory,
     utcnow,
 )
+from .network_reach import (
+    ALLOWED_ADDRESSES_SETTING,
+    prepare_allowed_addresses,
+    workspace_reach,
+)
 from .settings_access import SERVICE_SETTING_KEYS, SettingsScopeInvalid, require_settings_access
 from .settings_identity import (
     HOST_SETTING_KEYS,
@@ -181,6 +186,42 @@ class GlobalSettingsService:
             "updated_at": record.updated_at.isoformat(),
         }
 
+    def _refuse_new_addresses(
+        self, value: Any, workspace_id: str | None, access_context: AccessContext | None
+    ) -> None:
+        """Refuse a speech service at an address this workspace may not use.
+
+        Asked before the writer is taken, since looking up a name can take
+        seconds. An address that is already saved may stay: the call refuses it.
+        """
+
+        def addresses(settings: Any) -> dict[str, str]:
+            records = settings.get("provider_configs") if isinstance(settings, dict) else None
+            return {
+                str(item.get("id") or item.get("name") or ""): str(
+                    item.get("api_base") or item.get("base_url") or ""
+                ).strip()
+                for item in (records if isinstance(records, list) else [])
+                if isinstance(item, dict)
+                and item.get("enabled", True)
+                and item.get("connection_mode") != "managed_local"
+            }
+
+        with self.database.snapshot_session() as session:
+            if access_context is not None:
+                workspace_id = require_settings_access(
+                    session, access_context, "services.tts", workspace_id=workspace_id, write=True
+                ).workspace_id
+            actual_workspace_id = settings_workspace_id(session, workspace_id=workspace_id)
+            reach = workspace_reach(session, actual_workspace_id)
+            record = workspace_setting_in_workspace(session, actual_workspace_id, "services.tts")
+            saved = addresses(record.value_json) if record is not None else {}
+        if reach is None:
+            return
+        for service, address in addresses(value).items():
+            if address and address != saved.get(service):
+                reach.require_url(address)
+
     def replace(
         self,
         setting_key: str,
@@ -195,6 +236,10 @@ class GlobalSettingsService:
             raise ValueError("Invalid setting key.")
         if setting_key == "web.preferences":
             check_preferences(value)
+        if setting_key == ALLOWED_ADDRESSES_SETTING:
+            value = prepare_allowed_addresses(value)
+        if setting_key == "services.tts":
+            self._refuse_new_addresses(value, workspace_id, access_context)
         with self.database.immediate_session() as session:
             authority = (
                 require_settings_access(

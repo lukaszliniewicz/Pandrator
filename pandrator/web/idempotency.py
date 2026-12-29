@@ -295,8 +295,23 @@ class IdempotencyService:
         session.flush()
 
     def cleanup(self) -> int:
-        with self.database.session() as session:
-            result = session.execute(
-                delete(ApiIdempotency).where(ApiIdempotency.expires_at < utcnow())
+        return delete_expired_records(self.database)
+
+
+def delete_expired_records(database: Database) -> int:
+    """Delete expired records, a few at a time: one answer can be over a megabyte."""
+    removed = 0
+    while True:
+        with database.session() as session:
+            expired = (
+                select(ApiIdempotency.id).where(ApiIdempotency.expires_at < utcnow()).limit(50)
             )
-            return int(cast(CursorResult[Any], result).rowcount or 0)
+            result = session.execute(
+                delete(ApiIdempotency)
+                .where(ApiIdempotency.id.in_(expired))
+                .execution_options(synchronize_session=False)
+            )
+            count = int(cast(CursorResult[Any], result).rowcount or 0)
+        if count == 0:
+            return removed
+        removed += count

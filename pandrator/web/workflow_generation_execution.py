@@ -210,13 +210,27 @@ def run_generation(
 
         def prepare_reference(settings: dict[str, Any]) -> dict[str, Any]:
             def legacy_prepare(value: dict[str, Any]) -> dict[str, Any]:
+                from pandrator.logic.speech_performance import resolve_capabilities
+
+                from .access.contracts import AccessDenied, WorkspaceNotFound
                 from .access.voice_policy import require_current_voice_library_read
                 from .speech_inputs import speech_input_adapter
 
                 if speech_input_adapter(value)[0] == "audio_cpp" and "audio_cpp_voice_ref" not in value:
                     before_io()
-                    with context.database.snapshot_session() as current:
-                        require_current_voice_library_read(current, captured.workspace_id)
+                    try:
+                        with context.database.snapshot_session() as current:
+                            require_current_voice_library_read(current, captured.workspace_id)
+                    except (AccessDenied, WorkspaceNotFound):
+                        if resolve_capabilities(value).get("voice_mode") in {"prebuilt", "design"}:
+                            # The model speaks with voices of its own; none is in the library.
+                            return value
+                        voice = str(value.get("voice") or value.get("speaker") or "").strip()
+                        raise ValueError(
+                            f"The project has no copy of the voice “{voice}”, and the voice library"
+                            " belongs to its owner. Ask the owner to choose the voice for this"
+                            " project once more; the project then keeps a copy."
+                        ) from None
                 return context.prepare_audio_cpp_voice_reference(value, workspace_id=captured.workspace_id)
 
             return inputs.prepare(settings, legacy_prepare=legacy_prepare)

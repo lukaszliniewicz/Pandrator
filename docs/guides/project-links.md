@@ -14,7 +14,7 @@ Open the project and choose **Share → Access links**. Only the personal projec
 
 | Access | Recipient can do |
 | --- | --- |
-| Manage project | Edit and process this project, manage its language versions and export results using its configured resources. This can spend money through configured providers. Installation administration, accounts, model acquisition, private workspace libraries, further sharing and creating unrelated projects remain outside the grant. |
+| Manage project | Edit and process this project, start recordings with the voices the owner has chosen for it, manage its language versions and export results using its configured resources. This can spend money through configured providers. Moving the project itself to the trash, installation administration, accounts, model acquisition, private workspace libraries (your own voices included), further sharing and creating unrelated projects remain outside the grant. A language version can be moved to the trash and restored. |
 | Review this translation | Read the selected translation in the currently open language version, correct passage text and submit changes for project-editor review. Timing and speakers are read-only; source media and other project files are not included. |
 
 The complete URL is shown only once. Copy it and send it privately. Anyone holding it can use its stated authority until expiry or revocation. It cannot be recovered from the issued-links list; revoke and replace it if necessary. Use a separate link for each intended recipient, and do not put capability URLs in public logs or documents.
@@ -47,6 +47,8 @@ Project editors open **Share → Submitted corrections**; a workspace Member wit
 **Reject submission** records a disposition without changing the translation. If the pinned source was removed, saved corrected text remains available but acceptance is blocked. Revoking a link or disabling external sharing retains submitted work for authorized project editors.
 
 ## Revoke access
+
+The list of issued links says until when each one works, or why it no longer does: it was revoked, it expired, the password of the person who created it has changed, that person may no longer share the project, or the translation under review has changed. Create a new link in that case.
 
 Use **Revoke** beside an issued link. Existing visitor credentials become invalid on subsequent requests. Turning link sharing off in Application settings revokes all links and visitor sessions; re-enabling requires new links. Admitted processing follows normal project job authorization and cancellation rules; access revocation does not silently delete completed work or discard accepted jobs.
 

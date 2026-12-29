@@ -764,22 +764,15 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
     @staticmethod
     def _validate_download_url(raw_url: str) -> str:
-        import ipaddress
-        import socket
+        """Check the address that was given; ``yt-dlp`` follows redirects by itself."""
+        from pandrator.logic.network_reach import is_public_address, resolved_addresses
 
         parsed = parse_source_url(raw_url)
-        for _family, _type, _proto, _canon, address in socket.getaddrinfo(
-            parsed.hostname, parsed.port or 443
-        ):
-            ip = ipaddress.ip_address(address[0])
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_reserved
-                or ip.is_multicast
-            ):
-                raise ValueError("Source URL resolves to a non-public network address.")
+        addresses = resolved_addresses(str(parsed.hostname), parsed.port or 443)
+        if not addresses:
+            raise ValueError(f"The address of {parsed.hostname} could not be found.")
+        if not all(is_public_address(address) for address in addresses):
+            raise ValueError("Source URL resolves to a non-public network address.")
         return parsed.geturl()
 
     def _source_workflow_context(self) -> SourceWorkflowContext:

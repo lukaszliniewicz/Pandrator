@@ -12,7 +12,7 @@ import sys
 import threading
 from copy import deepcopy
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from time import monotonic
 from typing import Any
 
@@ -394,9 +394,27 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
     }
 
 
-def contextualize_capabilities(stable: dict[str, Any], *, local_mode: bool) -> dict[str, Any]:
+_HOST_PATH = re.compile(r"""(?<![\w.:/\\])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'"]+""")
+
+
+def without_host_paths(value: Any) -> Any:
+    """The same answer without the places of folders and programs on this computer."""
+    if isinstance(value, dict):
+        return {key: without_host_paths(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [without_host_paths(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    if PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute():
+        return None
+    return _HOST_PATH.sub("…", value)
+
+
+def contextualize_capabilities(
+    stable: dict[str, Any], *, local_mode: bool, host_visible: bool = True
+) -> dict[str, Any]:
     """Overlay request-specific policy without repeating stable probes."""
-    payload = deepcopy(stable)
+    payload = deepcopy(stable) if host_visible else without_host_paths(stable)
     payload["mode"] = "local" if local_mode else "remote"
     payload.setdefault("recording", {})["secure_context_required"] = not local_mode
     operations = payload.setdefault("operations", {})
@@ -481,8 +499,11 @@ class CapabilityService:
                 self._refreshing = False
             raise
 
-    def get(self, *, local_mode: bool, force: bool = False) -> dict[str, Any]:
-        if force:
+    def get(
+        self, *, local_mode: bool, force: bool = False, host_visible: bool = True
+    ) -> dict[str, Any]:
+        """The capabilities; only who may see the host learns paths or has it probed again."""
+        if force and host_visible:
             snapshot, generated_at = self._probe_and_store(force=True)
             cache_hit = False
         else:
@@ -499,7 +520,9 @@ class CapabilityService:
                 snapshot, generated_at = self._probe_and_store()
                 cache_hit = False
         assert snapshot is not None
-        payload = contextualize_capabilities(snapshot, local_mode=local_mode)
+        payload = contextualize_capabilities(
+            snapshot, local_mode=local_mode, host_visible=host_visible
+        )
         payload["_meta"] = {
             "cache_hit": cache_hit,
             "generated_at": generated_at,

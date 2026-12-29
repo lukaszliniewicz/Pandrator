@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 from pandrator.runtime import DataPaths
 
 from .database import Database
-from .maintenance import apply_retention
+from .maintenance import apply_retention, forget_deleted_text
 from .maintenance_threads import MaintenanceThread
 from .models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
 from .session_purge import SessionPurgeService
@@ -57,6 +57,31 @@ class StartupMaintenance:
                 SessionPurgeService(self.database, self.paths).sweep()
             except Exception:
                 self.logger.exception("Periodic session purge maintenance failed")
+            self._forget_deleted_text()
+
+    def _retention_days(self) -> int:
+        value: dict[str, Any] = {}
+        try:
+            with self.database.session() as session:
+                record = session.get(AppSetting, "web.preferences")
+                value = (
+                    record.value_json
+                    if record and isinstance(record.value_json, dict)
+                    else {}
+                )
+        except Exception:
+            self.logger.exception("Background maintenance could not read preferences")
+        try:
+            return int(value.get("retention_days", 30))
+        except (TypeError, ValueError):
+            return 30
+
+    def _forget_deleted_text(self) -> dict[str, int]:
+        try:
+            return forget_deleted_text(self.database, self.paths, self._retention_days())
+        except Exception:
+            self.logger.exception("Removing the texts of deleted projects failed")
+            return {}
 
     def stop(self, *, timeout: float | None = 2) -> bool:
         """Stop maintenance work within one budget; cancel work that has not begun."""
@@ -85,24 +110,7 @@ class StartupMaintenance:
             if self._completed.is_set():
                 return {}
             try:
-                value: dict[str, Any] = {}
-                try:
-                    with self.database.session() as session:
-                        record = session.get(AppSetting, "web.preferences")
-                        value = (
-                            record.value_json
-                            if record and isinstance(record.value_json, dict)
-                            else {}
-                        )
-                except Exception:
-                    self.logger.exception(
-                        "Background maintenance could not read preferences"
-                    )
-                try:
-                    retention_days = int(value.get("retention_days", 30))
-                except (TypeError, ValueError):
-                    retention_days = 30
-
+                retention_days = self._retention_days()
                 result: dict[str, Any] = {}
                 try:
                     result["retention"] = apply_retention(
@@ -187,6 +195,7 @@ class StartupMaintenance:
                     SessionPurgeService(self.database, self.paths).sweep()
                 except Exception:
                     self.logger.exception("Background session purge maintenance failed")
+                result["deleted_text"] = self._forget_deleted_text()
                 return dict(result)
             finally:
                 self._completed.set()

@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 
+from ..epub_archive import EpubArchive
+
 
 @dataclass(frozen=True)
 class EpubSourceProbe:
@@ -90,7 +92,7 @@ def inspect_epub_source(
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB file not found at: {epub_path}")
 
-    with zipfile.ZipFile(epub_path, "r") as archive:
+    with EpubArchive(epub_path) as archive:
         names = {name.lower(): name for name in archive.namelist()}
         container_name = names.get("meta-inf/container.xml")
         if not container_name:

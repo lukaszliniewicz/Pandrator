@@ -155,8 +155,22 @@ class ProjectLink(BaseModel):
     revoked_at: str | None
 
 
+class ListedProjectLink(ProjectLink):
+    ended: (
+        Literal[
+            "revoked",
+            "expired",
+            "password_changed",
+            "issuer_left",
+            "translation_changed",
+            "unavailable",
+        ]
+        | None
+    ) = Field(description="Why the link opens nothing any more, or null while it works.")
+
+
 class ProjectLinkListResponse(BaseModel):
-    items: list[ProjectLink]
+    items: list[ListedProjectLink]
 
 
 class ProjectLinkCreateResponse(BaseModel):
@@ -320,6 +334,7 @@ PUBLIC_LINK_SCHEMAS = {
         SubmissionAcceptRequest,
         SubmissionRejectRequest,
         ProjectLink,
+        ListedProjectLink,
         ProjectLinkListResponse,
         ProjectLinkCreateResponse,
         ProjectLinkResponse,

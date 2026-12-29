@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from pandrator.logic.tts_service_identity import normalize_service_id
+
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
@@ -194,9 +196,11 @@ def retained_speech_selection(
         return None
     selected = deepcopy(settings)
     selected.update(model=model, xtts_model=model, voice=voice, speaker=voice)
+    service = str(settings.get("service") or settings.get("tts_service") or "audio_cpp")
     return {
         "voice": "" if voice_id else voice, "voice_id": voice_id,
-        "service": str(settings.get("service") or settings.get("tts_service") or "audio_cpp"),
+        # A run speaks of the service by its display name, the settings by its id.
+        "service": "audio_cpp" if normalize_service_id(service) == "audio_cpp" else service,
         "model": model,
     }, selected
 

@@ -3,13 +3,15 @@ import logging
 import math
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .litellm_word_lists import prepare_litellm_import
+from .network_reach import AddressNotAllowed, NetworkReach, network_reach_scope
 from .retry_utils import (
     MAX_HONOURED_RETRY_AFTER_SECONDS,
     is_timeout_error,
@@ -793,6 +795,7 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
         "models": normalize_model_records(item.get("models", []), explicit_provider or "openai"),
         "models_explicit": True,
         "request_options": strip_output_limit_options(item.get("request_options")),
+        "network_reach": item.get("network_reach"),
     }
 
 
@@ -997,6 +1000,32 @@ def _models_from_endpoint_payload(payload: Any) -> list[str]:
     return models
 
 
+@contextmanager
+def _within_reach(provider_config: dict[str, Any] | None, api_base: str) -> Iterator[None]:
+    """Keep a call to the addresses its workspace may use.
+
+    The connection brings them along, as its calls are made in several threads.
+    """
+    reach = (provider_config or {}).get("network_reach")
+    if not isinstance(reach, NetworkReach):
+        yield
+        return
+    if api_base:
+        reach.require_url(api_base)
+    with network_reach_scope(reach):
+        yield
+
+
+def _refused_address(error: BaseException) -> AddressNotAllowed | None:
+    """The refusal inside an error that LiteLLM or its client made of it."""
+    current: BaseException | None = error
+    for _depth in range(20):
+        if current is None or isinstance(current, AddressNotAllowed):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def _discover_models_at_configured_endpoint(
     *,
     api_base: str,
@@ -1063,11 +1092,12 @@ def discover_provider_models(
     if api_base:
         endpoint = _models_endpoint(api_base, provider)
         try:
-            discovered_models, endpoint = _discover_models_at_configured_endpoint(
-                api_base=api_base,
-                api_key=api_key,
-                provider=provider,
-            )
+            with _within_reach(provider_config, api_base):
+                discovered_models, endpoint = _discover_models_at_configured_endpoint(
+                    api_base=api_base,
+                    api_key=api_key,
+                    provider=provider,
+                )
         except Exception as error:
             logging.warning(
                 "Model discovery failed at configured endpoint '%s': %s",
@@ -1079,7 +1109,7 @@ def discover_provider_models(
                 source="preserved",
                 endpoint=endpoint,
                 warning=(
-                    f"Could not refresh models from {endpoint}: {error}. "
+                    f"Could not refresh models from {endpoint}: {str(error).rstrip('.')}. "
                     "Existing and manually added models were preserved."
                 ),
             )
@@ -1673,14 +1703,17 @@ def chat_completion_with_metadata(
         if before_request is not None:
             before_request()
         try:
-            response = completion(**request_payload)
+            with _within_reach(
+                details.get("provider_config"), str(request_payload.get("api_base") or "")
+            ):
+                response = completion(**request_payload)
             result = _extract_chat_completion_result(
                 response,
                 requested_model=resolved_model,
                 model_record=model_record if isinstance(model_record, dict) else None,
             )
         except Exception as caught:
-            error = caught
+            error = _refused_address(caught) or caught
         else:
             if response_callback is not None:
                 response_callback(result)

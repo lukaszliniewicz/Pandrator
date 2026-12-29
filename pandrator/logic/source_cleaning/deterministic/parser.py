@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from html.parser import HTMLParser
 
+from ..epub_archive import EpubArchive, EpubTooLarge
+
 BLOCK_TAGS = frozenset(
     {
         "p",
@@ -427,7 +429,7 @@ def unpack_epub_structure(
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB file not found at: {epub_path}")
         
-    with zipfile.ZipFile(epub_path, 'r') as z:
+    with EpubArchive(epub_path) as z:
         if "META-INF/container.xml" not in z.namelist():
             raise ValueError("Corrupted EPUB: Missing container.xml")
             
@@ -535,6 +537,8 @@ def unpack_epub_structure(
                                 
                     for nav_point in find_all_elems(ncx_root, "navPoint"):
                         parse_navpoint(nav_point)
+                except EpubTooLarge:
+                    raise
                 except (ET.ParseError, KeyError, OSError, UnicodeError, ValueError):
                     pass
             

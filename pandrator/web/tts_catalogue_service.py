@@ -7,6 +7,7 @@ import json
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from copy import deepcopy
 from datetime import date, datetime, timezone
 from threading import Lock
@@ -57,6 +58,7 @@ from .managed_services import (
 )
 from .manager_proxy import LocalManagerProxy, ManagerProxyError
 from .models import Artifact
+from .network_reach import workspace_reach_scope
 from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
 from .settings_policy import BUILTIN_DEFAULTS
 from .speech_catalogue_access import CatalogueChanged
@@ -619,7 +621,12 @@ class TtsCatalogueService:
                 return TtsHealth(False, False, str(error))
 
         with ThreadPoolExecutor(max_workers=min(12, max(1, len(services)))) as executor:
-            states = list(executor.map(probe, services))
+            states = [
+                future.result()
+                for future in [
+                    executor.submit(copy_context().run, probe, service) for service in services
+                ]
+            ]
         online_services: list[tuple[int, dict[str, Any], str]] = []
         for index, (service, state) in enumerate(zip(services, states, strict=True)):
             service.update(
@@ -670,7 +677,12 @@ class TtsCatalogueService:
         if not online_services:
             return
         with ThreadPoolExecutor(max_workers=min(12, len(online_services))) as executor:
-            enrichments = list(executor.map(enrich, online_services))
+            enrichments = [
+                future.result()
+                for future in [
+                    executor.submit(copy_context().run, enrich, item) for item in online_services
+                ]
+            ]
         for (_index, service, api_key), (catalogue, error) in zip(
             online_services,
             enrichments,
@@ -1334,13 +1346,16 @@ class TtsCatalogueService:
                 if service_id == "xtts":
                     service["supports_model_upload"] = capabilities.model_upload
         if refresh:
-            self._refresh(
-                services,
-                resolved_api_keys=[resolved.resolved_value() for resolved in resolved_credentials],
-                discovery_keys=discovery_keys,
-                before_io=before_io,
-                allow_host_adc=allow_host_adc,
-            )
+            with workspace_reach_scope(self.database, workspace_id):
+                self._refresh(
+                    services,
+                    resolved_api_keys=[
+                        resolved.resolved_value() for resolved in resolved_credentials
+                    ],
+                    discovery_keys=discovery_keys,
+                    before_io=before_io,
+                    allow_host_adc=allow_host_adc,
+                )
             for (
                 service,
                 installed_models,

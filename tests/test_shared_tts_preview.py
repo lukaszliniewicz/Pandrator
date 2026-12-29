@@ -349,7 +349,7 @@ def test_qwen_preparation_uses_workspace_key_without_an_implicit_publish(design,
     result = f.services.jobs.get(queued["id"])
     assert result.status == ("succeeded" if present else "failed"), result.error_message
     if not present:
-        assert "Prepare it in the Voice Library" in (result.error_message or "")
+        assert "Prepare it again in the Voice Library" in (result.error_message or "")
 
 
 @pytest.mark.parametrize("provider,state", [

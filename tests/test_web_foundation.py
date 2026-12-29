@@ -1948,7 +1948,7 @@ class WebApiTests(unittest.TestCase):
         }
         self.assertNotIn(exported.id, visible_ids)
         deleted = self.client.get(
-            f"/api/v1/artifacts?session_id={record['id']}&include_deleted=true"
+            f"/api/v1/artifacts?session_id={record['id']}&include_deleted=true&output_only=true"
         ).get_json()["items"]
         deleted_export = next(item for item in deleted if item["id"] == exported.id)
         self.assertEqual("deleted", deleted_export["state"])

@@ -409,6 +409,48 @@ def test_captured_actor_denies_after_lifecycle_change(case: Case, change: str) -
         case.service.session_context(created["link"]["id"], issued.raw_browser_session)
 
 
+@pytest.mark.parametrize(
+    ("change", "ended"),
+    [
+        (None, None),
+        ("revoke", "revoked"),
+        ("expire", "expired"),
+        ("password", "password_changed"),
+        ("left", "issuer_left"),
+        ("translation", "translation_changed"),
+    ],
+)
+def test_the_list_says_which_links_still_work(case: Case, change: str | None, ended: str) -> None:
+    enable(case)
+    translation = change == "translation"
+    created = create(
+        case,
+        **({"mode": "review_translation", "target_artifact_id": case.translation_id}
+           if translation else {}),
+    )
+    link_id, issuer = created["link"]["id"], case.admin.actor.user_id
+    viewer = case.admin
+    if change == "revoke":
+        case.service.revoke_link(case.admin, link_id, expected_revision=1)
+    with case.database.immediate_session() as session:
+        if change == "expire":
+            session.get(ProjectLink, link_id).expires_at = utcnow() - timedelta(seconds=1)
+        elif translation:
+            session.get(Artifact, case.translation_id).content_hash = "b" * 64
+        elif change in {"password", "left"}:
+            # Somebody else who manages the project looks at the list.
+            viewer = case.outsider
+            session.add(WorkspaceMembership(
+                workspace_id=case.workspace_id, user_id=viewer.actor.user_id, role="owner"
+            ))
+            if change == "password":
+                session.get(UserCredential, issuer).auth_revision += 1
+            else:
+                session.get(WorkspaceMembership, (case.workspace_id, issuer)).role = "member"
+    listed = case.service.list_links(viewer, case.project_id)["items"]
+    assert [(item["id"], item["ended"]) for item in listed] == [(link_id, ended)]
+
+
 def test_normal_user_has_no_link_queries(case: Case) -> None:
     statements = []
 

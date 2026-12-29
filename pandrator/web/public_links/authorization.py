@@ -103,6 +103,33 @@ def require_link_in_session(session: Session, link: ProjectLink) -> None:
             raise _denied()
 
 
+def link_ended(session: Session, link: ProjectLink) -> str | None:
+    """Why a link opens nothing any more, or None while it works."""
+    if link.revoked_at is not None:
+        return "revoked"
+    if aware(link.expires_at) <= utcnow():
+        return "expired"
+    try:
+        require_link_in_session(session, link)
+    except PermissionError:
+        pass
+    else:
+        return None
+    revision = session.execute(
+        text("SELECT auth_revision FROM user_credentials WHERE user_id=:id"),
+        {"id": link.issuer_user_id},
+    ).scalar_one_or_none()
+    if revision != link.issuer_auth_revision:
+        return "password_changed"
+    try:
+        require_project_link_governance(
+            session, link.issuer_user_id, link.issuer_auth_revision, link.project_id
+        )
+    except PermissionError:
+        return "issuer_left"
+    return "translation_changed" if link.mode == "review_translation" else "unavailable"
+
+
 def require_project_link_actor_in_session(session: Session, actor: UserActor) -> None:
     if (
         actor.principal_kind != "project_link"
