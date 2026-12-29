@@ -117,6 +117,9 @@ def load_or_create_flask_secret(paths) -> str:
     return secret
 
 
+_PDF_WORKER = re.compile(r"/_app/immutable/(?:[\w-]+/)+pdf\.worker[\w.-]*\.mjs")
+
+
 def frontend_script_policy(static_dir: Path) -> str:
     """Build CSP hashes for the small inline bootstrap scripts in the SPA shell."""
 
@@ -799,6 +802,11 @@ class ApiGuards:
                 "connect-src 'self'; style-src 'self' 'unsafe-inline'; "
                 f"script-src {self.script_policy}"
             )
+            if _PDF_WORKER.fullmatch(request.path):
+                # pdf.js decodes JPEG 2000 and JBIG2 scans with WebAssembly. A
+                # worker follows the policy of its own file, so the pages
+                # themselves stay without it.
+                response.headers["Content-Security-Policy"] += " 'wasm-unsafe-eval'"
             if _endpoint_name() == "artifact_content":
                 # Project files are untrusted documents, even when an account
                 # with broader authority opens them. A script-src 'self' policy

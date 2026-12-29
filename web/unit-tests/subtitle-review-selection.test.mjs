@@ -60,6 +60,23 @@ test('fallback uses an active written revision and excludes speech optimization 
   );
 });
 
+test('imported captions stand for their newest saved version', () => {
+  const imported = document('transcription', 'saved', '2026-10-14T10:00:00Z');
+  imported.revisions.push({
+    id: 'revision-imported',
+    revision_number: 0,
+    created_at: '2026-10-13T10:00:00Z',
+    artifact: { id: 'imported', state: 'stale' }
+  });
+  const workflow = {
+    stages: [{ key: 'translate' }],
+    subtitle_source: { subtitle_artifact_id: 'imported' }
+  };
+  assert.equal(selectedDisplayArtifact([imported], workflow), 'saved');
+  imported.revisions[0].artifact.state = 'deleted';
+  assert.equal(selectedDisplayArtifact([imported], workflow), 'imported');
+});
+
 const catalogItems = [
   {
     artifact_id: 'v2',

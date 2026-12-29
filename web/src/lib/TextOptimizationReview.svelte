@@ -91,10 +91,26 @@
     pageIndex = 0;
   }
 
+  let lastReplacement = $state.raw<
+    { index: number; before: string; after: string }[]
+  >([]);
+  // A row that was edited since keeps what was typed.
+  const replacementToUndo = $derived(
+    lastReplacement.filter(
+      ({ index, after }) => rows[index]?.optimized === after
+    )
+  );
   function applySearchReplacements(updates: TextReplacement[]) {
-    for (const update of updates) {
-      if (rows[update.index]) rows[update.index].optimized = update.text;
-    }
+    lastReplacement = updates.flatMap(({ index, text }) =>
+      rows[index] ? [{ index, before: rows[index].optimized, after: text }] : []
+    );
+    for (const { index, after } of lastReplacement)
+      rows[index].optimized = after;
+  }
+  function undoReplacement() {
+    for (const { index, before } of replacementToUndo)
+      rows[index].optimized = before;
+    lastReplacement = [];
   }
 
   /** Bring the row of a match into view and return its text field. */
@@ -114,7 +130,7 @@
   }
 
   async function editSearchMatch(match: TextSearchMatch) {
-    toolsOpen = false;
+    if (window.matchMedia('(max-width: 900px)').matches) toolsOpen = false;
     editMatch(await searchMatchField(match), match);
   }
 
@@ -227,6 +243,14 @@
           onedit={editSearchMatch}
           label="optimized narration segments"
         />
+        {#if replacementToUndo.length}<button
+            type="button"
+            class="btn btn-sm btn-secondary"
+            disabled={saving}
+            onclick={undoReplacement}
+            >Undo replace in {replacementToUndo.length}
+            {replacementToUndo.length === 1 ? 'passage' : 'passages'}</button
+          >{/if}
       {/if}
     </div>
   {/snippet}

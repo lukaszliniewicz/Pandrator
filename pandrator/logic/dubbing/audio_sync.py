@@ -19,6 +19,7 @@ import numpy as np
 from ..media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
+    media_work_timeout_seconds,
 )
 from .models import AudioAlignmentBlock
 
@@ -365,6 +366,25 @@ def alignment_adjustment(
     )
 
 
+def _streaming_audio_frames(path: Path) -> tuple[int, int] | None:
+    try:
+        with wave.open(str(path), "rb") as reader:
+            return reader.getnframes(), reader.getframerate()
+    except (EOFError, OSError, wave.Error):
+        return None
+
+
+def _processed_frames_and_ms(path: Path, sample_rate_hz: int) -> tuple[int, int]:
+    """Exact written frame count and its rounded millisecond equivalent."""
+
+    measured = _streaming_audio_frames(path)
+    if measured is not None and measured[1] == sample_rate_hz:
+        frames = measured[0]
+    else:
+        frames = int(round(_streaming_audio_duration_ms(path) * sample_rate_hz / 1000))
+    return frames, int(round(frames * 1000 / sample_rate_hz))
+
+
 def _streaming_audio_duration_ms(path: Path) -> int:
     from pandrator.web.audio_assembly import pcm_duration_ms
     from pandrator.web.media_process import probe_audio_stream
@@ -382,10 +402,13 @@ def _speed_up_wav_streaming(
     *,
     sample_rate_hz: int,
     channels: int,
-    ffmpeg_executable: str,
+    ffmpeg_executable: str | None = None,
     cancel_event: threading.Event | None,
 ) -> None:
-    from pandrator.web.media_process import run_media_process
+    from pandrator.web.media_process import (
+        resolve_ffmpeg_executable,
+        run_media_process,
+    )
 
     filter_chain = _atempo_filter_chain(factor)
     if not filter_chain:
@@ -393,7 +416,7 @@ def _speed_up_wav_streaming(
         return
     run_media_process(
         [
-            ffmpeg_executable,
+            resolve_ffmpeg_executable(ffmpeg_executable),
             "-nostdin",
             "-hide_banner",
             "-loglevel",
@@ -418,6 +441,7 @@ def _speed_up_wav_streaming(
             str(destination),
         ],
         cancel_event=cancel_event,
+        timeout_seconds=media_work_timeout_seconds(None),
     )
 
 
@@ -435,6 +459,8 @@ def _align_audio_blocks_streaming(
     allow_slowdown: bool = True,
     min_block_gap_ms: int = DEFAULT_MIN_BLOCK_GAP_MS,
     trim_silence: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+    speech_frames: list[tuple[int, int]] | None = None,
 ) -> str:
     from pandrator.web.audio_assembly import (
         AudioAssemblyPart,
@@ -464,6 +490,7 @@ def _align_audio_blocks_streaming(
     maximum_speed = min(4.0, max(1.0, float(speed_up_percent) / 100.0))
     sentence_gap = max(0, min(5000, int(sentence_gap_ms)))
     block_gap = max(0, min(5000, int(min_block_gap_ms)))
+    current_frame = 0
     current_time = 0
     alignment_details: list[dict[str, Any]] = []
     destination = Path(output_path) if output_path else session_path / "aligned_audio.wav"
@@ -508,7 +535,9 @@ def _align_audio_blocks_streaming(
                     temporary_path / f"block-{index + 1:06d}-trimmed.wav",
                 )
                 if trimmed_lead_ms or trimmed_tail_ms:
-                    original_audio_duration = _streaming_audio_duration_ms(block_path)
+                    original_audio_duration = _processed_frames_and_ms(
+                        block_path, sample_rate_hz
+                    )[1]
             if original_audio_duration <= 0:
                 raise AudioSyncError(
                     f"Speech block {block.number} contains no audible generated audio."
@@ -525,8 +554,10 @@ def _align_audio_blocks_streaming(
             window_duration = slot_end_ms - block_start_ms
             effective_gap = block_gap if index < len(ordered_blocks) - 1 else 0
             speech_window_duration = max(1, int(block.end_ms) - int(block.start_ms))
-            initial_silence_ms = max(0, block_start_ms - current_time)
-            current_time += initial_silence_ms
+            block_start_frame = round(block_start_ms * sample_rate_hz / 1000)
+            initial_silence_frames = max(0, block_start_frame - current_frame)
+            current_frame += initial_silence_frames
+            current_time = int(round(current_frame * 1000 / sample_rate_hz))
             drift_at_start = max(0, current_time - block_start_ms)
             adjustment = alignment_adjustment(
                 original_audio_duration,
@@ -559,7 +590,9 @@ def _align_audio_blocks_streaming(
                         cancel_event=cancel_event,
                     )
                     processed_path = candidate
-                    processed_duration = _streaming_audio_duration_ms(candidate)
+                    _processed_frames, processed_duration = _processed_frames_and_ms(
+                        candidate, sample_rate_hz
+                    )
                     if (
                         processed_duration <= adjustment.available_ms
                         or applied_speed >= maximum_speed - 0.0001
@@ -584,7 +617,9 @@ def _align_audio_blocks_streaming(
                     ffmpeg_executable=ffmpeg_executable,
                     cancel_event=cancel_event,
                 )
-                candidate_duration = _streaming_audio_duration_ms(candidate)
+                _candidate_frames, candidate_duration = _processed_frames_and_ms(
+                    candidate, sample_rate_hz
+                )
                 speech_limit = min(
                     adjustment.available_ms,
                     max(0, speech_window_duration - adjustment.drift_ms),
@@ -596,14 +631,27 @@ def _align_audio_blocks_streaming(
                     applied_speed = 1.0
                     processed_duration = original_audio_duration
 
-            silence_before_ms = initial_silence_ms + adjustment.start_delay_ms
-            # Absolute placement of this block's processed speech in the
-            # output timeline, after start delay and accumulated drift.
-            speech_start_ms = current_time + adjustment.start_delay_ms
-            current_time += adjustment.start_delay_ms + processed_duration
-            speech_end_ms = current_time
-            silence_after_ms = max(effective_gap, slot_end_ms - current_time)
-            current_time += silence_after_ms
+            processed_frames, processed_duration = _processed_frames_and_ms(
+                processed_path, sample_rate_hz
+            )
+            delay_frames = round(adjustment.start_delay_ms * sample_rate_hz / 1000)
+            silence_before_frames = initial_silence_frames + delay_frames
+            silence_before_ms = int(round(silence_before_frames * 1000 / sample_rate_hz))
+            # Absolute placement in frames: the file is written sample by
+            # sample, while a millisecond sum rounds up for every trimmed or
+            # sped-up take and would drift ahead of the captions on a long film.
+            speech_start_frame = current_frame + delay_frames
+            speech_end_frame = speech_start_frame + processed_frames
+            speech_start_ms = int(round(speech_start_frame * 1000 / sample_rate_hz))
+            speech_end_ms = int(round(speech_end_frame * 1000 / sample_rate_hz))
+            slot_end_frame = round(slot_end_ms * sample_rate_hz / 1000)
+            effective_gap_frames = round(effective_gap * sample_rate_hz / 1000)
+            silence_after_frames = max(
+                effective_gap_frames, slot_end_frame - speech_end_frame
+            )
+            silence_after_ms = int(round(silence_after_frames * 1000 / sample_rate_hz))
+            current_frame = speech_end_frame + silence_after_frames
+            current_time = int(round(current_frame * 1000 / sample_rate_hz))
             drift_after_ms = max(0, current_time - slot_end_ms)
             effective_speed = original_audio_duration / max(1, processed_duration)
             aligned_parts.append(
@@ -646,6 +694,8 @@ def _align_audio_blocks_streaming(
                 drift_at_start,
                 drift_after_ms,
             )
+            if progress is not None:
+                progress(index + 1, len(ordered_blocks))
 
         final_plan = build_audio_assembly_plan(
             aligned_parts,
@@ -653,13 +703,31 @@ def _align_audio_blocks_streaming(
             sample_rate_hz=sample_rate_hz,
             channels=channels,
         )
-        assemble_audio_plan(
+        result = assemble_audio_plan(
             final_plan,
             destination,
             work_dir=temporary_path,
             ffmpeg_executable=ffmpeg_executable,
             cancel_event=cancel_event,
         )
+        # Read the diagnostics' speech positions from the frames actually
+        # written, and pass them on so sounds anchored to a passage follow its
+        # voice rather than the subtitle's times.
+        if speech_frames is not None:
+            speech_frames.extend(
+                zip(result.part_start_frames, result.part_end_frames, strict=True)
+            )
+        for index, detail in enumerate(alignment_details):
+            if index >= len(result.part_start_frames):
+                break
+            start_frame = result.part_start_frames[index]
+            end_frame = result.part_end_frames[index]
+            detail["speech_start_ms"] = int(
+                round(start_frame * 1000 / result.sample_rate_hz)
+            )
+            detail["speech_end_ms"] = int(
+                round(end_frame * 1000 / result.sample_rate_hz)
+            )
 
     if diagnostics is not None:
         adjusted = [item for item in alignment_details if item["speed_adjusted"]]
@@ -730,6 +798,8 @@ def align_audio_blocks(
     cancel_event: threading.Event | None = None,
     allow_slowdown: bool = True,
     trim_silence: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+    speech_frames: list[tuple[int, int]] | None = None,
 ) -> str:
     return _align_audio_blocks_streaming(
         alignment_blocks,
@@ -744,6 +814,8 @@ def align_audio_blocks(
         cancel_event=cancel_event,
         allow_slowdown=allow_slowdown,
         trim_silence=trim_silence,
+        progress=progress,
+        speech_frames=speech_frames,
     )
 
 

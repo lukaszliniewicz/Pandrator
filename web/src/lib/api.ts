@@ -99,7 +99,14 @@ export class ApiError extends Error {
   }
 }
 
-/** One user-confirmed mutation: an unchanged retry must replay its first acceptance. */
+/** The attempts whose answer has not arrived, by their key. */
+const openAttempts = new Map<string, ApiMutationAttempt>();
+
+/**
+ * One user-confirmed mutation. While nobody knows whether the server has it,
+ * the same request carries the same key, so it is done once. Once the server
+ * has answered, the same button asks for the work again, under a new key.
+ */
 export class ApiMutationAttempt {
   private signature = '';
   private key = '';
@@ -107,10 +114,46 @@ export class ApiMutationAttempt {
   headersFor(target: string, body: unknown): Record<string, string> {
     const signature = JSON.stringify([target, body]);
     if (signature !== this.signature) {
+      this.answered();
       this.signature = signature;
       this.key = createId();
+      openAttempts.set(this.key, this);
     }
     return { 'Idempotency-Key': this.key };
+  }
+
+  answered() {
+    openAttempts.delete(this.key);
+    this.signature = '';
+  }
+}
+
+/**
+ * Whether the server has decided about a request that failed. After a lost
+ * connection, a fault in the server or while it still works on the first copy
+ * nobody knows.
+ */
+export function wasAnswered(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.code !== 'idempotency_in_progress'
+  );
+}
+
+async function endingAttempt<T>(
+  init: RequestInit,
+  send: () => Promise<T>
+): Promise<T> {
+  const key = new Headers(init.headers).get('Idempotency-Key') ?? '';
+  try {
+    const result = await send();
+    openAttempts.get(key)?.answered();
+    return result;
+  } catch (caught) {
+    if (wasAnswered(caught)) openAttempts.get(key)?.answered();
+    throw caught;
   }
 }
 
@@ -308,7 +351,11 @@ function authorizeRequest(headers: Headers, isMutation: boolean) {
   projectLinkHeaders(headers, isMutation);
 }
 
-export async function apiResponse(path: string, init: RequestInit = {}) {
+export function apiResponse(path: string, init: RequestInit = {}) {
+  return endingAttempt(init, () => sendRequest(path, init));
+}
+
+async function sendRequest(path: string, init: RequestInit) {
   const headers = new Headers(init.headers);
   const method = String(init.method ?? 'GET').toUpperCase();
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -353,9 +400,11 @@ export async function apiJson<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
-  const response = await apiResponse(path, init);
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  return endingAttempt(init, async () => {
+    const response = await sendRequest(path, init);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  });
 }
 
 export type UploadProgressCallback = (fraction: number) => void;
@@ -442,7 +491,7 @@ export function apiJsonUpload<T>(
       xhr.addEventListener('abort', rejectNetworkError);
       xhr.send(body as XMLHttpRequestBodyInit | null);
     });
-  return withCurrentCsrfToken(send);
+  return endingAttempt(init, () => withCurrentCsrfToken(send));
 }
 
 export async function typedApiJson<

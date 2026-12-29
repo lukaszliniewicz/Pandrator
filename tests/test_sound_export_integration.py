@@ -95,7 +95,7 @@ def test_timed_video_mixes_effects_after_the_voice_soundtrack_master(
     tmp_path, monkeypatch, output_storage_database
 ):
     upload_media = SimpleNamespace(id="source-video")
-    voice_audio = SimpleNamespace(id="voice-audio")
+    voice_audio = SimpleNamespace(id="voice-audio", metadata_json={})
     master_audio = SimpleNamespace(id="soundtrack-master")
     mixed_audio = SimpleNamespace(id="mixed-audio")
     voice_path = tmp_path / "voice.wav"

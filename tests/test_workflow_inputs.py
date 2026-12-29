@@ -34,6 +34,7 @@ from pandrator.web.workflow_inputs import (
     get_workflow_inputs,
     select_workflow_input,
 )
+from pandrator.web.workflow_prerequisites import _settings_hash
 
 _SUBTITLE = "1\n00:00:01,000 --> 00:00:02,000\nFixture subtitle.\n"
 
@@ -189,7 +190,6 @@ class WorkflowInputTests(unittest.TestCase):
         after_translation = self._snapshot(session_id)
         self.assertEqual(
             {
-                "source_artifact_id": correction.id,
                 "target_language": "fr",
                 "glossary_id": "preserve-this-glossary",
             },
@@ -229,6 +229,66 @@ class WorkflowInputTests(unittest.TestCase):
             correction.id,
             generation_input["consumers"]["translation"]["artifact"]["artifact_id"],
         )
+
+    def _stored_source(self, session_id: str, artifact_id: str) -> None:
+        """What the settings dialog kept up to 0.22.0, beside the choice on the card."""
+        with self.database.session() as session:
+            session.add(SessionSetting(
+                session_id=session_id, section="translation", revision=1,
+                value_json={"target_language": "pl", "source_artifact_id": artifact_id},
+            ))
+
+    def _translated(self, session_id: str) -> str:
+        resolved = self.services["workflows"].resolve_stage(session_id, "translate", {})
+        return resolved.payload["source_artifact_id"]
+
+    def test_a_translation_starts_from_the_input_on_its_card(self) -> None:
+        session_id = self._session("subtitles")
+        transcription = self._artifact(session_id, "transcription", "heard")
+        corrected = [
+            self._artifact(session_id, "correction", name, parent_ids=[transcription.id])
+            for name in ("first", "second")
+        ]
+        with self.database.immediate_session() as session:
+            choose_artifact(session, session_id, "transcribe", transcription.id)
+            choose_artifact(session, session_id, "correct", corrected[1].id)
+        self._stored_source(session_id, transcription.id)
+
+        self._save_outcome(session_id, translation="correction")
+        self.assertEqual(corrected[1].id, self._translated(session_id))
+        with self.database.immediate_session() as session:
+            choose_artifact(session, session_id, "correct", corrected[0].id)
+        self.assertEqual(corrected[0].id, self._translated(session_id))
+        self._save_outcome(session_id, translation="source")
+        self.assertEqual(transcription.id, self._translated(session_id))
+        # A run may still name its input itself.
+        named = self.services["workflows"].resolve_stage(
+            session_id, "translate", {"source_artifact_id": corrected[1].id}
+        )
+        self.assertEqual(corrected[1].id, named.payload["source_artifact_id"])
+
+        settings = self.services["workspace_settings"]
+        saved = settings.get(session_id, "translation")
+        settings.update(session_id, "translation", saved["revision"], saved["override"])
+        self.assertEqual({"target_language": "pl"}, self._snapshot(session_id)[1][0])
+
+    def test_a_translation_made_with_a_stored_source_stays_current(self) -> None:
+        session_id = self._session("subtitles")
+        transcription = self._artifact(session_id, "transcription", "heard")
+        owner = self.services["workflow_handlers"]
+        settings = {"target_language": "pl", "model_name": "x"}
+        translation = self._artifact(
+            session_id, "translation", "translated", parent_ids=[transcription.id],
+            metadata={"requested_settings_hash": _settings_hash(
+                {**settings, "source_artifact_id": transcription.id}
+            )},
+        )
+        other = self._artifact(session_id, "transcription", "heard-again")
+        for source, current in ((transcription, True), (other, False)):
+            found = owner._continuation_freshness(
+                session_id, "translate", settings, translation, source
+            )
+            self.assertEqual(current, found["settings_match"])
 
     def test_media_edit_source_role_uses_canonical_media_edit_subtitles(self) -> None:
         session_id = self._session("media_edit")
@@ -287,6 +347,10 @@ class WorkflowInputTests(unittest.TestCase):
         self.assertEqual("media_edit_subtitles", consumer["artifact"]["role"])
         self.assertEqual(edited.id, consumer["artifact"]["artifact_id"])
         self.assertEqual(1, consumer["producer_selection_revision"])
+        # The settings dialog used to store the transcript of the uncut recording.
+        uncut = self._artifact(session_id, "transcription", "uncut")
+        self._stored_source(session_id, uncut.id)
+        self.assertEqual(edited.id, self._translated(session_id))
 
     def test_upload_source_requires_current_primary_and_selection_revision_zero(self) -> None:
         session_id = self._session("subtitles")

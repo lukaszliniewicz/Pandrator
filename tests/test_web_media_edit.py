@@ -105,6 +105,48 @@ class MediaEditServiceTests(unittest.TestCase):
             self.assertEqual(content_hash, revision.content_hash)
             self.assertEqual(service._content_hash(before), service._content_hash(service._revision_snapshot(revision)))
 
+    def test_readiness_refuses_an_audio_only_source_with_captions(self):
+        media = self._register("sound.wav", "upload", b"audio", "wav")
+        self._attach(media, "primary", "audio")
+        captions = self._register(
+            "sound.srt", "captions", "1\n00:00:00,000 --> 00:00:01,000\nhello world\n", "srt"
+        )
+        self._attach(captions, "transcript", "srt")
+        self.assertFalse(self._service().state(self.session_id)["readiness"]["ready"])
+
+    def test_prepare_stores_the_source_frame_rate_in_revision_evidence(self):
+        import shutil
+        import subprocess
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("FFmpeg required")
+        from pandrator.web.media_edit import MediaEditService
+        from pandrator.web.media_process import probe_media_timeline
+
+        source = self.paths.root / "timed.mp4"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+             "-i", "color=black:s=160x90:r=25:d=2", "-f", "lavfi",
+             "-i", "sine=f=440:d=2", "-c:v", "libx264",
+             "-preset", "ultrafast", "-c:a", "aac", str(source)],
+            check=True, capture_output=True,
+        )
+        media = self.artifacts.register(
+            source, kind="mp4", role="upload", session_id=self.session_id
+        )
+        self._attach(media, "primary", "video")
+        captions = self._register(
+            "timed.srt", "captions", "1\n00:00:00,000 --> 00:00:01,000\nhello world\n", "srt"
+        )
+        self._attach(captions, "transcript", "srt")
+        service = MediaEditService(
+            self.database, self.artifacts, lambda _sid: self.paths.sessions,
+            duration_probe=probe_media_timeline,
+        )
+        plan = service.prepare(self.session_id)["plan"]
+        self.assertEqual(2000, plan["duration_ms"])
+        self.assertEqual(25.0, plan["evidence"]["source_frame_rate"])
+
     def test_partial_preparation_warns_and_exposes_missing_caption_edges(self):
         captions = self.paths.root / "partial.srt"
         captions.write_text("1\n00:00:01,000 --> 00:00:03,000\nmissing hello world\n")

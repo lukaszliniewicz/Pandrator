@@ -16,6 +16,7 @@
   import { ApiError } from './api';
   import { sessionApi } from './domain-api';
   import { errorMessage } from './errors';
+  import { follow } from './job-following';
   import type {
     SubtitleEvidenceCandidate,
     SubtitleEvidenceRecord,
@@ -120,8 +121,6 @@
   let error = $state('');
   let panelActive = true;
   let polledRecord = $state<SubtitleEvidenceRecord | null>(null);
-  let pollingTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollCount = 0;
 
   const latestRecord = $derived(
     polledRecord ??
@@ -178,42 +177,34 @@
       : [...selectedAudioModelIds, modelId].slice(0, 3);
   }
 
-  function stopPolling() {
-    if (pollingTimer) clearTimeout(pollingTimer);
-    pollingTimer = null;
-  }
-
-  function schedulePoll(record: SubtitleEvidenceRecord) {
-    stopPolling();
-    if (!['queued', 'running'].includes(record.status) || pollCount >= 400)
-      return;
-    const targetSession = sessionId;
-    const targetSegment = segment.id;
-    const targetSource = sourceArtifactId;
-    const currentTarget = () =>
-      panelActive &&
-      sessionId === targetSession &&
-      segment.id === targetSegment &&
-      sourceArtifactId === targetSource;
-    pollingTimer = setTimeout(async () => {
-      try {
-        const next = await sessionApi.subtitleEvidenceRecord(
-          evidenceId(record)
-        );
-        if (!currentTarget()) return;
-        polledRecord = next;
-        onupdated(next);
-        pollCount += 1;
-        schedulePoll(next);
-      } catch (caught) {
-        if (currentTarget()) error = errorMessage(caught);
+  // The record that is shown, also one that was asked for before this panel
+  // was opened, is kept up with until it ends.
+  const followedId = $derived(
+    active && latestRecord ? evidenceId(latestRecord) : ''
+  );
+  $effect(() => {
+    const id = followedId;
+    if (!id) return;
+    const controller = new AbortController();
+    void follow(
+      (signal) => sessionApi.subtitleEvidenceRecord(id, signal),
+      (record) => ['queued', 'running'].includes(record.status),
+      {
+        signal: controller.signal,
+        every: 1_500,
+        onupdate: (record) => {
+          polledRecord = record;
+          onupdated(record);
+        }
       }
-    }, 1500);
-  }
+    ).catch((caught) => {
+      if (!controller.signal.aborted) error = errorMessage(caught);
+    });
+    return () => controller.abort();
+  });
 
   onDestroy(() => {
     panelActive = false;
-    stopPolling();
   });
   onMount(() => {
     void loadRoutes();
@@ -223,8 +214,6 @@
     if (!segment.id || !selectedRoutes.length || !reason.trim()) return;
     requesting = true;
     error = '';
-    stopPolling();
-    pollCount = 0;
     const targetSession = sessionId;
     const targetSegment = segment.id;
     const targetSource = sourceArtifactId;
@@ -248,7 +237,6 @@
       const record = response.evidence;
       polledRecord = record;
       onupdated(record);
-      schedulePoll(record);
     } catch (caught) {
       if (currentTarget()) error = errorMessage(caught);
     } finally {

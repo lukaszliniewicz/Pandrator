@@ -57,7 +57,12 @@ type MediaEditCue = {
   words: MediaEditWord[];
   timing_confidence?: number | null;
   timing_source: string;
-  timing_flags?: ('cue_overlap' | 'word_overlap' | 'word_order_conflict')[];
+  timing_flags?: (
+    | 'cue_overlap'
+    | 'incomplete_word_coverage'
+    | 'word_overlap'
+    | 'word_order_conflict'
+  )[];
 };
 
 type MediaEditTimingDiagnostics = {
@@ -119,6 +124,12 @@ export type MediaEditState = {
     timing_artifact?: MediaEditArtifact | null;
   };
   plan?: MediaEditPlan | null;
+  /** The files of the current plan, once it was rendered. */
+  rendered?: {
+    media: MediaEditArtifact;
+    subtitles?: MediaEditArtifact | null;
+    duration_ms: number;
+  } | null;
 };
 
 type MediaEditDispatchBatch = {
@@ -665,6 +676,7 @@ export type AgentRun = {
   job_id?: string | null;
   status: string;
   settings_json?: Record<string, unknown>;
+  error_message?: string | null;
   created_at?: string;
   updated_at?: string;
 };
@@ -690,6 +702,8 @@ export type JobLogRecord = {
 };
 
 export type WaveformData = {
+  /** Set while it is being made. */
+  job_id?: string | null;
   points?: number[];
   peaks?: number[];
   min?: number[];
@@ -916,6 +930,17 @@ export type SubtitleReviewColumn = {
   logical_passages?: SpokenPassage[];
   composition_hash?: string;
   composition_settings?: Record<string, unknown>;
+  limits?: CaptionLimits;
+};
+
+/** What an export holds the captions of one version to. */
+export type CaptionLimits = {
+  max_chars_per_second: number;
+  max_chars_per_line: number;
+  max_lines: number;
+  min_duration_ms: number;
+  /** Full-width characters count as one, others as half. */
+  wide_characters: boolean;
 };
 
 export type SubtitleComparisonRow = {
@@ -937,6 +962,8 @@ export type SubtitleReviewCatalogItem = {
   attribution?: SubtitleAttribution | null;
   language?: string | null;
   segment_count: number;
+  /** For a translation: the version it was made from, if it is still there. */
+  source_artifact_id?: string | null;
   state: string;
   created_at: string;
 };

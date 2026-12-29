@@ -99,7 +99,6 @@ export class StageSettingsDraft {
   audioMode = $state('mixed');
   exportMode = $state('media');
   subtitleFormat = $state('srt');
-  translationSourceArtifactId = $state('');
   webResearchEnabled = $state(false);
   webResearchModel = $state('');
   webResearchMode = $state<'global' | 'per_chunk'>('global');

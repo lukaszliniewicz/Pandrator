@@ -271,7 +271,7 @@ def _prepare_video_audio(
         # translation branch keeps that language on the session record, not in
         # the export settings, so the session answers when the run is silent.
         speech_language, _speech_language_origin = speech_track_language(
-            record, settings
+            record, settings, dubbing_audio
         )
         if audio_mode == "dubbed" and not with_sounds:
             command = build_replace_video_audio_command(
@@ -755,7 +755,7 @@ def render_video_export(
         # Name the dubbed track's language the same way the subtitle tracks do,
         # so a player never shows the generated speech as "unknown".
         audio_language, audio_language_origin = (
-            speech_track_language(record, settings)
+            speech_track_language(record, settings, selection.dubbing_audio)
             if audio_mode in {"dubbed", "mixed"} and selection.dubbing_audio is not None
             else ("", "none")
         )

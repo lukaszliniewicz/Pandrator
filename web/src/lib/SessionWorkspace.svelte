@@ -325,8 +325,6 @@
     null
   );
 
-  let stageSettings = $state<Record<string, Record<string, unknown>>>({});
-
   let optimizationTiming = $state<'document' | 'generation'>('generation');
 
   let pdfSource = $state<{ id: string; filename: string } | null>(null);
@@ -509,17 +507,11 @@
       }
     }
     try {
+      // The server takes the saved settings: a copy kept here could be older.
       const body =
-        stage.key === 'generate_audio'
-          ? {
-              ...(stageSettings[stage.key] ?? {}),
-              stage_settings: stageSettings,
-              ...(reuseStages?.length ? { reuse_stages: reuseStages } : {})
-            }
-          : confirmed && stage.key === 'prepare_text'
-            ? // The saved settings, which the audio count was made with.
-              {}
-            : (stageSettings[stage.key] ?? {});
+        stage.key === 'generate_audio' && reuseStages?.length
+          ? { reuse_stages: reuseStages }
+          : {};
       await sessionApi.runStage(session.id, stage.key, body);
       await load();
     } catch (caught) {
@@ -631,8 +623,6 @@
     error = '';
     try {
       await persistSection('stt', { stt_engine: id });
-      // The settings dialog keeps what it read, and the run would send that.
-      delete stageSettings.transcribe;
       settingsSaved += 1;
       await load({ initial: false });
     } catch (caught) {
@@ -1458,10 +1448,6 @@
       await persistSection('translation', { target_language: language });
       const stage = translateInto;
       translateInto = null;
-      stageSettings = {
-        ...stageSettings,
-        translate: { ...stageSettings.translate, target_language: language }
-      };
       if (stage) await run(stage);
     }}
   />{/if}
@@ -1545,7 +1531,6 @@
   {session}
   {outcome}
   {workflowStore}
-  bind:stageSettings
   bind:error
   onrefresh={(options) => {
     settingsSaved += 1;

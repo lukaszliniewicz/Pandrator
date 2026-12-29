@@ -72,7 +72,7 @@
   let requestGeneration = 0;
   let recentRequest = 0;
   let polling = false;
-  let generationAttempt = new ApiMutationAttempt();
+  const generationAttempt = new ApiMutationAttempt();
   const saveAttempt = new ApiMutationAttempt();
   const importAttempt = new ApiMutationAttempt();
   const availableModels = $derived(
@@ -394,9 +394,6 @@
         generationAttempt,
         workspaceId
       );
-      // A confirmed admission ends this attempt. Unknown-outcome retries keep
-      // its key and omitted seed so the server replays the resolved seed.
-      generationAttempt = new ApiMutationAttempt();
       batch = receipt.candidates ?? [
         {
           candidate_id: receipt.candidate_id,

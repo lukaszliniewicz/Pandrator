@@ -620,7 +620,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 )
                 .order_by(Artifact.created_at.desc(), Artifact.id.desc())
             )
-            if preview is not None:
+            if preview is not None and (preview.metadata_json or {}).get("timeline") == 2:
                 preview_path = paths.managed_path(preview.relative_path)
                 if preview_path.is_file():
                     return jsonify({
@@ -722,6 +722,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                             int(metadata.get("max_points") or 0) == points
                             and int(metadata.get("start_ms") or 0) == start_ms
                             and (not bounded or int(metadata.get("end_ms") or 0) == end_ms)
+                            and metadata.get("timeline") == 2
                         )
                     except (TypeError, ValueError):
                         continue

@@ -12,6 +12,10 @@ from typing import Any, cast
 from sqlalchemy import select
 
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.timeline_audio import (
+    timeline_audio_filter,
+    timeline_video_null_output,
+)
 from pandrator.runtime import DataPaths
 
 from .access.contracts import AccessDenied
@@ -72,7 +76,7 @@ def generate_audio_preview(
     temporary_created = False
     destination_created = False
     committed = False
-    settings = {"preview_version": "v1", "codec": "mp3", "bitrate_kbps": 64,
+    settings = {"preview_version": "v1", "timeline": 2, "codec": "mp3", "bitrate_kbps": 64,
                 "channels": 1, "sample_rate_hz": 48000}
     try:
         progress(0.05, "Preparing source audio preview")
@@ -81,8 +85,10 @@ def generate_audio_preview(
         command = [
             resolve_ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-y",
             *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path), "-map", "0:a:0", "-vn", "-sn", "-dn",
+            "-af", timeline_audio_filter(),
             "-map_metadata", "-1", "-ac", "1", "-ar", "48000",
             "-c:a", "libmp3lame", "-b:a", "64k", str(temporary),
+            *timeline_video_null_output(source_path),
         ]
         with temporary.open("xb"):
             temporary_created = True
@@ -119,7 +125,7 @@ def generate_audio_preview(
                 metadata={"source_artifact_id": current.id,
                           "source_content_hash": current.content_hash,
                           "source_artifact_hash": current.content_hash,
-                          "preview_version": "v1"},
+                          "preview_version": "v1", "timeline": 2},
                 _prepared=prepared,
             )
         committed = True

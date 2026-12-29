@@ -1,4 +1,4 @@
-import { ApiError, ApiMutationAttempt, apiJson } from './api';
+import { ApiError, ApiMutationAttempt, apiJson, wasAnswered } from './api';
 import { sha256Hex } from './sha256';
 import { browserStorageKey, onBrowserIdentityReset } from './browser-identity';
 import type { GenerationRun, JobRecord } from './api-models';
@@ -95,6 +95,10 @@ export async function admitGeneration(
       },
       body: JSON.stringify(body),
       signal: options.signal
+    }).catch((caught) => {
+      // A refusal ends this attempt; pressing the button again asks anew.
+      if (wasAnswered(caught)) clearAttempt(storageKey);
+      throw caught;
     });
     if (!receipt.job_id)
       throw new Error('Generation admission returned no work handle.');

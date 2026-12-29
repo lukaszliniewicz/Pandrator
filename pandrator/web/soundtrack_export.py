@@ -22,6 +22,11 @@ from pandrator.logic.dubbing.audio_sync import (
 )
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.timeline_audio import (
+    needs_picture_in_use,
+    timeline_audio_filter,
+    timeline_video_null_output,
+)
 
 from .models import Artifact, new_id
 from .video_tail_fast import rotation_degrees
@@ -434,6 +439,12 @@ def ensure_soundtrack_master(
             else {}
         ),
     }
+    if audio_mode == "source" or (
+        audio_mode == "mixed" and source_path is not None and needs_picture_in_use(source_path)
+    ):
+        # A master made before the timeline fix can have its original sound
+        # seconds early; only these two modes read the recording itself.
+        definition["timeline"] = 2
     key = hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
     with handler.database.session() as session:
         require_output_access(handler, session)
@@ -483,6 +494,11 @@ def ensure_soundtrack_master(
     else:
         command += [*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path if audio_mode == "source" else speech_path)]
         graph = f"[0:a:0]aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}[soundtrack]"
+        if audio_mode == "source":
+            graph = (
+                f"[0:a:0]{timeline_audio_filter(f'aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}')}"
+                "[soundtrack]"
+            )
     command += [
         "-filter_complex",
         graph,
@@ -498,6 +514,8 @@ def ensure_soundtrack_master(
         "-c:a",
         "pcm_s24le",
         str(temporary),
+        *(timeline_video_null_output(source_path)
+          if source_path is not None and audio_mode != "dubbed" else []),
     ]
     try:
         run_audio_command(command, cancel_event, **output_io_options(handler))
@@ -516,7 +534,11 @@ def ensure_soundtrack_master(
                 "soundtrack": definition,
                 "duration_ms": samples * 1000 / SAMPLE_RATE,
                 "tail_extension_ms": tail_extension_ms,
-                "language": settings.get("target_language") or settings.get("language"),
+                "language": (
+                    (speech.metadata_json or {}).get("speech_language") if speech is not None else None
+                )
+                or settings.get("target_language")
+                or settings.get("language"),
                 # The speech carries the translation; the recording gives only
                 # the timeline or the original bed, so a soundtrack with speech
                 # takes the speech's lineage or none, never the recording's.

@@ -233,11 +233,12 @@ def subtitle_track_language_origin(
 
 
 def speech_track_language(
-    record: SessionRecord, settings: dict[str, Any]
+    record: SessionRecord, settings: dict[str, Any], speech: Artifact | None = None
 ) -> tuple[str, str]:
     """Return the language of the generated speech track, and where it came from.
 
-    A translation branch keeps its language on the session record rather than in
+    The assembled ``speech`` knows the language of the text it was made from.
+    One assembled by an older version does not. A translation branch keeps its language on the session record rather than in
     the export settings, so the dubbed track is named from the session when the
     run itself does not say. ``output_language`` and its older ``language`` key
     are separate candidates: an ``auto`` placeholder in one must not mask a
@@ -245,6 +246,7 @@ def speech_track_language(
     """
 
     candidates = (
+        ("generated_text", (speech.metadata_json or {}).get("speech_language") if speech else None),
         ("output_language", settings.get("output_language")),
         ("output_language", settings.get("language")),
         ("session_target_language", record.target_language),

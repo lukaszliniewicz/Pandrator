@@ -1,0 +1,82 @@
+import type { CaptionLimits } from './api-models';
+
+type Caption = { start_ms: number; end_ms: number; text: string };
+
+export type CaptionProblem = {
+  /** Characters a second, when more than people can read. */
+  speed?: number;
+  /** The text needs more room than the lines give. */
+  tooLong?: true;
+  /** It is gone before it can be seen. */
+  tooShort?: true;
+};
+
+const CJK =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+// Half-width kana take half the room; full-width signs a whole one.
+const WIDE =
+  /(?![\uff61-\uffdc])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\u3000-\u30ff\uff01-\uff60\uffe0-\uffe6]/u;
+const INVISIBLE = /^[\p{M}\p{Cf}]+$/u;
+
+let graphemes: Intl.Segmenter | undefined;
+
+/** As the export counts: a letter with its accents is one character. */
+export function characterCount(text: string, wide = CJK.test(text)) {
+  if (/^\p{ASCII}*$/u.test(text)) return text.length * (wide ? 0.5 : 1);
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  let count = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    if (!wide) count += 1;
+    else if (!INVISIBLE.test(segment)) count += WIDE.test(segment) ? 1 : 0.5;
+  }
+  return count;
+}
+
+/**
+ * Which captions are over the limits, by their place in the list. Line breaks
+ * do not count: an export lays the lines out itself.
+ */
+export function findCaptionProblems(
+  captions: readonly Caption[],
+  limits: CaptionLimits | undefined
+) {
+  const problems = new Map<number, CaptionProblem>();
+  if (!limits) return problems;
+  for (const [index, caption] of captions.entries()) {
+    const text = caption.text.replace(/\s+/g, ' ').trim();
+    const duration = caption.end_ms - caption.start_ms;
+    if (!text || !(duration > 0)) continue;
+    const count = characterCount(
+      text,
+      limits.wide_characters || CJK.test(text)
+    );
+    const speed = (count * 1000) / duration;
+    const problem: CaptionProblem = {};
+    if (speed > limits.max_chars_per_second) problem.speed = speed;
+    if (count > limits.max_chars_per_line * limits.max_lines)
+      problem.tooLong = true;
+    if (duration < limits.min_duration_ms) problem.tooShort = true;
+    if (Object.keys(problem).length) problems.set(index, problem);
+  }
+  return problems;
+}
+
+export function captionProblemText(
+  problem: CaptionProblem,
+  limits: CaptionLimits
+) {
+  const said: string[] = [];
+  if (problem.speed)
+    said.push(
+      `Too fast to read: ${Math.round(problem.speed)} characters a second, at most ${limits.max_chars_per_second}.`
+    );
+  if (problem.tooLong)
+    said.push(
+      `Too long for ${limits.max_lines === 1 ? 'one line' : `${limits.max_lines} lines`} of ${limits.max_chars_per_line} characters.`
+    );
+  if (problem.tooShort)
+    said.push(
+      `Shown for less than ${(limits.min_duration_ms / 1000).toFixed(1)} seconds.`
+    );
+  return said.join(' ');
+}

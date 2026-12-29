@@ -30,7 +30,6 @@
   import {
     appApi,
     artifactApi,
-    jobApi,
     mediaEditApi,
     sessionApi
   } from '$lib/domain-api';
@@ -44,6 +43,13 @@
     SettingsPayload
   } from '$lib/api-models';
   import { errorMessage } from '$lib/errors';
+  import FinishedFile from '$lib/FinishedFile.svelte';
+  import {
+    follow,
+    followJob,
+    followPreparation,
+    jobIsActive
+  } from '$lib/job-following';
   import MediaTimeline from '$lib/MediaTimeline.svelte';
   import { modalFocus } from '$lib/modal-focus';
   import { guardEditorNavigation } from '$lib/editor-navigation';
@@ -58,6 +64,7 @@
   let plan = $state<MediaEditPlan | null>(null);
   let cuts = $state<CutRange[]>([]);
   let peaks = $state<number[]>([]);
+  let peaksError = $state('');
   let detailPeaks = $state<number[]>([]);
   let detailPeaksStartMs = $state(0);
   let detailPeaksEndMs = $state(0);
@@ -80,12 +87,14 @@
   let message = $state('');
   let error = $state('');
   let activeJob = $state<JobRecord | null>(null);
-  let pollTimer: number | undefined;
+  /** Ends everything this page waits for when it is left. */
+  const leaving = new AbortController();
   let detailTimer: number | undefined;
   let playbackFrame: number | undefined;
   let detailRequest: AbortController | undefined;
   let detailKey = '';
   let pendingDetailKey = $state('');
+  let failedDetailKey = '';
   let loopEndMs: number | null = null;
   let captionTrackUrl = $state('');
   let cutSequence = 0;
@@ -98,7 +107,7 @@
   let proposalModelsLoading = $state(false);
   let proposalModelsError = $state('');
   let passiveRun = $state<MediaEditDispatchRun | null>(null);
-  let passivePollTimer: number | undefined;
+  let followedRunId = '';
   let renderOpen = $state(false);
   let renderSettings = $state<SettingsPayload | null>(null);
   let renderCapabilities = $state<RuntimeCapabilities>({});
@@ -131,20 +140,56 @@
       (cue) => currentMs >= cue.start_ms && currentMs < cue.end_ms
     ) ?? null
   );
+  /** Without word times a cut falls between captions: a fact, no warning. */
+  const NO_WORD_TIMES = 'incomplete_word_coverage';
+  function timingWarnings(cue: { timing_flags?: string[] }) {
+    return (cue.timing_flags ?? []).filter((flag) => flag !== NO_WORD_TIMES);
+  }
   const timingCues = $derived(
-    (plan?.cues ?? []).filter((cue) => cue.timing_flags?.length)
+    (plan?.cues ?? []).filter((cue) => timingWarnings(cue).length)
   );
-  const displayedCues = $derived.by(() => {
+  const wordlessCues = $derived(
+    (plan?.cues ?? []).filter((cue) =>
+      cue.timing_flags?.includes(NO_WORD_TIMES)
+    ).length
+  );
+  const SEARCH_STEP = 200;
+  let searchLimit = $state(SEARCH_STEP);
+  const shownCues = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase();
     const cues = timingOnly ? timingCues : (plan?.cues ?? []);
-    if (query)
-      return cues.filter((cue) =>
-        `${cue.speaker ?? ''} ${cue.text}`.toLocaleLowerCase().includes(query)
-      );
-    if (!activeCue) return cues.slice(0, 500);
-    const index = cues.findIndex((cue) => cue.id === activeCue.id);
-    return cues.slice(Math.max(0, index - 120), Math.max(0, index) + 380);
+    return query
+      ? cues.filter((cue) =>
+          `${cue.speaker ?? ''} ${cue.text}`.toLocaleLowerCase().includes(query)
+        )
+      : cues;
   });
+  /** The last cue that began: between two cues the list stays where it is. */
+  const shownIndex = $derived.by(() => {
+    let low = 0;
+    let high = shownCues.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (shownCues[middle].start_ms <= currentMs) low = middle + 1;
+      else high = middle;
+    }
+    return Math.max(0, low - 1);
+  });
+  // The part that is shown moves on by a quarter of its length at a time.
+  const shownFrom = $derived(
+    Math.max(0, (Math.floor(shownIndex / 125) - 1) * 125)
+  );
+  const displayedCues = $derived(
+    search.trim()
+      ? shownCues.slice(0, searchLimit)
+      : shownCues.slice(shownFrom, shownFrom + 500)
+  );
+
+  /** The files are kept under inner names; people get the recording's own. */
+  function editedName(filename: string) {
+    const recording = plan?.source_media_artifact.filename ?? 'recording';
+    return `${recording.replace(/\.[^.]+$/, '')} (edited).${filename.split('.').at(-1)}`;
+  }
 
   function reviewTimingWarnings() {
     timingOnly = true;
@@ -200,6 +245,8 @@
         ? (evidence.alignment_counts as Record<string, unknown>)
         : {};
     const method = String(evidence.alignment_method ?? '');
+    // An imported caption file was never aligned.
+    if (!method && !evidenceNumber(evidence, 'word_count')) return null;
     const coverage = Math.max(
       0,
       Math.min(1, evidenceNumber(evidence, 'alignment_coverage', 'coverage'))
@@ -456,7 +503,9 @@
   function adopt(next: MediaEditState, keepDraft = false) {
     workspaceState = next;
     plan = next.plan ?? null;
-    if (!plan?.cues.some((cue) => cue.timing_flags?.length)) timingOnly = false;
+    if (!timingCues.length) timingOnly = false;
+    if (playable && playable.of !== plan?.source_media_artifact.id)
+      playable = null;
     updateCaptionTrack(plan);
     if (!plan) {
       cuts = [];
@@ -502,7 +551,8 @@
     error = '';
     try {
       receive(await mediaEditApi.state(sessionId));
-      if (workspaceState?.readiness.source_media_artifact) void loadWaveform();
+      if (workspaceState?.readiness.source_media_artifact && !peaks.length)
+        void loadWaveform();
       void loadLatestPassiveRun();
     } catch (caught) {
       error = errorMessage(caught);
@@ -515,18 +565,17 @@
       workspaceState?.readiness.source_media_artifact?.id;
     if (!artifactId) return;
     scheduleDetailWaveform();
+    peaksError = '';
     try {
-      for (let attempt = 0; attempt < 40; attempt += 1) {
-        const result = await artifactApi.waveform(artifactId, 5000);
-        if (Array.isArray(result.points)) {
-          peaks = result.points;
-          scheduleDetailWaveform();
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 750));
-      }
-    } catch {
-      peaks = [];
+      const waveform = await followPreparation(
+        (signal) => artifactApi.waveform(artifactId, 5000, signal),
+        (value) => Array.isArray(value.points),
+        { signal: leaving.signal }
+      );
+      peaks = waveform.points ?? [];
+      scheduleDetailWaveform();
+    } catch (caught) {
+      if (!leaving.signal.aborted) peaksError = errorMessage(caught);
     }
   }
 
@@ -543,7 +592,7 @@
     );
     const endMs = Math.min(plan.duration_ms, startMs + spanMs);
     const key = `${plan.source_media_artifact.id}:${startMs}:${endMs}`;
-    if (key === detailKey || key === pendingDetailKey) return;
+    if ([detailKey, pendingDetailKey, failedDetailKey].includes(key)) return;
     if (detailTimer !== undefined) window.clearTimeout(detailTimer);
     pendingDetailKey = key;
     detailTimer = window.setTimeout(
@@ -561,26 +610,22 @@
     detailRequest?.abort();
     const controller = new AbortController();
     detailRequest = controller;
+    const artifactId = plan.source_media_artifact.id;
     try {
-      for (let attempt = 0; attempt < 40; attempt += 1) {
-        const result = await artifactApi.waveformWindow(
-          plan.source_media_artifact.id,
-          startMs,
-          endMs,
-          3000,
-          controller.signal
-        );
-        if (Array.isArray(result.points)) {
-          detailPeaks = result.points;
-          detailPeaksStartMs = Number(result.start_ms ?? startMs);
-          detailPeaksEndMs = Number(result.end_ms ?? endMs);
-          detailKey = key;
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 500));
-      }
-    } catch (caught) {
-      if (!(caught instanceof DOMException && caught.name === 'AbortError')) {
+      const waveform = await followPreparation(
+        (signal) =>
+          artifactApi.waveformWindow(artifactId, startMs, endMs, 3000, signal),
+        (value) => Array.isArray(value.points),
+        { signal: controller.signal, every: 500 }
+      );
+      detailPeaks = waveform.points ?? [];
+      detailPeaksStartMs = Number(waveform.start_ms ?? startMs);
+      detailPeaksEndMs = Number(waveform.end_ms ?? endMs);
+      detailKey = key;
+    } catch {
+      if (!controller.signal.aborted) {
+        // The whole waveform is still there; playing on does not ask again.
+        failedDetailKey = key;
         detailPeaks = [];
       }
     } finally {
@@ -700,35 +745,54 @@
     }
   }
 
-  async function watchJob(job: JobRecord, successMessage: string) {
+  const JOB_ENDS: Record<string, string> = {
+    'media_edit.propose':
+      'The agent proposal is ready. Review every red range before rendering.',
+    // Its files appear at the top of the page.
+    'media_edit.render': ''
+  };
+
+  async function watchJob(job: JobRecord) {
     activeJob = job;
-    const poll = async () => {
-      try {
-        const current = await jobApi.get(job.id);
-        activeJob = current;
-        if (
-          ['queued', 'running', 'cancel_requested'].includes(current.status)
-        ) {
-          pollTimer = window.setTimeout(poll, 900);
-          return;
-        }
-        if (current.status === 'succeeded') {
-          await load();
-          message = successMessage;
-        } else {
-          error = current.error_message || `The ${current.kind} job failed.`;
-        }
-      } catch (caught) {
-        error = errorMessage(caught);
-      } finally {
-        if (
-          activeJob &&
-          !['queued', 'running', 'cancel_requested'].includes(activeJob.status)
-        )
-          busy = '';
-      }
-    };
-    await poll();
+    busy = job.kind === 'media_edit.render' ? 'render' : 'propose';
+    try {
+      const ended = await followJob(job.id, {
+        signal: leaving.signal,
+        onupdate: (current) => (activeJob = current)
+      });
+      if (ended.status === 'succeeded') {
+        await load();
+        message = JOB_ENDS[ended.kind] ?? '';
+      } else if (ended.status === 'canceled') message = 'Stopped.';
+      else error = ended.error_message || 'This did not work. Try again.';
+    } catch (caught) {
+      if (!leaving.signal.aborted) error = errorMessage(caught);
+    } finally {
+      busy = '';
+    }
+  }
+
+  /** What was started here before, and goes on or has failed since. */
+  async function resumeJob() {
+    try {
+      const pages = await Promise.all(
+        Object.keys(JOB_ENDS).map((kind) => appApi.jobs(1, { sessionId, kind }))
+      );
+      const newest = pages
+        .flatMap((item) => item.items)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      if (!newest || busy || leaving.signal.aborted) return;
+      if (jobIsActive(newest)) await watchJob(newest);
+      else if (
+        newest.status === 'failed' &&
+        plan &&
+        newest.created_at > plan.created_at
+      )
+        error =
+          newest.error_message || 'The last job of this recording failed.';
+    } catch {
+      // The plan can be edited without knowing what runs.
+    }
   }
 
   async function propose() {
@@ -747,8 +811,7 @@
           saved.revision,
           instructions,
           proposalModel === 'default' ? undefined : proposalModel
-        ),
-        'The agent proposal is ready. Review every red range before rendering.'
+        )
       );
     } catch (caught) {
       error = errorMessage(caught);
@@ -756,29 +819,31 @@
     }
   }
 
-  function schedulePassivePoll() {
-    if (passivePollTimer !== undefined) window.clearTimeout(passivePollTimer);
-    passivePollTimer = undefined;
-    if (!passiveActive || !passiveRun) return;
-    passivePollTimer = window.setTimeout(() => void pollPassiveRun(), 1200);
-  }
-
-  async function pollPassiveRun() {
-    if (!passiveRun) return;
+  async function followPassiveRun() {
+    const id = passiveRun?.id;
+    if (!id || !passiveActive || followedRunId === id) return;
+    followedRunId = id;
     try {
-      const current = await mediaEditApi.dispatchRun(passiveRun.id);
-      passiveRun = current;
-      if (current.status === 'completed') {
+      const ended = await follow(
+        (signal) => mediaEditApi.dispatchRun(id, signal),
+        (run) => ['ready', 'running', 'finalizing'].includes(run.status),
+        // It waits for an assistant, which may take hours.
+        {
+          signal: leaving.signal,
+          onupdate: (run) => (passiveRun = run),
+          every: 3_000
+        }
+      );
+      if (ended.status === 'completed') {
         await load();
         message =
           'The passive proposal is ready. Review every red range before rendering.';
-      } else if (current.status === 'failed') {
-        error = current.error_message || 'The passive media-edit task failed.';
-      }
+      } else if (ended.status === 'failed')
+        error = ended.error_message || 'The passive media-edit task failed.';
     } catch (caught) {
-      error = errorMessage(caught);
+      if (!leaving.signal.aborted) error = errorMessage(caught);
     } finally {
-      schedulePassivePoll();
+      if (followedRunId === id) followedRunId = '';
     }
   }
 
@@ -789,7 +854,7 @@
         ['ready', 'running', 'finalizing'].includes(item.status)
       );
       passiveRun = active ?? payload.items[0] ?? null;
-      schedulePassivePoll();
+      void followPassiveRun();
     } catch {
       // The editable plan remains usable if passive-run status is unavailable.
     }
@@ -811,7 +876,7 @@
       proposalOpen = false;
       message =
         'Passive task created. A connected MCP agent can now claim the transcript and submit a proposal.';
-      schedulePassivePoll();
+      void followPassiveRun();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -883,10 +948,7 @@
       const saved = await save(true);
       if (!saved) return;
       busy = 'render';
-      await watchJob(
-        await mediaEditApi.render(sessionId, saved.revision),
-        'Rendered media is ready. Retimed subtitles were published as soon as their document revision was available.'
-      );
+      await watchJob(await mediaEditApi.render(sessionId, saved.revision));
     } catch (caught) {
       error = errorMessage(caught);
       busy = '';
@@ -938,6 +1000,40 @@
     currentMs = nextValue;
     if (syncVideo && video) video.currentTime = nextValue / 1000;
     scheduleDetailWaveform();
+  }
+
+  // The browser may not know the format of the recording (AVI, some MKV files).
+  let unplayable = $state('');
+  let preparingPlayable = $state(false);
+  let playable = $state<{ of: string; url: string } | null>(null);
+
+  function checkPicture() {
+    if (!video || !plan) return;
+    unplayable =
+      plan.source_media_artifact.kind !== 'audio' && !video.videoWidth
+        ? 'Your browser plays the sound of this recording, but not the picture.'
+        : '';
+    if (playable && currentMs) video.currentTime = currentMs / 1000;
+  }
+
+  async function preparePlayable() {
+    if (!plan || preparingPlayable) return;
+    const of = plan.source_media_artifact.id;
+    preparingPlayable = true;
+    try {
+      const ready = await followPreparation(
+        (signal) => artifactApi.videoPreview(of, signal),
+        (value) => value.status === 'ready' && Boolean(value.content_url),
+        { signal: leaving.signal }
+      );
+      unplayable = '';
+      playable = { of, url: ready.content_url ?? '' };
+    } catch (caught) {
+      if (!leaving.signal.aborted)
+        unplayable = `The preview could not be prepared. ${errorMessage(caught)}`;
+    } finally {
+      preparingPlayable = false;
+    }
   }
 
   function updatePlayback() {
@@ -1010,10 +1106,12 @@
     setCutBoundary(range.id, edge, range[edge] + amount, true);
   }
 
-  onMount(load);
+  onMount(async () => {
+    await load();
+    void resumeJob();
+  });
   onDestroy(() => {
-    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    if (passivePollTimer !== undefined) window.clearTimeout(passivePollTimer);
+    leaving.abort();
     if (detailTimer !== undefined) window.clearTimeout(detailTimer);
     stopPlaybackTracking();
     detailRequest?.abort();
@@ -1109,9 +1207,29 @@
         >
       </div>
     </section>{/if}
-  {#if activeJob && ['queued', 'running', 'cancel_requested'].includes(activeJob.status)}<div
-      class="surface rounded-2xl p-4"
+  {#if !timingCues.length && wordlessCues}<p class="muted text-xs">
+      No word times: cuts fall between captions.
+    </p>{/if}
+  {#if workspaceState?.rendered && !(activeJob && jobIsActive(activeJob))}
+    {@const { media, subtitles, duration_ms } = workspaceState.rendered}
+    {@const name = editedName(media.filename)}
+    <FinishedFile
+      title={media.kind === 'audio'
+        ? 'Your edited recording is ready'
+        : 'Your video is ready'}
+      artifact={{ ...media, metadata_json: { original_filename: name } }}
+      filename={name}
+      durationMs={duration_ms}
     >
+      {#snippet more()}{#if subtitles}<a
+            class="btn btn-sm btn-secondary"
+            href={projectLinkUrl(subtitles.content_url)}
+            download={editedName(subtitles.filename)}
+            ><Download size={14} /> Subtitles</a
+          >{/if}{/snippet}
+    </FinishedFile>
+  {/if}
+  {#if activeJob && jobIsActive(activeJob)}<div class="surface rounded-2xl p-4">
       <div class="flex items-center gap-3">
         <LoaderCircle class="animate-spin text-[var(--accent)]" size={18} />
         <div class="min-w-0 flex-1">
@@ -1357,6 +1475,7 @@
                     >Search transcript</span
                   ><input
                     bind:value={search}
+                    oninput={() => (searchLimit = SEARCH_STEP)}
                     placeholder="Search words or speakers"
                     class="w-full bg-transparent py-2.5 text-sm outline-none"
                   /></label
@@ -1381,10 +1500,10 @@
                       <span class="min-w-0">
                         {#if cue.speaker}<strong>{cue.speaker}</strong>{/if}
                         <span>{cue.text}</span>
-                        {#if cue.timing_flags?.length}<span
+                        {#if timingWarnings(cue).length}<span
                             class="timing-flags"
                           >
-                            {#each cue.timing_flags as flag}<span
+                            {#each timingWarnings(cue) as flag}<span
                                 >{timingFlagLabel(flag)}</span
                               >{/each}
                           </span>{/if}
@@ -1401,35 +1520,26 @@
                   {#if !displayedCues.length}<p class="muted p-3 text-xs">
                       No cues match these filters.
                     </p>{/if}
+                  {#if search.trim() && shownCues.length > searchLimit}<button
+                      class="secondary m-2"
+                      onclick={() => (searchLimit += SEARCH_STEP)}
+                      >Show more ({(
+                        shownCues.length - searchLimit
+                      ).toLocaleString()} left)</button
+                    >{/if}
                 </div>
               </section>
-
-              {#if activeJob?.status === 'succeeded' && activeJob.result_json?.media_artifact_id}<section
-                  class="surface rounded-2xl p-5"
-                >
-                  <h3 class="font-semibold">Latest rendered edit</h3>
-                  <div class="mt-3 flex flex-wrap gap-2">
-                    <a
-                      class="secondary"
-                      href={projectLinkUrl(
-                        `/api/v1/artifacts/${activeJob.result_json.media_artifact_id}/content`
-                      )}
-                      download><Download size={15} /> Media</a
-                    ><a
-                      class="secondary"
-                      href={projectLinkUrl(
-                        `/api/v1/artifacts/${activeJob.result_json.subtitle_artifact_id}/content`
-                      )}
-                      download><Download size={15} /> Subtitles</a
-                    >
-                  </div>
-                </section>{/if}
             </div>{/if}{/snippet}
         <div class="min-h-0 min-w-0 flex-1 space-y-5 overflow-auto p-1">
           <section class="surface overflow-hidden rounded-2xl">
             <video
               bind:this={video}
-              src={projectLinkUrl(plan.source_media_artifact.content_url)}
+              src={projectLinkUrl(
+                playable?.url ?? plan.source_media_artifact.content_url
+              )}
+              onerror={() =>
+                (unplayable = 'Your browser cannot play this recording.')}
+              onloadedmetadata={checkPicture}
               controls
               preload="metadata"
               class="aspect-video max-h-[36dvh] w-full bg-black object-contain"
@@ -1447,6 +1557,24 @@
                 default
               />
             </video>
+            {#if unplayable || preparingPlayable}<div
+                role="alert"
+                class="flex flex-wrap items-center gap-3 border-b border-[var(--line)] px-4 py-3 text-sm sm:px-5"
+              >
+                {#if preparingPlayable}<LoaderCircle
+                    class="animate-spin text-[var(--accent)]"
+                    size={16}
+                  />
+                  <span class="mr-auto"
+                    >Preparing a copy your browser can play. Your cuts apply to
+                    the original.</span
+                  >{:else}<span class="mr-auto">{unplayable}</span>
+                  {#if !playable}<button
+                      class="secondary"
+                      onclick={preparePlayable}
+                      >Prepare a playable preview</button
+                    >{/if}{/if}
+              </div>{/if}
             <div class="space-y-4 p-4 sm:p-5">
               <div
                 class="flex flex-wrap items-center justify-between gap-3 text-xs"
@@ -1478,6 +1606,13 @@
                 onboundarycommit={(rangeId, edge, timeMs) =>
                   setCutBoundary(rangeId, edge, timeMs, true)}
               />
+              {#if peaksError}<p class="muted text-xs">
+                  The waveform is not available. <button
+                    class="font-semibold text-[var(--accent)]"
+                    title={peaksError}
+                    onclick={() => void loadWaveform()}>Try again</button
+                  >
+                </p>{/if}
               <div
                 class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--paper)] p-3"
               >

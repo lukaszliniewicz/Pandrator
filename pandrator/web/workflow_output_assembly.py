@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any, Callable
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
-from .access.assembly_execution_policy import require_assembly_execution
+from pandrator.logic.dubbing.models import AudioAlignmentBlock
+
+from .access.assembly_execution_policy import AssemblyExecutionProof, require_assembly_execution
 from .access.assembly_input_policy import AssemblyCoverInput, require_assembly_cover
 from .artifact_lineage import translation_lineage_metadata
 from .artifacts import ArtifactService
@@ -244,6 +246,53 @@ def _breath_diagnostics(
     return {"trailing_breath_removal": _breath_summary(result, sum(part.remove_breath for part in parts))}
 
 
+def _place_takes_in_speech_frames(
+    manifest: list[dict[str, Any]],
+    alignment_blocks: list[AudioAlignmentBlock],
+    speech_frames: list[tuple[int, int]],
+    manifest_indices_by_block: dict[str, list[int]],
+    sample_rate_hz: int,
+    sentence_gap_ms: int,
+) -> None:
+    """Write the aligned speech's frame bounds into the takes list.
+
+    Sounds before or after a passage use these frames instead of the subtitle
+    times, so an assembly with a start delay or an overrunning passage keeps
+    its sounds beside the words that were actually spoken. Merged takes are
+    scaled to fill the spoken span: trimming and tempo adjustment change their
+    lengths, while their original durations only give their relative shares.
+    """
+
+    gap_frames = round(sentence_gap_ms * sample_rate_hz / 1000)
+    ordered = sorted(
+        alignment_blocks,
+        key=lambda item: (item.start_ms, item.end_ms, item.number),
+    )
+    for block, (block_start, block_end) in zip(ordered, speech_frames, strict=False):
+        indices = manifest_indices_by_block.get(block.number) or []
+        if not indices:
+            continue
+        weights = [
+            max(0.0, float(manifest[index].get("duration_ms") or 0))
+            for index in indices
+        ]
+        total_weight = sum(weights)
+        if total_weight <= 0:
+            weights = [1.0] * len(indices)
+            total_weight = float(len(indices))
+        available = max(0, block_end - block_start - gap_frames * (len(indices) - 1))
+        shares = [round(available * weight / total_weight) for weight in weights]
+        shares[-1] += available - sum(shares)
+        cursor = block_start
+        for position, (index, share) in enumerate(zip(indices, shares, strict=True)):
+            if position:
+                cursor += gap_frames
+            end = block_end if position == len(indices) - 1 else cursor + share
+            manifest[index]["start_frame"] = cursor
+            manifest[index]["end_frame"] = max(cursor, end)
+            cursor = max(cursor, end)
+
+
 def _require_refresh_translation_pin(
     session: Session, assembly: OutputAssembly
 ) -> None:
@@ -270,6 +319,161 @@ def _captured_translation_lineage(
         str(source_lineage["artifact_id"]),
         revision if isinstance(revision, int) and not isinstance(revision, bool) else None,
     )
+
+
+SelectedRow = tuple[GenerationSegment, AudioTake | None, Artifact | None]
+
+
+def _rows_of_run(
+    session: Session, run: GenerationRun, plan_revision_id: str, captured: AssemblyExecutionProof
+) -> list[SelectedRow]:
+    """Each segment with the take this run chose for it."""
+    selected_take_ids = resolve_generation_run_take_ids(session, run)
+    segments = list(
+        session.scalars(
+            select(GenerationSegment)
+            .where(
+                GenerationSegment.plan_revision_id == plan_revision_id,
+                GenerationSegment.removed.is_(False),
+            )
+            .order_by(GenerationSegment.ordinal)
+        ).all()
+    )
+    selected_takes = {
+        take.id: take
+        for take in session.scalars(
+            select(AudioTake).where(
+                AudioTake.id.in_(list(selected_take_ids.values()))
+            )
+        ).all()
+    } if selected_take_ids else {}
+    artifact_ids = {
+        take.artifact_id
+        for take in selected_takes.values()
+        if take.artifact_id
+    }
+    selected_artifacts = {
+        artifact.id: artifact
+        for artifact in session.scalars(
+            select(Artifact).where(
+                Artifact.id.in_(artifact_ids),
+                Artifact.session_id == captured.session_id,
+                Artifact.project_id == captured.project_id,
+                Artifact.workspace_id == captured.workspace_id,
+            )
+        ).all()
+    } if artifact_ids else {}
+    rows: list[SelectedRow] = []
+    for segment in segments:
+        take_id = selected_take_ids.get(segment.id)
+        take = selected_takes.get(take_id) if take_id else None
+        artifact = (
+            selected_artifacts.get(take.artifact_id)
+            if take is not None and take.artifact_id
+            else None
+        )
+        rows.append((segment, take, artifact))
+    return rows
+
+
+def _rows_of_plan(
+    session: Session, plan_revision_id: str, captured: AssemblyExecutionProof
+) -> list[SelectedRow]:
+    """Each segment with its newest active take."""
+    ranked_takes = (
+        select(
+            AudioTake.id.label("take_id"),
+            AudioTake.generation_segment_id.label("segment_id"),
+            func.row_number()
+            .over(
+                partition_by=AudioTake.generation_segment_id,
+                order_by=(
+                    AudioTake.created_at.desc(),
+                    AudioTake.id.desc(),
+                ),
+            )
+            .label("take_rank"),
+        )
+        .join(
+            GenerationSegment,
+            AudioTake.generation_segment_id == GenerationSegment.id,
+        )
+        .where(
+            AudioTake.is_active.is_(True),
+            AudioTake.status == "completed",
+            GenerationSegment.plan_revision_id == plan_revision_id,
+            GenerationSegment.removed.is_(False),
+        )
+        .subquery()
+    )
+    statement = (
+        select(GenerationSegment, AudioTake, Artifact)
+        .outerjoin(
+            ranked_takes,
+            and_(
+                ranked_takes.c.segment_id == GenerationSegment.id,
+                ranked_takes.c.take_rank == 1,
+            ),
+        )
+        .outerjoin(
+            AudioTake,
+            AudioTake.id == ranked_takes.c.take_id,
+        )
+        .outerjoin(
+            Artifact,
+            and_(
+                Artifact.id == AudioTake.artifact_id,
+                Artifact.session_id == captured.session_id,
+                Artifact.project_id == captured.project_id,
+                Artifact.workspace_id == captured.workspace_id,
+            ),
+        )
+        .where(
+            GenerationSegment.plan_revision_id == plan_revision_id,
+            GenerationSegment.removed.is_(False),
+        )
+        .order_by(GenerationSegment.ordinal)
+    )
+    return [(segment, take, artifact) for segment, take, artifact in session.execute(statement)]
+
+
+def _selected_segments(
+    session: Session,
+    run: GenerationRun | None,
+    plan_revision_id: str,
+    captured: AssemblyExecutionProof,
+) -> list[tuple[GenerationSegment, AudioTake, Artifact]]:
+    """What is spoken, in order; a segment without usable audio is an error."""
+    selected_rows = (
+        _rows_of_run(session, run, plan_revision_id, captured)
+        if run is not None
+        else _rows_of_plan(session, plan_revision_id, captured)
+    )
+    selected: list[tuple[GenerationSegment, AudioTake, Artifact]] = []
+    for segment, take, artifact in selected_rows:
+        allowed_statuses = (
+            {"completed", "stale"}
+            if run is not None
+            else {"completed"}
+        )
+        if (
+            take is None
+            or take.status not in allowed_statuses
+            or not take.artifact_id
+        ):
+            if run is None:
+                raise ValueError(
+                    f"Segment {segment.ordinal + 1} has no current completed audio take."
+                )
+            raise ValueError(
+                f"Segment {segment.ordinal + 1} has no available audio take in Run {run.sequence_number}."
+            )
+        if artifact is None or artifact.state != "current":
+            raise ValueError(
+                f"Segment {segment.ordinal + 1} references an unavailable audio artifact."
+            )
+        selected.append((segment, take, artifact))
+    return selected
 
 
 def assemble_generation_output(
@@ -457,135 +661,9 @@ def assemble_generation_output(
                     session.get(GenerationRun, assembly.generation_run_id), frozen_selection,
                 )
             else:
-                if selected_run is not None:
-                    selected_take_ids = resolve_generation_run_take_ids(
-                        session, selected_run
-                    )
-                    segments = list(
-                        session.scalars(
-                            select(GenerationSegment)
-                            .where(
-                                GenerationSegment.plan_revision_id == plan_revision_id,
-                                GenerationSegment.removed.is_(False),
-                            )
-                            .order_by(GenerationSegment.ordinal)
-                        ).all()
-                    )
-                    selected_takes = {
-                        take.id: take
-                        for take in session.scalars(
-                            select(AudioTake).where(
-                                AudioTake.id.in_(list(selected_take_ids.values()))
-                            )
-                        ).all()
-                    } if selected_take_ids else {}
-                    artifact_ids = {
-                        take.artifact_id
-                        for take in selected_takes.values()
-                        if take.artifact_id
-                    }
-                    selected_artifacts = {
-                        artifact.id: artifact
-                        for artifact in session.scalars(
-                            select(Artifact).where(
-                                Artifact.id.in_(artifact_ids),
-                                Artifact.session_id == session_id,
-                                Artifact.project_id == captured.project_id,
-                                Artifact.workspace_id == captured.workspace_id,
-                            )
-                        ).all()
-                    } if artifact_ids else {}
-                    selected_rows = []
-                    for segment in segments:
-                        take_id = selected_take_ids.get(segment.id)
-                        take = selected_takes.get(take_id) if take_id else None
-                        artifact = (
-                            selected_artifacts.get(take.artifact_id)
-                            if take is not None and take.artifact_id
-                            else None
-                        )
-                        selected_rows.append((segment, take, artifact))
-                else:
-                    ranked_takes = (
-                        select(
-                            AudioTake.id.label("take_id"),
-                            AudioTake.generation_segment_id.label("segment_id"),
-                            func.row_number()
-                            .over(
-                                partition_by=AudioTake.generation_segment_id,
-                                order_by=(
-                                    AudioTake.created_at.desc(),
-                                    AudioTake.id.desc(),
-                                ),
-                            )
-                            .label("take_rank"),
-                        )
-                        .join(
-                            GenerationSegment,
-                            AudioTake.generation_segment_id == GenerationSegment.id,
-                        )
-                        .where(
-                            AudioTake.is_active.is_(True),
-                            AudioTake.status == "completed",
-                            GenerationSegment.plan_revision_id == plan_revision_id,
-                            GenerationSegment.removed.is_(False),
-                        )
-                        .subquery()
-                    )
-                    selected_rows = list(
-                        session.execute(
-                            select(GenerationSegment, AudioTake, Artifact)
-                            .outerjoin(
-                                ranked_takes,
-                                and_(
-                                    ranked_takes.c.segment_id == GenerationSegment.id,
-                                    ranked_takes.c.take_rank == 1,
-                                ),
-                            )
-                            .outerjoin(
-                                AudioTake,
-                                AudioTake.id == ranked_takes.c.take_id,
-                            )
-                            .outerjoin(
-                                Artifact,
-                                and_(
-                                    Artifact.id == AudioTake.artifact_id,
-                                    Artifact.session_id == session_id,
-                                    Artifact.project_id == captured.project_id,
-                                    Artifact.workspace_id == captured.workspace_id,
-                                ),
-                            )
-                            .where(
-                                GenerationSegment.plan_revision_id == plan_revision_id,
-                                GenerationSegment.removed.is_(False),
-                            )
-                            .order_by(GenerationSegment.ordinal)
-                        ).all()
-                    )
-                selected: list[tuple[GenerationSegment, AudioTake, Artifact]] = []
-                for segment, take, artifact in selected_rows:
-                    allowed_statuses = (
-                        {"completed", "stale"}
-                        if selected_run is not None
-                        else {"completed"}
-                    )
-                    if (
-                        take is None
-                        or take.status not in allowed_statuses
-                        or not take.artifact_id
-                    ):
-                        if selected_run is None:
-                            raise ValueError(
-                                f"Segment {segment.ordinal + 1} has no current completed audio take."
-                            )
-                        raise ValueError(
-                            f"Segment {segment.ordinal + 1} has no available audio take in Run {selected_run.sequence_number}."
-                        )
-                    if artifact is None or artifact.state != "current":
-                        raise ValueError(
-                            f"Segment {segment.ordinal + 1} references an unavailable audio artifact."
-                        )
-                    selected.append((segment, take, artifact))
+                selected = _selected_segments(
+                    session, selected_run, plan_revision_id, captured
+                )
             directed = (
                 _directed_segments(session, session_id, selected_run, selected)
                 if audio_settings.get("trailing_breath_removal_enabled") is True else set()
@@ -693,6 +771,7 @@ def assemble_generation_output(
             # that two merged segments both reference is counted once instead of
             # twice. The windows are never stored in metadata.
             cues_by_block: dict[str, dict[int, tuple[int, int]]] = {}
+            manifest_indices_by_block: dict[str, list[int]] = {}
             previous_alignment_group: str | None = None
             with tempfile.TemporaryDirectory(
                 prefix=f".assembly-{assembly_id}-",
@@ -781,9 +860,14 @@ def assemble_generation_output(
                             **cues_by_block.pop(previous.number, {}),
                             **cue_windows,
                         }
+                        manifest_indices_by_block[alignment_blocks[-1].number] = [
+                            *manifest_indices_by_block.pop(previous.number, []),
+                            len(manifest),
+                        ]
                     else:
                         alignment_blocks.append(block)
                         cues_by_block[block.number] = dict(cue_windows)
+                        manifest_indices_by_block[block.number] = [len(manifest)]
                     previous_alignment_group = alignment_group
                     manifest.append(
                         {
@@ -832,6 +916,10 @@ def assemble_generation_output(
                     f"Synchronizing {len(alignment_blocks)} speech blocks",
                 )
                 prove()
+                synchronization_sentence_gap_ms = sentence_gap_ms_from_settings(
+                    audio_settings
+                )
+                block_speech_frames: list[tuple[int, int]] = []
                 aligned_path = Path(
                     align_audio_blocks(
                         alignment_blocks,
@@ -844,15 +932,28 @@ def assemble_generation_output(
                         ),
                         speed_up_percent=max(100, speed_up_percent),
                         allow_slowdown=slowdown_enabled_from_settings(audio_settings),
-                        sentence_gap_ms=sentence_gap_ms_from_settings(audio_settings),
+                        sentence_gap_ms=synchronization_sentence_gap_ms,
                         min_block_gap_ms=min_block_gap_ms_from_settings(audio_settings),
                         trim_silence=trim_silence_enabled_from_settings(audio_settings),
                         output_path=temporary_path / "aligned.wav",
                         diagnostics=alignment_diagnostics,
                         cancel_event=cancel_event,
+                        progress=lambda done, total: progress(
+                            0.48 + 0.12 * done / max(1, total),
+                            f"Synchronizing {done} of {total} speech blocks",
+                        ),
+                        speech_frames=block_speech_frames,
                     )
                 )
                 prove()
+                _place_takes_in_speech_frames(
+                    manifest,
+                    alignment_blocks,
+                    block_speech_frames,
+                    manifest_indices_by_block,
+                    sample_rate_hz,
+                    synchronization_sentence_gap_ms,
+                )
                 # Placement is known now, so the cue windows can say how many
                 # subtitles appear after their words were spoken, and the block
                 # details can be summarised for the export plan. Both stay out
@@ -1103,8 +1204,11 @@ def assemble_generation_output(
                     for item in manifest
                 ],
             }
+        speech_languages = {segment.language or "" for segment, _take, _artifact in selected}
         artifact_metadata = {
                 "output_assembly_id": assembly_id,
+                # What an exported sound track is tagged with; empty for a mixed text.
+                "speech_language": speech_languages.pop() if len(speech_languages) == 1 else "",
                 **({key: frozen_selection[key] for key in (
                     "audio_version_side", "audio_version_take_ids", "audio_version_selection_hash",
                 )} if is_recast else {}),

@@ -2,27 +2,85 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 from pandrator.logic.media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
     media_work_timeout_seconds,
 )
+from pandrator.logic.timeline_audio import (
+    timeline_audio_filter,
+    timeline_video_null_output,
+)
 
 from .media_process import (
     MediaProcessCancelled,
     probe_audio_stream,
     resolve_ffmpeg_executable,
+    resolve_ffprobe_executable,
     run_media_process,
 )
 
 WAVEFORM_MAX_SAMPLE_RATE = 8000
 PEAK_LEVEL_RE = re.compile(r"lavfi\.astats\.Overall\.Peak_level=(-?(?:inf|\d+(?:\.\d+)?))")
+_VIDEO_SUFFIXES = frozenset({
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".mts", ".m2ts", ".m2t",
+    ".mpegts", ".ts", ".mpg", ".mpeg", ".vob", ".ogv", ".ogg",
+})
+
+
+def _probe_picture_duration_ms(
+    source: str | os.PathLike[str],
+    *,
+    ffprobe_executable: str | None,
+    cancel_event: threading.Event | None,
+) -> int | None:
+    """Use the picture's length when the source has a usable video stream."""
+
+    result = run_media_process(
+        [
+            resolve_ffprobe_executable(ffprobe_executable),
+            *LOCAL_MEDIA_INPUT_OPTIONS,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=duration:stream_disposition=attached_pic:format=duration",
+            "-of",
+            "json",
+            os.fspath(source),
+        ],
+        cancel_event=cancel_event,
+        capture_stdout=True,
+        timeout_seconds=MEDIA_PROBE_TIMEOUT_SECONDS,
+    )
+    try:
+        payload = json.loads(result.stdout)
+        streams = payload.get("streams") or []
+        if not streams or (streams[0].get("disposition") or {}).get("attached_pic"):
+            return None
+        candidates = [
+            streams[0].get("duration"),
+            (payload.get("format") or {}).get("duration"),
+        ]
+        for candidate in candidates:
+            try:
+                seconds = float(candidate)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(seconds) and seconds > 0:
+                return int(round(seconds * 1000))
+    except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+    return None
 
 
 @dataclass(frozen=True)
@@ -67,11 +125,23 @@ def generate_waveform_peaks(
         ffprobe_executable=ffprobe_executable,
         cancel_event=cancel_event,
     )
-    window_start_ms = max(0, min(info.duration_ms, int(start_ms or 0)))
+    timeline_ms = (
+        (
+            _probe_picture_duration_ms(
+                source,
+                ffprobe_executable=ffprobe_executable,
+                cancel_event=cancel_event,
+            )
+            or info.duration_ms
+        )
+        if Path(source).suffix.lower() in _VIDEO_SUFFIXES
+        else info.duration_ms
+    )
+    window_start_ms = max(0, min(timeline_ms, int(start_ms or 0)))
     window_end_ms = (
-        info.duration_ms
+        timeline_ms
         if end_ms is None
-        else max(window_start_ms, min(info.duration_ms, int(end_ms)))
+        else max(window_start_ms, min(timeline_ms, int(end_ms)))
     )
     if window_end_ms <= window_start_ms:
         raise ValueError("Waveform end_ms must be greater than start_ms.")
@@ -82,7 +152,8 @@ def generate_waveform_peaks(
         math.ceil(window_duration_ms * analysis_rate / 1000),
     )
     samples_per_bin = max(1, math.ceil(analysis_samples / points))
-    filter_graph = (
+    filter_graph = timeline_audio_filter(
+        f"apad,atrim=duration={window_duration_ms / 1000:.3f},"
         f"aresample={analysis_rate},"
         f"asetnsamples=n={samples_per_bin}:p=1,"
         "astats=metadata=1:reset=1:"
@@ -91,7 +162,7 @@ def generate_waveform_peaks(
         "file='pipe\\:1'"
     )
     seek_arguments = []
-    if window_start_ms or window_end_ms < info.duration_ms:
+    if window_start_ms or window_end_ms < timeline_ms:
         seek_arguments = [
             "-ss",
             f"{window_start_ms / 1000:.3f}",
@@ -117,6 +188,7 @@ def generate_waveform_peaks(
             "-f",
             "null",
             "-",
+            *timeline_video_null_output(source),
         ],
         cancel_event=cancel_event,
         capture_stdout=True,
@@ -128,7 +200,7 @@ def generate_waveform_peaks(
         raise MediaProcessCancelled("Waveform generation was canceled.")
     peaks = _parse_peak_levels(result.stdout, points)
     return WaveformPeaks(
-        duration_ms=info.duration_ms,
+        duration_ms=timeline_ms,
         start_ms=window_start_ms,
         end_ms=window_end_ms,
         channels=info.channels,

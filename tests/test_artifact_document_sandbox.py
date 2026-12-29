@@ -45,6 +45,20 @@ def test_artifact_document_navigation_has_an_opaque_origin_and_no_script_permiss
     assert "sandbox" not in case.client.get("/").headers["Content-Security-Policy"]
 
 
+def test_only_the_pdf_worker_may_compile_webassembly(case):
+    def allows(path):
+        return "'wasm-unsafe-eval'" in case.client.get(path).headers["Content-Security-Policy"]
+
+    assert allows("/_app/immutable/assets/pdf.worker.min.CjEcRF4W.mjs?v=1")
+    for path in (
+        "/",
+        "/_app/immutable/chunks/pdf.worker.js",
+        "/api/v1/artifacts/pdf.worker.mjs/content",
+        "/sessions/x/_app/immutable/assets/pdf.worker.mjs",
+    ):
+        assert not allows(path), path
+
+
 def test_artifact_sandbox_preserves_audio_ranges_and_bytes(case):
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as output:

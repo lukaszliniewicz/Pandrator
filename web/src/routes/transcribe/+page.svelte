@@ -8,7 +8,7 @@
 </script>
 
 <script lang="ts">
-  import { ApiError, createId } from '$lib/api';
+  import { ApiError, createId, wasAnswered } from '$lib/api';
   import LanguageSelect from '$lib/LanguageSelect.svelte';
   import { sttLanguageOptions } from '$lib/stt-language-policy';
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -89,6 +89,8 @@
   });
   let services = $state<SttService[]>([]);
   let job = $state<QuickTranscription | null>(null);
+  // The finished result of an earlier file, put aside for the one chosen now.
+  let earlier = $state<QuickTranscription | null>(null);
   let uploading = $state(false);
   let uploadPercent = $state(0);
   let deleting = $state(false);
@@ -136,11 +138,37 @@
       return;
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
+    putResultAside();
     file = source;
     recordingWaits = recorded;
     submitted = null;
     previewUrl = URL.createObjectURL(source);
     attempt = null;
+  }
+
+  function putResultAside() {
+    if (timer) clearTimeout(timer);
+    resultGeneration += 1;
+    if (job?.result_available) earlier = job;
+    job = null;
+    preview = '';
+    loadingResult = false;
+  }
+
+  function openEarlier() {
+    if (!earlier) return;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = '';
+    file = null;
+    attempt = null;
+    error = '';
+    notice = '';
+    job = earlier;
+    earlier = null;
+    if (job.available_formats && !job.available_formats.includes(format))
+      format = 'txt';
+    remember(job.id);
+    void refresh(job.id);
   }
 
   // The way back for the menu entry, which carries no address of a job.
@@ -185,8 +213,6 @@
       const result = await api.get(id, format);
       if (destroyed || job?.id !== id) return;
       job = result;
-      if (['failed', 'canceled', 'interrupted'].includes(result.status))
-        attempt = null;
       if (result.error) error = result.error.message;
       if (
         ['queued', 'running', 'cancel_requested', 'deleting'].includes(
@@ -211,7 +237,7 @@
     uploading = true;
     uploadStarted = true;
     uploadPercent = 0;
-    preview = '';
+    putResultAside();
     const upload = ++uploads;
     attempt ??= {
       key: createId(),
@@ -236,6 +262,7 @@
           uploadPercent = percent;
         }
       );
+      attempt = null;
       if (destroyed) {
         if (upload === uploads) {
           store(result.id);
@@ -248,7 +275,9 @@
       remember(result.id);
       await refresh(result.id);
     } catch (caught) {
-      error = `${errorMessage(caught)} Retry with the same file and options to resume safely.`;
+      error = errorMessage(caught);
+      if (wasAnswered(caught)) attempt = null;
+      else error += ' Retry with the same file and options to resume safely.';
     } finally {
       uploading = false;
     }
@@ -491,15 +520,10 @@
         type="button"
         class="mt-4 text-sm font-semibold text-[var(--accent)]"
         onclick={() => {
-          if (timer) clearTimeout(timer);
-          resultGeneration += 1;
-          job = null;
-          remember(null);
+          putResultAside();
           attempt = null;
-          preview = '';
           format = 'srt';
-          notice =
-            'Ready for a new timed transcription. The previous text result remains available until its retention period ends.';
+          notice = 'Ready for a new timed transcription.';
         }}>Prepare a timed transcription of this file</button
       >
     {/if}
@@ -675,6 +699,16 @@
         </div>{/if}
     </div>
   </section>
+  {#if earlier && !busy && !unsent}<p class="muted text-sm">
+      Your earlier transcript can be opened until {new Date(
+        earlier.expires_at
+      ).toLocaleTimeString([], { timeStyle: 'short' })}.
+      <button
+        type="button"
+        class="ml-1 font-semibold text-[var(--accent)] underline"
+        onclick={openEarlier}>Open it</button
+      >
+    </p>{/if}
   {#if job}
     <section
       class="surface rounded-2xl p-6 sm:p-8"

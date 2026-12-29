@@ -8,3 +8,5 @@ pandrator/web/static/_app/immutable/** -diff -whitespace
 web/** text=auto eol=lf
 pandrator/web/static/** text=auto eol=lf
 pandrator_manager/recovery_ui/static/model-groups.js text eol=lf
+# The decoders and character maps of pdf.js.
+pandrator/web/static/_app/immutable/pdfjs/** -text

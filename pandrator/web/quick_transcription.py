@@ -31,6 +31,7 @@ from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.dubbing.transcription import transcribe_source_file_with_metadata
 from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.logic.timeline_audio import timeline_audio_filter, timeline_video_null_output
 from pandrator.runtime import DataPaths
 
 from .access.contracts import AccessContext, AccessDenied
@@ -1016,6 +1017,7 @@ class QuickTranscriptionService:
             scratch_owned = True
             progress(0.05, "Preparing audio")
             normalized = scratch / "audio.wav"
+            source_path = directory / f"source{source_suffix}"
             execution.before_io()
             run_cancellable(
                 [
@@ -1026,7 +1028,9 @@ class QuickTranscriptionService:
                     "-y",
                     *LOCAL_MEDIA_INPUT_OPTIONS,
                     "-i",
-                    str(directory / f"source{source_suffix}"),
+                    str(source_path),
+                    "-map",
+                    "0:a:0",
                     "-t",
                     "7201",
                     "-vn",
@@ -1034,9 +1038,12 @@ class QuickTranscriptionService:
                     "1",
                     "-ar",
                     "16000",
+                    "-af",
+                    timeline_audio_filter(),
                     "-c:a",
                     "pcm_s16le",
                     str(normalized),
+                    *timeline_video_null_output(source_path),
                 ],
                 cancel_event=cancel_event,
                 check=True,

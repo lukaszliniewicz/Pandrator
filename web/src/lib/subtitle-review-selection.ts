@@ -97,7 +97,16 @@ export function selectedDisplayArtifact(
     if (selected && artifactIds.has(selected)) return selected;
   }
   const imported = workflow.subtitle_source?.subtitle_artifact_id;
-  if (imported && artifactIds.has(imported)) return imported;
+  if (imported && artifactIds.has(imported)) {
+    // A saved review is a newer version of the captions that were imported.
+    const versions = documents.find((document) =>
+      document.revisions.some((revision) => revision.artifact?.id === imported)
+    )?.revisions;
+    return (
+      versions?.find((revision) => revision.artifact?.state === 'current')
+        ?.artifact?.id ?? imported
+    );
+  }
 
   const rank = new Map([
     ['translation', 3],

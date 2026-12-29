@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -42,7 +43,7 @@ from pandrator.logic.media_edit_proposals import (
 
 from .artifacts import ArtifactService
 from .database import Database
-from .media_process import probe_audio_stream
+from .media_process import probe_media_timeline
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -121,7 +122,7 @@ class MediaEditService:
         self.database = database
         self.artifacts = artifacts
         self.session_directory = session_directory
-        self.duration_probe = duration_probe or probe_audio_stream
+        self.duration_probe = duration_probe or probe_media_timeline
 
     @staticmethod
     def _artifact_payload(artifact: Artifact | None) -> dict[str, Any] | None:
@@ -702,7 +703,18 @@ class MediaEditService:
                 select(Artifact).where(Artifact.id.in_(artifact_ids))
             ).all()
         }
-        ready = primary is not None and (
+        primary_metadata = dict(primary.metadata_json or {}) if primary is not None else {}
+        primary_is_video = primary is not None and (
+            classify_source(
+                name=str(
+                    primary_metadata.get("original_filename") or primary.relative_path
+                ),
+                kind=str(primary.kind or ""),
+                mime_type=str(primary.mime_type or ""),
+            )
+            == "video"
+        )
+        ready = primary_is_video and (
             external is not None or transcription is not None
         )
         readiness = {
@@ -722,6 +734,31 @@ class MediaEditService:
             "workflow_kind": record.workflow_kind,
             "readiness": readiness,
             "plan": plan_payload,
+            "rendered": self._rendered_payload(session, session_id, active),
+        }
+
+    @classmethod
+    def _rendered_payload(
+        cls, session, session_id: str, active: MediaEditPlanRevision | None
+    ) -> dict[str, Any] | None:
+        """The files made from the active revision; a newer one makes them stale."""
+
+        media = (
+            cls._lookup_current_artifact(session, session_id, "media_edit_media")
+            if active is not None
+            else None
+        )
+        if active is None or media is None:
+            return None
+        return {
+            "media": cls._artifact_payload(media),
+            "subtitles": cls._artifact_payload(
+                cls._lookup_current_artifact(session, session_id, "media_edit_subtitles")
+            ),
+            "duration_ms": sum(
+                int(item["end_ms"]) - int(item["start_ms"])
+                for item in active.keep_ranges_json or []
+            ),
         }
 
     @staticmethod
@@ -949,7 +986,8 @@ class MediaEditService:
         with self.database.session() as read_session:
             input_snapshot = self._input_snapshot(read_session, session_id)
         primary_path, editorial_path, timing_path = self._snapshot_paths(input_snapshot)
-        duration_ms = self._duration(self.duration_probe(primary_path))
+        probe_info = self.duration_probe(primary_path)
+        duration_ms = self._duration(probe_info)
         cues, evidence = self._parse_editorial(
             editorial_path,
             timing_path,
@@ -962,6 +1000,15 @@ class MediaEditService:
             ),
             authoritative_artifact_id=input_snapshot.editorial.id,
         )
+        try:
+            frame_rate = float(getattr(probe_info, "frame_rate", 0) or 0)
+        except (TypeError, ValueError):
+            frame_rate = 0.0
+        if math.isfinite(frame_rate) and frame_rate > 0:
+            evidence["source_frame_rate"] = round(frame_rate, 6)
+            evidence["source_frame_rate_varies"] = bool(
+                getattr(probe_info, "variable_frame_rate", False)
+            )
         keep_ranges = [
             {"id": "keep-000001", "start_ms": 0, "end_ms": duration_ms, "label": None}
         ]
